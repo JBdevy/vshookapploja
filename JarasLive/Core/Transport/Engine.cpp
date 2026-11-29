@@ -450,7 +450,8 @@ void Engine::moveRegion(const ID& id, double start) {
 }
 void Engine::setRegionInit(const ID& id, int count, bool bars) {
     projectSync::requireWritable();
-    if(count<(bars?1:0) || count>5) throw std::invalid_argument("Invalid Config Init count");
+    if (count < (bars ? 1 : 0) || count > (bars ? Part::maxSubplayInitBars : Part::maxSubplayInitSeconds))
+        throw std::invalid_argument("Invalid Config Init count");
     for(auto& song:project_.songs) if(song.id==transport_.songId)
         for(auto& part:song.parts) if(part.id==id) {
             if(bars) part.subplayInitBars=count;
@@ -2070,8 +2071,8 @@ void Engine::advanceWithoutLiveTracking(double elapsed) {
 // song's tempo. Integrate tempo/meter changes inside that initial passage.
 static double automaticSubplayInitDuration(const Song& song, const Part& queued, std::optional<int> barsOverride = std::nullopt) {
     const auto bars=barsOverride ? barsOverride : queued.subplayInitBars;
-    if(!bars) return std::clamp(queued.subplayInitSeconds.value_or(1),0.0,5.0);
-    double cursor=queued.startTime, remaining=std::clamp(*bars,1,5);
+    if(!bars) return std::clamp(queued.subplayInitSeconds.value_or(1),0.0,double(Part::maxSubplayInitSeconds));
+    double cursor=queued.startTime, remaining=std::clamp(*bars,1,Part::maxSubplayInitBars);
     while(remaining>0) {
         const auto* active=tempoPlayback::active(song,cursor);
         double next=std::numeric_limits<double>::infinity();

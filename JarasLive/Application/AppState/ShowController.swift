@@ -4783,10 +4783,11 @@ public final class ShowTrackSelectionPresentation: ObservableObject {
         return song.parts.filter { $0.parentRegionID == selected.id }.min { $0.startTime < $1.startTime } ?? selected
     }
     public func setRegionInit(_ id: UUID, selection: Int) {
-        guard canControl(), !finishing, (0...10).contains(selection),
+        guard canControl(), !finishing, (0...(2 * Part.maxSubplayInitSeconds - 1)).contains(selection),
               let song = snapshot.project.songs.firstIndex(where: { $0.id == snapshot.transport.songId }),
               let region = snapshot.project.songs[song].parts.firstIndex(where: { $0.id == id }) else { return }
         let count = (selection + 1) / 2, bars = selection > 0 && selection % 2 == 0
+        guard !bars || count <= Part.maxSubplayInitBars else { return }
         do {
             try executor.setRegionInit(id, count: count, bars: bars)
             if bars { snapshot.project.songs[song].parts[region].subplayInitBars = count }

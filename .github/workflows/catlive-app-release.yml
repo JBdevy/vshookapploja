@@ -7,15 +7,15 @@ on:
       version:
         description: 'Versão pública'
         required: true
-        default: '2.00'
+        default: '2.02'
       build_number:
         description: 'Número da build'
         required: true
-        default: '1242'
+        default: '1336'
       audio_tests:
         description: 'Executar a bateria do motor de áudio e efeitos do iOS'
         type: boolean
-        default: false
+        default: true
       ios_only:
         description: 'Compilar somente o CatLive Nativo para iPadOS'
         type: boolean
@@ -76,7 +76,7 @@ jobs:
     uses: ./.github/workflows/catlive-ios-appstore.yml
     with:
       upload_to_store: ${{ github.event_name == 'push' || inputs.upload_to_store }}
-      audio_tests: ${{ inputs.audio_tests == true }}
+      audio_tests: ${{ github.event_name == 'push' || inputs.audio_tests }}
       version: ${{ needs.prepare.outputs.version }}
       build_number: ${{ needs.prepare.outputs.build_number }}
       source_ref: ${{ needs.prepare.outputs.source_ref }}

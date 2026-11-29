@@ -13,12 +13,20 @@ struct EQResponseCurve {
         self.rate = rate.isFinite && rate > 0 ? rate : 48000
     }
     func response(frequency: Double) -> Double {
-        let w = 2 * Double.pi * frequency / rate
-        let cosine = cos(w), sine = sin(w), cosine2 = cos(2 * w), sine2 = sin(2 * w)
+        response(at: Phase(frequency: frequency, rate: rate))
+    }
+    struct Phase {
+        let cosine: Double, sine: Double, cosine2: Double, sine2: Double
+        init(frequency: Double, rate: Double) {
+            let w = 2 * Double.pi * frequency / rate
+            cosine = cos(w); sine = sin(w); cosine2 = cos(2 * w); sine2 = sin(2 * w)
+        }
+    }
+    func response(at phase: Phase) -> Double {
         var power = 1.0, decibels = 0.0
         for k in coefficients {
-            let nr = k[0] + k[1] * cosine + k[2] * cosine2, ni = -k[1] * sine - k[2] * sine2
-            let dr = 1 + k[3] * cosine + k[4] * cosine2, di = -k[3] * sine - k[4] * sine2
+            let nr = k[0] + k[1] * phase.cosine + k[2] * phase.cosine2, ni = -k[1] * phase.sine - k[2] * phase.sine2
+            let dr = 1 + k[3] * phase.cosine + k[4] * phase.cosine2, di = -k[3] * phase.sine - k[4] * phase.sine2
             power *= max(1e-20, (nr * nr + ni * ni) / max(1e-20, dr * dr + di * di))
             // Preserve the original per-stage floor without under/overflow in
             // a cascade of brickwall filters. Most pixels need one log only.

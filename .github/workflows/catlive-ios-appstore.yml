@@ -5,7 +5,7 @@ on:
     inputs:
       audio_tests:
         type: boolean
-        default: false
+        default: true
       upload_to_store:
         type: boolean
         default: true
