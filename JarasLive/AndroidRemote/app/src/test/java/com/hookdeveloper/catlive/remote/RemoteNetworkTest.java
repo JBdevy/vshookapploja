@@ -19,7 +19,22 @@ public class RemoteNetworkTest {
   app.remote.action("stop");await(()->!app.state.optBoolean("playing"));
   app.remote.suspend();assertFalse(app.remote.connected);app.remote.resume();await(()->app.remote.connected&&app.remote.mode.equals("director")&&app.state!=null);
   app.remote.requestAccess("observer","");await(()->app.remote.mode.equals("observer"));assertNull(app.play);assertFalse(app.railButtons.containsKey("mixer"));
-  JSONArray before=new JSONArray(new String(Files.readAllBytes(log),java.nio.charset.StandardCharsets.UTF_8));long commands=java.util.stream.IntStream.range(0,before.length()).filter(i->before.optJSONObject(i).has("command")).count();app.remote.action("play");Thread.sleep(250);Shadows.shadowOf(Looper.getMainLooper()).idle();JSONArray after=new JSONArray(new String(Files.readAllBytes(log),java.nio.charset.StandardCharsets.UTF_8));assertEquals(commands,java.util.stream.IntStream.range(0,after.length()).filter(i->after.optJSONObject(i).has("command")).count());
+  app.remote.action("play");
+  // Wait for an allowed observer subscription on the same connection.
+  // Reconnecting and changing access can also send subscriptions.
+  app.choose("tp2");
+  await(()->{
+   JSONObject teleprompter=RemoteModel.array(app.state,"teleprompters").optJSONObject(0);
+   return teleprompter!=null&&teleprompter.optInt("index")==2;
+  });
+  JSONArray packets=new JSONArray(Files.readString(log));
+  int playCommands=0;
+  for(int index=0;index<packets.length();index++){
+   JSONObject command=packets.optJSONObject(index).optJSONObject("command");
+   if(command!=null&&"play".equals(command.optString("action")))playCommands++;
+  }
+  assertEquals("Only the director may send Play",1,playCommands);
+  assertFalse(app.state.optBoolean("playing"));
  }
  @Test public void midiCancelsQueuedSectionWithoutStoppingPlaybackOrLoop()throws Exception{
   assertTrue(java.util.Arrays.asList(RemoteMidi.ACTIONS).contains("cancelSection"));
