@@ -6,13 +6,14 @@ import Combine
 struct EQRTAOverlay: View {
     let target: UUID?
     var effect = "EQ"
+    var updateMeter: ((TimeInterval) -> Void)? = nil
     @StateObject private var display = EQSpectrumDisplay()
     @State private var clock = Timer.publish(every: 1.0 / 20, on: .main, in: .common).autoconnect()
 
     var body: some View {
         EQRTAPlot(levels: EQSpectrumVector(display.spectrum))
             .animation(.linear(duration: 1.0 / 20), value: display.spectrum)
-            .onReceive(clock) { _ in display.update { StemAudioPlayback.shared.eqSpectrumFrames(target, effect: effect) } }
+            .onReceive(clock) { _ in display.update(meterUpdate: updateMeter) { StemAudioPlayback.shared.eqSpectrumFrames(target, effect: effect) } }
     }
 }
 
