@@ -27,7 +27,7 @@ public class RemoteNetworkTest {
    JSONObject teleprompter=RemoteModel.array(app.state,"teleprompters").optJSONObject(0);
    return teleprompter!=null&&teleprompter.optInt("index")==2;
   });
-  JSONArray packets=new JSONArray(Files.readString(log));
+  JSONArray packets=new JSONArray(new String(Files.readAllBytes(log),java.nio.charset.StandardCharsets.UTF_8));
   int playCommands=0;
   for(int index=0;index<packets.length();index++){
    JSONObject command=packets.optJSONObject(index).optJSONObject("command");
