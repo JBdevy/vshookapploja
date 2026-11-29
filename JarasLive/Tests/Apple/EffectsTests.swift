@@ -237,7 +237,8 @@ func testSpectrumWorker(rate: Double) {
                  "Cached frequency bins must follow the source rate after a device/source change")
 }
 @MainActor func testExtendedEqualizer() throws {
-    let edges = [20.0, 24.9, 25, 16000, 16001, 20000].map(EQBand.init(graphFrequency:))
+    let frequencies: [Double] = [20, 24.9, 25, 16000, 16001, 20000]
+    let edges = frequencies.map { EQBand(graphFrequency: $0) }
     precondition(edges.map(\.type) == ["lowCut", "lowCut", "bell", "bell", "highCut", "highCut"])
     var flatBands = (0..<170).map { EQBand(frequency: 100 + Double($0)) }
     var audibleBand = EQBand(frequency: 1000)
