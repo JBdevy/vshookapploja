@@ -1,0 +1,142 @@
+name: CatLive Display - App Store Connect
+
+on:
+  push:
+    branches: [codex/catlive-display-appstore]
+    paths:
+      - 'CatLiveDisplay/**'
+      - '.github/workflows/catlive-display-appstore.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catlive-display-appstore
+  cancel-in-progress: false
+
+jobs:
+  app-store:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      BUNDLE_ID: com.hookdeveloper.catlivedisplay.ipad
+      IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+      APP_VERSION: '1.0.0'
+      ASC_KEY_ID: ${{ secrets.CATLIVE_APP_STORE_CONNECT_KEY_ID || secrets.APP_STORE_CONNECT_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.CATLIVE_APP_STORE_CONNECT_ISSUER_ID || secrets.APP_STORE_CONNECT_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Generate Xcode project
+        working-directory: CatLiveDisplay
+        run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+
+      - name: Install distribution certificate and Display provisioning profile
+        env:
+          IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
+          IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+          DISPLAY_PROFILE_BASE64: ${{ secrets.CATLIVE_DISPLAY_IOS_PROVISION_PROFILE_BASE64 }}
+          ASC_KEY_BASE64: ${{ secrets.CATLIVE_APP_STORE_CONNECT_API_KEY_P8_BASE64 || secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in IOS_TEAM_ID IOS_CERT_P12_BASE64 IOS_CERT_PASSWORD ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_BASE64; do
+            [[ -n "${!name}" ]] || { echo "::error::Secret ausente: $name"; exit 1; }
+          done
+          [[ "$ASC_KEY_ID" =~ ^[A-Z0-9]+$ ]]
+          KEYCHAIN="$RUNNER_TEMP/display-signing.keychain-db"
+          PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$PASSWORD"
+          KEY_DIR="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$KEY_DIR"
+          export ASC_KEY_PATH="$KEY_DIR/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s' "$ASC_KEY_BASE64" | base64 --decode > "$ASC_KEY_PATH"
+          printf '%s' "$IOS_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/display-distribution.p12"
+          security create-keychain -p "$PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/display-distribution.p12" -k "$KEYCHAIN" -P "$IOS_CERT_PASSWORD" -A -t cert -f pkcs12
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN"
+          CERT_SHA="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/Apple Distribution:|iPhone Distribution:/ && !found { print $2; found=1 }')"
+          [[ "$CERT_SHA" =~ ^[0-9A-F]{40}$ ]]
+          if [[ -n "$DISPLAY_PROFILE_BASE64" ]]; then
+            printf '%s' "$DISPLAY_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/display.mobileprovision"
+          else
+            node CatLiveDisplay/scripts/app-store-profile.mjs "$BUNDLE_ID" "$CERT_SHA" "$RUNNER_TEMP/display.mobileprovision"
+          fi
+          security cms -D -i "$RUNNER_TEMP/display.mobileprovision" > "$RUNNER_TEMP/display-profile.plist"
+          export CERT_SHA
+          python3 - <<'PY'
+          import datetime, hashlib, os, pathlib, plistlib, uuid
+          temp = pathlib.Path(os.environ['RUNNER_TEMP'])
+          profile = plistlib.loads((temp/'display-profile.plist').read_bytes())
+          entitlements = profile['Entitlements']
+          team, bundle = os.environ['IOS_TEAM_ID'], os.environ['BUNDLE_ID']
+          assert team in profile['TeamIdentifier']
+          assert entitlements['application-identifier'].split('.', 1)[1] == bundle
+          assert not entitlements.get('get-task-allow') and not profile.get('ProvisionedDevices') and not profile.get('ProvisionsAllDevices')
+          assert profile['ExpirationDate'] > datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+          assert any(hashlib.sha1(cert).hexdigest().upper() == os.environ['CERT_SHA'] for cert in profile['DeveloperCertificates'])
+          profile_id = str(uuid.UUID(profile['UUID'])).upper()
+          location = pathlib.Path.home()/'Library/Developer/Xcode/UserData/Provisioning Profiles'
+          location.mkdir(parents=True, exist_ok=True)
+          (location/(profile_id+'.mobileprovision')).write_bytes((temp/'display.mobileprovision').read_bytes())
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write('PROFILE_UUID='+profile_id+'\n')
+          options = {'method':'app-store-connect','signingStyle':'manual','teamID':team,'manageAppVersionAndBuildNumber':False,
+                       'provisioningProfiles':{bundle:profile_id}}
+          (temp/'display-export.plist').write_bytes(plistlib.dumps(options))
+          PY
+
+      - name: Archive signed iPhone and iPad app
+        run: |
+          set -euo pipefail
+          BUILD_NUMBER="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          xcodebuild -project CatLiveDisplay/CatLiveDisplay.xcodeproj -scheme CatLiveDisplay \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/CatLiveDisplay.xcarchive" -derivedDataPath "$RUNNER_TEMP/display-build" -jobs 3 \
+            DEVELOPMENT_TEAM="$IOS_TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY='Apple Distribution' \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID" MARKETING_VERSION="$APP_VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" archive
+          APP="$RUNNER_TEMP/CatLiveDisplay.xcarchive/Products/Applications/CatLive Display.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = "$BUNDLE_ID"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily:0' "$APP/Info.plist")" = 1
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily:1' "$APP/Info.plist")" = 2
+          codesign --verify --deep --strict "$APP"
+
+      - name: Export IPA
+        run: |
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/CatLiveDisplay.xcarchive" \
+            -exportPath "$RUNNER_TEMP/display-export" -exportOptionsPlist "$RUNNER_TEMP/display-export.plist"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CatLive-Display-iOS-${{ env.APP_VERSION }}-build-${{ github.run_number }}.${{ github.run_attempt }}
+          path: ${{ runner.temp }}/display-export/*.ipa
+          if-no-files-found: error
+
+      - name: Validate and upload to App Store Connect
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=("$RUNNER_TEMP/display-export/"*.ipa)
+          [[ ${#files[@]} -eq 1 ]]
+          xcrun altool --validate-app --file "${files[0]}" --type ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+          xcrun altool --upload-app --file "${files[0]}" --type ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+
+      - name: Clean temporary signing files
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/display-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/display-distribution.p12" "$RUNNER_TEMP/display.mobileprovision" "$RUNNER_TEMP/display-profile.plist"
+          if [[ "${PROFILE_UUID:-}" =~ ^[A-Fa-f0-9-]+$ ]]; then
+            rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          fi
+          if [[ "${ASC_KEY_ID:-}" =~ ^[A-Z0-9]+$ ]]; then
+            rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          fi

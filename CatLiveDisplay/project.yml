@@ -1,0 +1,32 @@
+name: CatLiveDisplay
+options:
+  createIntermediateGroups: true
+targets:
+  CatLiveDisplay:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: iOS
+        excludes:
+          - Info.plist
+          - OpenSidecariOS.entitlements
+      - Shared
+    settings:
+      base:
+        PRODUCT_NAME: CatLive Display
+        PRODUCT_BUNDLE_IDENTIFIER: com.hookdeveloper.catlivedisplay.ipad
+        INFOPLIST_FILE: iOS/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+schemes:
+  CatLiveDisplay:
+    build:
+      targets:
+        CatLiveDisplay: all
+    archive:
+      config: Release
