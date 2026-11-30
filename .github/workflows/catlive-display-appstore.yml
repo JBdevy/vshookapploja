@@ -137,7 +137,7 @@ jobs:
               output.write('PROFILE_UUID=' + profile_id + '\n')
               output.write('PROFILE_NAME=' + name + '\n')
           options = {'method':'app-store-connect','signingStyle':'manual','teamID':team,'manageAppVersionAndBuildNumber':False,
-                       'provisioningProfiles':{bundle:profile_id}}
+                       'provisioningProfiles':{bundle:name}, 'signingCertificate':os.environ['CERT_SHA']}
           (temp/'display-export.plist').write_bytes(plistlib.dumps(options))
           PY
 
