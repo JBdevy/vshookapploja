@@ -34,7 +34,12 @@ async function* list(path) {
   }
 }
 const apps = await request('/v1/apps?' + new URLSearchParams({'filter[bundleId]':bundle}));
-if (apps.data.length !== 1) throw Error('O registro do CatLive Display no App Store Connect precisa usar ' + bundle);
+if (apps.data.length !== 1) {
+  const records = await request('/v1/apps?' + new URLSearchParams({'filter[name]':'CatLive Display'}));
+  const display = records.data.find(app => app.attributes.name?.toLowerCase() === 'catlive display');
+  if (display) throw Error('O registro CatLive Display usa ' + display.attributes.bundleId + ', mas o app foi configurado como ' + bundle);
+  throw Error('CatLive Display não aparece para esta chave do App Store Connect com o bundle ' + bundle);
+}
 
 const bundleIDs = await request('/v1/bundleIds?' + new URLSearchParams({'filter[identifier]':bundle}));
 if (bundleIDs.data.length !== 1) throw Error('App ID indisponível para ' + bundle);
