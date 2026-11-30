@@ -12,18 +12,61 @@ permissions:
 
 concurrency:
   group: catlive-display-appstore
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      bundle: ${{ steps.find.outputs.bundle }}
+      access: ${{ steps.find.outputs.access }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Find the CatLive Display record
+        id: find
+        env:
+          CATLIVE_ID: ${{ secrets.CATLIVE_APP_STORE_CONNECT_KEY_ID }}
+          CATLIVE_ISSUER: ${{ secrets.CATLIVE_APP_STORE_CONNECT_ISSUER_ID }}
+          CATLIVE_P8: ${{ secrets.CATLIVE_APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
+          STORE_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          STORE_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          STORE_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export ASC_KEY_PATH="$(mktemp)"
+          trap 'rm -f "$ASC_KEY_PATH"' EXIT
+          find_display() {
+            local id="$1" issuer="$2" payload="$3"
+            [[ "$id" =~ ^[A-Z0-9]+$ && -n "$issuer" && -n "$payload" ]] || return 1
+            printf '%s' "$payload" | base64 --decode > "$ASC_KEY_PATH" || return 1
+            ASC_KEY_ID="$id" ASC_ISSUER_ID="$issuer" \
+              node CatLiveDisplay/scripts/app-store-profile.mjs com.hookdeveloper.catlivedisplay.ipad
+          }
+          if bundle="$(find_display "$CATLIVE_ID" "$CATLIVE_ISSUER" "$CATLIVE_P8")"; then
+            access=catlive
+          elif bundle="$(find_display "$STORE_ID" "$STORE_ISSUER" "$STORE_P8")"; then
+            access=store
+          else
+            echo '::error::CatLive Display indisponível para as duas chaves do App Store Connect neste repositório.'
+            exit 1
+          fi
+          [[ "$bundle" =~ ^[A-Za-z0-9.-]+$ ]]
+          printf 'bundle=%s\naccess=%s\n' "$bundle" "$access" >> "$GITHUB_OUTPUT"
+
   app-store:
+    needs: preflight
     runs-on: macos-26
     timeout-minutes: 30
     env:
-      BUNDLE_ID: com.hookdeveloper.catlivedisplay.ipad
+      BUNDLE_ID: ${{ needs.preflight.outputs.bundle }}
       IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
       APP_VERSION: '1.0.0'
-      ASC_KEY_ID: ${{ secrets.CATLIVE_APP_STORE_CONNECT_KEY_ID || secrets.APP_STORE_CONNECT_KEY_ID }}
-      ASC_ISSUER_ID: ${{ secrets.CATLIVE_APP_STORE_CONNECT_ISSUER_ID || secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      ASC_KEY_ID: ${{ needs.preflight.outputs.access == 'catlive' && secrets.CATLIVE_APP_STORE_CONNECT_KEY_ID || secrets.APP_STORE_CONNECT_KEY_ID }}
+      ASC_ISSUER_ID: ${{ needs.preflight.outputs.access == 'catlive' && secrets.CATLIVE_APP_STORE_CONNECT_ISSUER_ID || secrets.APP_STORE_CONNECT_ISSUER_ID }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,10 +83,7 @@ jobs:
           IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
           IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
           DISPLAY_PROFILE_BASE64: ${{ secrets.CATLIVE_DISPLAY_IOS_PROVISION_PROFILE_BASE64 }}
-          ASC_KEY_BASE64: ${{ secrets.CATLIVE_APP_STORE_CONNECT_API_KEY_P8_BASE64 || secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
-          FALLBACK_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          FALLBACK_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          FALLBACK_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
+          ASC_KEY_BASE64: ${{ needs.preflight.outputs.access == 'catlive' && secrets.CATLIVE_APP_STORE_CONNECT_API_KEY_P8_BASE64 || secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
         run: |
           set -euo pipefail
           umask 077
@@ -70,14 +110,7 @@ jobs:
           if [[ -n "$DISPLAY_PROFILE_BASE64" ]]; then
             printf '%s' "$DISPLAY_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/display.mobileprovision"
           else
-            if ! node CatLiveDisplay/scripts/app-store-profile.mjs "$BUNDLE_ID" "$CERT_SHA" "$RUNNER_TEMP/display.mobileprovision"; then
-              [[ "$FALLBACK_KEY_ID" =~ ^[A-Z0-9]+$ && "$FALLBACK_KEY_ID" != "$ASC_KEY_ID" && -n "$FALLBACK_ISSUER_ID" && -n "$FALLBACK_KEY_BASE64" ]]
-              FALLBACK_KEY_PATH="$KEY_DIR/AuthKey_${FALLBACK_KEY_ID}.p8"
-              printf '%s' "$FALLBACK_KEY_BASE64" | base64 --decode > "$FALLBACK_KEY_PATH"
-              ASC_KEY_ID="$FALLBACK_KEY_ID" ASC_ISSUER_ID="$FALLBACK_ISSUER_ID" ASC_KEY_PATH="$FALLBACK_KEY_PATH" \
-                node CatLiveDisplay/scripts/app-store-profile.mjs "$BUNDLE_ID" "$CERT_SHA" "$RUNNER_TEMP/display.mobileprovision"
-              printf 'ASC_KEY_ID=%s\nASC_ISSUER_ID=%s\n' "$FALLBACK_KEY_ID" "$FALLBACK_ISSUER_ID" >> "$GITHUB_ENV"
-            fi
+            node CatLiveDisplay/scripts/app-store-profile.mjs "$BUNDLE_ID" "$CERT_SHA" "$RUNNER_TEMP/display.mobileprovision"
           fi
           security cms -D -i "$RUNNER_TEMP/display.mobileprovision" > "$RUNNER_TEMP/display-profile.plist"
           export CERT_SHA
@@ -112,7 +145,7 @@ jobs:
             -archivePath "$RUNNER_TEMP/CatLiveDisplay.xcarchive" -derivedDataPath "$RUNNER_TEMP/display-build" -jobs 3 \
             DEVELOPMENT_TEAM="$IOS_TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY='Apple Distribution' \
             PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID" MARKETING_VERSION="$APP_VERSION" \
-            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" archive
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" archive
           APP="$RUNNER_TEMP/CatLiveDisplay.xcarchive/Products/Applications/CatLive Display.app"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = "$BUNDLE_ID"
           test "$(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily:0' "$APP/Info.plist")" = 1
@@ -141,17 +174,12 @@ jobs:
 
       - name: Clean temporary signing files
         if: always()
-        env:
-          PRIMARY_KEY_ID: ${{ secrets.CATLIVE_APP_STORE_CONNECT_KEY_ID }}
-          FALLBACK_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
         run: |
           security delete-keychain "$RUNNER_TEMP/display-signing.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/display-distribution.p12" "$RUNNER_TEMP/display.mobileprovision" "$RUNNER_TEMP/display-profile.plist"
           if [[ "${PROFILE_UUID:-}" =~ ^[A-Fa-f0-9-]+$ ]]; then
             rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
           fi
-          for id in "${ASC_KEY_ID:-}" "${PRIMARY_KEY_ID:-}" "${FALLBACK_KEY_ID:-}"; do
-            if [[ "$id" =~ ^[A-Z0-9]+$ ]]; then
-              rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${id}.p8"
-            fi
-          done
+          if [[ "${ASC_KEY_ID:-}" =~ ^[A-Z0-9]+$ ]]; then
+            rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          fi
