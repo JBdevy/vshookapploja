@@ -44,7 +44,7 @@ jobs:
             [[ "$id" =~ ^[A-Z0-9]+$ && -n "$issuer" && -n "$payload" ]] || return 1
             printf '%s' "$payload" | base64 --decode > "$ASC_KEY_PATH" || return 1
             ASC_KEY_ID="$id" ASC_ISSUER_ID="$issuer" \
-              node CatLiveDisplay/scripts/app-store-profile.mjs com.hookdeveloper.catlivedisplay.ipad
+              node CatLiveDisplay/scripts/app-store-profile.mjs om.hookdeveloper.catlivedisplay.ipad
           }
           if bundle="$(find_display "$CATLIVE_ID" "$CATLIVE_ISSUER" "$CATLIVE_P8")"; then
             access=catlive
@@ -126,11 +126,16 @@ jobs:
           assert profile['ExpirationDate'] > datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
           assert any(hashlib.sha1(cert).hexdigest().upper() == os.environ['CERT_SHA'] for cert in profile['DeveloperCertificates'])
           profile_id = str(uuid.UUID(profile['UUID'])).upper()
-          location = pathlib.Path.home()/'Library/Developer/Xcode/UserData/Provisioning Profiles'
-          location.mkdir(parents=True, exist_ok=True)
-          (location/(profile_id+'.mobileprovision')).write_bytes((temp/'display.mobileprovision').read_bytes())
+          locations = ('Library/MobileDevice/Provisioning Profiles', 'Library/Developer/Xcode/UserData/Provisioning Profiles')
+          for directory in locations:
+              location = pathlib.Path.home() / directory
+              location.mkdir(parents=True, exist_ok=True)
+              (location / (profile_id + '.mobileprovision')).write_bytes((temp / 'display.mobileprovision').read_bytes())
+          name = profile['Name']
+          assert name and '\n' not in name and '\r' not in name
           with open(os.environ['GITHUB_ENV'], 'a') as output:
-              output.write('PROFILE_UUID='+profile_id+'\n')
+              output.write('PROFILE_UUID=' + profile_id + '\n')
+              output.write('PROFILE_NAME=' + name + '\n')
           options = {'method':'app-store-connect','signingStyle':'manual','teamID':team,'manageAppVersionAndBuildNumber':False,
                        'provisioningProfiles':{bundle:profile_id}}
           (temp/'display-export.plist').write_bytes(plistlib.dumps(options))
@@ -144,7 +149,7 @@ jobs:
             -configuration Release -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/CatLiveDisplay.xcarchive" -derivedDataPath "$RUNNER_TEMP/display-build" -jobs 3 \
             DEVELOPMENT_TEAM="$IOS_TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY='Apple Distribution' \
-            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID" MARKETING_VERSION="$APP_VERSION" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" MARKETING_VERSION="$APP_VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" archive
           APP="$RUNNER_TEMP/CatLiveDisplay.xcarchive/Products/Applications/CatLive Display.app"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = "$BUNDLE_ID"
@@ -178,7 +183,8 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/display-signing.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/display-distribution.p12" "$RUNNER_TEMP/display.mobileprovision" "$RUNNER_TEMP/display-profile.plist"
           if [[ "${PROFILE_UUID:-}" =~ ^[A-Fa-f0-9-]+$ ]]; then
-            rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+            rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision" \
+              "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
           fi
           if [[ "${ASC_KEY_ID:-}" =~ ^[A-Z0-9]+$ ]]; then
             rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"

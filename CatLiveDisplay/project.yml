@@ -15,7 +15,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: CatLive Display
-        PRODUCT_BUNDLE_IDENTIFIER: com.hookdeveloper.catlivedisplay.ipad
+        PRODUCT_BUNDLE_IDENTIFIER: om.hookdeveloper.catlivedisplay.ipad
         INFOPLIST_FILE: iOS/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1,2"
