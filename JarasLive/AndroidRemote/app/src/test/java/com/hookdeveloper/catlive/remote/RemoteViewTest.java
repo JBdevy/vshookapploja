@@ -295,8 +295,11 @@ public class RemoteViewTest {
   double resized=app.layout.height(id);app.onChanged();assertEquals(resized,app.layout.height(id),.001);
   assertEquals(app.layout.heightScale,app.getPreferences(0).getFloat("trackHeightScale",0),.001);
   app.resizeTrackHeight(.01);assertEquals(76,app.layout.height(id),0);assertEquals(View.VISIBLE,app.trackRows.get(id).controls.getVisibility());assertEquals(View.VISIBLE,app.trackRows.get(id).line.getVisibility());assertEquals(View.VISIBLE,app.trackRows.get(id).title.getVisibility());
-  assertSame(app.trackRows.get(id).pan,app.trackRows.get(id).controls.getChildAt(0));
-  assertSame(app.trackRows.get(id).mute,app.trackRows.get(id).controls.getChildAt(1));
+  MainActivity.TrackRow row=app.trackRows.get(id);
+  assertEquals(RemoteText.ui("Patch"),((TextView)row.controls.getChildAt(0)).getText().toString());
+  assertSame(row.pan,row.controls.getChildAt(1));
+  assertSame(row.mute,row.controls.getChildAt(2));
+  assertSame(row.solo,row.controls.getChildAt(3));
   app.resizeTrackHeight(100);assertEquals(3,app.layout.heightScale,0);assertEquals(View.VISIBLE,app.trackRows.get(id).controls.getVisibility());
   app.choose("mixer");assertTrue(app.mixerScroll instanceof RemoteTrackScrollView);assertEquals(3,app.layout.heightScale,0);
  }
