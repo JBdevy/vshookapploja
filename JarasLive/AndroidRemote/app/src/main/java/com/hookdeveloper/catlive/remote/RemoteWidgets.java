@@ -179,9 +179,27 @@ final class RemoteWidgets {
         }
         void icon(String key,String accessible){icon=key;setContentDescription(accessible);setText("");invalidate();}
         void leadingIcon(String key){leadingIcon=key;setPadding(dp(34),dp(4),dp(12),dp(4));}
+        private boolean tabletCompoundIcon;
+        void tabletLeadingIcon(String key) {
+            leadingIcon=key;
+            tabletCompoundIcon=true;
+            setPadding(dp(8),0,dp(8),0);
+            setCompoundDrawablePadding(dp(5));
+            Drawable glyph=new Drawable() {
+                @Override public void draw(Canvas canvas) {
+                    Rect bounds=getBounds();
+                    drawIcon(canvas,key,bounds.exactCenterX(),bounds.exactCenterY(),bounds.width(),getCurrentTextColor(),true);
+                }
+                @Override public void setAlpha(int alpha) {}
+                @Override public void setColorFilter(ColorFilter filter) {}
+                @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+            };
+            glyph.setBounds(0,0,dp(15),dp(15));
+            setCompoundDrawables(glyph,null,null,null);
+        }
         void trailingIcon(String key){trailingIcon=key;setPadding(dp(9),dp(4),dp(27),dp(4));setSingleLine(true);setEllipsize(android.text.TextUtils.TruncateAt.END);}
         @Override public void setEnabled(boolean on){super.setEnabled(on);setAlpha(on?1:.35f);}
-        @Override protected void onDraw(Canvas c){if(isPressed()){Paint p=new Paint();p.setColor(0x25ffffff);c.drawRoundRect(0,0,getWidth(),getHeight(),dp(5),dp(5),p);}super.onDraw(c);if(transportDrawing){drawTransportGlyph(c);return;}if(!leadingIcon.isEmpty())drawIcon(c,leadingIcon,dp(17),getHeight()/2f,dp(17),getCurrentTextColor());if(!trailingIcon.isEmpty())drawIcon(c,trailingIcon,getWidth()-dp(14),getHeight()/2f,dp(12),getCurrentTextColor());if(!icon.isEmpty()){float size=dp(caption.isEmpty()?21:14);drawIcon(c,icon,getWidth()/2f,getHeight()/2f-(caption.isEmpty()?0:dp(6)),size,tint,topToolbar);if(!caption.isEmpty()){Paint p=new Paint(3);p.setColor(tint);p.setTypeface(bold);p.setTextSize(dp(9));p.setTextAlign(Paint.Align.CENTER);c.drawText(RemoteText.ui(caption),getWidth()/2f,getHeight()/2f+dp(12),p);}}}
+        @Override protected void onDraw(Canvas c){if(isPressed()){Paint p=new Paint();p.setColor(0x25ffffff);c.drawRoundRect(0,0,getWidth(),getHeight(),dp(5),dp(5),p);}super.onDraw(c);if(transportDrawing){drawTransportGlyph(c);return;}if(!tabletCompoundIcon&&!leadingIcon.isEmpty())drawIcon(c,leadingIcon,dp(17),getHeight()/2f,dp(17),getCurrentTextColor());if(!trailingIcon.isEmpty())drawIcon(c,trailingIcon,getWidth()-dp(14),getHeight()/2f,dp(12),getCurrentTextColor());if(!icon.isEmpty()){float size=dp(caption.isEmpty()?21:14);drawIcon(c,icon,getWidth()/2f,getHeight()/2f-(caption.isEmpty()?0:dp(6)),size,tint,topToolbar);if(!caption.isEmpty()){Paint p=new Paint(3);p.setColor(tint);p.setTypeface(bold);p.setTextSize(dp(9));p.setTextAlign(Paint.Align.CENTER);c.drawText(RemoteText.ui(caption),getWidth()/2f,getHeight()/2f+dp(12),p);}}}
         @Override public boolean onTouchEvent(MotionEvent e){boolean r=super.onTouchEvent(e);invalidate();return r;}
     }
     static void drawIcon(Canvas canvas,String key,float cx,float cy,float size,int color){
@@ -249,6 +267,11 @@ final class RemoteWidgets {
         case "repeat":canvas.drawRoundRect(3,5,21,19,4,4,p);canvas.drawLine(14,2,19,5,p);canvas.drawLine(14,8,19,5,p);canvas.drawLine(10,16,5,19,p);canvas.drawLine(10,22,5,19,p);break;
         case "search":canvas.drawCircle(10,10,7,p);canvas.drawLine(15,15,22,22,p);break;
         case "computer":canvas.drawRoundRect(2,3,22,17,2,2,p);canvas.drawLine(12,17,12,22,p);canvas.drawLine(7,22,17,22,p);break;
+        case "teleprompter1", "teleprompter2":
+            canvas.drawRoundRect(2,4,22,18,2,2,p);
+            canvas.drawLine(12,18,12,22,p);canvas.drawLine(8,22,16,22,p);
+            canvas.drawLine(6,8,18,8,p);canvas.drawLine(6,12,15,12,p);
+            break;
         case "preview":canvas.drawRoundRect(2,5,22,19,2,2,p);canvas.drawLine(7,5,7,19,p);canvas.drawLine(17,5,17,19,p);break;
         default:p.setStyle(Paint.Style.FILL);p.setTypeface(bold);p.setTextSize(10);p.setTextAlign(Paint.Align.CENTER);canvas.drawText(key,12,15,p);
         }canvas.restore();

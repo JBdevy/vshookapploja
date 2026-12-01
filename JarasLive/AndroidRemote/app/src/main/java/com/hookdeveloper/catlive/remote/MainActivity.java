@@ -619,6 +619,10 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         String transientText=footerNotice.visible(now);
         String text=!remote.connected?remote.status:!transientText.isEmpty()?transientText:state.optBoolean("loop")?"Loop Ativo":state.optString("footerInformation","");
         for(TextView target:new TextView[]{information,tabletInformation})if(target!=null&&!text.contentEquals(target.getText()))target.setText(text);
+        if(tabletInformation!=null) {
+            int visibility=text.isEmpty()?View.GONE:View.VISIBLE;
+            if(tabletInformation.getVisibility()!=visibility)tabletInformation.setVisibility(visibility);
+        }
     }
     Double displayBPM(JSONObject displays,String key){return displays==null||displays.isNull(key)?null:displays.optDouble(key);}
     void refreshStructure(){
@@ -696,39 +700,35 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         strip.setGravity(Gravity.CENTER_VERTICAL);
         strip.setBackground(RemoteWidgets.panel(0));
         pad(strip,4,0);
-        for (String key : new String[]{"mixer","parts","vinhetas"}) {
-            Button button=railButtons.get(key);
-            String title=key.equals("mixer")?"Track Mixer":key.equals("parts")?"Parts":"Pads";
-            button.icon="";
-            button.setText(title);
-            button.setTextSize(11);
-            button.setSingleLine(true);
-            button.leadingIcon(key);
-            strip.addView(button,tabletPanelControl(key.equals("mixer")?108:75,32));
-        }
+        addTabletTool(strip,"mixer","mixer","Track Mixer");
+        addTabletTool(strip,"parts","parts","Parts");
+        addTabletTool(strip,"vinhetas","vinhetas","Pads");
         strip.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
-        for (String key : new String[]{"grid","notices","clock","TP1","TP2","preview"}) {
-            Button button=railButtons.get(key);
-            switch (key) {
-                case "grid" -> nameTabletTool(button,key,"Grid");
-                case "notices" -> nameTabletTool(button,key,RemoteText.ui("Recados"));
-                case "clock" -> nameTabletTool(button,key,"Timer");
-                case "TP1","TP2" -> nameTabletTool(button,key.equals("TP1")?"teleprompter1":"teleprompter2",key);
-                case "preview" -> nameTabletTool(button,key,"PRW");
-            }
-            int width=key.equals("notices")?84:key.equals("clock")?74:64;
-            strip.addView(button,tabletPanelControl(width,32));
-        }
-        column.addView(strip,new LinearLayout.LayoutParams(-1,dp(38)));
+        addTabletTool(strip,"grid","grid","Grid");
+        addTabletTool(strip,"notices","notices",RemoteText.ui("Recados"));
+        addTabletTool(strip,"clock","clock","Timer");
+        addTabletTool(strip,"TP1","teleprompter1","TP-1");
+        addTabletTool(strip,"TP2","teleprompter2","TP-2");
+        addTabletTool(strip,"preview","preview","PRW");
+
+        HorizontalScrollView scroll=new HorizontalScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(strip,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.MATCH_PARENT));
+        column.addView(scroll,new LinearLayout.LayoutParams(-1,dp(38)));
     }
 
-    private void nameTabletTool(Button button,String icon,String title) {
+    private void addTabletTool(LinearLayout strip,String key,String icon,String title) {
+        Button button=railButtons.get(key);
         button.icon="";
         button.setText(title);
-        button.setTextSize(11);
+        button.setTextSize(12);
         button.setSingleLine(true);
-        button.leadingIcon(icon);
-        button.setPadding(dp(27),0,dp(4),0);
+        button.tabletLeadingIcon(icon);
+        int widthPx=Math.max(dp(44), (int)Math.ceil(button.getPaint().measureText(title))+dp(38));
+        LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(widthPx,dp(32));
+        size.setMargins(dp(2),0,dp(2),0);
+        strip.addView(button,size);
     }
 
     private LinearLayout.LayoutParams tabletPanelControl(int width,int height) {
@@ -748,6 +748,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         tabletInformation.setMaxLines(2);
         FrameLayout.LayoutParams info=new FrameLayout.LayoutParams(dp(88),dp(32),Gravity.TOP|Gravity.LEFT);
         info.leftMargin=dp(38);
+        tabletInformation.setVisibility(View.GONE);
         display.addView(tabletInformation,info);
 
         current=centered("",15,TEXT,true);
@@ -775,14 +776,14 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         LinearLayout playback=tabletTransportGroup(controls,0,1);
         addTransportButtons(playback,true);
 
-        LinearLayout tempo=tabletTransportGroup(controls,176,0);
+        LinearLayout tempo=tabletTransportGroup(controls,200,0);
         tempo.addView(new Button(this,"−",()->remote.action("tempo",null,Math.max(20,state.optDouble("bpm")-1))),new LinearLayout.LayoutParams(dp(44),-1));
         bpm=centered("",13,TEXT,true);
         configureTempoField(bpm);
         tempo.addView(bpm,new LinearLayout.LayoutParams(0,-1,1));
         tempo.addView(new Button(this,"+",()->remote.action("tempo",null,Math.min(400,state.optDouble("bpm")+1))),new LinearLayout.LayoutParams(dp(44),-1));
 
-        LinearLayout tuner=tabletTransportGroup(controls,118,0);
+        LinearLayout tuner=tabletTransportGroup(controls,132,0);
         tuner.addView(centered("Tuner",10,TEXT,true),new LinearLayout.LayoutParams(dp(34),-1));
         tuner.addView(new Button(this,"−",()->pitch(-1)),new LinearLayout.LayoutParams(dp(24),-1));
         pitch=centered("",12,GREEN,true);
@@ -812,12 +813,12 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
 
         @Override protected void onMeasure(int widthSpec,int heightSpec) {
             if(tempo!=null && tuner!=null && MeasureSpec.getMode(widthSpec)!=MeasureSpec.UNSPECIFIED) {
-                int screenWidth=getResources().getConfiguration().screenWidthDp;
-                int playbackWidth=4*Math.min(72,Math.max(44,Math.round(screenWidth*.085f)));
-                int tempoSpace=MeasureSpec.getSize(widthSpec)-dp(playbackWidth+18+76);
-                int normalTempoWidth=Math.max(dp(88),Math.round((tempoSpace-dp(26))*.325f));
-                tempo.getLayoutParams().width=2*normalTempoWidth;
-                tuner.getLayoutParams().width=Math.max(dp(118),Math.round((tempoSpace+dp(26))*.325f));
+                int width=MeasureSpec.getSize(widthSpec);
+                // Match the fixed iPad groups. Preserve room for all four
+                // playback controls when Android reports a narrower window.
+                int tempoSpace=width-dp(152+76+18);
+                tuner.getLayoutParams().width=Math.min(dp(132),Math.max(dp(108),tempoSpace-dp(150)));
+                tempo.getLayoutParams().width=Math.min(dp(200),Math.max(dp(122),tempoSpace-tuner.getLayoutParams().width));
             }
             super.onMeasure(widthSpec,heightSpec);
         }
@@ -835,7 +836,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
 
     void addTransportButtons(LinearLayout buttons,boolean tablet){
         play=new Button(this,"Play",()->remote.action(state.optBoolean("playing")||state.optBoolean("paused")?"stop":"play"));
-        play.transportIcon("play","Play","Play");
+        play.transportIcon("play","Play",tablet?"":"Play");
         fadeoutControl=new Button(this,"Fadeout",this::toggleFadeout);
         fadeoutControl.transportStyle(0xffffff00,Color.BLACK);
         if (tablet) {
@@ -1003,20 +1004,22 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
             final int buttonHeight = compactMaster ? 24 : 28;
             final int faderHeight = compactMaster ? 21 : 23;
             controls=row(MainActivity.this);controls.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-            if(id==null){mono=new Button(MainActivity.this,"Estéreo",MainActivity.this::confirmMainMono);mono.setTextSize(10);controls.addView(mono,new LinearLayout.LayoutParams(dp(compactMaster ? 50 : 58),dp(buttonHeight)));}
+            if(id==null){mono=new Button(MainActivity.this,"Estéreo",MainActivity.this::confirmMainMono);mono.setTextSize(10);mono.setSingleLine(true);pad(mono,5,0);controls.addView(mono,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(buttonHeight)));}
             pan=new PanKnob(MainActivity.this,v->{remote.action("pan",id,v);mixerAdjustment.showPan(id,v);});
             pan.setContentDescription("Pan "+trackName());
             mute=new Button(MainActivity.this,"M",()->remote.action("mute",id,0));
             solo=new Button(MainActivity.this,"S",()->remote.action("solo",id,0));
+            Button patch = new Button(MainActivity.this, "Patch", () -> showOutputPatch(id));
+            patch.setTextSize(10);
+            patch.setSingleLine(true);
+            pad(patch,5,0);
+            controls.addView(patch, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(buttonHeight)));
             for(View control:new View[]{pan,mute,solo}) {
                 if(control instanceof Button)((Button)control).setTextSize(10);
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(compactMaster ? 24 : control==pan||id==null?28:32),dp(buttonHeight));
                 lp.setMargins(dp(3),0,0,0);
                 controls.addView(control,lp);
             }
-            Button patch = new Button(MainActivity.this, "Patch", () -> showOutputPatch(id));
-            patch.setTextSize(10);
-            controls.addView(patch, new LinearLayout.LayoutParams(dp(compactMaster ? 36 : 42), dp(buttonHeight)));
             strip.addView(controls,new LinearLayout.LayoutParams(-1,dp(buttonHeight)));
             line=row(MainActivity.this);volumeReadout=label(MainActivity.this,"",10,TEXT);volumeReadout.setTypeface(bold);line.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);volume=new Fader(MainActivity.this,false,v->{volumeReadout.setText(v<=0?"−∞":String.format(Locale.US,"%+.1f",20*Math.log10(v)));remote.action("volume",id,v);});volume.selectVolume=MainActivity.this::selectVolume;volume.readout=false;volume.setContentDescription("Volume "+trackName());line.addView(volume,new LinearLayout.LayoutParams(0,dp(faderHeight),1));line.addView(volumeReadout,new LinearLayout.LayoutParams(dp(TRACK_VOLUME_READOUT_WIDTH),dp(faderHeight)));strip.addView(line,new LinearLayout.LayoutParams(-1,dp(faderHeight)));
             title=label(MainActivity.this,"",11,TEXT);

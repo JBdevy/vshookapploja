@@ -193,8 +193,9 @@ public class RemoteViewTest {
 
  @Test @Config(qualifiers="sw800dp-w1280dp-h800dp-land") public void tabletToolbarIsBelowTransportWithLabeledPanelControls()throws Exception{
   connect("director");assertEquals(LinearLayout.HORIZONTAL,app.rail.getOrientation());
-  assertSame(app.column,app.rail.getParent());
-  assertEquals(app.column.indexOfChild(app.transport)+1,app.column.indexOfChild(app.rail));
+  assertTrue(app.rail.getParent() instanceof android.widget.HorizontalScrollView);
+  View toolbar=(View)app.rail.getParent();
+  assertEquals(app.column.indexOfChild(app.transport)+1,app.column.indexOfChild(toolbar));
   assertSame(app.railButtons.get("mixer"),app.rail.getChildAt(0));
   assertSame(app.railButtons.get("parts"),app.rail.getChildAt(1));
   assertSame(app.railButtons.get("vinhetas"),app.rail.getChildAt(2));
@@ -202,6 +203,12 @@ public class RemoteViewTest {
   assertEquals("Parts",app.railButtons.get("parts").getText().toString());
   assertEquals("Pads",app.railButtons.get("vinhetas").getText().toString());
   assertEquals("mixer",app.railButtons.get("mixer").leadingIcon);
+  for (String key : new String[]{"mixer","parts","vinhetas","notices","clock","TP1","TP2"}) {
+   RemoteWidgets.Button button=app.railButtons.get(key);
+   assertNotNull(button.getCompoundDrawables()[0]);
+   assertTrue(button.getLayoutParams().width >= button.getCompoundPaddingLeft()
+       + button.getCompoundPaddingRight() + button.getPaint().measureText(button.getText().toString()));
+  }
   assertSame(app.batteryBadge.getParent(),app.railButtons.get("settings").getParent());
   assertSame(app.current.getParent(),((View)app.batteryBadge.getParent().getParent()).getParent());
   RemoteWidgets.Button preview=app.railButtons.get("preview");
@@ -223,10 +230,11 @@ public class RemoteViewTest {
   app.root.layout(0,0,width,height);
   View tempo=(View)app.bpm.getParent();
   View tuner=(View)app.pitch.getParent();
-  int space=((View)tempo.getParent()).getWidth()-RemoteWidgets.dp(288+18+76);
-  int normalTempoWidth=Math.max(RemoteWidgets.dp(88),Math.round((space-RemoteWidgets.dp(26))*.325f));
-  assertEquals(2*normalTempoWidth,tempo.getWidth(),2);
-  assertEquals(Math.max(RemoteWidgets.dp(118),Math.round((space+RemoteWidgets.dp(26))*.325f)),tuner.getWidth(),2);
+  assertEquals(RemoteWidgets.dp(200),tempo.getWidth(),2);
+  assertEquals(RemoteWidgets.dp(132),tuner.getWidth(),2);
+  assertEquals("play",app.play.icon);
+  assertEquals("fadeout",app.fadeoutControl.icon);
+  assertEquals("Fadeout",app.fadeoutControl.caption);
   assertEquals(RemoteWidgets.dp(44),((ViewGroup)tempo).getChildAt(0).getWidth());
   assertEquals(RemoteWidgets.dp(44),((ViewGroup)tempo).getChildAt(2).getWidth());
   assertTrue(app.bpm.getWidth()>=RemoteWidgets.dp(70));
