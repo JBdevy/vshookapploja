@@ -430,6 +430,12 @@ static void testAutomaticSubplayBars() {
         TimelineMarker incoming{"incoming-tempo","Incoming",80,0};incoming.tempoBPM=60;incoming.tempoBeats=3;incoming.tempoUnit=4;
         p.songs[0].markers=std::vector<TimelineMarker>{incoming};check(p,60-count*3);
     }
+    for (int seconds=6; seconds<=10; ++seconds) {
+        auto p=fixture();p.regionSetlist->automaticSubplayNext=true;
+        Engine e;e.loadProject(p);e.setRegionInit("in",seconds,false);
+        expect(e.currentSong()->parts[1].subplayInitSeconds==seconds,"Extended Config Init duration is stored");
+        check(e.project(),60-seconds);
+    }
     {
         // Real-world long timeline coordinates: the onset tempo can differ by
         // a few floating-point ULPs from its region's start after project edits.
@@ -511,7 +517,7 @@ static void testZeroConfigInitUsesOrdinaryQueue() {
                "Saving 0s must preserve the current playback and queue");
         Engine restored;restored.loadProject(e.project());
         expect(restored.currentSong()->parts[1].subplayInitSeconds==0,"Reloading a project must retain Config Init 0s");
-        for(auto invalid:{std::pair<int,bool>{0,true},{-1,false},{6,false}}) {
+        for(auto invalid:{std::pair<int,bool>{0,true},{-1,false},{6,true},{11,false}}) {
             bool rejected=false;try {e.setRegionInit("in",invalid.first,invalid.second);}catch(const std::invalid_argument&){rejected=true;}
             expect(rejected,"Zero bars and out-of-range Config Init values must remain invalid");
         }
@@ -567,6 +573,22 @@ static void testRepeatBetweenSectionMarkersAndStop() {
         expect(!engine.transport().loop.enabled && !engine.transport().loop.start && !engine.transport().loop.end,"Stop All clears Repeat");
         engine.execute({CommandKind::editSeek,"",45});engine.execute({CommandKind::loopStart,"",43});engine.execute({CommandKind::loopEnd,"",48});engine.execute({CommandKind::toggleLoop});
         expect(engine.transport().loop.start==43 && engine.transport().loop.end==48,"Without a pair of section markers, preserve an explicitly selected range");
+    }
+
+    project.songs[0].parts = {{"first","First",0,20}, {"last","Last",40,60}};
+    next.position = 60; left.position = 0;
+    project.songs[0].markers = std::vector<TimelineMarker>{left, next};
+    for (bool playing : {false, true}) {
+        Engine engine; engine.loadProject(project);
+        engine.execute({CommandKind::editSeek,"",12});
+        if (playing) engine.execute({CommandKind::play});
+        engine.execute({CommandKind::toggleLoop});
+        expect(engine.transport().loop.enabled && engine.transport().loop.start==0 && engine.transport().loop.end==20,
+               "Repeat stays in the current region when the next section marker is in another region");
+        if (playing) {
+            engine.advance(9);
+            expect(engine.transport().position==1,"Repeat wraps at the end of the current region");
+        }
     }
 }
 
@@ -691,6 +713,32 @@ static void testBeatSeek() {
     tempo.id = "tempo"; tempo.name = "Tempo"; tempo.position = .85;
     tempo.tempoBPM = 90; tempo.tempoBeats = 6; tempo.tempoUnit = 8;
     project.songs.front().markers = std::vector<TimelineMarker>{tempo};
+    auto cueProject = project;
+    TimelineMarker normal;
+    normal.id = "normal"; normal.name = "Normal"; normal.position = 1.5;
+    TimelineMarker part;
+    part.id = "part"; part.name = "Part"; part.position = 1.2; part.section = true;
+    cueProject.songs.front().markers->push_back(normal);
+    cueProject.songs.front().markers->push_back(part);
+    const auto cueNear = [](double a, double b) { return std::abs(a - b) < 1e-8; };
+    for (const auto& [mode, boundary] : std::vector<std::pair<CommandKind, double>>{
+        {CommandKind::queueBarSeek, 2.85}, {CommandKind::queueMarkerSeek, 1.5}, {CommandKind::queuePartSeek, 1.2}}) {
+        Engine cue; cue.loadProject(cueProject);
+        cue.execute({CommandKind::editSeek, {}, 1});
+        cue.execute({CommandKind::play});
+        cue.execute({mode, {}, 16});
+        expect(cue.transport().beatSeek && cueNear(cue.transport().beatSeek->boundary, boundary),
+               "Edit must distinguish the next bar, a normal marker and a section marker");
+        cue.advance(boundary - 1 + .01);
+        expect(!cue.transport().beatSeek && cueNear(cue.transport().position, 16.01),
+               "Edit must seek only at the selected boundary");
+    }
+    Engine noCue; noCue.loadProject(cueProject);
+    noCue.execute({CommandKind::editSeek, {}, 2});
+    noCue.execute({CommandKind::play});
+    noCue.execute({CommandKind::queueMarkerSeek, {}, 16});
+    expect(!noCue.transport().beatSeek && cueNear(noCue.transport().editPosition, 16) &&
+           cueNear(noCue.transport().position, 2), "Edit moves only the edit cursor when there is no following marker");
     Engine engine; engine.loadProject(project);
     const auto queue = [&](double at) { engine.execute({CommandKind::queueBeatSeek, {}, at}); };
     const auto near = [](double a, double b) { return std::abs(a - b) < 1e-8; };
@@ -821,7 +869,10 @@ int main() try {
     expect(stretched.currentSong()->tracks[0].clips[0].tempoBasePlaybackRate == 1, "repeated BPM edits preserve the original rate reference");
     stretched.execute({CommandKind::subStop}); stretched.execute({CommandKind::stop});
     expect(stretched.transport().position == 2, "stop anchor follows the tempo changes");
-    for (double invalid : {59.0,301.0}) {
+    stretched.execute({CommandKind::tempo,"",600});
+    expect(stretched.currentSong()->bpm == 600, "tempo can reach 600 BPM");
+    stretched.execute({CommandKind::tempo,"",120});
+    for (double invalid : {59.0,601.0}) {
         bool rejected = false; try { stretched.execute({CommandKind::tempo,"",invalid}); } catch (...) { rejected = true; }
         expect(rejected && stretched.currentSong()->bpm == 120, "BPM range is enforced by the engine");
     }
@@ -931,7 +982,12 @@ int main() try {
     ignore.advance(2); expect(!ignore.transport().playing && ignore.transport().position == 25, "late Ignore Next uses actual file end");
     ignore.execute({CommandKind::stopAll}); ignore.execute({CommandKind::selectRegion, "ignore-third"}); ignore.execute({CommandKind::play}); ignore.execute({CommandKind::ignoreNext});
     expect(!ignore.transport().ignoreNextAfter, "last drawer song cannot ignore a nonexistent next song");
-    ignore.setRegionPitch("ignore-first", 12, {"track"}, {});
+    ignore.setRegionPitch("ignore-first", 8, {"track"}, {});
+    expect(!ignore.project().songs[0].parts[1].pitchSemitones, "running transport ignores region Tuner");
+    ignore.execute({CommandKind::stopAll});
+    ignore.setRegionPitch("ignore-first", 12, {"track", "deleted-track"}, {"deleted-group"});
+    expect(ignore.project().songs[0].parts[1].pitchTrackIDs == std::vector<ID>{"track"} &&
+           ignore.project().songs[0].parts[1].pitchGroupIDs == std::vector<ID>{}, "ignore obsolete Tuner targets and preserve explicit selection");
     ignore.setRegionPitch("ignore-second", -12, {"track"}, {});
     expect(ignore.project().songs[0].parts[1].pitchSemitones == 12 && ignore.project().songs[0].parts[2].pitchSemitones == -12, "each drawer song owns its pitch settings");
     bool pitchRejected = false; try { ignore.setRegionPitch("ignore-first", 13, {"track"}, {}); } catch (...) { pitchRejected = true; }
@@ -1623,7 +1679,7 @@ int main() try {
     itemGain.execute({CommandKind::clipGain, "clip2", 0.25});
     expect(itemGain.project().songs[0].tracks[0].clips[1].gain == 0.25 && !itemGain.project().songs[0].tracks[0].clips[0].gain && !itemGain.project().songs[0].tracks[0].clips[2].gain, "item gain command changes only the requested clip");
     expect(itemGain.transport().playing && itemGain.transport().position == 1 && itemGain.transport().subPlay.playing && itemGain.transport().subPlay.position == 3, "item gain preserves both playback heads");
-    for (double invalid : {-0.01, std::pow(10.0, 24.0 / 20.0) + 0.01, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+    for (double invalid : {-0.01, std::pow(10.0, 30.0 / 20.0) + 0.01, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
         bool rejected = false; try { itemGain.execute({CommandKind::clipGain, "clip2", invalid}); } catch (...) { rejected = true; }
         expect(rejected && itemGain.project().songs[0].tracks[0].clips[1].gain == 0.25 && itemGain.transport().position == 1 && itemGain.transport().subPlay.position == 3, "invalid item gain is atomic");
     }
@@ -1631,8 +1687,8 @@ int main() try {
     expect(missingGainItem && itemGain.project().songs[0].tracks[0].clips[1].gain == 0.25, "unknown gain target cannot mutate another clip");
     itemGain.execute({CommandKind::clipGain, "clip2", 0});
     expect(itemGain.project().songs[0].tracks[0].clips[1].gain == 0, "item gain supports silence");
-    itemGain.execute({CommandKind::clipGain, "clip2", std::pow(10.0, 24.0 / 20.0)});
-    expect(itemGain.project().songs[0].tracks[0].clips[1].gain == std::pow(10.0, 24.0 / 20.0), "item gain supports exactly +24 dB");
+    itemGain.execute({CommandKind::clipGain, "clip2", std::pow(10.0, 30.0 / 20.0)});
+    expect(itemGain.project().songs[0].tracks[0].clips[1].gain == std::pow(10.0, 30.0 / 20.0), "item gain supports exactly +30 dB");
     for (const auto* specialRole : {"video", "teleprompt", "timecode", "chords"}) {
         auto specialGainProject = editable;
         specialGainProject.songs[0].parts = {{"special-region", "Special", 0, 9}};
@@ -1816,7 +1872,7 @@ int main() try {
         engine.setMarkers({a,b}); expect(engine.currentSong()->markers->size()==2,"tempo sections commit as one batch");
         engine.setMarker(a.id, "TEMPO", a.position, a.color, 150, 4, 4, "global");
         expect(engine.currentSong()->markers->front().tempoReferenceBPM == 120, "editing detected tempo preserves source reference");
-        const auto saved = engine.currentSong()->markers->size(); b.id="invalid-tempo"; b.tempoBPM=400;
+        const auto saved = engine.currentSong()->markers->size(); b.id="invalid-tempo"; b.tempoBPM=601;
         bool rejected=false; try {engine.setMarkers({b});} catch(...) {rejected=true;}
         expect(rejected && engine.currentSong()->markers->size()==saved,"invalid tempo batch is atomic");
     }

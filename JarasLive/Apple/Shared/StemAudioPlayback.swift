@@ -1,6 +1,7 @@
 import AVFoundation
 import Accelerate
 import SwiftUI
+import Combine
 
 #if os(macOS)
 // A scheduling batch has a stable graph. Walk each downstream path once instead
@@ -374,6 +375,32 @@ private final class SourcePlayer: @unchecked Sendable {
         func clear() { maximum = 0; if decibels != nil { decibels = nil } }
     }
     let peakHold = PeakHold()
+    private let vuSignal = PassthroughSubject<Double, Never>()
+    var vuChanges: AnyPublisher<Double, Never> { vuSignal.eraseToAnyPublisher() }
+    private(set) var vuLevel = -20.0
+    private var vuAmplitude = 0.0
+    private var vuVelocity = 0.0
+    private var displayedVU = -20.0
+
+    func updateVU(meanMagnitude: Double, elapsed: Double) {
+        guard elapsed.isFinite, elapsed > 0 else { return }
+        let input = meanMagnitude.isFinite ? max(0, meanMagnitude) : 0
+        // The rectified 1 kHz reference is -18 dBFS. The damped pointer reaches
+        // 99% in 300 ms with 1.25% overshoot on attack.
+        let damping = 10.981360858709374, frequency = 7.872832704200884
+        let phase = frequency * elapsed
+        let cosine = cos(phase), sine = sin(phase) / frequency
+        let decay = exp(-damping * elapsed)
+        let error = vuAmplitude - input
+        vuAmplitude = input + decay * (error * (cosine + damping * sine) + vuVelocity * sine)
+        vuVelocity = decay * (vuVelocity * (cosine - damping * sine)
+            - error * (damping * damping + frequency * frequency) * sine)
+        let reference = 0.08014568090841664
+        let target = min(3, max(-20, 20 * log10(max(0.000001, vuAmplitude) / reference)))
+        displayedVU = max(target, displayedVU - 20 / Self.releaseSeconds * elapsed)
+        let next = (displayedVU * 10).rounded() / 10
+        if next != vuLevel { vuLevel = next; vuSignal.send(next) }
+    }
     @Published private(set) var levels = SIMD2<Double>(repeating: 0)
     @Published private(set) var gainReduction: Double?
     var level: Double { max(levels.x, levels.y) }
@@ -381,10 +408,15 @@ private final class SourcePlayer: @unchecked Sendable {
         let next = db.map { (min(24, max(0, $0)) * 10).rounded() / 10 }
         if gainReduction != next { gainReduction = next }
     }
-    // Instant attack and a 60 dB fall over 1.5 s. The numeric peak stays independent.
-    static let releaseDecibelsPerSecond = 40.0
+    // A full-scale bar reaches its visible floor at -60 dB in three seconds.
+    static let releaseSeconds = 3.0
+    static let releaseDecibelsPerSecond = 60 / releaseSeconds
     private var envelope = SIMD2<Double>(repeating: 0)
-    func reset() { envelope = .zero; if levels != .zero { levels = .zero } }
+    func reset() {
+        envelope = .zero; if levels != .zero { levels = .zero }
+        vuAmplitude = 0; vuVelocity = 0; displayedVU = -20
+        if vuLevel != -20 { vuLevel = -20; vuSignal.send(vuLevel) }
+    }
     func update(peak: Double, elapsed: Double) { update(left: peak, right: peak, elapsed: elapsed) }
     func update(left: Double, right: Double, elapsed: Double) {
         peakHold.record(max(left, right))
@@ -420,28 +452,31 @@ enum HorizontalTrackFaderScale {
 
 enum MixerMeterStyle {
     static let railThickness: CGFloat = 14
-    static let railRadius = railThickness / 2
+    static let railRadius: CGFloat = 3
     private static let lightRail = cgColor(JarasTheme.lightDarkBackgroundHex)
     private static let darkRail = cgColor(0x0a0a0a)
     static func railBackground(for theme: JarasInterfaceTheme) -> CGColor {
         theme == .dark ? darkRail : lightRail
     }
     static let railBorder = cgColor(0x2D3236)
-    static let linkedBackground = cgColor(0x423B24)
+    static let linkedBackground = cgColor(0x8158A7)
     static let compactSize = CGSize(width: 8, height: 20)
+    static let compactRailRadius = compactSize.width / 2
     private static let signalColors: [UInt32] = [0x239653, 0xFFDC52]
     static let clippingColor = cgColor(0xF44336)
     static func fraction(decibels: Double) -> CGFloat {
         min(1, max(0, (decibels + 60) / 72))
     }
     static let clippingStart = fraction(decibels: 0)
+    private static let yellowStartDB = -9.0
+    private static let yellowStartAmplitude = pow(10, yellowStartDB / 20)
     static func signalLight(_ amplitude: Double) -> CGColor {
         if amplitude > 1 { return clippingColor }
-        if amplitude >= pow(10, -17.0 / 20) { return cgColor(signalColors[1]) }
+        if amplitude >= yellowStartAmplitude { return cgColor(signalColors[1]) }
         if amplitude > 0.001 { return cgColor(signalColors[0]) }
         return cgColor(0x151515)
     }
-    static let gradientStops: [CGFloat] = [0, fraction(decibels: -20), fraction(decibels: -17), 1]
+    static let gradientStops: [CGFloat] = [0, fraction(decibels: yellowStartDB - 0.01), fraction(decibels: yellowStartDB), 1]
     static let gradientColors = signalColors.flatMap { [cgColor($0), cgColor($0)] }
 
     static func gradientAxis(in rail: CGRect, vertical: Bool) -> (start: CGPoint, end: CGPoint) {
@@ -512,12 +547,16 @@ final class MixerRailLayers {
     private var size = CGSize.zero
     private var lastLevels: SIMD2<Double>?
     private var previousCompact = false
+    private var previousVertical = false
     private var previousLinked = false
     private var previousFixedUpperSpan = false
     private var previousTheme: JarasInterfaceTheme?
 
     init(flipped: Bool) {
         self.flipped = flipped
+        for meterLayer in channels + clippingTips {
+            meterLayer.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+        }
         layer.masksToBounds = true
         layer.borderWidth = 0.75
         layer.borderColor = MixerMeterStyle.railBorder
@@ -537,19 +576,23 @@ final class MixerRailLayers {
     }
 
     func update(size nextSize: CGSize, levels: SIMD2<Double>, compact: Bool = false, linked: Bool = false,
-                theme: JarasInterfaceTheme = .current, fixedUpperSpan: Bool = false) {
-        let styleChanged = previousCompact != compact || previousLinked != linked ||
+                theme: JarasInterfaceTheme = .current, fixedUpperSpan: Bool = false, vertical: Bool = false) {
+        let vertical = vertical || compact
+        let styleChanged = previousCompact != compact || previousVertical != vertical || previousLinked != linked ||
             previousTheme != theme || previousFixedUpperSpan != fixedUpperSpan
         guard size != nextSize || lastLevels != levels || styleChanged else { return }
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        let actionsDisabled = CATransaction.disableActions()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.setDisableActions(actionsDisabled) }
 
         if size != nextSize || lastLevels == nil || styleChanged {
+            lastLevels = nil
             let width = compact ? min(MixerMeterStyle.compactSize.width, nextSize.width) : nextSize.width
             let height = compact ? min(MixerMeterStyle.compactSize.height, nextSize.height) : nextSize.height
             let rail = CGRect(x: 0, y: 0, width: width, height: height)
             layer.frame = rail.offsetBy(dx: (nextSize.width - width) / 2, dy: (nextSize.height - height) / 2)
-            layer.cornerRadius = min(MixerMeterStyle.railRadius, width / 2, height / 2)
+            let radius = compact ? MixerMeterStyle.compactRailRadius : MixerMeterStyle.railRadius
+            layer.cornerRadius = min(radius, width / 2, height / 2)
             layer.backgroundColor = linked ? MixerMeterStyle.linkedBackground : MixerMeterStyle.railBackground(for: theme)
             gradient.frame = rail
             gradient.locations = MixerMeterStyle.gradientStops.map { stop in
@@ -557,29 +600,38 @@ final class MixerRailLayers {
                 return NSNumber(value: Double(mapped))
             }
             ink.frame = rail
-            gradient.startPoint = compact ? CGPoint(x: 0.5, y: flipped ? 1 : 0) : CGPoint(x: 0, y: 0.5)
-            gradient.endPoint = compact ? CGPoint(x: 0.5, y: flipped ? 0 : 1) : CGPoint(x: 1, y: 0.5)
+            gradient.startPoint = vertical ? CGPoint(x: 0.5, y: flipped ? 1 : 0) : CGPoint(x: 0, y: 0.5)
+            gradient.endPoint = vertical ? CGPoint(x: 0.5, y: flipped ? 0 : 1) : CGPoint(x: 1, y: 0.5)
         }
-        size = nextSize; lastLevels = levels; previousCompact = compact; previousLinked = linked; previousTheme = theme
-        previousFixedUpperSpan = fixedUpperSpan
+        size = nextSize; previousCompact = compact; previousLinked = linked; previousTheme = theme
+        previousFixedUpperSpan = fixedUpperSpan; previousVertical = vertical
+        updateLevels(levels)
+    }
+
+    func updateLevels(_ levels: SIMD2<Double>) {
+        guard previousTheme != nil, lastLevels != levels else { return }
+        lastLevels = levels
+        let fixedUpperSpan = previousFixedUpperSpan, vertical = previousVertical
         for (index, channel) in channels.enumerated() {
             let linear = MixerMeterStyle.fraction(levels[index])
             let level = fixedUpperSpan ? HorizontalTrackFaderScale.fraction(decibels: Double(linear) * 72 - 60, travel: layer.bounds.width) : linear
-            var fill = MixerMeterStyle.fill(in: layer.bounds, channel: index, level: level, vertical: compact)
-            if compact && !flipped { fill.origin.y = 0 }
-            channel.frame = fill
+            var fill = MixerMeterStyle.fill(in: layer.bounds, channel: index, level: level, vertical: vertical)
+            if vertical && !flipped { fill.origin.y = 0 }
+            if channel.frame != fill { channel.frame = fill }
             let tip = clippingTips[index]
-            tip.isHidden = levels[index] <= 1
+            let hidden = levels[index] <= 1
+            if tip.isHidden != hidden { tip.isHidden = hidden }
             if !tip.isHidden {
-                let full = MixerMeterStyle.fill(in: layer.bounds, channel: index, level: 1, vertical: compact)
-                var redZone = MixerMeterStyle.clippingTip(full, vertical: compact)
+                let full = MixerMeterStyle.fill(in: layer.bounds, channel: index, level: 1, vertical: vertical)
+                var redZone = MixerMeterStyle.clippingTip(full, vertical: vertical)
                 if fixedUpperSpan {
                     let unity = HorizontalTrackFaderScale.fraction(decibels: 0, travel: full.width)
                     let width = full.width * (1 - unity)
                     redZone = CGRect(x: full.maxX - width, y: full.minY, width: width, height: full.height)
                 }
-                if compact && !flipped { redZone.origin.y = full.maxY - redZone.maxY }
-                tip.frame = redZone.intersection(fill)
+                if vertical && !flipped { redZone.origin.y = full.maxY - redZone.maxY }
+                let frame = redZone.intersection(fill)
+                if tip.frame != frame { tip.frame = frame }
             }
         }
     }
@@ -590,6 +642,7 @@ struct MixerFaderMeter: View {
     @ObservedObject var meter: TrackMeterLevel
     var vertical = false
     var showsGainReduction = true
+    var linked = false
 
     private static let gradient = Gradient(stops: zip(MixerMeterStyle.gradientColors, MixerMeterStyle.gradientStops).map {
         Gradient.Stop(color: Color(cgColor: $0.0), location: $0.1)
@@ -598,9 +651,10 @@ struct MixerFaderMeter: View {
     var body: some View {
         Canvas { context, size in
             let rail = CGRect(origin: .zero, size: size)
-            let radius = min(MixerMeterStyle.railRadius, rail.width / 2, rail.height / 2)
+            let corner = showsGainReduction ? MixerMeterStyle.railRadius : MixerMeterStyle.compactRailRadius
+            let radius = min(corner, rail.width / 2, rail.height / 2)
             let shape = Path(roundedRect: rail, cornerRadius: radius)
-            let background = MixerMeterStyle.railBackground(for: theme)
+            let background = linked ? MixerMeterStyle.linkedBackground : MixerMeterStyle.railBackground(for: theme)
             context.fill(shape, with: .color(Color(cgColor: background)))
             context.clip(to: shape)
             var ink = Path()
@@ -933,11 +987,19 @@ struct TimecodePlaybackSpan {
     // the Delete action (AU listener disposal can take seconds in large sets).
     private var deletedVoices: [Voice] = []
     private var deletedVoiceCleanup: Task<Void, Never>?
+    private enum ProgressiveClip {
+        case pending
+        case ready(position: Double)
+    }
     private final class DestinationPreparation {
         var task: Task<Void, Never>?
         var generation = UUID()
         var key: String?
         var warmSources = Set<ObjectIdentifier>()
+        // Dry stems can join a running head on its original host clock.
+        var progressivePosition: Double?
+        var progressiveClips: [UUID: ProgressiveClip] = [:]
+        var progressiveCommitted = false
 
         func cancel() {
             task?.cancel()
@@ -945,6 +1007,9 @@ struct TimecodePlaybackSpan {
             key = nil
             generation = UUID()
             warmSources.removeAll(keepingCapacity: true)
+            progressivePosition = nil
+            progressiveClips.removeAll(keepingCapacity: true)
+            progressiveCommitted = false
         }
     }
     private let subplayDestination = DestinationPreparation()
@@ -962,6 +1027,13 @@ struct TimecodePlaybackSpan {
     // and reschedule PCM; graph ownership changes on project/device teardown.
     private var pitchClipRevision: UInt64?
     private var pitchParts: [Part] = []
+    // Linked items on different tracks often share this range. Region ownership
+    // uses the whole source range even when tempo markers split it for playback.
+    private struct PitchRange: Hashable {
+        let start: Double
+        let end: Double
+        let preferred: UUID?
+    }
     private var clipPitches: [UUID: Float] = [:]
     private var suspendedVoiceOutputs = Set<ObjectIdentifier>()
     private var idleVoices: [UUID: [Voice]] = [:]
@@ -970,6 +1042,8 @@ struct TimecodePlaybackSpan {
     private var preparationGeneration = UUID()
     #if os(macOS)
     private var preparationGraphGeneration: UUID?
+    private var idleCursorDebounce: Task<Void, Never>?
+    private var lightIdleCursorKey: String?
     #endif
     // Worker-owned until delivery, then main-actor-owned. Neither reader is
     // shared with an active player while file I/O is in progress.
@@ -981,6 +1055,374 @@ struct TimecodePlaybackSpan {
         var onset: AVAudioPCMBuffer?
         var startOnset: AVAudioPCMBuffer?
     }
+    private nonisolated static var mediaPreparationParallelism: Int {
+        #if os(macOS)
+        4
+        #else
+        min(4, max(1, ProcessInfo.processInfo.activeProcessorCount / 2))
+        #endif
+    }
+    #if os(macOS)
+    private struct MediaReservationKey: Equatable {
+        let song: UUID
+        let revision: UInt64
+        let region: UUID?
+        let occurrence: UUID?
+        let queued: UUID?
+        let queuedOccurrence: UUID?
+        let section: UUID?
+        let playlist: UUID?
+        let unboundCursor: Double?
+    }
+    private struct MediaReservation: @unchecked Sendable {
+        let reader: JarasPreparedMediaReservation
+        let header: AVAudioFile
+    }
+    private struct MediaReservationRequest: @unchecked Sendable {
+        let path: String
+        let header: AVAudioFile?
+    }
+    private struct MediaCue: Hashable, Sendable {
+        let path: String
+        let start: Double
+        let end: Double
+    }
+    private struct MediaCueRequest: @unchecked Sendable {
+        let cue: MediaCue
+        let reservation: MediaReservation
+        let byteBudget: UInt
+    }
+    private struct OpenedMediaCue: @unchecked Sendable {
+        let cue: MediaCue
+        let preroll: JarasPreparedMediaPreroll
+    }
+    private struct OpenedMediaReservation: @unchecked Sendable {
+        let reservation: MediaReservation
+        let path: String
+    }
+    private enum MediaReservationWork: Sendable {
+        case opened(OpenedMediaReservation?)
+        case warmed
+    }
+    private var mediaReservationKey: MediaReservationKey?
+    private var mediaReservationNeedsRefresh = false
+    private var mediaReservationTask: Task<Void, Never>?
+    private var projectVolumeObservers: [NSObjectProtocol] = []
+    private var disconnectedProjectVolume: String?
+    private var mediaReservations: [String: MediaReservation] = [:]
+    private var mediaCuePrerolls: [MediaCue: JarasPreparedMediaPreroll] = [:]
+
+    private func projectVolumeChanged(_ volume: URL, mounted: Bool) {
+        let path = volume.standardizedFileURL.path
+        guard let directory, directory.standardizedFileURL.path.hasPrefix(path + "/") ||
+                directory.standardizedFileURL.path == path else { return }
+        if ProcessInfo.processInfo.environment["CATLIVE_BUFFERED_MAC_AUDIO_DIAGNOSTICS"] == "1" {
+            NSLog("CATLIVE_PROJECT_MEDIA_VOLUME %@", mounted ? "mounted" : "unmounted")
+        }
+        if mounted {
+            guard disconnectedProjectVolume == path else { return }
+            disconnectedProjectVolume = nil
+            // A remounted volume can have the same path while every old
+            // descriptor still refers to the removed device.
+            let pending = latestPlayback
+            configureGraph(directory: directory)
+            if let pending {
+                do { try update(pending.snapshot, revision: pending.revision) }
+                catch { onError(error) }
+            }
+        } else {
+            disconnectedProjectVolume = path
+            cancelMediaReservations()
+            cancelVoicePreparation()
+            cancelDestinationPreparations()
+            for (key, voice) in voices where !mediaPathIsAvailable(voice.file.url.path) {
+                voices[key] = nil
+                retireSilently(voice)
+            }
+            for (key, tail) in effectTails where !mediaPathIsAvailable(tail.voice.file.url.path) {
+                effectTails[key] = nil
+                retireSilently(tail.voice)
+            }
+            boundaryTails.removeAll { voice, _ in
+                guard !mediaPathIsAvailable(voice.file.url.path) else { return false }
+                retireSilently(voice)
+                return true
+            }
+        }
+    }
+
+    private func cancelMediaReservations() {
+        mediaReservationTask?.cancel()
+        mediaReservationKey = nil
+        mediaReservationNeedsRefresh = false
+        mediaReservations.removeAll()
+        mediaCuePrerolls.removeAll()
+    }
+
+    private func reserveUpcomingMedia(_ snapshot: ShowSnapshot, song: Song, revision: UInt64) {
+        guard bufferedOutput != nil, preparedSourceEnabled, let directory else { return }
+        let transport = snapshot.transport
+        let setlist = snapshot.project.regionSetlist
+        let position = transport.playing ? transport.position : transport.editPosition ?? transport.position
+        let key = MediaReservationKey(song: song.id, revision: revision, region: transport.regionId,
+            occurrence: transport.playlistEntryId, queued: transport.queuedRegionId, queuedOccurrence: transport.queuedPlaylistEntryId,
+            section: transport.queuedSectionMarkerId,
+            playlist: setlist?.selectedId, unboundCursor: transport.regionId == nil && !transport.playing ? position : nil)
+        guard mediaReservationKey != key || mediaReservationNeedsRefresh else { return }
+        let previous = mediaReservationTask
+        previous?.cancel()
+        if mediaReservationKey?.revision != revision || mediaReservationKey?.song != song.id {
+            mediaReservations.removeAll()
+            mediaCuePrerolls.removeAll()
+        }
+        mediaReservationKey = key
+        mediaReservationNeedsRefresh = false
+
+        let current = song.parts.first { $0.id == transport.regionId }
+        let currentRoot = current?.parentRegionID ?? current?.id
+        let selectedRegion = song.parts.first { $0.id == currentRoot }
+        let playlist = setlist?.playlists.first { $0.id == setlist?.selectedId && $0.songId == song.id }
+        let queued = song.parts.first { $0.id == transport.queuedRegionId }
+        let next: [Part]
+        if let playlist {
+            let entry = transport.queuedPlaylistEntryId ?? transport.queuedRegionId ?? transport.playlistEntryId ?? currentRoot
+            let index = entry.flatMap { playlist.regionIds.firstIndex(of: $0) }
+            let remaining = playlist.regionIds.dropFirst(index.map { $0 + 1 } ?? 0)
+            next = Array(remaining.lazy.compactMap { playlist.region(forEntry: $0, in: song) }.prefix(2))
+        } else {
+            let after = queued?.startTime ?? current?.startTime ?? position
+            next = Array(song.parts.filter { $0.parentRegionID == nil && $0.id != currentRoot && $0.startTime > after }
+                .sorted { $0.startTime < $1.startTime }.prefix(2))
+        }
+        let section = transport.queuedSectionMarkerId.flatMap { song.sectionDestinationPosition($0) }
+        // The stopped cursor has its own PCM reserve. Also hold the region
+        // entrance independently so returning there does not recycle its PCM.
+        let targets = [current?.startTime ?? position, section ?? queued?.startTime, next.first?.startTime,
+                       next.dropFirst().first?.startTime].compactMap { $0 }
+        var seen = Set<String>()
+        var seenCues = Set<MediaCue>()
+        var cues: [MediaCue] = []
+        var requests: [MediaReservationRequest] = []
+        let selectedPaths: Set<String>
+        if let selectedRegion {
+            selectedPaths = Set(playbackClipIndex.candidates(at: selectedRegion.startTime,
+                lookahead: selectedRegion.endTime - selectedRegion.startTime).compactMap { index -> String? in
+                let clip = clips[index].1
+                guard clip.startTime < selectedRegion.endTime, !clip.isProjectionMedia, let path = clip.audioFile?.path,
+                      !failedPlaybackFiles.contains(path), mediaPathIsAvailable(path) else { return nil }
+                if seen.insert(path).inserted { requests.append(MediaReservationRequest(path: path, header: files.file(for: path))) }
+                return path
+            })
+        } else { selectedPaths = [] }
+        for target in targets {
+            var added = 0
+            for index in playbackClipIndex.candidates(at: target, lookahead: 2) {
+                let clip = clips[index].1
+                guard !clip.isProjectionMedia, let path = clip.audioFile?.path,
+                      !failedPlaybackFiles.contains(path), mediaPathIsAvailable(path),
+                      clip.audioRate.isFinite, clip.audioRate > 0 else { continue }
+                if seen.insert(path).inserted {
+                    requests.append(MediaReservationRequest(path: path, header: files.file(for: path)))
+                }
+                // Looping sources already have a separate wrap-aware reserve.
+                if (clip.loopLength ?? 0) <= 0 {
+                    let start = clip.sourceOffset + max(0, target - clip.startTime) * clip.audioRate
+                    let end = min(start + 2.15 * clip.audioRate,
+                                  contiguousSourceEnd[clip.id] ?? (clip.sourceOffset + clip.duration * clip.audioRate))
+                    let cue = MediaCue(path: path, start: start, end: end)
+                    if end > start, seenCues.insert(cue).inserted { cues.append(cue) }
+                }
+                added += 1
+                if added == 32 { break }
+            }
+        }
+        mediaReservations = mediaReservations.filter { seen.contains($0.key) }
+        mediaCuePrerolls = mediaCuePrerolls.filter { seenCues.contains($0.key) }
+        let missing = requests.filter { mediaReservations[$0.path] == nil }
+        let paths = requests.map(\.path)
+        let selectedMissing = missing.filter { selectedPaths.contains($0.path) }
+        let remainingMissing = missing.filter { !selectedPaths.contains($0.path) }
+        mediaReservationTask = Task(priority: .utility) { @MainActor [weak self] in
+            // Startup/command preparation gets the first access to the device.
+            // Reservations are opportunistic and never awaited by transport.
+            await previous?.value
+            do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return }
+            if let initialPlayback = self?.voicePreparation { await initialPlayback.value }
+            if let destination = self?.seekDestination.task { await destination.value }
+            guard !Task.isCancelled, self?.mediaReservationKey == key else { return }
+            let profile = ProcessInfo.processInfo.environment["CATLIVE_PROFILE_LAYOUT"] == "1"
+            @MainActor func reserve(_ requests: [MediaReservationRequest], warming existing: [MediaReservation]? = nil) async {
+                await withTaskGroup(of: MediaReservationWork.self) { group in
+                    var remaining = requests.makeIterator()
+                    var pendingWarmups = existing ?? []
+                    var nextWarmup = 0
+                    var activeWarmups = 0
+                    func startWarmups() {
+                        while activeWarmups < 2 && nextWarmup < pendingWarmups.count {
+                            let reservation = pendingWarmups[nextWarmup]
+                            nextWarmup += 1
+                            activeWarmups += 1
+                            group.addTask(priority: .utility) {
+                                await Self.warmMediaReservation(reservation)
+                                return .warmed
+                            }
+                        }
+                    }
+                    startWarmups()
+                    for _ in 0..<min(4, requests.count) {
+                        guard let request = remaining.next() else { break }
+                        group.addTask(priority: .utility) { .opened(await Self.openMediaReservation(request, in: directory)) }
+                    }
+                    while let work = await group.next() {
+                        guard !Task.isCancelled, let self, self.mediaReservationKey == key else { group.cancelAll(); return }
+                        switch work {
+                        case .opened(let result):
+                            if let result {
+                                self.mediaReservations[result.path] = result.reservation
+                                self.files.remember(result.reservation.header, for: result.path)
+                                if existing != nil {
+                                    if profile { NSLog("CATLIVE_SELECTED_READER_OPEN file=%@", result.reservation.header.url.lastPathComponent) }
+                                    pendingWarmups.append(result.reservation)
+                                    startWarmups()
+                                }
+                            }
+                            if let request = remaining.next() {
+                                group.addTask(priority: .utility) { .opened(await Self.openMediaReservation(request, in: directory)) }
+                            }
+                        case .warmed:
+                            activeWarmups -= 1
+                            startWarmups()
+                        }
+                    }
+                }
+            }
+            let retainedSelected = paths.filter(selectedPaths.contains).compactMap { self?.mediaReservations[$0] }
+            await reserve(selectedMissing, warming: retainedSelected)
+            guard !Task.isCancelled, self?.mediaReservationKey == key else { return }
+            if !selectedPaths.isEmpty && profile {
+                let reserved = selectedPaths.count { self?.mediaReservations[$0] != nil }
+                NSLog("CATLIVE_SELECTED_READERS reserved=%d requested=%d position=%.6f",
+                      reserved, selectedPaths.count, selectedRegion?.startTime ?? position)
+            }
+            await reserve(remainingMissing)
+            guard !Task.isCancelled, self?.mediaReservationKey == key else { return }
+            var cueRequests: [MediaCueRequest] = []
+            let retainedBytes = self?.mediaCuePrerolls.values.reduce(0) { $0 + Int($1.byteCount) } ?? 0
+            var remainingBytes = 64 * 1024 * 1024 - retainedBytes
+            for cue in cues where self?.mediaCuePrerolls[cue] == nil {
+                guard let reservation = self?.mediaReservations[cue.path] else { continue }
+                let file = reservation.header
+                let page = 4096.0
+                let rate = file.processingFormat.sampleRate
+                let first = floor(cue.start * rate / page)
+                let last = ceil(cue.end * rate / page)
+                let bytes = (last - first) * page * Double(file.processingFormat.channelCount) * 4
+                guard bytes.isFinite, bytes > 0, bytes <= Double(remainingBytes) else { continue }
+                let budget = Int(bytes)
+                cueRequests.append(MediaCueRequest(cue: cue, reservation: reservation, byteBudget: UInt(budget)))
+                remainingBytes -= budget
+            }
+            await withTaskGroup(of: OpenedMediaCue?.self) { group in
+                var remaining = cueRequests.makeIterator()
+                for _ in 0..<min(4, cueRequests.count) {
+                    guard let request = remaining.next() else { break }
+                    group.addTask(priority: .utility) { await Self.prepareMediaCue(request) }
+                }
+                for await result in group {
+                    guard !Task.isCancelled, let self, self.mediaReservationKey == key else { return }
+                    if let result { self.mediaCuePrerolls[result.cue] = result.preroll }
+                    if let request = remaining.next() {
+                        group.addTask(priority: .utility) { await Self.prepareMediaCue(request) }
+                    }
+                }
+            }
+            guard !Task.isCancelled, self?.mediaReservationKey == key else { return }
+            if profile, let prerolls = self?.mediaCuePrerolls, !prerolls.isEmpty {
+                NSLog("CATLIVE_MEDIA_PREROLL cues=%d bytes=%d", prerolls.count, prerolls.values.reduce(0) { $0 + Int($1.byteCount) })
+            }
+            await reserve([], warming: paths.filter { !selectedPaths.contains($0) }.compactMap { self?.mediaReservations[$0] })
+        }
+    }
+
+    private nonisolated static func openMediaReservation(_ request: MediaReservationRequest, in directory: URL) async -> OpenedMediaReservation? {
+        while JarasWaveformSeekIndexShouldYield() {
+            do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return nil }
+        }
+        guard !Task.isCancelled else { return nil }
+        let url = request.header?.url ?? directory.projectMedia(request.path)
+        guard ["wav", "wave", "mp3", "flac", "m4a", "aac", "ogg", "oga", "opus"].contains(url.pathExtension.lowercased()),
+              let file = request.header ?? (try? AVAudioFile(forReading: url)),
+              !Task.isCancelled,
+              let reader = JarasPreparedMediaReservation.reserve(file, peakCache: WaveformCacheLocation.url(for: url)) else { return nil }
+        return OpenedMediaReservation(reservation: MediaReservation(reader: reader, header: file), path: request.path)
+    }
+
+    private nonisolated static func warmMediaReservation(_ reservation: MediaReservation) async {
+        while !Task.isCancelled {
+            if JarasWaveformSeekIndexShouldYield() {
+                do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return }
+                continue
+            }
+            if reservation.reader.warmIndexStep(cancelled: { Task.isCancelled }) { return }
+            do { try await Task.sleep(nanoseconds: 8_000_000) } catch { return }
+        }
+    }
+
+    private nonisolated static func prepareMediaCue(_ request: MediaCueRequest) async -> OpenedMediaCue? {
+        for _ in 0..<3 where !Task.isCancelled {
+            while JarasWaveformSeekIndexShouldYield() {
+                do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return nil }
+            }
+            if let preroll = request.reservation.reader.preparePreroll(from: request.cue.start,
+                to: request.cue.end, byteBudget: request.byteBudget, cancelled: { Task.isCancelled }) {
+                return OpenedMediaCue(cue: request.cue, preroll: preroll)
+            }
+            do { try await Task.sleep(nanoseconds: 20_000_000) } catch { return nil }
+        }
+        return nil
+    }
+
+    private struct MediaHeader: @unchecked Sendable {
+        let path: String
+        let file: AVAudioFile
+    }
+
+    private nonisolated static func readMediaHeaders(_ requests: [(path: String, url: URL)],
+                                                         priority: TaskPriority) async -> [MediaHeader] {
+        let workerCount = min(requests.count, mediaPreparationParallelism)
+        guard workerCount > 0 else { return [] }
+        return await withTaskGroup(of: [MediaHeader].self) { group in
+            for worker in 0..<workerCount {
+                group.addTask(priority: priority) {
+                    var headers: [MediaHeader] = []
+                    for index in stride(from: worker, to: requests.count, by: workerCount) {
+                        if Task.isCancelled { break }
+                        let request = requests[index]
+                        if let file = try? AVAudioFile(forReading: request.url), file.processingFormat.channelCount <= 2 {
+                            headers.append(MediaHeader(path: request.path, file: file))
+                        }
+                    }
+                    return headers
+                }
+            }
+            var headers: [MediaHeader] = []
+            for await batch in group { headers.append(contentsOf: batch) }
+            return headers
+        }
+    }
+    private func unopenedMediaHeaders(_ candidates: [(UUID, AudioClip)], in directory: URL) -> [(path: String, url: URL)] {
+        var seen = Set<String>()
+        var requests: [(path: String, url: URL)] = []
+        for (_, clip) in candidates {
+            guard !clip.isProjectionMedia, let path = clip.audioFile?.path,
+                  !failedPlaybackFiles.contains(path), mediaReservations[path] == nil, files.file(for: path) == nil,
+                  seen.insert(path).inserted else { continue }
+            requests.append((path, directory.projectMedia(path)))
+            if requests.count == 64 { break }
+        }
+        return requests
+    }
+    #endif
     private struct EffectTail { var voice: Voice; let until: Double }
     private var effectTails: [VoiceKey: EffectTail] = [:]
     private let emptyFX = NativeFXSettings()
@@ -1007,12 +1449,15 @@ struct TimecodePlaybackSpan {
     private func suspendSource(_ source: JarasPreparedClip) {
         let id = ObjectIdentifier(source)
         readySourcePreparations.removeValue(forKey: id)
-        source.suspendStreaming()
+        source.suspendIdleStreaming()
     }
 
-    private func retireSilently(_ voice: Voice) {
+    private func retireSilently(_ voice: Voice, suspendingSource: Bool = true) {
         JarasVoiceGain.setRenderEnabled(voice.gain, enabled: false)
-        if let source = voice.prepared { suspendSource(source) }
+        if let source = voice.prepared {
+            if suspendingSource { suspendSource(source) }
+            else { source.stop() }
+        }
         retiredVoices.append(voice)
     }
     private func cancelPreparedJump() {
@@ -1077,7 +1522,7 @@ struct TimecodePlaybackSpan {
     }
     #if os(macOS)
     private func recoverGraphAfterRecording() throws {
-        guard recordingGraphNeedsRestart, padVoices.isEmpty, recordingTaps.isEmpty else { return }
+        guard recordingGraphNeedsRestart, !hasPadPlayback, recordingTaps.isEmpty else { return }
         // An input-only session may have added its first player branch.
         // Allocate its render resources before the next playback.
         stopEngine()
@@ -1092,6 +1537,7 @@ struct TimecodePlaybackSpan {
     private var instrumentRenderPending = false
     private var liveRenderPending = false
     @MainActor private struct TrackBus {
+        let format: AVAudioFormat
         var padSource: JarasPadSource?
         let mix = AVAudioMixerNode()
         // Merge printed MIDI after the ordered track FX, before live controls.
@@ -1175,6 +1621,28 @@ struct TimecodePlaybackSpan {
     private var padTracks: [UUID: UUID] = [:]
     private var padCompletions: [UUID: @MainActor () -> Void] = [:]
     private var librarySamplerSource: JarasPadSource?
+    struct PreparedLibrarySampler: @unchecked Sendable {
+        let source: JarasPreparedClip
+        let format: AVAudioFormat
+        let duration: Double
+
+        static func open(_ url: URL) throws -> Self {
+            let file = try AVAudioFile(forReading: url)
+            let rate = file.processingFormat.sampleRate
+            let frames = file.length
+            guard frames > 0, rate.isFinite, rate > 0,
+                  let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            let source = JarasPreparedClip(format: format)
+            try source.prepare(url, sourceFrame: 0, endFrame: Double(frames), rate: 1,
+                               pitch: 0, loopStart: 0, loopEnd: 0)
+            return Self(source: source, format: format, duration: Double(frames) / rate)
+        }
+    }
+    private var librarySamplerMix: AVAudioMixerNode?
+    private var librarySamplerFile: (id: UUID, prepared: PreparedLibrarySampler, finished: @MainActor () -> Void)?
+    private var hasPadPlayback: Bool { !padVoices.isEmpty || librarySamplerFile != nil }
 
     private var countInToken: UUID?
     private var countInCleanup: Task<Void, Never>?
@@ -1241,6 +1709,30 @@ struct TimecodePlaybackSpan {
         try startPadVoice(id, source: librarySamplerSource, buffer: buffer, gain: gain, track: nil, finished: finished)
     }
 
+    func playLibrarySampler(_ id: UUID, prepared: PreparedLibrarySampler, gain: Float,
+                            finished: @escaping @MainActor () -> Void) throws {
+        guard outputAllowed, licenseAllowed, let mix = librarySamplerMix else {
+            throw ProjectError.invalid(JarasLocalization.string("Audio output is unavailable"))
+        }
+        if !engine.isRunning || !deviceSessionActive { try prepareDevice() }
+        stopLibrarySamplerFile()
+        engine.attach(prepared.source.node)
+        engine.connect(prepared.source.node, to: mix, format: prepared.format)
+        mix.outputVolume = gain
+        librarySamplerFile = (id, prepared, finished)
+        prepared.source.start(atHostTime: 0, ramp: false)
+        liveRenderPending = true
+        startMeterClock()
+    }
+
+    private func stopLibrarySamplerFile() {
+        guard let playback = librarySamplerFile else { return }
+        librarySamplerFile = nil
+        playback.prepared.source.stop()
+        engine.detach(playback.prepared.source.node)
+        playback.finished()
+    }
+
     func playPad(_ id: UUID, buffer: AVAudioPCMBuffer, gain: Float, track: UUID?, finished: @escaping @MainActor () -> Void) throws {
         guard let track, let playback = latestPlayback,
               playback.snapshot.project.songs.first(where: { $0.id == playback.snapshot.transport.songId })?
@@ -1266,6 +1758,11 @@ struct TimecodePlaybackSpan {
         startMeterClock()
     }
     func stopPad(_ id: UUID) {
+        if librarySamplerFile?.id == id {
+            stopLibrarySamplerFile()
+            startMeterClock()
+            return
+        }
         guard let voice = padVoices.removeValue(forKey: id) else { return }
         voice.source.stopVoice(voice.token)
         padTracks[id] = nil
@@ -1280,11 +1777,19 @@ struct TimecodePlaybackSpan {
     // Rendering owns completion and the exact 10 ms gate release. This UI
     // timer only retires bookkeeping; it cannot interrupt a playing voice.
     func finishReleasedPads() {
+        if let playback = librarySamplerFile,
+           !playback.prepared.source.playing || playback.prepared.source.sourcePosition >= playback.prepared.duration {
+            stopPad(playback.id)
+        }
         for (id, voice) in Array(padVoices) where !voice.source.isPlaying(voice.token) { stopPad(id) }
         for bus in trackBuses.values { bus.padSource?.reclaimFinishedBuffers() }
         librarySamplerSource?.reclaimFinishedBuffers()
     }
     func setPadGain(_ id: UUID, gain: Float) {
+        if librarySamplerFile?.id == id {
+            librarySamplerMix?.outputVolume = gain
+            return
+        }
         guard let voice = padVoices[id] else { return }
         voice.source.setVoice(voice.token, gain: gain)
     }
@@ -1341,7 +1846,7 @@ struct TimecodePlaybackSpan {
             guard masterConfigured, outputAllowed else { return }
             let bus = trackBus(for: track)
             let gate = AVAudioMixerNode()
-            gate.outputVolume = tracks[track]?.inputMonitoring == false ? 0 : 1
+            gate.outputVolume = tracks[track]?.inputMonitoring == false || soloRoutingOnlyTracks.contains(track) ? 0 : 1
             engine.attach(source); engine.attach(gate)
             engine.connect(source, to: gate, format: format)
             engine.connect(gate, to: bus.mix, fromBus: 0, toBus: availableInputBus(track: track, node: bus.mix), format: format)
@@ -1369,7 +1874,7 @@ struct TimecodePlaybackSpan {
         for id in changed { trackBuses[id]?.effects.enableInstrumentMIDI(armed.contains(id)) }
         #endif
     }
-    private func setGraphRenderEnabled(_ requested: Bool) {
+    private func setGraphRenderEnabled(_ requested: Bool, keepStandbyForStart: Bool = false) {
         #if os(macOS)
         // PreparedClip sources start against the device's host clock. Keep the
         // device running, but stop pulling silent track/plugin graphs. Legacy
@@ -1380,10 +1885,11 @@ struct TimecodePlaybackSpan {
         // Their capability is unknown, so retain their existing render policy.
         let enabled = requested || countInToken != nil || instrumentRenderPending || liveRenderPending
             || !synthPreviews.isEmpty
-            || !inputMonitors.isEmpty || !recordingTaps.isEmpty || !padVoices.isEmpty
+            || !inputMonitors.isEmpty || !recordingTaps.isEmpty || hasPadPlayback
             || !effectTails.isEmpty || !boundaryTails.isEmpty || !clockedIdlePlayers.isEmpty
             || !masterEffects.externalNodes.isEmpty
             || trackBuses.values.contains { !$0.effects.externalNodes.isEmpty }
+        if !keepStandbyForStart { bufferedOutput?.setStandby(!enabled) }
         #else
         let enabled = requested || countInToken != nil || deviceSessionActive
         #endif
@@ -1401,19 +1907,23 @@ struct TimecodePlaybackSpan {
     }
     private var groupConnections: [UUID: UUID] = [:]
     private var trackConnections: [TrackConnection: TrackSendTap] = [:]
+    private var trackSendDestinations: [TrackConnection: AVAudioMixingDestination] = [:]
     private var tracks: [UUID: Track] = [:]
     // Keep routing connections stable for Undo, but release deleted tracks'
     // processors and model workers once instead of resetting them on every edit.
     private var retiredTrackEffects = Set<UUID>()
     /// nil means every track is eligible; a solo permits its complete subtree and the ancestors that carry its audio.
     private var soloAudibleTracks: Set<UUID>?
+    private var soloRoutingOnlyTracks: Set<UUID> = []
     private var clips: [(UUID, AudioClip)] = []
     private var playbackClipIndex = AudioClipPlaybackIndex(clips: [])
     private var missingAudioPaths = Set<String>()
     private var fragmentPlaybackStarts: [UUID: Double] = [:]
     private var clipIndices: [UUID: Int] = [:]
+    private var overlapEnvelopes: [UUID: Data] = [:]
     private var clipFragments: [UUID: [UUID]] = [:]
     private var contiguousNext: [UUID: UUID] = [:]
+    private var itemContinuations: [UUID: UUID] = [:]
     private var contiguousPrevious: [UUID: UUID] = [:]
     private var contiguousSourceEnd: [UUID: Double] = [:]
     private var fragmentStarts: [UUID: Double] = [:]
@@ -1618,6 +2128,51 @@ struct TimecodePlaybackSpan {
     private var pluginBaseTempo: Double?
     private var pluginBaseMeter: (Int, Int) = (4, 4)
     private var pluginTempoSections: [TimelineTempoSection] = []
+    #if os(macOS)
+    private var araPlaybackBlocked = Set<UUID>()
+
+    private func configureTrackARA(_ id: UUID, settings: NativeFXSettings, effects: NativeEffectsChain) {
+        guard let track = tracks[id], track.kind == .standard, let directory,
+              let key = settings.inserted.first,
+              let plugin = settings.externalPlugins?.first(where: { $0.effectKey == key }),
+              plugin.usesARA else {
+            effects.configureARATimeline(nil)
+            return
+        }
+        let sources = track.clips.filter { $0.muted != true && !$0.isImage && $0.text == nil }
+        let receivesTrackAudio = tracks.values.contains {
+            ($0.parentTrackID == id && $0.outputPatches.contains(.masterGroup)) ||
+                $0.routing?.transmitters.contains(id) == true
+        }
+        // A track renderer replaces its input with the ARA document. When the
+        // document cannot represent another source or an item treatment, keep
+        // the mixed input intact while leaving the ARA editor available.
+        let trackCompatible = !track.receivesMain && !receivesTrackAudio &&
+            track.role.rawValue != "vinhetas" && settings.instrumentKeys.isEmpty &&
+            !(settings.externalPlugins ?? []).contains { $0.category.contains("Instrument") && settings.inserted.contains($0.effectKey) }
+        let mediaCompatible = sources.allSatisfy {
+            $0.audioFile != nil && $0.midi == nil && !$0.isProjectionMedia &&
+                ($0.gain ?? 1) == 1 && ($0.normalizationGain ?? 1) == 1 &&
+                ($0.pan ?? 0) == 0 && ($0.pitchSemitones ?? 0) == 0 &&
+                ($0.fadeIn ?? 0) == 0 && ($0.fadeOut ?? 0) == 0 &&
+                ($0.channelMode ?? 0) == 0 && $0.phaseInverted != true &&
+                $0.loopLength == nil && $0.elasticPoints?.isEmpty != false &&
+                $0.automation?.enabled != true && ($0.fxBypassed == true || $0.fx?.inserted.isEmpty != false)
+        }
+        let media: [[String: Any]] = sources.compactMap { item in
+            guard let file = item.audioFile, !item.isProjectionMedia, item.midi == nil else { return nil }
+            return ["id": item.id.uuidString, "name": item.name, "path": file.path,
+                    "file": directory.projectMedia(file.path).path, "start": item.startTime,
+                    "duration": item.duration, "offset": item.sourceOffset, "rate": item.audioRate]
+        }
+        let activeSong = latestPlayback?.snapshot.project.songs.first { $0.id == latestPlayback?.snapshot.transport.songId }
+        let timing = activeSong?.tempoSections(until: max(1, activeSong?.duration ?? 1)).map {
+            ["start": $0.start, "bpm": $0.bpm, "beats": Double($0.beats), "unit": Double($0.unit)]
+        } ?? []
+        effects.configureARATimeline(["name": track.name, "clips": media, "tempo": timing,
+                                      "playbackCompatible": trackCompatible && mediaCompatible] as NSDictionary)
+    }
+    #endif
     private func updateExternalTransports(song: Song, transport: TransportState, revision: UInt64) {
         if pluginTempoRevision != revision || pluginTempoSong != song.id || pluginBaseTempo != song.bpm ||
             pluginBaseMeter.0 != song.meterBeats || pluginBaseMeter.1 != song.meterUnit {
@@ -1641,7 +2196,18 @@ struct TimecodePlaybackSpan {
                 loopEnd: head == 0 && transport.loop.enabled ? transport.loop.end ?? 0 : 0)
         }
         publish(masterEffects, head: mainHead)
-        for bus in trackBuses.values { publish(bus.effects, head: mainHead) }
+        for (id, bus) in trackBuses {
+            publish(bus.effects, head: mainHead)
+            #if os(macOS)
+            if bus.effects.hasARATimeline {
+                let scoped = song.playbackScope(transport, head: mainHead) != PlaybackScope() ||
+                    transport.exclusivePlaybackRegionId != nil || transport.subExclusivePlaybackRegionId != nil
+                let singleHead = !(transport.playing && transport.subPlay.playing) && !scoped
+                let monitored = inputMonitors[id] != nil && tracks[id]?.inputMonitoring != false
+                bus.effects.allowARAPlayback(singleHead && !monitored && !araPlaybackBlocked.contains(id))
+            }
+            #endif
+        }
         for (key, voice) in voices { if let effects = voice.effects { publish(effects, head: key.head) } }
         for (key, voice) in midiTakeVoices { publish(voice.effects, head: key.head) }
     }
@@ -1750,6 +2316,7 @@ struct TimecodePlaybackSpan {
         var prepared: JarasPreparedClip?
         var preparedMix: AVAudioMixerNode?
         var preparedFormat: AVAudioFormat?
+        var needsPreparedMixerReset = false
         var processingFormat: AVAudioFormat {
             if let preparedFormat { return preparedFormat }
             return file.processingFormat
@@ -1768,11 +2335,16 @@ struct TimecodePlaybackSpan {
                 preparedMix?.pan = newValue
             }
         }
-        func stopSource(silenceOutput: Bool = true) {
+        func stopSource(silenceOutput: Bool = true, resetPreparedMixer: Bool = true) {
             player.stop()
             if prepared != nil && silenceOutput { JarasVoiceGain.setStartHostTime(gain, hostTime: UInt64.max) }
             prepared?.stop()
+            if resetPreparedMixer { preparedMix?.reset() }
+        }
+        mutating func resetPreparedMixerIfNeeded() {
+            guard needsPreparedMixerReset else { return }
             preparedMix?.reset()
+            needsPreparedMixerReset = false
         }
         var effectsInput: AVAudioNode {
             if let preparedMix { return preparedMix }
@@ -1827,6 +2399,17 @@ struct TimecodePlaybackSpan {
             self.mobileOutput = JarasMobileAudioOutput(engine: engine)
         }
         #endif
+        #if os(macOS)
+        if bufferedOutput != nil {
+            let center = NSWorkspace.shared.notificationCenter
+            for (name, mounted) in [(NSWorkspace.didUnmountNotification, false), (NSWorkspace.didMountNotification, true)] {
+                projectVolumeObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] event in
+                    guard let volume = event.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL else { return }
+                    Task { @MainActor [weak self] in self?.projectVolumeChanged(volume, mounted: mounted) }
+                })
+            }
+        }
+        #endif
         if realtime {
             configurationObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
                 Task { @MainActor [weak self] in self?.scheduleDeviceRecovery() }
@@ -1834,6 +2417,10 @@ struct TimecodePlaybackSpan {
         }
     }
     deinit {
+        #if os(macOS)
+        for observer in projectVolumeObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        mediaReservationTask?.cancel()
+        #endif
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
         deviceRecovery?.cancel()
         if let deviceActivity { ProcessInfo.processInfo.endActivity(deviceActivity) }
@@ -1955,20 +2542,25 @@ struct TimecodePlaybackSpan {
         var preferredRate: Double?
         #if os(macOS)
         if bufferedOutput != nil {
-            let media = project.songs.flatMap(\.tracks).flatMap(\.clips).compactMap { clip -> String? in
-                guard !clip.isImage, let path = clip.audioFile?.path, !unreadableAudioPaths.contains(path) else { return nil }
-                return path
+            var uses: [String: Int] = [:]
+            for song in project.songs {
+                for track in song.tracks {
+                    for clip in track.clips where !clip.isImage {
+                        guard let path = clip.audioFile?.path, !unreadableAudioPaths.contains(path) else { continue }
+                        uses[path, default: 0] += 1
+                    }
+                }
             }
-            if media.count >= 256 {
-                preferredRate = try await AudioFileRead.prepare { cancelled in
-                    let uses = Dictionary(grouping: media, by: { $0 }).mapValues(\.count)
+            let mediaCount = uses.values.reduce(0, +)
+            if mediaCount >= 256 {
+                preferredRate = try await AudioFileRead.prepare { [uses] cancelled in
                     var counts: [Double: Int] = [:]
                     for (path, count) in uses {
                         if cancelled() { throw CancellationError() }
                         // This pass reads headers only. Playback/recovery owns
                         // reporting missing or unsupported media to the user.
                         try? autoreleasepool {
-                            let file = try AVAudioFile(forReading: directory.appendingPathComponent(path))
+                            let file = try AVAudioFile(forReading: directory.projectMedia(path))
                             let rate = file.processingFormat.sampleRate
                             if rate.isFinite && rate >= 8000 && rate <= 192000 { counts[rate, default: 0] += count }
                         }
@@ -1976,7 +2568,7 @@ struct TimecodePlaybackSpan {
                     // Mixed full-band material must never inherit a speech-
                     // quality clock from a majority of low-rate source files.
                     guard let choice = counts.max(by: { $0.value < $1.value }), choice.key >= 44100,
-                          choice.value * 4 >= media.count * 3 else { return nil }
+                          choice.value * 4 >= mediaCount * 3 else { return nil }
                     return choice.key
                 }
             }
@@ -2000,6 +2592,12 @@ struct TimecodePlaybackSpan {
     }
     func setMissingAudioPaths(_ paths: Set<String>) { missingAudioPaths = paths }
     private func configureGraph(directory: URL?, resetProject: Bool = false, prepareMaster: Bool = true) {
+        preparedTiming.setMediaTransportIdle(false)
+        #if os(macOS)
+        cancelMediaReservations()
+        if resetProject || self.directory != directory { disconnectedProjectVolume = nil }
+        #endif
+        advanceMediaPreparationGeneration()
         #if os(iOS)
         // Stop RemoteIO before replacing the graph it renders into. Otherwise
         // the old callback can pull from an engine while its nodes are detached.
@@ -2016,6 +2614,7 @@ struct TimecodePlaybackSpan {
         subplayReserved.removeAll()
         drainDeletedVoices()
         for id in Array(recordingTaps.keys) { detachOutputCapture(id) }
+        stopLibrarySamplerFile()
         for id in Array(padVoices.keys) { stopPad(id) }
         stop()
         discardIdleVoices()
@@ -2062,12 +2661,14 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
             if resetProject { masterEffects.releaseExternal() }
             #endif
             if let librarySamplerSource { engine.detach(librarySamplerSource.node) }
+            if let librarySamplerMix { engine.detach(librarySamplerMix) }
             librarySamplerSource = nil
+            librarySamplerMix = nil
             for route in masterRoutes { engine.detach(route) }
             masterEffects.detach(from: engine); engine.detach(masterGain); engine.detach(masterChannelMode); engine.detach(masterBus)
             masterConfigured = false
         }
-        self.directory = directory; latestPlayback = nil; automationPlanRevision = nil; automationPlan.removeAll(); automatedMix.removeAll(); automationOverrides.removeAll(); externalAutomationValues.removeAll(); externalAutomationBase.removeAll(); files.removeAll(); silentVideoFiles.removeAll(); timecodePreviewGain = nil; preparedOnsets.removeAll(); onsetPreparationKey = nil; pitchClipRevision = nil; pitchParts.removeAll(); clipPitches.removeAll(); clipFragments.removeAll(); fragmentStarts.removeAll(); trackPeaks.removeAll(); trackConnections.removeAll(); revision = nil; songID = nil; tempo = nil; subPlayPromotion = 0; sectionJumpSerial = 0
+        self.directory = directory; latestPlayback = nil; automationPlanRevision = nil; automationPlan.removeAll(); automatedMix.removeAll(); automationOverrides.removeAll(); externalAutomationValues.removeAll(); externalAutomationBase.removeAll(); files.removeAll(); silentVideoFiles.removeAll(); timecodePreviewGain = nil; preparedOnsets.removeAll(); onsetPreparationKey = nil; pitchClipRevision = nil; pitchParts.removeAll(); clipPitches.removeAll(); clipFragments.removeAll(); fragmentStarts.removeAll(); trackPeaks.removeAll(); trackConnections.removeAll(); trackSendDestinations.removeAll(); revision = nil; songID = nil; tempo = nil; subPlayPromotion = 0; sectionJumpSerial = 0
         loopGainState = nil; loopGainPlan = MultiLoopGainPlan(); loopGainPlanKey = nil
         if resetProject { clearProjectState() }
         if prepareMaster && outputAllowed {
@@ -2091,7 +2692,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         tracks.removeAll(); soloAudibleTracks = nil
         clips.removeAll(); playbackClipIndex = AudioClipPlaybackIndex(clips: [])
         missingAudioPaths.removeAll(); fragmentPlaybackStarts.removeAll(); clipIndices.removeAll()
-        contiguousNext.removeAll(); contiguousPrevious.removeAll(); contiguousSourceEnd.removeAll()
+        contiguousNext.removeAll(); contiguousPrevious.removeAll(); contiguousSourceEnd.removeAll(); itemContinuations.removeAll()
         analysisEffects.removeAll(); armedMIDIRecordingTracks.removeAll(); armedInstrumentTracks.removeAll()
         synthPreviews.removeAll()
         #if os(macOS)
@@ -2161,7 +2762,8 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         // the new source paths never render. Reallocate only at a silent stop.
         if realtime, mobileOutput != nil, engine.isRunning { mobileTrackGraphNeedsRestart = true }
         #endif
-        var bus = TrackBus()
+        let format = AVAudioFormat(standardFormatWithSampleRate: hardwareFormat.sampleRate, channels: 2)!
+        var bus = TrackBus(format: format)
         engine.attach(bus.silence); engine.attach(bus.mix); engine.attach(bus.processedMix); engine.attach(bus.masterSend); engine.attach(bus.groupSend)
         engine.attach(bus.controls); engine.attach(bus.internalSend)
         for route in bus.hardware {
@@ -2171,7 +2773,6 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
             connectTrackBusInput(route, to: engine.mainMixerNode, format: hardwareFormat)
             #endif
         }
-        let format = AVAudioFormat(standardFormatWithSampleRate: hardwareFormat.sampleRate, channels: 2)!
         #if !os(macOS)
         connectTrackBusInput(bus.masterSend, to: masterBus, format: format)
         #endif
@@ -2179,6 +2780,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         // and internal sends acquire an output in connectTrackRouting
         // when first routed, so unused branches need no silent mixer render.
         for send in [bus.groupSend, bus.internalSend] {
+            #if !os(macOS)
             if send === bus.groupSend, let parentBus {
                 // A newly attached fanout needs its group destination before
                 // the controls are connected below. Adding that output only
@@ -2187,6 +2789,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
                                toBus: parentBus.mix.nextAvailableInputBus, format: format)
                 continue
             }
+            #endif
             do {
                 // An unconnected mixer defaults to 44.1 kHz. Prepare its output
                 // now so first use at another rate preserves the live input.
@@ -2194,7 +2797,12 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
             } catch {
                 // Keep the established clocked path if the device rejects
                 // preparing a disconnected mixer while its graph is running.
-                engine.connect(send, to: masterBus, fromBus: 0, toBus: masterBus.nextAvailableInputBus, format: format)
+                #if os(macOS)
+                let destination = send === bus.groupSend ? (parentBus?.mix ?? masterBus) : masterBus
+                #else
+                let destination = masterBus
+                #endif
+                engine.connect(send, to: destination, fromBus: 0, toBus: destination.nextAvailableInputBus, format: format)
             }
         }
         bus.internalSend.outputVolume = 0
@@ -2225,8 +2833,15 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         // and never reach Master. Existing sounding tracks stay connected.
         for route in bus.hardware { connectTrackBusInput(route, to: engine.mainMixerNode, format: hardwareFormat) }
         connectTrackBusInput(bus.masterSend, to: masterBus, format: format)
+        if let parentBus, engine.outputConnectionPoints(for: bus.groupSend, outputBus: 0).isEmpty {
+            connectTrackBusInput(bus.groupSend, to: parentBus.mix, format: format)
+        }
         #endif
-        bus.effects.apply(tracks[id]?.fx ?? NativeFXSettings())
+        let effects = tracks[id]?.fx ?? NativeFXSettings()
+        #if os(macOS)
+        configureTrackARA(id, settings: effects, effects: bus.effects)
+        #endif
+        bus.effects.apply(effects)
         configureTransportFade(bus, id: id)
         #if os(macOS)
         bus.effects.enableInstrumentMIDI(armedInstrumentTracks.contains(id))
@@ -2267,6 +2882,13 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         let changed = Set(Set(taps.keys).union(trackConnections.keys).compactMap { edge in
             taps[edge] == trackConnections[edge] ? nil : edge.source
         })
+        if !changed.isEmpty { trackSendDestinations = trackSendDestinations.filter { !changed.contains($0.key.source) } }
+        defer {
+            for (edge, destination) in trackSendDestinations {
+                let gain = Float(tracks[edge.source]?.routing?.sendGain(to: edge.destination) ?? 1)
+                if destination.volume != gain { destination.volume = gain }
+            }
+        }
         guard !changedGroups.isEmpty || !changed.isEmpty else { return }
         // Monterey must not reconnect a live mixer fanout. Pause only for an
         // actual topology edit, keeping scheduled players and FX state intact.
@@ -2293,21 +2915,28 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         for id in changedGroups {
             guard let bus = trackBuses[id] else { continue }
             let destination = groups[id].flatMap { trackBuses[$0]?.mix } ?? masterBus
+            // A routing edit can target a group with no prepared summing branch.
+            // Reconnect its existing send without attaching nodes to the graph.
             engine.connect(bus.groupSend, to: destination, fromBus: 0, toBus: destination.nextAvailableInputBus, format: format)
         }
         for id in changed {
             guard var bus = trackBuses[id] else { continue }
             let edges = taps.filter { $0.key.source == id }
             func connectSend(_ send: AVAudioMixerNode, to matches: (TrackSendTap) -> Bool) {
-                var destinations = edges.compactMap { edge, tap -> AVAudioConnectionPoint? in
+                let routes = edges.compactMap { edge, tap -> (TrackConnection, TrackSendTap, AVAudioConnectionPoint)? in
                     guard matches(tap), let target = trackBuses[edge.destination] else { return nil }
-                    return AVAudioConnectionPoint(node: target.mix, bus: target.mix.nextAvailableInputBus)
+                    return (edge, tap, AVAudioConnectionPoint(node: target.mix, bus: target.mix.nextAvailableInputBus))
                 }
+                var destinations = routes.map { $0.2 }
                 send.outputVolume = destinations.isEmpty ? 0 : 1
                 if destinations.isEmpty {
                     destinations = [AVAudioConnectionPoint(node: masterBus, bus: masterBus.nextAvailableInputBus)]
                 }
                 engine.connect(send, to: destinations, fromBus: 0, format: format)
+                for (edge, tap, point) in routes where tap.isPreFader {
+                    guard let node = point.node, let gain = send.destination(forMixer: node, bus: point.bus) else { continue }
+                    trackSendDestinations[edge] = gain
+                }
             }
             func connectTap(_ existing: AVAudioMixerNode?, source: AVAudioMixerNode,
                             matching: (TrackSendTap) -> Bool) -> AVAudioMixerNode? {
@@ -2354,6 +2983,9 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         for (id, routing) in routes { tracks[id]?.routing = routing }
         connectTrackRouting()
     }
+    func previewTrackSendGain(_ edge: TrackConnection, gain: Double) {
+        trackSendDestinations[edge]?.volume = Float(gain)
+    }
     private func configureMaster() throws {
         guard !masterConfigured else { return }
         engine.mainMixerNode.outputVolume = 0
@@ -2396,6 +3028,10 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
             engine.attach(source.node)
             engine.connect(source.node, to: masterBus, fromBus: 0, toBus: masterBus.nextAvailableInputBus, format: format)
             librarySamplerSource = source
+            let mix = AVAudioMixerNode()
+            engine.attach(mix)
+            engine.connect(mix, to: masterBus, fromBus: 0, toBus: masterBus.nextAvailableInputBus, format: format)
+            librarySamplerMix = mix
         }
         engine.connect(masterEffects.output, to: masterChannelMode, format: format)
         engine.connect(masterChannelMode, to: masterGain, format: format)
@@ -2477,6 +3113,9 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
     /// silently restarts local playback behind the remote interface.
     func suspendDeviceSession() {
         deviceSessionActive = false
+        #if os(macOS)
+        cancelMediaReservations()
+        #endif
         deviceRecovery?.cancel(); deviceRecovery = nil
         meterTimer?.invalidate(); meterTimer = nil
         #if os(iOS)
@@ -2596,7 +3235,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
     }
     private func prepareChangedMobileTrackGraph() throws {
         guard mobileTrackGraphNeedsRestart, let mobileOutput, outputAllowed,
-              !transportWasRunning, voices.isEmpty, padVoices.isEmpty, synthPreviews.isEmpty,
+              !transportWasRunning, voices.isEmpty, !hasPadPlayback, synthPreviews.isEmpty,
               inputMonitors.isEmpty, !instrumentRenderPending else { return }
         // prepare() and pause/start retain the stale topology on iOS 16.
         // Stop hardware pulls before releasing the render resources; retain
@@ -2614,8 +3253,9 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         guard !usesSelectedHardware || AudioDeviceSettings.shared.localSessionEnabled else { return }
         #endif
         refreshGraphRendering()
-        let active = transportWasRunning || instrumentRenderPending || !synthPreviews.isEmpty || !inputMonitors.isEmpty || !padVoices.isEmpty
-            || masterMeter.level > 0 || meters.values.contains { $0.level > 0 }
+        let active = transportWasRunning || instrumentRenderPending || !synthPreviews.isEmpty || !inputMonitors.isEmpty || hasPadPlayback
+            || masterMeter.level > 0 || masterMeter.vuLevel > -20
+            || meters.values.contains { $0.level > 0 || $0.vuLevel > -20 }
         guard meterTimer == nil || meterTimerActive != active else { return }
         meterTimer?.invalidate()
         meterTimerActive = active
@@ -2648,6 +3288,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
             report["idleVoiceGraphs"] = idleVoices.values.reduce(0) { $0 + $1.count }
             report["deletedVoiceGraphs"] = deletedVoices.count
             report["metadataReaders"] = files.retainedCount
+            report["mediaReservations"] = mediaReservations.count
             let processing = voices.compactMap { key, voice -> [String: Any]? in
                 guard let source = voice.prepared else { return nil }
                 var record: [String: Any] = source.processingDiagnostics
@@ -2762,6 +3403,28 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         }
         return frames
     }
+    func takeEQOutputPeaks(_ target: UUID?, effect: String) -> SIMD2<Double> {
+        if target == nil || target.flatMap({ trackBuses[$0] }) != nil {
+            return effects(for: target)?.takeEQOutputPeaks(effect) ?? .zero
+        }
+        guard let target else { return .zero }
+        var peaks = SIMD2<Double>.zero
+        func read(_ chain: NativeEffectsChain?) {
+            guard let values = chain?.takeEQOutputPeaks(effect) else { return }
+            peaks = SIMD2(max(peaks.x, values.x), max(peaks.y, values.y))
+        }
+        for fragment in clipFragments[target] ?? [target] {
+            for head in 0...2 {
+                let key = VoiceKey(clip: fragment, head: head)
+                read(voices[key]?.effects)
+                #if os(macOS)
+                read(midiTakeVoices[key]?.effects)
+                #endif
+                read(effectTails[key]?.voice.effects)
+            }
+        }
+        return peaks
+    }
     func effectSampleError(_ target: UUID?, effect: String) -> String? { effects(for: target)?.sampleErrors[effect] }
     func effectPeaks(_ track: UUID?, effect: String) -> [Float] { effects(for: track)?.effectPeaks(effect) ?? [0,0,0,0] }
     func compressorReduction(_ track: UUID?, effect: String) -> Double {
@@ -2788,7 +3451,8 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         resettingStoppedConverters = true
         defer { resettingStoppedConverters = false; stoppedConverterMixers.removeAll(keepingCapacity: true) }
         stopMIDISequences()
-        midiPlanRevision = nil
+        // The clock is stopped above. Note plans remain valid until the song,
+        // graph or audio revision changes; avoid rebuilding them in Stop.
         for click in clickGenerators { click.configurePosition(0, hostTime: mach_absolute_time(), running: false, loopStart: 0, loopEnd: 0, sampleTime: .nan) }
         metronome?.configurePosition(0, hostTime: mach_absolute_time(), running: false, loopStart: 0, loopEnd: 0, sampleTime: .nan)
         cancelVoicePreparation()
@@ -2797,11 +3461,16 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         timecodeAnchor = nil
         releaseMIDINotes()
         transportWasRunning = false
-        // Silence every active source before touching effect state or idle caches.
-        for voice in voices.values { voice.volume = 0 }
+        // Close the native output gates in one pass before resetting processors.
+        for voice in voices.values { JarasVoiceGain.setRenderEnabled(voice.gain, enabled: false) }
         for tail in effectTails.values { JarasVoiceGain.setDecibels(tail.voice.gain, decibels: -96) }
         for pooled in idleVoices.values {
             for voice in pooled {
+                // Recycled sources have already been stopped and reset. A
+                // prepared source still in the pool needs a stop only if it
+                // was primed again. Legacy players can keep an idle clock.
+                if realtime, let source = voice.prepared,
+                   readySourcePreparations[ObjectIdentifier(source)] == nil { continue }
                 voice.stopSource()
                 JarasVoiceGain.setRenderEnabled(voice.gain, enabled: false)
                 voice.stretch?.auAudioUnit.reset()
@@ -2821,7 +3490,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         instrumentRenderPending = !armedInstrumentTracks.isEmpty
         // Stop does not stop live input or pads. They can create fresh tails
         // immediately after this reset, including after their later removal.
-        liveRenderPending = !inputMonitors.isEmpty || !padVoices.isEmpty
+        liveRenderPending = !inputMonitors.isEmpty || hasPadPlayback
         setGraphRenderEnabled(instrumentRenderPending)
         if !realtime {
             // Stop releases the converters' render resources but retains the
@@ -2857,6 +3526,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
     }
     func prepareForClosing() {
         for id in Array(recordingTaps.keys) { detachOutputCapture(id) }
+        stopLibrarySamplerFile()
         for id in Array(padVoices.keys) { stopPad(id) }
         #if os(iOS)
         // A timed-out HAL stop is still owned by its worker. Do not acquire
@@ -2880,15 +3550,28 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
     private func cancelVoicePreparation() {
         #if os(macOS)
         preparationGraphGeneration = nil
+        idleCursorDebounce?.cancel()
+        idleCursorDebounce = nil
         #endif
         preparationGeneration = UUID()
         voicePreparation?.cancel(); voicePreparation = nil; preparationKey = nil
     }
     func pendingPlaybackPreparation(_ snapshot: ShowSnapshot, revision: UInt64) throws -> Task<Void, Never>? {
+        JarasDeferWaveformSeekIndex()
         let transport = snapshot.transport
         guard realtime, !transport.playing, !transport.subPlay.playing else { return nil }
         let position = transport.editPosition ?? transport.position
         let key = idlePreparationKey(song: transport.songId, position: position, revision: revision)
+        if (preparationKey != key || voicePreparation != nil),
+           prepareProgressiveStart(snapshot, revision: revision, position: position) { return nil }
+        #if os(macOS)
+        if lightIdleCursorKey == key, idleCursorDebounce != nil {
+            idleCursorDebounce?.cancel()
+            idleCursorDebounce = nil
+            prepareIdleVoices(position: position, revision: revision, afterStop: false, shortIdleStart: true)
+            return voicePreparation
+        }
+        #endif
         if preparationKey == key, let latestPlayback, latestPlayback.revision == revision,
            latestPlayback.snapshot.transport == transport, lastVideoNoAudio == VideoMediaSettings.shared.noAudio {
             return voicePreparation
@@ -2910,18 +3593,22 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         // item-owned model workers rather than retaining them until project close.
         guard tracks[voice.track] != nil else { disposeDeletedVoice(voice); return }
         voiceClockAnchors[ObjectIdentifier(voice.player)] = nil
-        voice.volume = 0
-        voice.stopSource()
+        JarasVoiceGain.setRenderEnabled(voice.gain, enabled: false)
+        JarasVoiceGain.setDecibels(voice.gain, decibels: Double(-96))
+        // The item gate silences the upstream mixer immediately. Leave its
+        // volume in place until applyItemGain sets the next item's level.
+        // Reinitialize its converter when reserving the voice for playback.
+        voice.needsPreparedMixerReset = realtime && voice.preparedMix != nil
+        if !voice.needsPreparedMixerReset { voice.volume = 0 }
+        voice.stopSource(resetPreparedMixer: !voice.needsPreparedMixerReset)
         voice.stretch?.auAudioUnit.reset()
         voice.rateClock?.auAudioUnit.reset()
         voice.effects?.resetTails()
-        voice.gain.auAudioUnit.reset()
-        JarasVoiceGain.setRenderEnabled(voice.gain, enabled: false)
-        JarasVoiceGain.setDecibels(voice.gain, decibels: Double(-96))
+        _ = JarasRequestNativePlaybackReset(voice.gain)
         // A mixer format converter can retain PCM after a stopped source.
         // Release just this connection so neither an ended item nor Sub Play
         // leaks buffered sound. Keep the processors ready for reuse.
-        if let bus = trackBuses[voice.track], !voice.processingFormat.isEqual(bus.mix.outputFormat(forBus: 0)) {
+        if let bus = trackBuses[voice.track], !voice.processingFormat.isEqual(bus.format) {
             // Stop can clear the destination mixer after all its sources are
             // silent. Preserve the pool and connection instead of recreating them.
             if realtime && resettingStoppedConverters {
@@ -2936,10 +3623,25 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         }
         idleVoices[voice.track, default: []].append(voice)
     }
+    private func mediaPathIsAvailable(_ path: String) -> Bool {
+        #if os(macOS)
+        if let volume = disconnectedProjectVolume {
+            if path.hasPrefix("/") { return !path.hasPrefix(volume + "/") && path != volume }
+            if !LinkedStemMedia.isReference(path) { return false }
+            if let resolved = files.file(for: path)?.url.path {
+                return !resolved.hasPrefix(volume + "/") && resolved != volume
+            }
+        }
+        #endif
+        return true
+    }
     private func audioFile(_ audio: AudioFile) throws -> AVAudioFile {
+        #if os(macOS)
+        if let reservation = mediaReservations[audio.path] { return reservation.header }
+        #endif
         if let file = files.file(for: audio.path) { return file }
         guard let directory else { throw ProjectError.invalid("No project media directory") }
-        let file = try AudioFileRead.openMedia(directory.appendingPathComponent(audio.path))
+        let file = try AudioFileRead.openMedia(directory.projectMedia(audio.path))
         files.remember(file, for: audio.path)
         return file
     }
@@ -2970,26 +3672,37 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         let prepared: JarasPreparedClip?
         let mixer: AVAudioMixerNode?
 
-        init(format: AVAudioFormat, timing: JarasPreparedClipTiming, preparedSource: Bool) {
+        init(format: AVAudioFormat, timing: JarasPreparedClipTiming, preparedSource: Bool,
+             outputSliceFrames: AVAudioFrameCount) {
             player = SourcePlayer(legacy: !preparedSource)
             gain = JarasVoiceGain.makeNode()
             stretch = preparedSource ? nil : AVAudioUnitTimePitch()
             rateClock = preparedSource ? nil : AVAudioUnitVarispeed()
             prepared = preparedSource ? JarasPreparedClip(format: format, timing: timing) : nil
             mixer = preparedSource ? AVAudioMixerNode() : nil
-            for node in ([player.node, stretch, rateClock, gain] as [AVAudioNode?]).compactMap({ $0 }) {
+            for node in ([player.node, stretch, rateClock] as [AVAudioNode?]).compactMap({ $0 }) {
                 node.auAudioUnit.maximumFramesToRender = 8192
             }
+            // Prepared items place this gate after conversion to the output rate.
+            // The manual render graph sets the largest block it can ever request.
+            gain.auAudioUnit.maximumFramesToRender = preparedSource ? outputSliceFrames : 8192
             player.volume = 0
             mixer?.outputVolume = 0
         }
+    }
+
+    private var voiceOutputSliceFrames: AVAudioFrameCount {
+        guard engine.isInManualRenderingMode else { return 8192 }
+        let limit = engine.manualRenderingMaximumFrameCount
+        return limit > 0 ? limit : 8192
     }
 
     private func makeVoice(track: UUID, clip: AudioClip, file: AVAudioFile, preparedPlaybackFile: AVAudioFile? = nil,
                            nodes: UnattachedVoice? = nil) throws -> Voice {
         let usesPreparedSource = preparedSourceEnabled && file.processingFormat.channelCount <= 2
         let playbackFile = try usesPreparedSource ? file : preparedPlaybackFile ?? AVAudioFile(forReading: file.url)
-        let parts = nodes ?? UnattachedVoice(format: file.processingFormat, timing: preparedTiming, preparedSource: usesPreparedSource)
+        let parts = nodes ?? UnattachedVoice(format: file.processingFormat, timing: preparedTiming,
+                                             preparedSource: usesPreparedSource, outputSliceFrames: voiceOutputSliceFrames)
         let player = parts.player, gain = parts.gain, stretch = parts.stretch, rateClock = parts.rateClock
         let pitch = clipPitches[clip.id] ?? 0
         let usesStretch = allowsTempoChanges || abs(clip.audioRate - 1) >= 0.000001 || abs(pitch) >= 0.000001
@@ -3080,6 +3793,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
             let playbackFile = pool[index].prepared != nil ? file
                 : pool[index].file.url == file.url ? pool[index].file : try AVAudioFile(forReading: file.url)
             var voice = idleVoices[track]!.remove(at: index)
+            voice.resetPreparedMixerIfNeeded()
             // A pooled player's render gate may have been suspended for an
             // entire song. Format converters can then report a fresh sample
             // count with an old host timestamp. Rebase this silent player before
@@ -3108,15 +3822,21 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
     }
     private struct SourcePreparation: @unchecked Sendable, Equatable {
         let source: JarasPreparedClip
+        let file: AVAudioFile
         let url: URL
         let first: Double, end: Double, rate: Double, pitch: Double, loopFirst: Double, loopEnd: Double
+        let generation: UInt64
         static func == (left: Self, right: Self) -> Bool {
             left.source === right.source && left.url == right.url && left.first == right.first && left.end == right.end &&
                 left.rate == right.rate && left.pitch == right.pitch && left.loopFirst == right.loopFirst && left.loopEnd == right.loopEnd
         }
-        func perform() throws {
-            try source.prepare(url, sourceFrame: first, endFrame: end, rate: rate,
-                               pitch: pitch, loopStart: loopFirst, loopEnd: loopEnd)
+        func perform(shortIdleStart: Bool = false, firstPageStart: Bool = false) throws {
+            do {
+                try source.prepare(url, sourceFrame: first, endFrame: end, rate: rate,
+                                   pitch: pitch, loopStart: loopFirst, loopEnd: loopEnd,
+                                   generation: generation, peakCache: WaveformCacheLocation.url(for: url),
+                                   shortIdleStart: shortIdleStart, firstPageStart: firstPageStart, mediaHeader: firstPageStart ? file : nil)
+            } catch let error as CocoaError where error.code == .userCancelled { throw CancellationError() }
         }
     }
     private func sourcePreparation(_ voice: Voice, position: Double) -> SourcePreparation? {
@@ -3126,15 +3846,24 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         let sourceEnd = (contiguousSourceEnd[clip.id] ?? (clip.sourceOffset + clip.duration * clip.audioRate)) * sampleRate
         let loopFirst = max(0, (clip.loopStart ?? 0) * sampleRate)
         let loopEnd = clip.loopLength.map { min(Double(voice.file.length), loopFirst + $0 * sampleRate) } ?? 0
-        return SourcePreparation(source: source, url: voice.file.url, first: first,
+        return SourcePreparation(source: source, file: voice.file, url: voice.file.url, first: first,
             end: loopEnd > loopFirst ? sourceEnd : min(Double(voice.file.length), sourceEnd),
             rate: clip.audioRate, pitch: Double(clipPitches[clip.id] ?? voice.pitch) / 100,
-            loopFirst: loopFirst, loopEnd: loopEnd)
+            loopFirst: loopFirst, loopEnd: loopEnd, generation: preparedTiming.mediaPreparationGeneration)
     }
     private func prepareSource(_ voice: Voice, position: Double) throws {
         guard let request = sourcePreparation(voice, position: position) else { return }
         if readySourcePreparations.removeValue(forKey: ObjectIdentifier(request.source)) == request { return }
         try request.perform()
+    }
+    func advanceMediaPreparationGeneration() {
+        preparedTiming.advanceMediaPreparationGeneration()
+        JarasDeferWaveformSeekIndex()
+        if seekDestination.progressivePosition != nil { seekDestination.cancel() }
+        #if os(macOS)
+        if idleCursorDebounce != nil { cancelVoicePreparation() }
+        #endif
+        if voicePreparation != nil { cancelVoicePreparation() }
     }
     func cancelDestinationPreparations() {
         subplayDestination.cancel()
@@ -3154,14 +3883,48 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
     }
 
     func pendingSeekPreparation(_ snapshot: ShowSnapshot, revision: UInt64, position: Double) -> Task<Void, Never>? {
-        prepareDestination(seekDestination, snapshot, revision: revision, position: position)
+        JarasDeferWaveformSeekIndex()
+        if prepareProgressiveStart(snapshot, revision: revision, position: position) { return nil }
+        return prepareDestination(seekDestination, snapshot, revision: revision, position: position)
+    }
+    private func prepareProgressiveStart(_ snapshot: ShowSnapshot, revision: UInt64, position: Double) -> Bool {
+        guard realtime, usesManualHardwareOutput, preparedSourceEnabled, self.revision == revision, directory != nil,
+              !snapshot.transport.subPlay.playing,
+              let song = snapshot.project.songs.first(where: { $0.id == snapshot.transport.songId }) else { return false }
+        let playing = snapshot.transport.playing
+        let scope = song.playbackScope(snapshot.transport, head: playing ? 1 : 0, destination: playing ? position : nil)
+        let candidates = playbackClipIndex.candidates(at: position, lookahead: 2).filter {
+            let clip = clips[$0].1
+            guard let path = clip.audioFile?.path else { return false }
+            return mediaPathIsAvailable(path) && !failedPlaybackFiles.contains(path) && scope.allows(fragmentPlaybackStarts[clip.id])
+        }
+        guard !candidates.isEmpty, candidates.allSatisfy({ index in
+            let clip = clips[index].1
+            guard let path = clip.audioFile?.path else { return false }
+            #if os(macOS)
+            let file = mediaReservations[path]?.header ?? files.file(for: path)
+            #else
+            let file = files.file(for: path)
+            #endif
+            let compatible = file.map { $0.processingFormat.channelCount <= 2 } ??
+                ["wav", "wave", "aiff", "aif", "mp3", "flac", "m4a", "aac", "ogg", "oga", "opus"].contains(URL(fileURLWithPath: path).pathExtension.lowercased())
+            return !clip.isProjectionMedia && compatible &&
+                clip.audioRate == 1 && (clipPitches[clip.id] ?? 0) == 0
+        }) else { return false }
+        cancelVoicePreparation()
+        #if os(macOS)
+        mediaReservationTask?.cancel()
+        mediaReservationNeedsRefresh = true
+        #endif
+        return prepareDestination(seekDestination, snapshot, revision: revision, position: position,
+                                  progressive: true) != nil
     }
 
     /// Reserve silent nodes until the decoder has finished. The outgoing head
     /// remains available while another destination is being prepared.
     private func prepareDestination(_ destination: DestinationPreparation, _ snapshot: ShowSnapshot,
-                                    revision: UInt64, position: Double) -> Task<Void, Never>? {
-        guard realtime, preparedSourceEnabled, snapshot.transport.playing,
+                                    revision: UInt64, position: Double, progressive: Bool = false) -> Task<Void, Never>? {
+        guard realtime, preparedSourceEnabled, snapshot.transport.playing || progressive,
               self.revision == revision, let directory = self.directory,
               let song = snapshot.project.songs.first(where: { $0.id == snapshot.transport.songId }) else { return nil }
         let key = idlePreparationKey(song: song.id, position: position, revision: revision)
@@ -3171,15 +3934,24 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         destination.key = key
         // Incoming heads use the destination's attachment bounds; a manual
         // seek also clears Ignore Next in the transport before it is committed.
-        let scope = song.playbackScope(snapshot.transport, head: 1, destination: position)
+        let playing = snapshot.transport.playing
+        let scope = song.playbackScope(snapshot.transport, head: playing ? 1 : 0, destination: playing ? position : nil)
         let candidates = playbackClipIndex.candidates(at: position, lookahead: 2).filter {
             let clip = clips[$0].1
-            return clip.audioFile != nil && scope.allows(fragmentPlaybackStarts[clip.id])
+            guard let path = clip.audioFile?.path else { return false }
+            return mediaPathIsAvailable(path) && !failedPlaybackFiles.contains(path) && scope.allows(fragmentPlaybackStarts[clip.id])
         }.map { clips[$0] }
         guard !candidates.isEmpty else { return nil }
+        if progressive {
+            destination.progressivePosition = position
+            destination.progressiveClips = Dictionary(candidates.map { ($0.1.id, .pending) }, uniquingKeysWith: { first, _ in first })
+        }
+        if progressive { JarasBeginMediaStartup() }
+        let batchBegan = ProcessInfo.processInfo.systemUptime
         destination.task = Task { @MainActor [weak self] in
             var completed = false
             defer {
+                if progressive { JarasEndMediaStartup() }
                 if let self {
                     let reserved = self.subplayReserved.removeValue(forKey: generation) ?? []
                     for voice in reserved where voice.gain.engine === self.engine {
@@ -3189,60 +3961,153 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
                     }
                     if destination.generation == generation {
                         destination.task = nil
-                        if !completed { destination.key = nil }
+                        if !completed { destination.cancel() }
                     }
                 }
             }
-            var yieldedAt = ProcessInfo.processInfo.systemUptime
-            for (track, clip) in candidates {
-                // Voice reuse and graph attachment still belong to this
-                // actor. Give input and drawing a chance between small batches.
-                if ProcessInfo.processInfo.systemUptime - yieldedAt >= 0.004 {
-                    await Task.yield()
-                    yieldedAt = ProcessInfo.processInfo.systemUptime
-                }
-                guard !Task.isCancelled, let self, self.directory == directory, self.revision == revision else { return }
-                guard let media = clip.audioFile, !self.failedPlaybackFiles.contains(media.path),
-                      !clip.isProjectionMedia || !self.silentVideoFiles.contains(media.path) else { continue }
-                do {
-                    let path = media.path
-                    let file: AVAudioFile
-                    if let cached = self.files.file(for: path) { file = cached }
-                    else {
-                        let url = directory.appendingPathComponent(path)
-                        let opened = try await AudioFileRead.prepare { cancelled in
-                            let reader = try AudioFileRead.openMedia(url, cancelled: cancelled)
-                            return IdleMedia(file: reader, playbackFile: reader, first: 0, frames: 0)
-                        }
-                        guard !Task.isCancelled, self.directory == directory, self.revision == revision else { return }
-                        self.files.remember(opened.file, for: path)
-                        file = opened.file
-                    }
-                    let voice = try self.takeVoice(track: track, clip: clip, file: file)
-                    JarasVoiceGain.setRenderEnabled(voice.gain, enabled: false)
-                    self.subplayReserved[generation, default: []].append(voice)
-                    if let request = self.sourcePreparation(voice, position: position) {
-                        // Await the child even after cancellation: a reserved
-                        // source cannot return to the pool while its DSP changes.
-                        self.readySourcePreparations[ObjectIdentifier(request.source)] = nil
-                        try await Task.detached(priority: .userInitiated) { try request.perform() }.value
-                        guard !Task.isCancelled, destination.generation == generation,
-                              self.directory == directory, self.revision == revision else { return }
-                        self.readySourcePreparations[ObjectIdentifier(request.source)] = request
-                    }
-                } catch {
-                    guard !Task.isCancelled, destination.generation == generation,
-                          self.directory == directory, self.revision == revision, !(error is CancellationError) else { return }
-                    if clip.isProjectionMedia, AudioFileRead.isVideoWithoutAudio(error) {
+            #if os(macOS)
+            guard let requests = self?.unopenedMediaHeaders(candidates, in: directory) else { return }
+            if !progressive && !requests.isEmpty {
+                // A cold USB handle can take longer to open than to prime.
+                // Open independent files together instead of awaiting each
+                // header before the next destination track can start.
+                let headers = await Self.readMediaHeaders(requests, priority: .userInitiated)
+                guard !Task.isCancelled, let self, destination.generation == generation,
+                      self.directory == directory, self.revision == revision else { return }
+                for header in headers { self.files.remember(header.file, for: header.path) }
+            }
+            #endif
+            // Replenish a slot as soon as any independent reader finishes.
+            // A slow file must not leave the entire next batch waiting.
+            let parallelism = progressive ? AudioFileRead.transportPreparationParallelism : Self.mediaPreparationParallelism
+            let profile = progressive && ProcessInfo.processInfo.environment["CATLIVE_PROFILE_LAYOUT"] == "1"
+            if profile { NSLog("CATLIVE_STARTUP_WORKERS %d", parallelism) }
+            var ready: [JarasPreparedClip] = []
+            @MainActor func fail(_ clip: AudioClip, _ error: Error) {
+                guard !Task.isCancelled, let self, destination.generation == generation,
+                      self.directory == directory, self.revision == revision else { return }
+                if let media = clip.audioFile, !(error is CancellationError) {
+                    if clip.isProjectionMedia && AudioFileRead.isVideoWithoutAudio(error) {
                         self.silentVideoFiles.insert(media.path)
                     } else { try? self.handlePlaybackMediaFailure(error, audio: media) }
                 }
+                if progressive { destination.progressiveClips[clip.id] = nil }
+            }
+            @MainActor func stage(_ track: UUID, _ clip: AudioClip, _ opened: IdleMedia) throws -> (SourcePreparation, Double)? {
+                try Task.checkCancellation()
+                guard let self, destination.generation == generation, self.directory == directory,
+                      self.revision == revision, let path = clip.audioFile?.path else { return nil }
+                self.files.remember(opened.file, for: path)
+                let live = progressive && destination.progressiveCommitted ? self.presentationPosition(
+                    head: 0, sampledAt: ProcessInfo.processInfo.systemUptime) ?? position : position
+                let onset = max(clip.startTime, position, live)
+                if progressive && onset >= clip.startTime + clip.duration {
+                    destination.progressiveClips[clip.id] = nil
+                    return nil
+                }
+                var voice = try self.takeVoice(track: track, clip: clip, file: opened.file, position: progressive ? onset : nil)
+                if progressive { voice.pitch = 0 }
+                JarasVoiceGain.setRenderEnabled(voice.gain, enabled: false)
+                self.subplayReserved[generation, default: []].append(voice)
+                guard let request = self.sourcePreparation(voice, position: onset) else {
+                    if progressive { destination.progressiveClips[clip.id] = nil }
+                    return nil
+                }
+                self.readySourcePreparations[ObjectIdentifier(request.source)] = nil
+                return (request, onset)
+            }
+            @MainActor func accept(_ request: SourcePreparation, _ clip: AudioClip, _ onset: Double) {
+                guard !Task.isCancelled, let self, destination.generation == generation,
+                      self.directory == directory, self.revision == revision else { return }
+                let owner = ObjectIdentifier(request.source)
+                self.readySourcePreparations[owner] = request
+                if progressive, let index = self.subplayReserved[generation]?.firstIndex(where: { $0.prepared === request.source }),
+                   let voice = self.subplayReserved[generation]?.remove(at: index) {
+                    destination.warmSources.insert(owner)
+                    destination.progressiveClips[clip.id] = .ready(position: onset)
+                    self.idleVoices[voice.track, default: []].insert(voice, at: 0)
+                }
+                ready.append(request.source)
+            }
+            await withTaskGroup(of: Void.self) { group in
+                defer { group.cancelAll() }
+                var inFlight = 0
+                #if os(macOS)
+                // Start cached/reserved stems before waiting for a first
+                // header read on any other file.
+                let cold = Set(requests.map(\.path))
+                let ordered = progressive && !cold.isEmpty
+                    ? candidates.filter { !cold.contains($0.1.audioFile?.path ?? "") }
+                        + candidates.filter { cold.contains($0.1.audioFile?.path ?? "") } : candidates
+                #else
+                let ordered = candidates
+                #endif
+                for (track, clip) in ordered {
+                    guard !Task.isCancelled, let self, self.directory == directory, self.revision == revision else { return }
+                    guard let media = clip.audioFile, !self.failedPlaybackFiles.contains(media.path),
+                          !clip.isProjectionMedia || !self.silentVideoFiles.contains(media.path) else { continue }
+                    let path = media.path
+                    #if os(macOS)
+                    let reservedHeader = self.mediaReservations[path]?.header
+                    #else
+                    let reservedHeader: AVAudioFile? = nil
+                    #endif
+                    let cached = (reservedHeader ?? self.files.file(for: path)).map {
+                        IdleMedia(file: $0, playbackFile: $0, first: 0, frames: 0)
+                    }
+                    group.addTask(priority: .userInitiated) {
+                        do {
+                            let dispatched = ProcessInfo.processInfo.systemUptime
+                            let opened: IdleMedia
+                            if let cached { opened = cached }
+                            else {
+                                opened = try await AudioFileRead.prepare(forTransport: progressive) { cancelled in
+                                    let reader = try AudioFileRead.openMedia(directory.projectMedia(path), cancelled: cancelled)
+                                    return IdleMedia(file: reader, playbackFile: reader, first: 0, frames: 0)
+                                }
+                            }
+                            let headerReady = ProcessInfo.processInfo.systemUptime
+                            guard let (request, onset) = try await stage(track, clip, opened) else { return }
+                            let graphReady = ProcessInfo.processInfo.systemUptime
+                            if progressive {
+                                try await AudioFileRead.prepare(forTransport: true) { cancelled in
+                                    if cancelled() { throw CancellationError() }
+                                    try request.perform(shortIdleStart: true, firstPageStart: true)
+                                }
+                            } else {
+                                try Task.checkCancellation()
+                                try request.perform()
+                            }
+                            let decoded = ProcessInfo.processInfo.systemUptime
+                            await accept(request, clip, onset)
+                            if profile {
+                                NSLog("CATLIVE_STARTUP_STEM file=%@ queued=%.2fms header=%.2fms graph=%.2fms prepare=%.2fms ready=%.2fms",
+                                      request.url.lastPathComponent, (dispatched - batchBegan) * 1000,
+                                      (headerReady - dispatched) * 1000, (graphReady - headerReady) * 1000,
+                                      (decoded - graphReady) * 1000, (ProcessInfo.processInfo.systemUptime - batchBegan) * 1000)
+                            }
+                        } catch { await fail(clip, error) }
+                    }
+                    inFlight += 1
+                    if inFlight == parallelism {
+                        _ = await group.next()
+                        inFlight -= 1
+                    }
+                }
+                await group.waitForAll()
             }
             guard !Task.isCancelled, let self, destination.generation == generation,
                   self.directory == directory, self.revision == revision else { return }
-            destination.warmSources = Set((self.subplayReserved[generation] ?? []).compactMap {
-                $0.prepared.map(ObjectIdentifier.init)
-            })
+            if !progressive {
+                destination.warmSources = Set((self.subplayReserved[generation] ?? []).compactMap {
+                    $0.prepared.map(ObjectIdentifier.init)
+                })
+            }
+            // Read the first playable window of every stem before any
+            // background worker extends it to the full rolling reserve.
+            if destination !== self.seekDestination {
+                for source in ready { source.prefillReserve() }
+            }
             completed = true
         }
         return destination.task
@@ -3250,7 +4115,23 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
     private func idlePreparationKey(song: UUID?, position: Double, revision: UInt64) -> String {
         "\(song?.uuidString ?? "")/\(revision)/\(position)"
     }
-    private func prepareIdleVoices(position: Double, revision: UInt64) {
+    #if os(macOS)
+    private func scheduleLightIdleCursor(position: Double, revision: UInt64, key: String) {
+        guard idleCursorDebounce == nil, preparationKey != key else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let delay: UInt64 = now - lastIdleCursorPreparation < 0.12 ? 100_000_000 : 0
+        lastIdleCursorPreparation = now
+        idleCursorDebounce = Task(priority: .utility) { @MainActor [weak self] in
+            if delay > 0 { do { try await Task.sleep(nanoseconds: delay) } catch { return } }
+            guard !Task.isCancelled else { return }
+            guard let self, self.lightIdleCursorKey == key, !self.transportWasRunning else { return }
+            self.idleCursorDebounce = nil
+            self.prepareIdleVoices(position: position, revision: revision, afterStop: false, shortIdleStart: true)
+        }
+    }
+    private var lastIdleCursorPreparation: TimeInterval = 0
+    #endif
+    private func prepareIdleVoices(position: Double, revision: UInt64, afterStop: Bool, shortIdleStart: Bool = false) {
         let key = idlePreparationKey(song: songID, position: position, revision: revision)
         guard preparationKey != key else { return }
         cancelVoicePreparation(); preparationKey = key
@@ -3258,7 +4139,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         if onsetPreparationKey != key { preparedOnsets.removeAll(keepingCapacity: true); onsetPreparationKey = key }
         let candidates: [(UUID, AudioClip)] = playbackClipIndex.candidates(at: position).compactMap { index in
             let entry = clips[index]
-            guard let path = entry.1.audioFile?.path, !failedPlaybackFiles.contains(path),
+            guard let path = entry.1.audioFile?.path, mediaPathIsAvailable(path), !failedPlaybackFiles.contains(path),
                   !entry.1.isProjectionMedia || !silentVideoFiles.contains(path) else { return nil }
             return entry
         }
@@ -3268,9 +4149,12 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         if candidates.isEmpty && clockedIdlePlayers.isEmpty { return }
         // Large sessions need both sides of the next transition ready before
         // playback. Preparing a second graph at a short loop boundary is late.
-        let reserveTransition = preparedSourceEnabled && candidates.count >= 32
+        let reserveTransition = !shortIdleStart && preparedSourceEnabled && candidates.count >= 32
         let upcoming = reserveTransition ? candidates.flatMap { [$0, $0] } : candidates
-        voicePreparation = Task { @MainActor [weak self] in
+        // Idle warming starts at a lower priority just after Stop. A new Play
+        // awaiting this task can boost it through the existing preparation gate.
+        let priority: TaskPriority = afterStop || shortIdleStart ? .utility : .userInitiated
+        voicePreparation = Task(priority: priority) { @MainActor [weak self] in
             #if os(macOS)
             let logTiming = ProcessInfo.processInfo.environment["CATLIVE_BUFFERED_MAC_AUDIO_DIAGNOSTICS"] == "1"
             let startedAt = ProcessInfo.processInfo.systemUptime
@@ -3302,17 +4186,87 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
                 #endif
             }
             #if os(macOS)
-            if let self, self.preparedSourceEnabled, self.bufferedOutput != nil,
+            if let self, !shortIdleStart, self.preparedSourceEnabled, self.bufferedOutput != nil,
                ProcessInfo.processInfo.environment["CATLIVE_COLD_GRAPH_PREPARATION"] != "0",
                !self.renderEnabled, self.voices.isEmpty, self.idleVoices.isEmpty,
                !upcoming.isEmpty {
                 self.preparationGraphGeneration = generation
-                self.stopEngine()
+                self.bufferedOutput?.suspendGraph()
+                self.engine.stop()
+            }
+            #endif
+            #if os(macOS)
+            if let self, self.preparedSourceEnabled, let directory = self.directory {
+                // Video and unsupported sources keep their cancellable fallback.
+                let requests = self.unopenedMediaHeaders(candidates, in: directory)
+                if !requests.isEmpty {
+                    let began = logTiming ? ProcessInfo.processInfo.systemUptime : 0
+                    let headers = await Self.readMediaHeaders(requests, priority: priority)
+                    if logTiming { mediaTime += ProcessInfo.processInfo.systemUptime - began }
+                    guard !Task.isCancelled, self.preparationGeneration == generation,
+                          self.directory == directory, !self.transportWasRunning else { return }
+                    for header in headers { self.files.remember(header.file, for: header.path) }
+                }
             }
             #endif
             var required: [UUID: [(AVAudioFormat, Double)]] = [:]
             var preparedPlayers = Set<ObjectIdentifier>()
             var playersToWarm: [Voice] = []
+            var pending: [(voice: Voice, request: SourcePreparation)] = []
+            var idleSourcesToPrefill: [JarasPreparedClip] = []
+            let parallelism = Self.mediaPreparationParallelism
+            @MainActor func finishBatch() async {
+                guard let self, !Task.isCancelled, self.preparationGeneration == generation,
+                      !self.transportWasRunning else { return }
+                #if os(macOS)
+                let sourceStarted = logTiming ? ProcessInfo.processInfo.systemUptime : 0
+                defer { if logTiming { sourceTime += ProcessInfo.processInfo.systemUptime - sourceStarted } }
+                #endif
+                let work = pending.compactMap { entry -> (request: SourcePreparation, clip: AudioClip, index: Int)? in
+                    var voice = entry.voice
+                    guard let index = self.idleVoices[voice.track]?.firstIndex(where: { $0.player === voice.player })
+                    else { return nil }
+                    self.idleVoices[voice.track]!.remove(at: index)
+                    voice.resetPreparedMixerIfNeeded()
+                    self.subplayReserved[generation, default: []].append(voice)
+                    self.readySourcePreparations[ObjectIdentifier(entry.request.source)] = nil
+                    return (entry.request, voice.clip, index)
+                }
+                pending.removeAll(keepingCapacity: true)
+                await withTaskGroup(of: (Int, Result<Void, Error>).self) { group in
+                    for (index, entry) in work.enumerated() {
+                        let request = entry.request
+                        group.addTask(priority: priority) {
+                            (index, Result { try Task.checkCancellation(); try request.perform(shortIdleStart: shortIdleStart) })
+                        }
+                    }
+                    for await (index, result) in group {
+                        guard !Task.isCancelled, self.preparationGeneration == generation else { continue }
+                        let entry = work[index]
+                        switch result {
+                        case .success:
+                            self.readySourcePreparations[ObjectIdentifier(entry.request.source)] = entry.request
+                            idleSourcesToPrefill.append(entry.request.source)
+                        case .failure(let error):
+                            guard let media = entry.clip.audioFile, !(error is CancellationError) else { continue }
+                            if entry.clip.isProjectionMedia && AudioFileRead.isVideoWithoutAudio(error) {
+                                self.silentVideoFiles.insert(media.path)
+                            } else if self.realtime {
+                                try? self.handlePlaybackMediaFailure(error, audio: media)
+                            } else { self.onError(error) }
+                        }
+                    }
+                }
+                // Keep each graph reserved until its child has fully drained.
+                // Restore selection order even with multiple clips on a track.
+                let reserved = self.subplayReserved.removeValue(forKey: generation) ?? []
+                for (voice, entry) in zip(reserved.reversed(), work.reversed()) where voice.gain.engine === self.engine {
+                    if self.tracks[voice.track] != nil {
+                        let index = min(entry.index, self.idleVoices[voice.track, default: []].count)
+                        self.idleVoices[voice.track, default: []].insert(voice, at: index)
+                    } else { self.detach(voice) }
+                }
+            }
             var yieldedAt = ProcessInfo.processInfo.systemUptime
             for (track, clip) in upcoming {
                 // Bound control-thread work without forcing a complete SwiftUI
@@ -3332,7 +4286,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
                     // Prepared sources only inspect this file's metadata. Keep
                     // one reference per media path; their PCM reader is shared
                     // separately. Legacy players still own mutable readers.
-                    let url = self.files.file(for: source.path)?.url ?? directory.appendingPathComponent(source.path)
+                    let url = self.files.file(for: source.path)?.url ?? directory.projectMedia(source.path)
                     let transportStart = self.realtime
                     let allowsPreparedSource = self.preparedSourceEnabled
                     let cachedFile = allowsPreparedSource ? self.files.file(for: source.path).flatMap {
@@ -3407,11 +4361,13 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
                         let format = file.processingFormat
                         let timing = self.preparedTiming
                         let preparedSource = allowsPreparedSource && format.channelCount <= 2
+                        let outputSliceFrames = self.voiceOutputSliceFrames
                         #if os(macOS)
                         let allocationStarted = logTiming ? ProcessInfo.processInfo.systemUptime : 0
                         #endif
-                        let nodes = await Task.detached(priority: .userInitiated) {
-                            UnattachedVoice(format: format, timing: timing, preparedSource: preparedSource)
+                        let nodes = await Task.detached(priority: priority) {
+                            UnattachedVoice(format: format, timing: timing, preparedSource: preparedSource,
+                                            outputSliceFrames: outputSliceFrames)
                         }.value
                         guard !Task.isCancelled, self.preparationGeneration == generation, self.preparationKey == key,
                               self.directory == directory, !self.transportWasRunning else { return }
@@ -3432,29 +4388,10 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
                         $0.file.processingFormat.isEqual(file.processingFormat) && ($0.prepared != nil || abs($0.clip.audioRate - clip.audioRate) < 0.000001)
                     }).prefix(count).last, voice.prepared != nil {
                         voice.clip = clip; voice.file = file
-                        if let index = self.idleVoices[track]?.firstIndex(where: { $0.player === voice.player }) {
-                            self.idleVoices[track]!.remove(at: index)
-                        }
-                        self.subplayReserved[generation, default: []].append(voice)
-                        if let request = self.sourcePreparation(voice, position: max(position, clip.startTime)) {
-                            let source = ObjectIdentifier(request.source)
-                            if self.readySourcePreparations[source] != request {
-                                #if os(macOS)
-                                let sourceStarted = logTiming ? ProcessInfo.processInfo.systemUptime : 0
-                                defer { if logTiming { sourceTime += ProcessInfo.processInfo.systemUptime - sourceStarted } }
-                                #endif
-                                self.readySourcePreparations[source] = nil
-                                try await Task.detached(priority: .userInitiated) { try request.perform() }.value
-                                guard !Task.isCancelled, self.preparationGeneration == generation else { return }
-                                self.readySourcePreparations[source] = request
-                            }
-                        }
-                        // Only a completed decoder can return its source to the
-                        // control-side pool, including after a canceled Play.
-                        self.subplayReserved[generation]?.removeAll { $0.player === voice.player }
-                        if voice.gain.engine === self.engine {
-                            if self.tracks[track] != nil { self.idleVoices[track, default: []].append(voice) }
-                            else { self.detach(voice) }
+                        if let request = self.sourcePreparation(voice, position: max(position, clip.startTime)),
+                           self.readySourcePreparations[ObjectIdentifier(request.source)] != request {
+                            pending.append((voice, request))
+                            if pending.count == parallelism { await finishBatch() }
                         }
                         continue
                     }
@@ -3482,6 +4419,11 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
                     // Keep warming valid stems after an inaccessible source.
                     continue
                 }
+            }
+            if !pending.isEmpty { await finishBatch() }
+            guard !Task.isCancelled, self?.preparationGeneration == generation else { return }
+            if !shortIdleStart {
+                for source in idleSourcesToPrefill { source.prefillReserve() }
             }
             #if os(macOS)
             guard !Task.isCancelled, let self, self.preparationGeneration == generation, !self.transportWasRunning else { return }
@@ -3668,7 +4610,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         guard let voice = voices.removeValue(forKey: key) else { return }
         if let position, voice.clip.muted != true, voice.clip.fxBypassed != true, (voice.clip.gain ?? 1) > 0,
            let settings = voice.clip.fx, voice.effects != nil {
-            var duration = voice.effects?.triggerTailDuration ?? 0
+            var duration = voice.effects?.sampleEffectTailDuration ?? 0
             if settings.delayEnabled && settings.delayMix > 0 {
                 let repeats = settings.feedback <= 0 ? 1 : max(1, ceil(log(0.001) / log(settings.feedback / 100)))
                 duration += min(120, settings.delayTime * repeats)
@@ -3681,8 +4623,74 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
                 return
             }
         }
-        recycle(voice)
+        if realtime, position != nil {
+            // A row of stems can end on the same sample. Close their gates
+            // together, then reuse the existing bounded retirement queue for
+            // converter and effect resets. Rendered exports stay synchronous.
+            retireSilently(voice, suspendingSource: false)
+        } else { recycle(voice) }
     }
+    private func updateItemContinuations(previousSong: Song?) {
+        let oldContinuations = itemContinuations
+        itemContinuations.removeAll(keepingCapacity: true)
+        guard let previousSong, previousSong.id == songID else { return }
+        let priorTracks = Dictionary(uniqueKeysWithValues: previousSong.tracks.map { ($0.id, $0) })
+        let changedTracks = Set(tracks.values.lazy.filter { priorTracks[$0.id]?.clips != $0.clips }.map(\.id))
+        let previousSuccessors = Set(oldContinuations.values)
+        var byTrack: [UUID: [AudioClip]] = [:]
+        for (track, clip) in clips where clipFragments[clip.id]?.count == 1 &&
+            (changedTracks.contains(track) || oldContinuations[clip.id] != nil || previousSuccessors.contains(clip.id)) {
+            byTrack[track, default: []].append(clip)
+        }
+        for (track, items) in byTrack where items.count > 1 && tracks[track]?.fx?.activeWaveLFO == nil {
+            let originals = Dictionary(uniqueKeysWithValues: (priorTracks[track]?.clips ?? []).map { ($0.id, $0) })
+            let ordered = items.sorted { $0.startTime < $1.startTime }
+            var chainSourceEnd: Double?
+            for (left, right) in zip(ordered, ordered.dropFirst()).reversed() {
+                let leftEnd = left.sourceOffset + left.duration * left.audioRate
+                guard (oldContinuations[left.id] == right.id ||
+                       wasSplit(left, right: right, before: originals[left.id], isNew: originals[right.id] == nil)),
+                      left.audioFile == right.audioFile, left.loopLength == nil, right.loopLength == nil,
+                      left.midi == nil, right.midi == nil, left.elasticPoints?.isEmpty != false, right.elasticPoints?.isEmpty != false,
+                      abs(left.startTime + left.duration - right.startTime) < 0.000001,
+                      abs(leftEnd - right.sourceOffset) < 0.000001,
+                      abs(left.audioRate - right.audioRate) < 0.000001,
+                      left.regionOwnerID == right.regionOwnerID,
+                      left.fx == right.fx, left.fxBypassed == right.fxBypassed, left.fx?.activeWaveLFO == nil,
+                      left.automation?.enabled != true, right.automation?.enabled != true,
+                      left.gain == right.gain, left.muted == right.muted, left.pan == right.pan,
+                      left.channelMode == right.channelMode, left.phaseInverted == right.phaseInverted,
+                      left.normalizationGain == right.normalizationGain,
+                      (left.fadeOut ?? 0) == 0, (right.fadeIn ?? 0) == 0 else {
+                    chainSourceEnd = nil
+                    continue
+                }
+                let end = chainSourceEnd ?? right.sourceOffset + right.duration * right.audioRate
+                contiguousNext[left.id] = right.id
+                contiguousPrevious[right.id] = left.id
+                contiguousSourceEnd[left.id] = end
+                contiguousSourceEnd[right.id] = end
+                itemContinuations[left.id] = right.id
+                chainSourceEnd = end
+            }
+        }
+        // Replace an old source queue if its successor moved, shrank, or
+        // changed processing after it had already been scheduled.
+        for (key, voice) in Array(voices) where voice.continuousSource &&
+            (oldContinuations[key.clip] != nil || itemContinuations[key.clip] != nil) {
+            let end = contiguousSourceEnd[key.clip] ?? 0
+            let expected = min(voice.file.length, AVAudioFramePosition(end * voice.file.processingFormat.sampleRate))
+            if abs(expected - voice.scheduledSourceEnd) > 1 { remove(key) }
+        }
+    }
+
+    private func wasSplit(_ left: AudioClip, right: AudioClip, before: AudioClip?, isNew: Bool) -> Bool {
+        guard let before, isNew else { return false }
+        return before.audioFile == left.audioFile && abs(before.startTime - left.startTime) < 0.000001 &&
+            abs(before.sourceOffset - left.sourceOffset) < 0.000001 &&
+            abs(before.startTime + before.duration - right.startTime - right.duration) < 0.000001
+    }
+
     /// Tempo sections of one continuous file share the decoder and stretcher.
     /// Only their rate changes; there is no new preroll at an internal marker.
     private func advanceContiguousVoices(head: Int, position: Double) {
@@ -3692,8 +4700,11 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
             while voice.clip.startTime + voice.clip.duration <= position,
                   let next = contiguousNext[key.clip], let index = clipIndices[next], voices[VoiceKey(clip: next, head: head)] == nil {
                 let successor = clips[index].1
-                voices[key] = nil; key = VoiceKey(clip: next, head: head)
+                let crossesItemBoundary = itemContinuations[key.clip] != nil
+                setVoice(nil, for: key)
+                key = VoiceKey(clip: next, head: head)
                 voice.clip = successor
+                if crossesItemBoundary { applyNormalization(to: &voice); applyItemGain(voice) }
                 voice.pitch = clipPitches[next] ?? voice.pitch
                 configureStretch(voice, rate: successor.audioRate, pitch: voice.pitch)
                 setVoice(voice, for: key)
@@ -3714,6 +4725,8 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         }
     }
     private func applyNormalization(to voice: inout Voice) {
+        voice.effects?.trackWaveLFO = tracks[voice.track]?.fx?.activeWaveLFO
+        voice.effects?.setOverlapEnvelope(overlapEnvelopes[voice.clip.id])
         voice.effects?.updateItemFade(voice.clip)
         voice.effects?.setSourceGain(voice.clip.normalizationGain ?? 1)
         voice.effects?.setSourceChannelMode(voice.clip.channelMode ?? 0)
@@ -3722,7 +4735,8 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
     }
     private func applyItemGain(_ voice: Voice, gain: Double? = nil, muted: Bool? = nil) {
         let linear = gain ?? voice.clip.gain ?? 1
-        let silent = recordingItemTracks.contains(voice.track) || (muted ?? (voice.clip.muted == true)) || linear <= 0
+        let silent = recordingItemTracks.contains(voice.track) || soloRoutingOnlyTracks.contains(voice.track) ||
+            (muted ?? (voice.clip.muted == true)) || linear <= 0
         // Use the stable source stage, before every item insert. The final
         // voice node remains a unity/mute render gate; it must not amplify a
         // limiter's output or reconnect a player that already has queued PCM.
@@ -3749,6 +4763,9 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
                 if var tail = effectTails[key] { update(&tail.voice.clip); applyNormalization(to: &tail.voice); effectTails[key] = tail }
             }
         }
+    }
+    func previewWaveLFO(_ id: UUID, envelope: WaveLFOEnvelope) {
+        previewFade(id) { $0.fx?.waveLFO = envelope }
     }
     func previewItemFade(_ id: UUID, fadeIn: Bool, seconds: Double) {
         guard seconds.isFinite, seconds >= 0 else { return }
@@ -3808,6 +4825,24 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
             chain.observe(analysisEffects[voice.clip.id.uuidString] ?? [])
             voice.effects = chain
         }
+        #if os(macOS)
+        if let effects = voice.effects, let directory, let file = voice.clip.audioFile,
+           settings.externalPlugins?.contains(where: { $0.usesARA && settings.inserted.contains($0.effectKey) }) == true {
+            let item = voice.clip
+            let url = file.path.hasPrefix("/") ? URL(fileURLWithPath: file.path) : directory.projectMedia(file.path)
+            let media: [String: Any] = ["id": item.id.uuidString, "name": item.name, "path": file.path,
+                "file": url.path, "start": item.startTime, "duration": item.duration,
+                "offset": item.sourceOffset, "rate": item.audioRate]
+            let timing = pluginTempoSections.map {
+                ["start": $0.start, "bpm": $0.bpm, "beats": Double($0.beats), "unit": Double($0.unit)]
+            }
+            let compatible = item.loopLength == nil && item.elasticPoints?.isEmpty != false &&
+                (item.pitchSemitones ?? 0) == 0 && (item.channelMode ?? 0) == 0 && item.phaseInverted != true
+            effects.configureARATimeline(["name": item.name, "clips": [media], "tempo": timing,
+                "playbackCompatible": compatible, "itemScoped": true] as NSDictionary)
+            effects.allowARAPlayback(compatible)
+        } else { voice.effects?.configureARATimeline(nil) }
+        #endif
         var effective = settings
         if voice.clip.fxBypassed == true {
             effective.eqEnabled = false; effective.compressorEnabled = false; effective.limiterEnabled = false
@@ -3880,11 +4915,23 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
                     previous.isEnabled(key) != settings.isEnabled(key)
             }
             for (key, sampler) in samplers where key.track == track && !settings.isEnabled(key.effect) { sampler.silence() }
-            if previous.arpeggiatesMIDI != settings.arpeggiatesMIDI {
-                releaseTrackMIDI(track)
-                midiPlanRevision = nil
-            }
+            if previous.arpeggiatesMIDI != settings.arpeggiatesMIDI { releaseTrackMIDI(track) }
+            if previous.midiArpeggio != settings.midiArpeggio { midiPlanRevision = nil }
             tracks[track]?.fx = settings
+            if previous.activeWaveLFO != settings.activeWaveLFO {
+                let envelope = settings.activeWaveLFO
+                for voice in voices.values where voice.track == track {
+                    voice.effects?.trackWaveLFO = envelope
+                    voice.effects?.updateItemFade(voice.clip)
+                }
+                for voice in idleVoices[track] ?? [] {
+                    voice.effects?.trackWaveLFO = envelope
+                    voice.effects?.updateItemFade(voice.clip)
+                }
+            }
+            #if os(macOS)
+            if let effects = trackBuses[track]?.effects { configureTrackARA(track, settings: settings, effects: effects) }
+            #endif
             trackBuses[track]?.effects.apply(settings)
             if instrumentsChanged {
                 syncInstruments(only: track)
@@ -3910,6 +4957,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
             guard let index = settings.externalPlugins?.firstIndex(where: { $0.id == plugin.id }) else { return }
             settings.externalPlugins?[index].componentState = plugin.componentState
             settings.externalPlugins?[index].controllerState = plugin.controllerState
+            settings.externalPlugins?[index].araState = plugin.araState
         }
         func remember(_ settings: inout NativeFXSettings?) {
             guard var value = settings else { return }; remember(&value); settings = value
@@ -4130,7 +5178,19 @@ for (key, sampler) in samplers where key.track == id {
         InstrumentKeyboardState.shared.reset(track: id)
     }
     private func refreshSoloEligibility() {
-        soloAudibleTracks = TrackHierarchy.soloAudibleTracks(Array(tracks.values))
+        let routing = TrackHierarchy.soloRouting(Array(tracks.values))
+        soloAudibleTracks = routing?.audible
+        let routingOnly = routing?.routingOnly ?? []
+        let changed = soloRoutingOnlyTracks.symmetricDifference(routingOnly)
+        soloRoutingOnlyTracks = routingOnly
+        guard !changed.isEmpty else { return }
+        for voice in voices.values where changed.contains(voice.track) { applyItemGain(voice) }
+        for tail in effectTails.values where changed.contains(tail.voice.track) { applyItemGain(tail.voice) }
+        for id in changed {
+            inputMonitors[id]?.gate.outputVolume = !routingOnly.contains(id) && tracks[id]?.inputMonitoring != false ? 1 : 0
+            if routingOnly.contains(id) { releaseTrackMIDI(id) }
+            applyInstrumentLevels(only: id)
+        }
     }
     private func updateLoopGainContext(song: Song, transport: TransportState, revision: UInt64) -> Set<UUID> {
         let rules = transport.multiLoop?.tracks ?? []
@@ -4213,7 +5273,8 @@ for (key, sampler) in samplers where key.track == id {
             let voice = fx.settings(for: key.effect)
             let settings = voice.instrumentParameters ?? InstrumentLibrary.parameters(voice.instrumentID)
             let controllerVolume = settings.controllers?.volume ?? 0
-            sampler.setGain(!fx.isEnabled(key.effect) || controllerVolume <= -96 ? -96 : settings.gain + controllerVolume, pan: 0)
+            let silent = soloRoutingOnlyTracks.contains(key.track) || !fx.isEnabled(key.effect) || controllerVolume <= -96
+            sampler.setGain(silent ? -96 : settings.gain + controllerVolume, pan: 0)
             sampler.setEnvelopeAttack(settings.attack, hold: settings.hold, decay: settings.decay, sustain: settings.sustain, release: settings.release)
             let category = InstrumentLibrary.category(voice.instrumentID)
             let controllers = settings.controllers ?? InstrumentLibrary.controllers(category)
@@ -4243,7 +5304,11 @@ for (key, sampler) in samplers where key.track == id {
                 continue
             }
             retiredTrackEffects.remove(id)
-            bus.effects.apply(track.fx ?? NativeFXSettings())
+            let effects = track.fx ?? NativeFXSettings()
+            #if os(macOS)
+            configureTrackARA(id, settings: effects, effects: bus.effects)
+            #endif
+            bus.effects.apply(effects)
             applyTrackGate(id)
             JarasEqualizer.setInputPan(bus.controls, pan: track.pan)
             applyTrackRoutes(track, bus: bus)
@@ -4537,7 +5602,8 @@ for (key, sampler) in samplers where key.track == source.track { sampler.setSequ
                 // graph but the gate stops all upstream plugin render work.
                 guard song.playbackScope(transport, head: head).allows(song.playbackItemStart(clip)),
                       song.allowsExclusiveSubplay(transport,head:head,track:plan.track,owner:clip.regionOwnerID,selectedTracks:Set(latestPlayback?.snapshot.project.regionSetlist?.subplayExclusiveTrackIDs ?? [])),
-                      !recordingItemTracks.contains(plan.track), clip.muted != true, clip.startTime < position + 2,
+                      !recordingItemTracks.contains(plan.track), !soloRoutingOnlyTracks.contains(plan.track),
+                      clip.muted != true, clip.startTime < position + 2,
                       clip.startTime + clip.duration > position - 1 else { continue }
                 let existed = midiTakeVoices[key] != nil
                 guard let voice = preparedMIDITakeVoice(for: key, track: plan.track) else { continue }
@@ -4644,13 +5710,16 @@ for (key, sampler) in samplers where key.track == source.track { sampler.setSequ
             let clock = realtime ? AVAudioTime.seconds(forHostTime: anchor?.host ?? mach_absolute_time()) : Double(engine.manualRenderingSampleTime) / hardwareFormat.sampleRate
             let start = head == 0 && transport.loop.enabled ? transport.loop.start ?? 0 : 0
             let end = head == 0 && transport.loop.enabled ? transport.loop.end ?? 0 : 0
+            func runs(_ track: UUID) -> Bool {
+                running && !recordingItemTracks.contains(track) && !soloRoutingOnlyTracks.contains(track)
+            }
 
-            for (key, sampler) in samplers { sampler.sequenceHead(Int32(head), position: startPosition, clock: clock, running: running && !recordingItemTracks.contains(key.track), loopStart: start, loopEnd: end) }
+            for (key, sampler) in samplers { sampler.sequenceHead(Int32(head), position: startPosition, clock: clock, running: runs(key.track), loopStart: start, loopEnd: end) }
 
-            for (id, bus) in trackBuses { bus.effects.drumClock(head: head, position: startPosition, clock: clock, running: running && !recordingItemTracks.contains(id), loopStart: start, loopEnd: end) }
+            for (id, bus) in trackBuses { bus.effects.drumClock(head: head, position: startPosition, clock: clock, running: runs(id), loopStart: start, loopEnd: end) }
 
             #if os(macOS)
-            for (id, bus) in trackBuses { bus.effects.setMIDISequenceClock(head: head, position: startPosition, clock: clock, running: running && !recordingItemTracks.contains(id), loopStart: start, loopEnd: end) }
+            for (id, bus) in trackBuses { bus.effects.setMIDISequenceClock(head: head, position: startPosition, clock: clock, running: runs(id), loopStart: start, loopEnd: end) }
             #endif
         }
     }
@@ -4679,7 +5748,9 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
     private var virtualNoteTargets: [UInt8: [UUID: UInt8]] = [:]
     private struct LiveArpeggiator {
         var held: [UInt16: UInt8] = [:]
-        var previousPitch = -1
+        var pressed: [UInt16] = []
+        var step = 0
+        var parameters: NativeArpeggiatorSettings?
         var sounding: UInt16?
         var task: Task<Void, Never>?
     }
@@ -4741,6 +5812,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
     }
     static let drumLearningNote = Notification.Name("CatLive.Drummer.learn")
     private func sendInstrumentMIDI(_ track: UUID, status: UInt8, number: UInt8, value: UInt8) {
+        if status & 0xf0 == 0x90, value > 0, soloRoutingOnlyTracks.contains(track) { return }
         trackBuses[track]?.effects.drumMIDI(status, number, value)
         #if os(macOS)
         trackBuses[track]?.effects.sendExternalMIDI(status: status, number: number, value: value)
@@ -4763,9 +5835,16 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         let kind = status & 0xf0
         let key = (UInt16(status & 0x0f) << 7) | UInt16(number & 127)
         if kind == 0x90, value > 0 {
-            liveArpeggiators[id, default: LiveArpeggiator()].held[key] = value
+            if liveArpeggiators[id]?.held[key] == nil {
+                liveArpeggiators[id, default: LiveArpeggiator()].pressed.append(key)
+                liveArpeggiators[id]?.step = 0
+            }
+            liveArpeggiators[id]?.held[key] = value
         } else if kind == 0x80 || kind == 0x90 {
-            liveArpeggiators[id]?.held[key] = nil
+            if liveArpeggiators[id]?.held.removeValue(forKey: key) != nil {
+                liveArpeggiators[id]?.pressed.removeAll { $0 == key }
+                liveArpeggiators[id]?.step = 0
+            }
             if liveArpeggiators[id]?.held.isEmpty == true { stopLiveArpeggiator(id) }
             return
         } else {
@@ -4776,25 +5855,36 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         guard liveArpeggiators[id]?.task == nil else { return }
         liveArpeggiators[id]?.task = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled, let state = self.liveArpeggiators[id], !state.held.isEmpty {
-                guard self.armedInstrumentTracks.contains(id), self.tracks[id]?.fx?.arpeggiatesMIDI == true else {
+                guard self.armedInstrumentTracks.contains(id), let parameters = self.tracks[id]?.fx?.midiArpeggio else {
                     self.stopLiveArpeggiator(id); return
                 }
-                let notes = state.held.keys.sorted {
+                let notes = parameters.direction == 3 ? state.pressed : state.pressed.sorted {
                     ($0 & 127, $0 >> 7) < ($1 & 127, $1 >> 7)
                 }
-                guard let note = notes.first(where: { Int($0 & 127) > state.previousPitch }) ?? notes.first,
-                      let velocity = state.held[note] else { return }
+                let step = state.parameters == parameters ? state.step : 0
+                let choice = parameters.step(step, count: notes.count) { Int(notes[$0] & 127) }
+                let source = notes[choice.note]
+                guard let velocity = state.held[source] else { return }
+                let note = source + UInt16(choice.transpose)
                 let snapshot = self.latestPlayback?.snapshot
                 let song = snapshot?.project.songs.first { $0.id == snapshot?.transport.songId }
-                let bpm = song?.tempoSection(at: snapshot?.transport.position ?? 0).bpm ?? self.tempo ?? 120
-                let length = MIDIArpeggiator.interval(bpm: bpm)
-                self.liveArpeggiators[id]?.previousPitch = Int(note & 127)
+                let position = self.presentationPosition(head: 0, sampledAt: CACurrentMediaTime()) ?? snapshot?.transport.position ?? 0
+                let bpm = song?.tempoSection(at: position).bpm ?? self.tempo ?? 120
+                let length = parameters.interval(transportBPM: bpm)
+                self.liveArpeggiators[id]?.parameters = parameters
+                self.liveArpeggiators[id]?.step = step + 1
                 self.liveArpeggiators[id]?.sounding = note
+                let started = DispatchTime.now().uptimeNanoseconds
                 self.sendInstrumentMIDI(id, status: 0x90 | UInt8(note >> 7), number: UInt8(note & 127), value: velocity)
                 do {
-                    try await Task.sleep(nanoseconds: UInt64(length * MIDIArpeggiator.gate * 1e9))
+                    let gateEnd = started + UInt64(length * parameters.gateFraction * 1e9)
+                    let next = started + UInt64(length * 1e9)
+                    let beforeGate = DispatchTime.now().uptimeNanoseconds
+                    if gateEnd > beforeGate { try await Task.sleep(nanoseconds: gateEnd - beforeGate) }
+                    guard !Task.isCancelled else { return }
                     self.stopArpeggioNote(id)
-                    try await Task.sleep(nanoseconds: UInt64(length * (1 - MIDIArpeggiator.gate) * 1e9))
+                    let afterGate = DispatchTime.now().uptimeNanoseconds
+                    if next > afterGate { try await Task.sleep(nanoseconds: next - afterGate) }
                 } catch { return }
             }
         }
@@ -5057,7 +6147,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         }
         let soundChanged = clickSoundPath != track.clickSound?.path || clickSample == nil
         if soundChanged {
-            let url = track.clickSound.map { directory!.appendingPathComponent($0.path) }
+            let url = track.clickSound.map { directory!.projectMedia($0.path) }
             if let url, !FileManager.default.fileExists(atPath: url.path) {
                 clickSample = Data() // Opening with missing media keeps the custom click silent.
             } else { clickSample = try ClickAudioSample.load(sampleRate: hardwareFormat.sampleRate, url: url) }
@@ -5092,7 +6182,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
                 let sections = ClickTrackProgram.sections(song: song, track: track, transport: transport,
                     head: index, selectedTracks: selectedTracks)
                 if clickSections[index] != sections {
-                    let values = sections.map { ["start": $0.start, "end": $0.end, "origin": $0.origin, "bpm": $0.bpm,
+                    let values = sections.map { ["start": $0.start, "end": $0.end, "origin": $0.origin, "bpm": $0.bpm, "bpmSlope": $0.bpmSlope,
                         "beats": Double($0.beats), "unit": Double($0.unit)] }
                     click.setClickSections(values, sound: clickSample ?? Data())
                     clickSections[index] = sections
@@ -5123,7 +6213,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
                         let sounds = try cached ?? request.make()
                         let sections = song.tempoSections(until: max(song.duration, (song.markers?.map(\.position).max() ?? 0) + 1))
                         let program = JarasMetronomeGenerator.prepareSections(sections.map {
-                            ["start": $0.start, "bpm": $0.bpm, "beats": $0.beats, "unit": $0.unit]
+                            ["start": $0.start, "bpm": $0.bpm, "bpmSlope": $0.bpmSlope, "beats": $0.beats, "unit": $0.unit]
                         }, soundA: sounds.accent, soundB: sounds.regular, mode: mode)
                         if cancelled() { throw CancellationError() }
                         return PreparedMetronome(sounds: sounds, sections: sections, program: program)
@@ -5159,6 +6249,46 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
             loopStart: transport.loop.enabled ? transport.loop.start ?? 0 : 0, loopEnd: transport.loop.enabled ? transport.loop.end ?? 0 : 0,
             sampleTime: sample.map(Double.init) ?? .nan)
     }
+
+    private func updateClipPitches(_ song: Song) {
+        clipPitches.removeAll(keepingCapacity: true)
+        clipPitches.reserveCapacity(clips.count)
+        for (_, clip) in clips {
+            clipPitches[clip.id] = Float((clip.pitchSemitones ?? 0) * 100)
+        }
+
+        let pitched = song.parts.filter { $0.semitones != 0 }
+        guard !pitched.isEmpty else { return }
+        let hierarchy = TrackHierarchy(song.tracks)
+        var regionsByTrack: [UUID: [UUID: Int]] = [:]
+        for region in pitched {
+            let targets = song.pitchTargets(region)
+            var included = targets.tracks.union(targets.groups)
+            for group in targets.groups { included.formUnion(hierarchy.descendants(of: group)) }
+            for track in included { regionsByTrack[track, default: [:]][region.id] = region.semitones }
+        }
+
+        var owners: [PitchRange: UUID?] = [:]
+        for track in song.tracks where track.kind == .standard {
+            guard let regions = regionsByTrack[track.id] else { continue }
+            for source in track.clips where source.frozenMIDI != true && source.renderedTiming != true {
+                guard let fragments = clipFragments[source.id] else { continue }
+                let range = PitchRange(start: source.startTime, end: source.startTime + source.duration, preferred: source.regionOwnerID)
+                let owner: UUID?
+                if let cached = owners[range] {
+                    owner = cached
+                } else {
+                    owner = song.regionOwnerForMedia(at: range.start, end: range.end, preferred: range.preferred)
+                    owners.updateValue(owner, forKey: range)
+                }
+                guard let owner, let semitones = regions[owner] else { continue }
+                for fragment in fragments {
+                    clipPitches[fragment] = Float(((source.pitchSemitones ?? 0) + Double(semitones)) * 100)
+                }
+            }
+        }
+    }
+
     func update(_ snapshot: ShowSnapshot, revision: UInt64, sampledAt: Double = ProcessInfo.processInfo.systemUptime) throws {
         if snapshot.transport.subPlay.playing, subplayDestination.task == nil, subplayDestination.key != nil {
             subplayDestination.cancel()
@@ -5171,7 +6301,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         // Existing tracks, monitored input, instruments and playing tabs keep
         // their prepared graph and plugin instances.
         if realtime, engine.isRunning, tracks.isEmpty, trackBuses.isEmpty,
-           !transportWasRunning, voices.isEmpty, padVoices.isEmpty,
+           !transportWasRunning, voices.isEmpty, !hasPadPlayback,
            inputMonitors.isEmpty, recordingTaps.isEmpty, !instrumentRenderPending,
            let song = snapshot.project.songs.first(where: { $0.id == snapshot.transport.songId }),
            song.tracks.contains(where: { $0.kind == .standard || $0.kind == .click || $0.clips.contains(where: \.isProjectionMedia) }) {
@@ -5230,11 +6360,29 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         let transport = snapshot.transport
         let exclusiveSubplayTracks = Set(snapshot.project.regionSetlist?.subplayExclusiveTrackIDs ?? [])
         let running = transport.playing || transport.subPlay.playing
-        if transportWasRunning && !running {
+        let stoppedOnThisUpdate = transportWasRunning && !running
+        if stoppedOnThisUpdate {
             // Clear both players and effect memory, while keeping the device warm.
             stop()
         }
         guard let song = snapshot.project.songs.first(where: { $0.id == transport.songId }) else { stop(); return }
+        #if os(macOS)
+        let idlePosition = transport.editPosition ?? transport.position
+        let currentIdleKey = idlePreparationKey(song: song.id, position: idlePosition, revision: revision)
+        if realtime, bufferedOutput != nil, !running, !stoppedOnThisUpdate,
+           let previousPlayback, previousPlayback.revision == revision,
+           previousPlayback.snapshot.transport.songId == song.id {
+            let previous = previousPlayback.snapshot.transport
+            if (previous.editPosition ?? previous.position) != idlePosition {
+                cancelVoicePreparation()
+                lightIdleCursorKey = currentIdleKey
+                // A cursor move inside the selected song leaves its reader
+                // reservation in place. The foreground gate pauses warm-up.
+            }
+        } else {
+            lightIdleCursorKey = nil
+        }
+        #endif
         let changedLoopGains = updateLoopGainContext(song: song, transport: transport, revision: revision)
         let timelineScale = songID == song.id && song.projectTime.timebase == .relative ? (tempo ?? song.bpm) / song.bpm : 1
         let tempoChanged = abs(timelineScale - 1) > 0.0000001
@@ -5244,7 +6392,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
             let after = (song.markers ?? []).filter(\.isTempo)
             return before.count != after.count || after.contains { marker in
                 guard let prior = before[marker.id] else { return true }
-                return prior.tempoBPM != marker.tempoBPM || prior.tempoTimebase != marker.tempoTimebase ||
+                return prior.tempoBPM != marker.tempoBPM || prior.tempoTimebase != marker.tempoTimebase || prior.tempoCurve != marker.tempoCurve ||
                     prior.tempoReferenceBPM != marker.tempoReferenceBPM
             }
         } == true
@@ -5269,9 +6417,9 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
             // Gate only live input, before track FX/routing. Keep the source and
             // capture tap running so toggling monitoring cannot interrupt a take.
             for (id, monitor) in inputMonitors {
-                monitor.gate.outputVolume = tracks[id] == nil || tracks[id]?.inputMonitoring == false ? 0 : 1
+                monitor.gate.outputVolume = tracks[id] == nil || tracks[id]?.inputMonitoring == false || soloRoutingOnlyTracks.contains(id) ? 0 : 1
             }
-            allowsTempoChanges = song.projectTime.timebase == .relative || song.tempoMarkersAffectAudio
+            allowsTempoChanges = song.projectTime.timebase == .relative || song.tempoMarkersAffectAudio || song.tracks.contains { $0.clips.contains { $0.elasticPoints?.isEmpty == false } }
             var tempoPrograms = AudioTempoPrograms(song: song)
             let playbackStarts = PlaybackItemStartIndex(song: song)
             let previousFragmentOwners = Dictionary(uniqueKeysWithValues: clipFragments.flatMap { original, fragments in
@@ -5279,17 +6427,23 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
             })
             clipFragments.removeAll(keepingCapacity: true); fragmentStarts.removeAll(keepingCapacity: true); fragmentPlaybackStarts.removeAll(keepingCapacity: true)
             contiguousNext.removeAll(keepingCapacity: true); contiguousPrevious.removeAll(keepingCapacity: true); contiguousSourceEnd.removeAll(keepingCapacity: true)
+            overlapEnvelopes.removeAll(keepingCapacity: true)
             clips = song.tracks.flatMap { track in
-                track.clips.filter { clip in
+                let envelopes = NativeEffectsChain.overlapEnvelopes(for: track)
+                return track.clips.filter { clip in
                     guard let path = clip.audioFile?.path, !clip.isImage, track.kind == .standard || clip.isProjectionMedia else { return false }
                     if clip.isProjectionMedia && VideoMediaSettings.shared.noAudio { return false }
                     return !missingAudioPaths.contains(path)
                 }.flatMap { clip in
                     let fragments = tempoPrograms.fragments(for: clip)
+                    if let envelope = envelopes[clip.id.uuidString.lowercased()] {
+                        for fragment in fragments { overlapEnvelopes[fragment.id] = envelope }
+                    }
                     clipFragments[clip.id] = fragments.map(\.id)
                     if let last = fragments.last {
                         let sourceEnd = last.sourceOffset + last.duration * last.audioRate
                         let continuous = zip(fragments, fragments.dropFirst()).allSatisfy { a, b in
+                            abs(a.startTime + a.duration - b.startTime) < 0.000001 &&
                             abs(a.sourceOffset + a.duration*a.audioRate - b.sourceOffset) < 0.000001
                         } && (clip.loopLength == nil || sourceEnd <= (clip.loopStart ?? 0) + clip.loopLength! + 0.000001)
                         if continuous {
@@ -5305,6 +6459,10 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
                     return fragments.map { (track.id, $0) }
                 }
             }
+            for voice in voices.values {
+                voice.effects?.setOverlapEnvelope(overlapEnvelopes[voice.clip.id])
+            }
+            updateItemContinuations(previousSong: previousSong)
             playbackClipIndex = AudioClipPlaybackIndex(clips: clips.map { $0.1 })
             clipIndices = Dictionary(uniqueKeysWithValues: clips.enumerated().map { ($0.element.1.id, $0.offset) })
             let metered = song.tracks.filter { $0.kind == .standard || $0.kind == .timecode || $0.kind == .click || $0.clips.contains(where: \.isProjectionMedia) }
@@ -5453,10 +6611,18 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
             for command in tempoAppendCommands { command() }
             for key in Array(voices.keys) {
                 guard let voice = voices[key] else { continue }
+                let retainedSplit: Bool
+                if !tempoChanged, !markerTempoChanged, let current = byID[key.clip],
+                   itemContinuations[key.clip] != nil,
+                   let sourceEnd = contiguousSourceEnd[key.clip],
+                   abs(current.1.audioRate - voice.clip.audioRate) < 0.000001,
+                   abs(current.1.duration - voice.clip.duration) > 0.000001 {
+                    retainedSplit = sourceEnd + 0.000001 >= voice.clip.sourceOffset + voice.clip.duration * voice.clip.audioRate
+                } else { retainedSplit = false }
                 guard let current = byID[key.clip], current.0 == voice.track,
                       (retainedTempoVoices.contains(key) ||
                        (abs(current.1.startTime - voice.clip.startTime * timelineScale) < 0.000001 &&
-                        abs(current.1.duration - voice.clip.duration * timelineScale) < 0.000001)),
+                        (retainedSplit || abs(current.1.duration - voice.clip.duration * timelineScale) < 0.000001))),
                       (retainedTempoVoices.contains(key) || abs(current.1.sourceOffset - voice.clip.sourceOffset) < 0.000001), current.1.loopStart == voice.clip.loopStart, current.1.loopLength == voice.clip.loopLength,
                       current.1.audioFile?.path == voice.clip.audioFile?.path,
                       (current.1.frozenMIDI == true) == (voice.clip.frozenMIDI == true) else {
@@ -5491,11 +6657,13 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
                     let queuedSource = voice.clip.sourceOffset + (voice.scheduledUntil - voice.clip.startTime) * voice.clip.audioRate
                     updated.scheduledUntil = current.1.startTime + (queuedSource - current.1.sourceOffset) / current.1.audioRate
                 }
+                if retainedSplit { updated.continuousSource = true }
                 updated.clip = current.1
                 applyClipFX(current.1.fx ?? emptyFX, to: &updated)
                 setVoice(updated, for: key)
 
             }
+            for (head, position) in previousSourcePositions { advanceContiguousVoices(head: head, position: position) }
             // Pending DSP has only processed silence. Resetting those audio
             // units synchronously can stall the graph; clearing the source
             // queue is sufficient, and warmPlayer establishes a fresh clock.
@@ -5516,19 +6684,15 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         if changedLoopGains.contains(MultiLoopTrack.masterID) { applyMasterGain() }
         if pitchParts != song.parts || pitchClipRevision != revision {
             pitchParts = song.parts; pitchClipRevision = revision
-            var sourceItems: [UUID: AudioClip] = [:]
-            for source in song.tracks.flatMap(\.clips) {
-                for fragment in clipFragments[source.id] ?? [source.id] { sourceItems[fragment] = source }
-            }
-            clipPitches = Dictionary(uniqueKeysWithValues: clips.map { track, clip in
-                let original = sourceItems[clip.id] ?? clip
-                let owner = song.regionOwnerForMedia(at: original.startTime, end: original.startTime + original.duration,
-                                                      preferred: original.regionOwnerID)
-                let region = song.parts.first(where: { $0.id == owner })
-                let semitones = (clip.pitchSemitones ?? 0) +
-                    (clip.frozenMIDI == true || clip.renderedTiming == true ? 0 : Double(song.pitch(for: track, region: region)))
-                return (clip.id, Float(semitones * 100))
+            updateClipPitches(song)
+            #if os(macOS)
+            araPlaybackBlocked = Set(clips.compactMap { track, clip in
+                (clipPitches[clip.id] ?? 0) != 0 || overlapEnvelopes[clip.id] != nil ? track : nil
             })
+            for track in song.tracks where track.clips.contains(where: { (clipFragments[$0.id]?.count ?? 1) > 1 }) {
+                araPlaybackBlocked.insert(track.id)
+            }
+            #endif
         }
         #if os(iOS)
         try prepareChangedMobileTrackGraph()
@@ -5551,7 +6715,17 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         }
         let startingFromStop = realtime && running && !transportWasRunning
         transportWasRunning = running
-        setGraphRenderEnabled(running || instrumentRenderPending)
+        preparedTiming.setMediaTransportIdle(!running && directory != nil)
+        setGraphRenderEnabled(running || instrumentRenderPending, keepStandbyForStart: startingFromStop)
+        #if os(macOS)
+        // Keep the short silent reserve until the transport has placed every
+        // voice on the common host clock, then restore normal playback headroom.
+        defer {
+            if startingFromStop { bufferedOutput?.setStandby(false) }
+        }
+        let selectedRegionChanged = transport.regionId != nil && previousPlayback?.snapshot.transport.regionId != transport.regionId
+        if lightIdleCursorKey == nil || selectedRegionChanged { reserveUpcomingMedia(snapshot, song: song, revision: revision) }
+        #endif
         updateTimecode(song: song, transport: transport)
         if (transport.subPlayPromotion ?? 0) != subPlayPromotion {
             subPlayPromotion = transport.subPlayPromotion ?? 0
@@ -5621,9 +6795,17 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         let nowHost = mach_absolute_time()
         for (voice, end) in boundaryTails where nowHost >= end { retireSilently(voice) }
         boundaryTails.removeAll { nowHost >= $0.1 }
-        // Retired heads are already silent. Reset their converters separately
-        // instead of resetting every outgoing stem in the same UI callback.
-        if realtime, running, !retiredVoices.isEmpty { recycle(retiredVoices.removeFirst()) }
+        // A buffered render can be in flight as the previous item ends.
+        // Leave its graph gated and reclaim it only on demand or after Stop,
+        // rather than resetting Audio Units next to an unrelated audible stem.
+        #if os(macOS)
+        let canRecycleDuringPlayback = bufferedOutput == nil
+        #else
+        let canRecycleDuringPlayback = true
+        #endif
+        if realtime, running, canRecycleDuringPlayback, let index = retiredVoices.firstIndex(where: { voice in
+            trackBuses[voice.track].map { voice.processingFormat.isEqual($0.format) } ?? false
+        }) { recycle(retiredVoices.remove(at: index)) }
         var promotedJump = false
         if let jump = preparedJump, let previous = lastPosition[0] {
             let expected = jump.destination + max(0, previous + elapsed - jump.boundary)
@@ -5676,8 +6858,17 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         }
         var heads = [(0, transport.playing, transport.position), (1, transport.subPlay.playing, transport.subPlay.position)]
         if let jump = preparedJump { heads.append((2, true, jump.destination)) }
-        let committingSeek = seekDestination.task == nil && seekDestination.key != nil
+        let committingSeek = (seekDestination.task == nil || seekDestination.progressivePosition != nil)
+            && !seekDestination.progressiveCommitted
             && seekDestination.key == idlePreparationKey(song: song.id, position: transport.position, revision: revision)
+        if committingSeek, seekDestination.progressivePosition != nil {
+            seekDestination.progressiveCommitted = true
+            #if os(macOS)
+            if ProcessInfo.processInfo.environment["CATLIVE_PROFILE_LAYOUT"] == "1" {
+                NSLog("CATLIVE_PROGRESSIVE_START position=%.6f stems=%d", transport.position, seekDestination.progressiveClips.count)
+            }
+            #endif
+        }
         for (head, playing, position) in heads {
             if !playing {
                 clearEffectTails(head: head)
@@ -5705,6 +6896,11 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
                 setHeadAudioClock(nil, head: head)
                 clearEffectTails(head: head)
                 for key in Array(voices.keys) where key.head == head { remove(key) }
+                #if os(macOS)
+                if head == 0 && committingSeek && !transport.subPlay.playing {
+                    bufferedOutput?.discardPreparedOutput()
+                }
+                #endif
             }
             lastPosition[head] = position
             // A loop is continuous playback; queues and section jumps establish
@@ -5734,7 +6930,9 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
             }
             for key in Array(effectTails.keys) where key.head == head {
                 if let tail = effectTails[key], audiblePosition >= tail.until {
-                    effectTails[key] = nil; recycle(tail.voice)
+                    effectTails[key] = nil
+                    if realtime { retireSilently(tail.voice, suspendingSource: false) }
+                    else { recycle(tail.voice) }
                 }
             }
             for key in Array(voices.keys) where key.head == head {
@@ -5759,6 +6957,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
             // it would sound before the jump and overlap the outgoing head.
             // After the deadline the audible clock advances normally.
             let schedulingPosition = max(audiblePosition, headAudioClock[head]?.position ?? position)
+            var progressiveOnsets: [VoiceKey: Double] = [:]
             var scheduled: [(VoiceKey, Voice, AVAudioFramePosition, AVAudioFrameCount, Double)] = []
             var batchCommitted = false
             defer {
@@ -5797,7 +6996,13 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
                     continue
                 }
                 guard voices[key] == nil, !hasContinuousPredecessor(clip.id, head: head), let audio = clip.audioFile else { continue }
-                if failedPlaybackFiles.contains(audio.path) { continue }
+                if !mediaPathIsAvailable(audio.path) || failedPlaybackFiles.contains(audio.path) { continue }
+                let progressiveClip = head == 0 && seekDestination.progressiveCommitted
+                    ? seekDestination.progressiveClips[clip.id] : nil
+                if case .pending? = progressiveClip { continue }
+                let sourcePosition: Double
+                if case .ready(let position)? = progressiveClip { sourcePosition = position }
+                else { sourcePosition = schedulingPosition }
                 if scheduled.count >= preparationBudget { break }
                 // While the tempo is being dragged, distant onsets have no
                 // stable deadline. Reserve only the imminent audio horizon;
@@ -5811,14 +7016,19 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
                     else { try handlePlaybackMediaFailure(error, audio: audio) }
                     continue
                 }
-                let offset = clip.sourceOffset + max(0, schedulingPosition - clip.startTime) * clip.audioRate
+                let offset = clip.sourceOffset + max(0, sourcePosition - clip.startTime) * clip.audioRate
                 let first = AVAudioFramePosition(offset * file.processingFormat.sampleRate)
                 let sourceEnd = contiguousSourceEnd[clip.id] ?? (clip.sourceOffset + clip.duration * clip.audioRate)
                 let count = min(file.length - first, AVAudioFramePosition(sourceEnd * file.processingFormat.sampleRate) - first)
                 guard clip.loopLength != nil || (first >= 0 && count > 0 && count <= Int64(UInt32.max)) else { continue }
                 var voice: Voice
-                do { voice = try takeVoice(track: track, clip: clip, file: file, position: schedulingPosition) }
+                do { voice = try takeVoice(track: track, clip: clip, file: file, position: sourcePosition) }
                 catch { try handlePlaybackMediaFailure(error, audio: audio); continue }
+                if case .ready? = progressiveClip {
+                    seekDestination.progressiveClips[clip.id] = nil
+                    if let source = voice.prepared { seekDestination.warmSources.remove(ObjectIdentifier(source)) }
+                    progressiveOnsets[key] = sourcePosition
+                }
                 voice.continuousSource = contiguousSourceEnd[clip.id] != nil
                 let player = voice.player
                 // Recycled processors are reset before warming. Do not reset a
@@ -5910,10 +7120,13 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
                 let voice = entry.1, clip = voice.clip
                 do {
                     if let source = voice.prepared {
-                        try prepareSource(voice, position: schedulingPosition)
+                        let originalOnset = progressiveOnsets[entry.0]
+                        try prepareSource(voice, position: originalOnset ?? schedulingPosition)
                         let ramp = (startingFromStop && head < 2 && entry.4 < 0.000001) || entry.2 > 0
                         return (clip.startTime + clip.duration, { time in
-                            source.start(atHostTime: time?.hostTime ?? mach_absolute_time(), ramp: ramp)
+                            let host = time?.hostTime ?? mach_absolute_time()
+                            if originalOnset != nil { source.startProgressively(atHostTime: host) }
+                            else { source.start(atHostTime: host, ramp: ramp) }
                         })
                     }
                     if let length = clip.loopLength {
@@ -5958,7 +7171,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
                 if head == 0 { recordingLaunchHost = nil }
                 setHeadAudioClock((position, deadline), head: head)
             }
-            var scheduledPositions = scheduled.map { schedulingPosition + $0.4 }
+            var scheduledPositions = scheduled.map { progressiveOnsets[$0.0] ?? (schedulingPosition + $0.4) }
             if realtime, continuingHead, let anchor = headAudioClock[head] {
                 // Creating/priming a copied item can consume its original
                 // deadline while the other sources keep playing. Rebase only
@@ -5970,7 +7183,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
                     let host = max(mach_absolute_time(), manualHardwareRenderTime?.hostTime ?? engine.outputNode.lastRenderTime?.hostTime ?? 0)
                     let earliest = host + AVAudioTime.hostTime(forSeconds: bufferSeconds)
                     let late = scheduled.indices.filter { index in
-                        commands[index] != nil && scheduled[index].1.prepared != nil &&
+                        commands[index] != nil && scheduled[index].1.prepared != nil && progressiveOnsets[scheduled[index].0] == nil &&
                             (audioHostTime(position: scheduledPositions[index] - preparedDelays[index], head: head) ?? 0) < earliest
                     }
                     if late.isEmpty { break }
@@ -6003,7 +7216,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
                 // A slow storage read must not commit stale audio. Retry only
                 // the affected new source on the following transport update.
                 let earliest = max(mach_absolute_time(), manualHardwareRenderTime?.hostTime ?? engine.outputNode.lastRenderTime?.hostTime ?? 0)
-                for index in scheduled.indices where commands[index] != nil && scheduled[index].1.prepared != nil {
+                for index in scheduled.indices where commands[index] != nil && scheduled[index].1.prepared != nil && progressiveOnsets[scheduled[index].0] == nil {
                     if (audioHostTime(position: scheduledPositions[index] - preparedDelays[index], head: head) ?? 0) < earliest {
                         commands[index] = nil
                         setVoice(nil, for: scheduled[index].0); recycle(scheduled[index].1)
@@ -6049,6 +7262,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
                 let fadeLatency = preparedFadeDelays[index]
                 let fadeHost = realtime ? (audioHostTime(position: onsetPosition - fadeLatency, head: head) ?? 0) : 0
                 let fadeSample = realtime ? 0 : (Double(engine.manualRenderingSampleTime) / engine.manualRenderingFormat.sampleRate + delay) * voice.file.processingFormat.sampleRate
+                voice.effects?.setOverlapEnvelope(overlapEnvelopes[clip.id])
                 voice.effects?.configureItemFade(clip, position: onsetPosition, hostTime: fadeHost, sampleTime: fadeSample)
                 let command = preparedCommand.command
                 let time = playbackTime
@@ -6123,7 +7337,16 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         updateMIDITakes(transport, song: song, preserveHeld: tempoChanged || markerTempoChanged)
         updateExternalTransports(song: song, transport: transport, revision: revision)
         if !transport.playing && !transport.subPlay.playing {
-            prepareIdleVoices(position: transport.editPosition ?? transport.position, revision: revision)
+            #if os(macOS)
+            if lightIdleCursorKey == currentIdleKey {
+                scheduleLightIdleCursor(position: idlePosition, revision: revision, key: currentIdleKey)
+            } else {
+                prepareIdleVoices(position: idlePosition, revision: revision, afterStop: stoppedOnThisUpdate)
+            }
+            #else
+            prepareIdleVoices(position: transport.editPosition ?? transport.position, revision: revision,
+                              afterStop: stoppedOnThisUpdate)
+            #endif
             for voice in retiredVoices { recycle(voice) }
             retiredVoices.removeAll()
         } else {
@@ -6145,10 +7368,15 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
             bufferedOutput?.setPlaybackSourceCount(UInt(voices.count))
             #endif
         }
-        if committingSeek { seekDestination.cancel() }
+        if let progressiveStart = seekDestination.progressivePosition {
+            if !seekDestination.progressiveCommitted && transport.playing ||
+                (seekDestination.task == nil && (seekDestination.progressiveClips.isEmpty || transport.position > progressiveStart + 2.5)) {
+                seekDestination.cancel()
+            }
+        } else if committingSeek { seekDestination.cancel() }
         // Instruments can generate audio while the transport is stopped.
         // Keep polling the existing stereo taps whenever the device is running.
-        if !realtime && !transport.playing && !transport.subPlay.playing && padVoices.isEmpty {
+        if !realtime && !transport.playing && !transport.subPlay.playing && !hasPadPlayback {
             if engine.isRunning { pauseEngine() }
             for meter in meters.values { meter.reset() }
             drainNativeMeterPeaks()
@@ -6157,7 +7385,10 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
             lastMeterUpdate = 0
         } else {
             if realtime { try prepareDevice() }
-            pollMeters(now: now)
+            // Stop already drains the old peaks and keeps the meter timer alive.
+            // Let that clock publish the decay instead of repainting every meter
+            // in the same event that updates the transport and edit needle.
+            if !stoppedOnThisUpdate || !deviceSessionActive { pollMeters(now: now) }
         }
     }
     func observeTrackPeak(_ id: UUID, left: Double, right: Double, elapsed: Double) {
@@ -6175,10 +7406,12 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         for route in masterRoutes {
             _ = JarasChannelRouter.takeInputPeak(route, channel: 0)
             _ = JarasChannelRouter.takeInputPeak(route, channel: 1)
+            _ = JarasChannelRouter.takeInputMeanMagnitude(route)
         }
         for bus in trackBuses.values {
             _ = JarasEqualizer.takeOutputPeak(bus.controls, channel: 0)
             _ = JarasEqualizer.takeOutputPeak(bus.controls, channel: 1)
+            _ = JarasEqualizer.takeOutputMeanMagnitude(bus.controls)
         }
     }
     private func drainNativeMeterPeaks() {
@@ -6199,9 +7432,11 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         lastMeterUpdate = now
         for (id, meter) in meters {
             meter.update(peak: 0, elapsed: elapsed)
+            meter.updateVU(meanMagnitude: 0, elapsed: elapsed)
             meter.updateGainReduction(trackBuses[id]?.effects.gainReduction(silent: true))
         }
         masterMeter.update(peak: 0, elapsed: elapsed)
+        masterMeter.updateVU(meanMagnitude: 0, elapsed: elapsed)
         masterMeter.updateGainReduction(masterEffects.gainReduction(silent: true))
         for bank in trackPeaks.values { _ = bank.takePeak(0); _ = bank.takePeak(1) }
         _ = peaks.takePeak(masterSlot); _ = peaks.takePeak(masterSlot + 1)
@@ -6214,7 +7449,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         #if os(iOS)
         guard !AudioDeviceSettings.shared.localSessionReconfiguring else { return }
         #endif
-        guard engine.isRunning, transportWasRunning || instrumentRenderPending || !synthPreviews.isEmpty || !inputMonitors.isEmpty || !padVoices.isEmpty else {
+        guard engine.isRunning, transportWasRunning || instrumentRenderPending || !synthPreviews.isEmpty || !inputMonitors.isEmpty || hasPadPlayback else {
             decayIdleMeterLevels(now: now)
             return
         }
@@ -6223,6 +7458,8 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
             lastMeterUpdate = now
             drainNativeMeterPeaks()
             masterMeter.update(left: Double(peaks.takePeak(masterSlot)), right: Double(peaks.takePeak(masterSlot + 1)), elapsed: elapsed)
+            let masterMean = masterRoutes.first.map { JarasChannelRouter.takeInputMeanMagnitude($0) } ?? 0
+            masterMeter.updateVU(meanMagnitude: Double(masterMean), elapsed: elapsed)
             masterMeter.updateGainReduction(masterEffects.gainReduction(silent: false))
             for (id, bank) in trackPeaks {
                 var left = Double(bank.takePeak(0)), right = Double(bank.takePeak(1))
@@ -6232,6 +7469,9 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
                     left = max(left, rawLeft); right = max(right, rawRight)
                 }
                 observeTrackPeak(id, left: left, right: right, elapsed: elapsed)
+                let mean = trackBuses[id].map { Double(JarasEqualizer.takeOutputMeanMagnitude($0.controls)) }
+                    ?? (id == timecodeTrackID ? max(left, right) * 0.5 : 0)
+                meters[id]?.updateVU(meanMagnitude: mean, elapsed: elapsed)
                 meters[id]?.updateGainReduction(trackBuses[id]?.effects.gainReduction(silent: false))
             }
         }
@@ -6425,6 +7665,8 @@ struct VerticalTrackMeter: NSViewRepresentable {
         compactRail.layer.name = "meter-compact"
         compactRail.layer.isHidden = true
         layer?.addSublayer(compactRail.layer)
+        signalLight.isHidden = true
+        layer?.addSublayer(signalLight)
         installedLayer = layer
         setAccessibilityRole(.image)
         setAccessibilityLabel("Stereo meter, L and R")
@@ -6575,7 +7817,8 @@ struct VerticalTrackMeter: NSViewRepresentable {
         refreshVisibleDrawing()
     }
     fileprivate func refreshVisibleDrawing() {
-        if let layer, installedLayer !== layer || backgrounds.contains(where: { $0.superlayer !== layer }) || levelClips.contains(where: { $0.superlayer !== layer }) {
+        if let layer, installedLayer !== layer || signalLight.superlayer !== layer ||
+            backgrounds.contains(where: { $0.superlayer !== layer }) || levelClips.contains(where: { $0.superlayer !== layer }) {
             layer.masksToBounds = true
             layer.backgroundColor = nil
             for channel in 0..<2 { layer.addSublayer(backgrounds[channel]); layer.addSublayer(levelClips[channel]) }
@@ -6686,6 +7929,11 @@ struct TrackPeakReadout: View {
     @ObservedObject var peak: TrackMeterLevel.PeakHold
     var compact = false
     var foreground: Color = .white
+    var minimumDB: Double? = nil
+    private var displayedDB: Double? {
+        guard let db = peak.decibels, db >= (minimumDB ?? -.infinity) else { return nil }
+        return db
+    }
     private var fontSize: CGFloat {
         #if os(macOS)
         return 8
@@ -6702,15 +7950,15 @@ struct TrackPeakReadout: View {
     }
     var body: some View {
         Button { peak.clear() } label: {
-            Text(verbatim: peak.decibels.map { String(format: "%+.2f", $0) } ?? "")
+            Text(verbatim: displayedDB.map { String(format: "%+.2f", $0) } ?? "")
                 .font(.jarasSystem(size: fontSize, weight: .bold, design: .monospaced))
                 .lineLimit(1).minimumScaleFactor(0.8)
-                .foregroundStyle((peak.decibels ?? -24) > 0 ? Color.red : foreground)
+                .foregroundStyle((displayedDB ?? -24) > 0 ? Color.red : foreground)
                 .padding(.horizontal, 2).padding(.vertical, 1)
-                .background(RoundedRectangle(cornerRadius: 2).fill((peak.decibels ?? -24) > 0 ? Color.black : .clear))
+                .background(RoundedRectangle(cornerRadius: 2).fill((displayedDB ?? -24) > 0 ? Color.black : .clear))
                 .frame(width: readoutWidth, height: 12)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel("Reset peak")
-            .accessibilityValue(peak.decibels.map { String(format: "%+.2f dB", $0) } ?? "")
+            .accessibilityValue(displayedDB.map { String(format: "%+.2f dB", $0) } ?? "")
     }
 }

@@ -8,6 +8,11 @@ public struct EQBand: Codable, Identifiable, Equatable, Sendable {
     public var slope = 12
     public var enabled = true
     public init(frequency: Double, type: String = "bell") { self.frequency = frequency; self.type = type }
+    public init(graphFrequency frequency: Double, gain: Double = 0) {
+        self.init(frequency: frequency, type: frequency < 25 ? "lowCut" : frequency > 16000 ? "highCut" : "bell")
+        if type == "bell" { self.gain = min(24, max(-24, gain)) }
+    }
+    public var graphGain: Double { type.hasSuffix("Cut") ? 0 : gain }
     public func coefficients(rate: Double) -> [[Double]] {
         guard enabled else { return [] }
         let w = 2 * Double.pi * min(rate * 0.475, max(10, frequency)) / rate
@@ -98,7 +103,18 @@ public struct ExternalPlugin: Codable, Equatable, Identifiable, Sendable {
     public var category = ""
     public var bypassed = false
     public var componentState: String?, controllerState: String?
+    public var araState: String?
+    public var supportsARA: Bool?
+    public var usesARA: Bool {
+        supportsARA == true || araState != nil || name.localizedCaseInsensitiveContains("Melodyne")
+    }
     public var effectKey: String { "External:" + id }
+    fileprivate var hasValidClassID: Bool {
+        if classID.count == 32 && classID.allSatisfy(\.isHexDigit) { return true }
+        let fields = classID.split(separator: "-", omittingEmptySubsequences: false)
+        return fields.count == 4 && fields[0] == "AU" &&
+            fields.dropFirst().allSatisfy { $0.count == 8 && $0.allSatisfy(\.isHexDigit) }
+    }
     public init(classID: String, name: String, path: String, category: String = "") { self.classID = classID; self.name = name; self.path = path; self.category = category }
 }
 public struct NativeFXInstance: Codable, Equatable, Sendable {
@@ -174,6 +190,13 @@ public struct NativeGateSettings: Codable, Equatable, Sendable {
 }
 public enum NativeCreativeEffect: String, CaseIterable, Sendable {
     case chorus = "Chorus", phaser = "Phaser", amp = "Amp", divisionGate = "Gate Divisor", softClipper = "Soft Clipper"
+    case graphicEQ = "EQ - 31 Band"
+
+    private static let graphicEQLabels = [
+        "20", "25", "31.5", "40", "50", "63", "80", "100", "125", "160", "200", "250", "315", "400",
+        "500", "630", "800", "1k", "1.25k", "1.6k", "2k", "2.5k", "3.15k", "4k", "5k", "6.3k",
+        "8k", "10k", "12.5k", "16k", "20k"
+    ]
 
     public struct Parameter: Sendable {
         public let key: String
@@ -203,6 +226,9 @@ public enum NativeCreativeEffect: String, CaseIterable, Sendable {
         case .divisionGate: return [
             .init("division", "Division", 2...32, 16, ""), .init("depth", "Depth", 0...100, 100, "%"),
             .init("smoothing", "Smoothing", 0.2...30, 4, "ms"), .init("steps", "Steps", 0...65535, 0x5b5b, "")]
+        case .graphicEQ: return Self.graphicEQLabels.enumerated().map { index, title in
+            .init("band\(index)", title, -12...12, 0, "dB")
+        } + [.init("output", "Output", -12...12, 0, "dB")]
         }
     }
 }
@@ -226,6 +252,98 @@ public struct CatSynthBank: Codable, Equatable, Sendable {
     }
 }
 
+public struct NativeArpeggiatorSettings: Codable, Equatable, Sendable {
+    public static let divisions = [2, 4, 6, 8, 12, 16, 24, 32, 48]
+    public static let directions = ["Up", "Down", "Up / Down", "As Played"]
+
+    public var division: Int
+    public var direction: Int
+    public var octaves: Int
+    public var gate: Int
+    public var sync: Bool
+    public var bpm: Int
+
+    public init(division: Int = 16, direction: Int = 0, octaves: Int = 1, gate: Int = 75,
+                sync: Bool = true, bpm: Int = 120) {
+        self.division = Self.divisions.contains(division) ? division : 16
+        self.direction = max(0, min(Self.directions.count - 1, direction))
+        self.octaves = max(1, min(4, octaves))
+        self.gate = max(5, min(100, gate))
+        self.sync = sync
+        self.bpm = max(20, min(400, bpm))
+    }
+
+    private enum CodingKeys: String, CodingKey { case division, direction, octaves, gate, sync, bpm }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(division: values.decodeIfPresent(Int.self, forKey: .division) ?? 16,
+                      direction: values.decodeIfPresent(Int.self, forKey: .direction) ?? 0,
+                      octaves: values.decodeIfPresent(Int.self, forKey: .octaves) ?? 1,
+                      gate: values.decodeIfPresent(Int.self, forKey: .gate) ?? 75,
+                      sync: values.decodeIfPresent(Bool.self, forKey: .sync) ?? true,
+                      bpm: values.decodeIfPresent(Int.self, forKey: .bpm) ?? 120)
+    }
+
+    public var gateFraction: Double { Double(gate) / 100 }
+    public func interval(transportBPM: Double) -> Double {
+        240 / (Double(division) * max(20, sync ? transportBPM : Double(bpm)))
+    }
+
+    public func step(_ index: Int, count: Int, pitchAt: (Int) -> Int) -> (note: Int, transpose: Int) {
+        guard count > 0 else { return (0, 0) }
+        var available = count
+        for octave in 1..<octaves {
+            for i in 0..<count where pitchAt(i) + octave * 12 <= 127 { available += 1 }
+        }
+        var step = index % available
+        if direction == 1 {
+            step = available - step - 1
+        } else if direction == 2 && available > 1 {
+            let period = 2 * available - 2
+            step = index % period
+            if step >= available { step = period - step }
+        }
+        if step < count { return (step, 0) }
+        step -= count
+        for octave in 1..<octaves {
+            for i in 0..<count where pitchAt(i) + octave * 12 <= 127 {
+                if step == 0 { return (i, octave * 12) }
+                step -= 1
+            }
+        }
+        return (0, 0)
+    }
+}
+
+public struct NativeConvolutionSettings: Codable, Equatable, Sendable {
+    public static let presets = ["Room 1", "Room 2", "Hall 1", "Hall 2"]
+    public var preset = 0
+    public var mix = 20.0
+    public var impulsePath: String?
+    public init() {}
+
+    func validate() throws {
+        guard Self.presets.indices.contains(preset), (0...100).contains(mix) else {
+            throw ProjectError.invalid("Invalid convolution reverb settings.")
+        }
+        if let path = impulsePath {
+            guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\\"), !path.contains(":"),
+                  path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+                  ["wav", "aif", "aiff"].contains(URL(fileURLWithPath: path).pathExtension.lowercased()) else {
+                throw ProjectError.invalid("Invalid impulse response path.")
+            }
+        }
+    }
+}
+
+extension WaveLFOEnvelope {
+    public func validate() throws {
+        guard [attack, hold, decay, release].allSatisfy({ (0...60).contains($0) }),
+              (0...1).contains(sustain) else { throw ProjectError.invalid("Invalid Wave LFO envelope") }
+    }
+}
+
 public struct NativeFXSettings: Codable, Equatable, Sendable {
     public var instances: [NativeFXInstance]?
 
@@ -233,8 +351,25 @@ public struct NativeFXSettings: Codable, Equatable, Sendable {
     public var instrumentID: String?
     public var instrumentParameters: InstrumentParameters?
     public var inserted: [String] = []
-    public static let order = ["Instruments", "CatSynth", "Arpeggiator", "EQ", "Compressor", "Pitch", "Delay", "Reverb", "Limiter", "CatLive Trigger", "Cat Gate"] + DrummerPadKind.allCases.map(\.rawValue) + NativeCreativeEffect.allCases.map(\.rawValue)
+    public static let order = ["Instruments", "CatSynth", "Arpeggiator", "EQ", "Compressor", "Pitch", "Delay", "Reverb", reverbConvolution, "Limiter", "CatLive Trigger", "Cat Gate"] + DrummerPadKind.allCases.map(\.rawValue) + NativeCreativeEffect.allCases.map(\.rawValue)
     public static let stemSeparator = "CatStemSeparation 5"
+    public static let waveLFOName = WaveLFOEnvelope.name
+    public var waveLFOEnabled: Bool?
+    public var waveLFO: WaveLFOEnvelope?
+    public var waveLFOParameters: WaveLFOEnvelope {
+        get { waveLFO ?? WaveLFOEnvelope() }
+        set { waveLFO = newValue }
+    }
+    public var activeWaveLFO: WaveLFOEnvelope? {
+        waveLFOEnabled == true && inserted.contains(Self.waveLFOName) ? waveLFOParameters : nil
+    }
+    public static let reverbConvolution = "Reverb-Convolution"
+    public var convolutionEnabled: Bool?
+    public var convolution: NativeConvolutionSettings?
+    public var convolutionParameters: NativeConvolutionSettings {
+        get { convolution ?? NativeConvolutionSettings() }
+        set { convolution = newValue }
+    }
     public var catSynth: CatSynthBank?
     public var catSynthEnabled: Bool?
     public var drummer16: DrummerPadKit?
@@ -248,11 +383,14 @@ public struct NativeFXSettings: Codable, Equatable, Sendable {
         if kind == .compact { drummer16 = kit } else { drummer48 = kit }
     }
     public var arpeggiatorEnabled: Bool?
+    public var arpeggiator: NativeArpeggiatorSettings?
     public var chorusEnabled: Bool?
     public var phaserEnabled: Bool?
     public var ampEnabled: Bool?
     public var softClipperEnabled: Bool?
     public var softClipper: [String: Double]?
+    public var graphicEQEnabled: Bool?
+    public var graphicEQ: [String: Double]?
     public var divisionGateEnabled: Bool?
     public var chorus: [String: Double]?
     public var phaser: [String: Double]?
@@ -270,6 +408,7 @@ public struct NativeFXSettings: Codable, Equatable, Sendable {
         case .phaser: return phaser
         case .amp: return amp
         case .softClipper: return softClipper
+        case .graphicEQ: return graphicEQ
         case .divisionGate: return divisionGate
         }
     }
@@ -279,6 +418,7 @@ public struct NativeFXSettings: Codable, Equatable, Sendable {
         case .phaser: phaser = values
         case .amp: amp = values
         case .softClipper: softClipper = values
+        case .graphicEQ: graphicEQ = values
         case .divisionGate: divisionGate = values
         }
     }
@@ -358,8 +498,9 @@ public struct NativeFXSettings: Codable, Equatable, Sendable {
     public func validate() throws {
         for effect in NativeCreativeEffect.allCases {
             guard let values = creativeParameters(effect) else { continue }
+            let parameters = effect.parameters
             for (key, value) in values {
-                guard effect.parameters.first(where: { $0.key == key })?.range.contains(value) == true else {
+                guard parameters.first(where: { $0.key == key })?.range.contains(value) == true else {
                     throw ProjectError.invalid("Invalid FX settings")
                 }
             }
@@ -370,6 +511,8 @@ public struct NativeFXSettings: Codable, Equatable, Sendable {
         try drummer16?.validate(.compact)
         try drummer48?.validate(.full)
         try trigger?.validate()
+        try convolution?.validate()
+        try waveLFO?.validate()
         try gate?.validate()
         try stemMix?.validate()
         try limiter?.validate()
@@ -385,8 +528,8 @@ public struct NativeFXSettings: Codable, Equatable, Sendable {
         }
         let external = externalPlugins ?? []
         guard Set(external.map(\.id)).count == external.count,
-              external.allSatisfy({ !$0.id.isEmpty && $0.classID.count == 32 && $0.classID.allSatisfy(\.isHexDigit) && !$0.name.isEmpty && !$0.path.isEmpty }) else { throw ProjectError.invalid("Invalid external plugin") }
-        guard Set(inserted).count == inserted.count, inserted.allSatisfy({ effect in Self.order.contains(effect) || effect == Self.stemSeparator || external.contains(where: { $0.effectKey == effect }) || native.contains(where: { $0.effectKey == effect }) }), bands.count <= 10, Set(bands.map(\.id)).count == bands.count,
+              external.allSatisfy({ !$0.id.isEmpty && $0.hasValidClassID && !$0.name.isEmpty && !$0.path.isEmpty }) else { throw ProjectError.invalid("Invalid external plugin") }
+        guard Set(inserted).count == inserted.count, inserted.allSatisfy({ effect in Self.order.contains(effect) || effect == Self.waveLFOName || effect == Self.stemSeparator || external.contains(where: { $0.effectKey == effect }) || native.contains(where: { $0.effectKey == effect }) }), Set(bands.map(\.id)).count == bands.count,
               bands.allSatisfy({ $0.frequency.isFinite && (20...20000).contains($0.frequency) && $0.gain.isFinite && (-24...24).contains($0.gain) && $0.q.isFinite && (0.1...18).contains($0.q) && [6,12,24,36,48,72,96,192].contains($0.slope) && ["bell","lowCut","highCut","lowShelf","highShelf"].contains($0.type) }),
               [threshold, ratio, attack, release, makeup, delayTime, feedback, delayMix, reverbMix, reverbDecay, reverbLowCut, reverbHighCut].allSatisfy(\.isFinite),
               (-60...0).contains(threshold), (1...20).contains(ratio), (0.0001...0.2).contains(attack), (0.01...3).contains(release), (-12...24).contains(makeup),
@@ -411,9 +554,11 @@ extension NativeFXSettings {
     public var hasNativeMIDIInstrument: Bool {
         hasDrummerPad || effectKeys.contains { kind(of: $0) == "CatSynth" && isEnabled($0) }
     }
-    public var arpeggiatesMIDI: Bool {
-        effectKeys.contains { kind(of: $0) == "Arpeggiator" && isEnabled($0) }
+    public var midiArpeggio: NativeArpeggiatorSettings? {
+        guard let key = effectKeys.first(where: { kind(of: $0) == "Arpeggiator" && isEnabled($0) }) else { return nil }
+        return settings(for: key).arpeggiator ?? NativeArpeggiatorSettings()
     }
+    public var arpeggiatesMIDI: Bool { midiArpeggio != nil }
     public var allBypassed: Bool { !inserted.isEmpty && inserted.allSatisfy { !isEnabled($0) } }
     public mutating func setStripBypass(_ on: Bool, fromSession: Bool) {
         if on {
@@ -443,7 +588,7 @@ extension NativeFXSettings {
     /// persisted insertion order. Explicit reordering promotes these legacy
     /// stages to ordinary independent inserts before changing their order.
     public var clipEffectKeys: [String] {
-        let originals = Self.order.dropFirst().filter { inserted.contains($0) }
+        let originals = ([Self.waveLFOName] + Self.order.dropFirst()).filter { inserted.contains($0) }
         return originals + effectKeys.filter { !originals.contains($0) }
     }
     /// Keep the existing document/audio format: independent native instances
@@ -451,7 +596,7 @@ extension NativeFXSettings {
     /// an actual move, leaving unopened/unchanged legacy chains untouched.
     @discardableResult public mutating func reorderClipEffect(_ effect: String, before target: String?) -> String? {
         let current = clipEffectKeys
-        guard effect != target, current.contains(effect), target == nil || current.contains(target!) else { return nil }
+        guard effect != Self.waveLFOName, target != Self.waveLFOName, effect != target, current.contains(effect), target == nil || current.contains(target!) else { return nil }
         var ordered = current.filter { $0 != effect }
         ordered.insert(effect, at: target.flatMap { ordered.firstIndex(of: $0) } ?? ordered.count)
         guard ordered != current else { return nil }
@@ -476,6 +621,11 @@ extension NativeFXSettings {
     public func settings(for key: String) -> Self { instances?.first { $0.effectKey == key }?.settings ?? self }
     public var instrumentKeys: [String] { inserted.filter { kind(of: $0) == "Instruments" && settings(for: $0).instrumentID != nil } }
     @discardableResult public mutating func appendNative(_ kind: String, instrument: String? = nil, parameters: InstrumentParameters? = nil, asInstance: Bool = false) -> String {
+        if kind == Self.waveLFOName {
+            if !inserted.contains(kind) { inserted.insert(kind, at: 0) }
+            setEnabled(kind, enabled: true)
+            return kind
+        }
         if kind == Self.stemSeparator { return kind } // Removed: separation is an offline item action.
         if !asInstance && !inserted.contains(kind) {
             // A new insertion owns fresh parameters, including legacy projects
@@ -492,9 +642,44 @@ extension NativeFXSettings {
         return instance.effectKey
     }
     public mutating func removeInstance(_ key: String) { instances?.removeAll { $0.effectKey == key } }
+    /// Clone a processor without sharing its runtime identity with the source.
+    mutating func insertEffectCopy(_ effect: String, from original: Self, before target: String?,
+                                    master: Bool, preserveStripBypass: Bool = false) throws -> String? {
+        let kind = original.kind(of: effect)
+        guard !master || (kind != "Instruments" && kind != Self.waveLFOName) else { return nil }
+        let enabled = preserveStripBypass ? original.mixerBypassRestore?.contains(effect) ?? original.isEnabled(effect) : original.isEnabled(effect)
+        let key: String
+        if var plugin = original.externalPlugins?.first(where: { $0.effectKey == effect }) {
+            plugin.id = UUID().uuidString
+            plugin.bypassed = !enabled
+            externalPlugins = (externalPlugins ?? []) + [plugin]
+            key = plugin.effectKey
+        } else {
+            var parameters = Self().merging(effect: kind, from: original.settings(for: effect))
+            parameters.inserted = [kind]
+            parameters.setEnabled(kind, enabled: enabled)
+            switch kind {
+            case Self.waveLFOName, Self.stemSeparator:
+                if inserted.contains(kind) {
+                    throw ProjectError.invalid(kind == Self.waveLFOName
+                        ? "This track already has Wave LFO" : "This track already has CatStemSeparation 5")
+                }
+                self = merging(effect: kind, from: parameters)
+                key = kind
+            default:
+                let instance = NativeFXInstance(kind: kind, settings: parameters)
+                instances = (instances ?? []) + [instance]
+                key = instance.effectKey
+            }
+        }
+        let index = key == Self.waveLFOName ? 0 : target.flatMap { inserted.firstIndex(of: $0) } ?? inserted.count
+        inserted.insert(key, at: index)
+        return key
+    }
+
     public mutating func removeEffect(_ key: String) {
         guard inserted.contains(key) else { return }
-        if Self.order.contains(key) || key == Self.stemSeparator {
+        if Self.order.contains(key) || key == Self.waveLFOName || key == Self.stemSeparator {
             self = merging(effect: key, from: Self())
             if key == "Instruments" { instrumentBypassed = nil }
         }
@@ -506,11 +691,17 @@ extension NativeFXSettings {
     public func isEnabled(_ effect: String) -> Bool {
         if let instance = instances?.first(where: { $0.effectKey == effect }) { return instance.settings.isEnabled(instance.kind) }
         if let plugin = externalPlugins?.first(where: { $0.effectKey == effect }) { return !plugin.bypassed }
+        if effect == Self.waveLFOName { return waveLFOEnabled == true }
+        if effect == Self.reverbConvolution { return convolutionEnabled == true }
+        if effect == NativeCreativeEffect.graphicEQ.rawValue { return graphicEQEnabled == true }
         switch effect { case "CatSynth": return catSynthEnabled == true; case "Drummer Pad 16": return drummer16Enabled == true; case "Drummer Pad 48": return drummer48Enabled == true; case "Arpeggiator": return arpeggiatorEnabled == true; case "Chorus": return chorusEnabled == true; case "Phaser": return phaserEnabled == true; case "Amp": return ampEnabled == true; case "Soft Clipper": return softClipperEnabled == true; case "Gate Divisor": return divisionGateEnabled == true; case "CatLive Trigger": return triggerEnabled == true; case "Cat Gate": return gateEnabled == true; case Self.stemSeparator: return false; case "Instruments": return instrumentID != nil && instrumentBypassed != true; case "EQ": return eqEnabled; case "Compressor": return compressorEnabled; case "Limiter": return limiterEnabled == true; case "Pitch": return pitchEnabled == true; case "Delay": return delayEnabled; case "Reverb": return reverbEnabled; default: return false }
     }
     public mutating func setEnabled(_ effect: String, enabled: Bool) {
         if let index = instances?.firstIndex(where: { $0.effectKey == effect }), let kind = instances?[index].kind { instances?[index].settings.setEnabled(kind, enabled: enabled); return }
         if let index = externalPlugins?.firstIndex(where: { $0.effectKey == effect }) { externalPlugins?[index].bypassed = !enabled; return }
+        if effect == Self.waveLFOName { waveLFOEnabled = enabled; return }
+        if effect == Self.reverbConvolution { convolutionEnabled = enabled; return }
+        if effect == NativeCreativeEffect.graphicEQ.rawValue { graphicEQEnabled = enabled; return }
         switch effect { case "CatSynth": catSynthEnabled = enabled; case "Drummer Pad 16": drummer16Enabled = enabled; case "Drummer Pad 48": drummer48Enabled = enabled; case "Arpeggiator": arpeggiatorEnabled = enabled; case "Chorus": chorusEnabled = enabled; case "Phaser": phaserEnabled = enabled; case "Amp": ampEnabled = enabled; case "Soft Clipper": softClipperEnabled = enabled; case "Gate Divisor": divisionGateEnabled = enabled; case "CatLive Trigger": triggerEnabled = enabled; case "Cat Gate": gateEnabled = enabled; case Self.stemSeparator:
             stemSeparatorEnabled = enabled
             // Older projects used CatStem only as an offline editor. Opening
@@ -530,12 +721,22 @@ extension NativeFXSettings {
             next.setCreativeParameters(draft.creativeParameters(creative), for: creative)
             return next
         }
+        if effect == Self.waveLFOName {
+            next.waveLFOEnabled = draft.waveLFOEnabled
+            next.waveLFO = draft.waveLFO
+            return next
+        }
+        if effect == Self.reverbConvolution {
+            next.convolutionEnabled = draft.convolutionEnabled
+            next.convolution = draft.convolution
+            return next
+        }
         next.setChannels(draft.channels(for: effect), for: effect)
         switch effect {
         case "CatSynth": next.catSynth = draft.catSynth; next.catSynthEnabled = draft.catSynthEnabled
         case "Drummer Pad 16": next.drummer16 = draft.drummer16; next.drummer16Enabled = draft.drummer16Enabled
         case "Drummer Pad 48": next.drummer48 = draft.drummer48; next.drummer48Enabled = draft.drummer48Enabled
-        case "Arpeggiator": next.arpeggiatorEnabled = draft.arpeggiatorEnabled
+        case "Arpeggiator": next.arpeggiatorEnabled = draft.arpeggiatorEnabled; next.arpeggiator = draft.arpeggiator
         case "CatLive Trigger": next.triggerEnabled = draft.triggerEnabled; next.trigger = draft.trigger
         case "Cat Gate": next.gateEnabled = draft.gateEnabled; next.gate = draft.gate
         case Self.stemSeparator: next.stemSeparatorEnabled = draft.stemSeparatorEnabled; next.stemMix = draft.stemMix
@@ -575,11 +776,13 @@ public extension NativeFXSettings {
     var samplePaths: Set<String> {
         var paths = Set<String>()
         if inserted.contains("CatLive Trigger"), let path = trigger?.samplePath { paths.insert(path) }
+        if inserted.contains(Self.reverbConvolution), let path = convolution?.impulsePath { paths.insert(path) }
         for instance in instances ?? [] where inserted.contains(instance.effectKey) { paths.formUnion(instance.settings.samplePaths) }
         return paths
     }
     mutating func remapSamples(_ mapping: [String:String]) {
         if let path = trigger?.samplePath, let replacement = mapping[path] { trigger?.samplePath = replacement }
+        if let path = convolution?.impulsePath, let replacement = mapping[path] { convolution?.impulsePath = replacement }
         for i in (instances ?? []).indices { instances?[i].settings.remapSamples(mapping) }
     }
 }

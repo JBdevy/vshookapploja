@@ -255,10 +255,14 @@ final class ProjectSaveTests: XCTestCase {
         let project = Project.empty(name: "Time selection")
         let show = try ShowController(executor: SaveTestExecutor(), persistence: SaveTestStore(), initialProject: project)
         let song = project.songs[0].id
+        let gridFocusRequest = show.regionFocusRequest
+        let setlistFocusRequest = show.setlistFocusRequest
         show.regionFromTimeSelection(song: song, start: 12.125, end: 21.875)
         let region = try XCTUnwrap(show.current?.parts.first)
         XCTAssertEqual(region.startTime, 12.125); XCTAssertEqual(region.endTime, 21.875)
         XCTAssertEqual(show.focusedRegion, region.id); XCTAssertTrue(show.hasUnsavedChanges)
+        XCTAssertEqual(show.regionFocusRequest, gridFocusRequest)
+        XCTAssertNotEqual(show.setlistFocusRequest, setlistFocusRequest)
         XCTAssertEqual(show.current?.tracks, project.songs[0].tracks)
         show.undo(); XCTAssertEqual(show.current?.parts, [])
         show.redo(); XCTAssertEqual(show.current?.parts, [region])
@@ -299,6 +303,72 @@ final class ProjectSaveTests: XCTestCase {
         XCTAssertEqual(show.clipFXSettings(clip.id).inserted, ["EQ"])
         XCTAssertEqual(show.clipFXSettings(clip.id).bands[1].gain, 4)
         XCTAssertFalse(show.clipFXSettings(clip.id).compressorEnabled)
+    }
+    func testWaveLFOHoldDefaultsToZeroForOlderEnvelopesAndFitsShortItems() throws {
+        let data = Data(#"{"attack":1,"decay":0.5,"sustain":0.75,"release":0.5}"#.utf8)
+        var wave = try JSONDecoder().decode(WaveLFOEnvelope.self, from: data)
+        XCTAssertEqual(wave.hold, 0)
+        wave.hold = 2
+        let fitted = wave.fitted(to: 2)
+        XCTAssertEqual(fitted.attack, 0.5); XCTAssertEqual(fitted.hold, 1)
+        XCTAssertEqual(fitted.decay, 0.25); XCTAssertEqual(fitted.release, 0.25)
+        XCTAssertEqual(try JSONDecoder().decode(WaveLFOEnvelope.self, from: JSONEncoder().encode(wave)), wave)
+        wave.sustain = -0.1; XCTAssertThrowsError(try wave.validate())
+    }
+    @MainActor func testWaveLFOIsAnUndoableAudioItemEnvelope() throws {
+        var project = Project.empty(name: "Wave LFO")
+        var track = Track(id: UUID(), name: "Audio", role: .other)
+        let clip = AudioClip(id: UUID(), name: "Stem", startTime: 2, duration: 3, audioFile: AudioFile(path: "Stems/Stem.wav"))
+        track.clips = [clip]; project.songs[0].tracks = [track]
+        let show = try ShowController(executor: SaveTestExecutor(), persistence: SaveTestStore(), initialProject: project)
+        let key = NativeFXSettings.waveLFOName
+        XCTAssertNil(show.clipFXSettings(clip.id).activeWaveLFO)
+        XCTAssertEqual(show.insertClipFX(clip.id, effect: key), key)
+        var fx = show.clipFXSettings(clip.id)
+        fx.waveLFOParameters.attack = 0.5; fx.waveLFOParameters.decay = 0.12
+        fx.waveLFOParameters.sustain = 0.25; fx.waveLFOParameters.release = 1.5
+        show.updateClipFX(clip.id, effect: key, settings: fx); show.commitFX()
+        let restored = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(show.snapshot.project))
+        XCTAssertEqual(restored.songs[0].tracks[0].clips[0].fx?.activeWaveLFO, fx.waveLFOParameters)
+        show.toggleClipFXBypass(clip.id, effect: key)
+        XCTAssertNil(show.clipFXSettings(clip.id).activeWaveLFO)
+        show.undo()
+        XCTAssertEqual(show.clipFXSettings(clip.id).activeWaveLFO, fx.waveLFOParameters)
+        show.removeClipFX(clip.id, effect: key)
+        XCTAssertNil(show.clipFXSettings(clip.id).activeWaveLFO)
+    }
+    @MainActor func testWaveLFOOnTrackIncludesFutureAudioAndPreservesItemOverridesAfterReopen() throws {
+        var project = Project.empty(name: "Track envelope")
+        let key = NativeFXSettings.waveLFOName
+        var track = Track(id: UUID(), name: "Track", role: .other)
+        let original = AudioClip(id: UUID(), name: "Original", startTime: 0, duration: 4, audioFile: AudioFile(path: "Stems/a.wav"))
+        track.clips = [original]; project.songs[0].tracks = [track]
+        let show = try ShowController(executor: SaveTestExecutor(), persistence: SaveTestStore(), initialProject: project)
+        XCTAssertEqual(show.insertFX(track.id, effect: key), key)
+        var parent = show.fxSettings(track.id)
+        parent.waveLFOParameters.sustain = 0.45
+        show.updateFX(track.id, effect: key, settings: parent); show.commitFX()
+        let future = AudioClip(id: UUID(), name: "Future", startTime: 4, duration: 3, audioFile: AudioFile(path: "Stems/b.wav"))
+        show.addRecordedClip(future, track: track.id)
+        let inherited = try XCTUnwrap(show.current?.tracks.first)
+        XCTAssertEqual(inherited.clips.count, 2)
+        for item in inherited.clips {
+            XCTAssertNil(item.fx)
+            XCTAssertNil(item.itemWaveLFO)
+            XCTAssertEqual(item.effectiveWaveLFO(inheriting: inherited.fx?.activeWaveLFO), parent.waveLFOParameters)
+        }
+        XCTAssertEqual(show.insertClipFX(original.id, effect: key), key)
+        var child = show.clipFXSettings(original.id)
+        child.waveLFOParameters.sustain = 0.18
+        show.updateClipFX(original.id, effect: key, settings: child); show.commitFX()
+        let document = try ProjectDocumentCodec.encode(show.snapshot.project)
+        let restored = try ProjectDocumentCodec.decode(document).songs[0].tracks[0]
+        XCTAssertEqual(restored.fx?.inserted.filter { $0 == key }.count, 1)
+        XCTAssertEqual(restored.clips[0].effectiveWaveLFO(inheriting: restored.fx?.activeWaveLFO), child.waveLFOParameters)
+        XCTAssertEqual(restored.clips[1].effectiveWaveLFO(inheriting: restored.fx?.activeWaveLFO), parent.waveLFOParameters)
+        XCTAssertNil(restored.clips[1].fx)
+        XCTAssertNil(restored.clips[1].itemWaveLFO)
+        XCTAssertEqual(restored.clips[0].itemWaveLFO, child.waveLFOParameters)
     }
     @MainActor func testClosingRemovedItemEditorsCannotReinsertEffectsDuringPlayback() throws {
         var project = Project.empty(name: "Removed item effects")
@@ -793,7 +863,7 @@ final class ProjectSaveTests: XCTestCase {
         project.songs[0].parts = [region]; project.songs[0].duration = 60
         project.songs[0].markers = [
             TimelineMarker(id: UUID(), name: "TEMPO", position: 0, color: 0, tempoBPM: 120, tempoBeats: 4, tempoUnit: 4),
-            TimelineMarker(id: UUID(), name: "TEMPO", position: 20, color: 0, tempoBPM: 299, tempoBeats: 3, tempoUnit: 8)]
+            TimelineMarker(id: UUID(), name: "TEMPO", position: 20, color: 0, tempoBPM: 599, tempoBeats: 3, tempoUnit: 8)]
         let executor = SaveTestExecutor()
         let show = try ShowController(executor: executor, persistence: SaveTestStore(), initialProject: project)
         let innerID = project.songs[0].markers![1].id
@@ -804,13 +874,13 @@ final class ProjectSaveTests: XCTestCase {
         }
         func innerBPM() -> Double { show.current!.markers!.first(where: { $0.id == innerID })!.tempoBPM! }
         XCTAssertEqual(entryBPM(), 121, accuracy: 1e-9)
-        XCTAssertEqual(innerBPM(), 300, accuracy: 1e-9)
+        XCTAssertEqual(innerBPM(), 600, accuracy: 1e-9)
         XCTAssertEqual(show.current?.activeTempoMarker(at: 5)?.tempoBPM, 120)
         XCTAssertEqual(show.current?.markers?.first(where: { $0.id == innerID })?.tempoBeats, 3)
         show.adjustTempo(1); XCTAssertEqual(executor.tempoBatches, 1)
         show.adjustTempo(-1)
         XCTAssertEqual(entryBPM(), 120, accuracy: 1e-9)
-        XCTAssertEqual(innerBPM(), 299, accuracy: 1e-9)
+        XCTAssertEqual(innerBPM(), 599, accuracy: 1e-9)
         XCTAssertEqual(show.current?.tempoSection(at: show.current!.parts[0].endTime + 1e-6).bpm, 120)
         XCTAssertEqual(executor.tempoBatches, 2)
         try show.snapshot.project.validate()
@@ -866,8 +936,9 @@ final class ProjectSaveTests: XCTestCase {
     }
     @MainActor func testTempoLimitsAndAudioRatePersistence() throws {
         let show = try ShowController(executor: SaveTestExecutor(), persistence: SaveTestStore(), initialProject: .empty(name: "Limits"))
-        show.setTempo(301); XCTAssertEqual(show.current?.bpm, 300)
-        show.adjustTempo(1); XCTAssertEqual(show.current?.bpm, 300)
+        show.setTempo(301); XCTAssertEqual(show.current?.bpm, 301)
+        show.setTempo(601); XCTAssertEqual(show.current?.bpm, 600)
+        show.adjustTempo(1); XCTAssertEqual(show.current?.bpm, 600)
         show.setTempo(59); XCTAssertEqual(show.current?.bpm, 60)
         show.adjustTempo(-1); XCTAssertEqual(show.current?.bpm, 60)
         var project = Project.empty(name: "Stretch")
@@ -904,7 +975,9 @@ final class ProjectSaveTests: XCTestCase {
         XCTAssertNil(tap.tap(at: 6), "a new sequence starts after idle")
         XCTAssertEqual(tap.tap(at: 7), 60)
         var fast = TapTempo(); _ = fast.tap(at: 0)
-        XCTAssertEqual(fast.tap(at: 0.15), 300)
+        XCTAssertEqual(fast.tap(at: 0.15), 400)
+        var fastest = TapTempo(); _ = fastest.tap(at: 0)
+        XCTAssertEqual(fastest.tap(at: 0.09), 600)
         var slow = TapTempo(); _ = slow.tap(at: 0)
         XCTAssertEqual(slow.tap(at: 2), 60)
     }
@@ -943,8 +1016,36 @@ final class ProjectSaveTests: XCTestCase {
             XCTAssertEqual(show.selectLibraryTimelineEntry(marker.id, region: false), stopped)
             XCTAssertEqual(executor.cursorPosition, stopped ? marker.position : 0)
             if stopped { XCTAssertEqual(show.navigationFocusPosition, marker.position) }
+            let selection = show.libraryTimelineSelection.state
+            XCTAssertEqual(selection.selected(in: project.songs[0].id, region: true), stopped ? region.id : nil)
+            XCTAssertEqual(selection.selected(in: project.songs[0].id, region: false), stopped ? marker.id : nil)
+            XCTAssertNil(selection.selected(in: UUID(), region: true))
             XCTAssertEqual(executor.playCommands, 0)
         }
+    }
+
+    @MainActor func testLibraryArrowNavigationHighlightsBeforeSeeking() async throws {
+        var project = Project.empty(name: "Library")
+        let first = TimelineMarker(id: UUID(), name: "First", position: 4, color: 0)
+        let next = TimelineMarker(id: UUID(), name: "Next", position: 8, color: 0)
+        project.songs[0].duration = 12
+        project.songs[0].markers = [first, next]
+        let executor = SaveTestExecutor()
+        let show = try ShowController(executor: executor, persistence: SaveTestStore(), initialProject: project)
+
+        show.browseLibraryTimelineEntry(first.id, region: false, commitAfterDelay: false)
+        XCTAssertEqual(show.libraryTimelineSelection.state.selected(in: show.current?.id, region: false), first.id)
+        try await Task.sleep(nanoseconds: 260_000_000)
+        XCTAssertEqual(executor.cursorPosition, 0, "Holding the first arrow press must not seek before key repeat starts")
+
+        show.browseLibraryTimelineEntry(next.id, region: false, commitAfterDelay: false)
+        XCTAssertEqual(show.libraryTimelineSelection.state.selected(in: show.current?.id, region: false), next.id)
+        XCTAssertEqual(executor.cursorPosition, 0)
+        show.finishLibraryTimelineNavigation(region: false)
+        for _ in 0..<20 where executor.cursorPosition == 0 {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(executor.cursorPosition, next.position)
     }
 
     @MainActor func testGlobalSearchKeepsContainingPlaylistAndFallsBackToAllRegions() throws {

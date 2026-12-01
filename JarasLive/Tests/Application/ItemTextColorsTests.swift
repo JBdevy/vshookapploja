@@ -1,6 +1,60 @@
 import XCTest
 @testable import JarasApplication
 final class ItemTextColorsTests: XCTestCase {
+    func testTeleprompterChordsTransposeAndKeepAccidentalFamily() {
+        func render(_ text: String, _ shift: Int, unicodeFlats: Bool = false) -> String {
+            ItemTextColors.plain(TeleprompterChordNotation.render(text, semitones: shift, unicodeFlats: unicodeFlats))
+        }
+        let source = "🎵 {D# G} {F#} {Fb Cb} {C♭} {D7} {{G}} {G"
+        XCTAssertEqual(render(source, 2), "🎵 F A G# Gb Db D♭ {D7} {{G}} {G")
+        XCTAssertEqual(render("{D#} {G}", 1), "E G#")
+        XCTAssertEqual(render("{G}", -2), "F")
+        XCTAssertEqual(render("{Cb E#}", -12), "Cb E#")
+        XCTAssertEqual(render("{Gb}", 2, unicodeFlats: true), "A♭")
+    }
+
+    func testTeleprompterChordsKeepColoredColumnsAndUpdateWithTuner() {
+        let color: UInt32 = 0xff4040
+        let first = ItemTextColors.encode([.init(text: "🎵 {"), .init(text: "D", color: color),
+                                           .init(text: "#} letra "), .init(text: "{C7}", color: color)])
+        let source = ItemTextColors.encodeColumns([first, "{Eb}"])
+        var caption = TeleprompterChordNotation.Caption()
+        let rendered = caption.update(source, semitones: 1, uppercase: true)
+        let columns = ItemTextColors.columns(rendered)
+        XCTAssertEqual(columns.count, 2)
+        XCTAssertEqual(ItemTextColors.runs(columns[0]), [.init(text: "🎵 "), .init(text: "E", color: color),
+                                                         .init(text: " letra "), .init(text: "{C7}", color: color)])
+        XCTAssertEqual(ItemTextColors.plain(rendered), "🎵 E letra {C7}\nE")
+        XCTAssertEqual(ItemTextColors.plain(caption.update(source, semitones: 0, uppercase: true)), "🎵 D# letra {C7}\nE♭")
+        XCTAssertEqual(ItemTextColors.plain(source), "🎵 {D#} letra {C7}\n{Eb}")
+        XCTAssertEqual(ItemTextColors.runs(TeleprompterChordNotation.gridPreview("{D#} {C7}")),
+                       [.init(text: "D# {C7}")])
+        XCTAssertEqual(ItemTextColors.runs(TeleprompterChordNotation.gridPreview(first)),
+                       [.init(text: "🎵 "), .init(text: "D", color: color),
+                        .init(text: "# letra "), .init(text: "{C7}", color: color)])
+        let splitNote = ItemTextColors.encode([.init(text: "{"), .init(text: "F", color: color),
+                                               .init(text: "#", color: 0x5894ff), .init(text: "}")])
+        XCTAssertEqual(ItemTextColors.runs(TeleprompterChordNotation.render(splitNote, semitones: 2)),
+                       [.init(text: "G", color: color), .init(text: "#", color: 0x5894ff)])
+    }
+
+    func testGridPreviewTracksTheItemsRegionAndRefreshesAfterTunerEdits() {
+        var song = Project.empty(name: "Chords").songs[0]
+        song.parts = [
+            Part(id: UUID(), name: "First", startTime: 0, endTime: 10, pitchSemitones: 1),
+            Part(id: UUID(), name: "Second", startTime: 10, endTime: 20, pitchSemitones: -2)
+        ]
+        let input = "{D# G} {C7}"
+        func preview(at start: Double) -> String {
+            ItemTextColors.plain(TeleprompterChordNotation.gridPreview(input, at: start, in: song))
+        }
+        XCTAssertEqual(preview(at: 4), "E G# {C7}")
+        XCTAssertEqual(preview(at: 14), "C# F {C7}")
+        song.parts[0].pitchSemitones = 0
+        XCTAssertEqual(preview(at: 4), "D# G {C7}")
+        XCTAssertEqual(preview(at: 14), "C# F {C7}")
+    }
+
     func testColoredWordsKeepUnicodeThroughSerialization() throws {
         let source = [ItemTextColors.Run(text: "É 🎵 "), .init(text: "Am7\nRé", color: 0xff4040), .init(text: " <script> literal")]
         let encoded = ItemTextColors.encode(source)

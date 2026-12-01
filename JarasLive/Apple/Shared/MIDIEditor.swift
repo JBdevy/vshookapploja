@@ -19,12 +19,13 @@ import UIKit
         for window in closing { window.close() }
     }
     func open(show: ShowController, item: UUID) {
-        guard let song = show.current, song.tracks.contains(where: { $0.clips.contains { $0.id == item && $0.midi != nil } }) else { return }
-        if let window = windows[item] { ProjectionWindow.presentWorkspaceWindow(window); return }
+        guard let track = show.current?.tracks.first(where: { $0.clips.contains { $0.id == item && $0.midi != nil } }) else { return }
+        if let window = windows[item] { window.title = track.name; ProjectionWindow.presentWorkspaceWindow(window); return }
         let window = NSWindow(contentRect: CGRect(x: 120, y: 160, width: 980, height: 610), styleMask: [.titled,.closable,.resizable,.miniaturizable], backing: .buffered, defer: false)
-        window.title = "CatLive — Piano Roll"; window.minSize = CGSize(width: 760,height: 440)
+        window.title = track.name; window.minSize = CGSize(width: 760,height: 440)
         window.isReleasedWhenClosed = false; window.delegate = self
-        window.contentView = NSHostingView(rootView: MIDIEditor(show: show, project: show.snapshot.project.id, item: item, close: { [weak window] in window?.close() }).interfaceScaled())
+        window.contentView = NSHostingView(rootView: ItemMIDIEditor(show: show, project: show.snapshot.project.id,
+            item: item, updateTitle: { [weak window] in window?.title = $0 }, close: { [weak window] in window?.close() }).interfaceScaled())
         InterfaceScaling.shared.register(window)
         windows[item] = window; window.center(); ProjectionWindow.presentWorkspaceWindow(window)
     }
@@ -34,15 +35,50 @@ import UIKit
     }
 }
 
+private struct ItemMIDIEditor: View {
+    @ObservedObject var show: ShowController
+    let project: UUID
+    let item: UUID
+    let updateTitle: (String) -> Void
+    let close: () -> Void
+    var body: some View {
+        let transport = show.snapshot.transport
+        MIDIEditor(show: show, project: project, item: item,
+            cursor: transport.playing ? transport.position : transport.editPosition ?? transport.position, updateTitle: updateTitle, close: close)
+    }
+}
+
 #endif
 
+struct MIDIPianoViewport {
+    var scale = 100.0
+    var keyHeight = 18.0
+    var zoomMemory: Double?
+    var heightMemory: Double?
+}
+
 struct RecordingPianoPreview: View {
-    @ObservedObject private var live = LiveRecordingPreview.shared
     @ObservedObject private var recorder = TrackRecording.shared
+    @ObservedObject private var selectionUpdates: ShowTrackSelectionPresentation
     @State private var manualTime: ManualTime?
     @State private var pitchOffset: Double?
     @State private var cache = PreviewProjectCache()
+    @State private var toolbar = ToolbarState()
     let show: ShowController
+    let active: Bool
+    let viewport: Binding<MIDIPianoViewport>?
+    let detached: Bool
+    let toggleDock: (() -> Void)?
+
+    init(show: ShowController, active: Bool = true, viewport: Binding<MIDIPianoViewport>? = nil,
+         detached: Bool = false, toggleDock: (() -> Void)? = nil) {
+        self.show = show
+        self.active = active
+        self.viewport = viewport
+        self.detached = detached
+        self.toggleDock = toggleDock
+        _selectionUpdates = ObservedObject(wrappedValue: show.trackSelectionPresentation)
+    }
 
     private let keyboardWidth: CGFloat = 42
     private let rulerHeight: CGFloat = 23
@@ -59,16 +95,28 @@ struct RecordingPianoPreview: View {
         let left: Double
         let cursor: Double
     }
+    private struct ToolbarState: Equatable {
+        var item: UUID?
+        var editable = false
+    }
 
     var body: some View {
+        MIDIEditor(show: show, project: show.snapshot.project.id, item: toolbar.item,
+            previewEditable: toolbar.editable, close: {}, viewport: viewport, detached: detached,
+            toggleDock: toggleDock, preview: { controls in
+                active ? AnyView(playbackGrid(controls)) : AnyView(Color.clear)
+            }).accessibilityLabel("MIDI Preview")
+    }
+
+    private func playbackGrid(_ controls: MIDIPreviewEditorControls) -> some View {
         TimelinePlaybackLayer(show: show, minimumInterval: 1.0 / 30) { playback in
             let transport = show.timelinePlaybackTransport
             let playing = transport.playing || transport.paused == true
             let cursor = playing ? playback.mainPosition : transport.editPosition ?? transport.position
             let pass = recorder.midiPreviewPass(at: cursor)
-            let takes = pass?.currentPassReady == true ? live.takes.values.filter { $0.midiHistory != nil } : []
+            let takes = pass?.currentPassReady == true ? LiveRecordingPreview.shared.takes.values.filter { $0.midiHistory != nil } : []
             let song = show.current
-            let item = recorder.recording ? nil : song?.tracks.first { $0.id == show.selectedTrackForActions }?.clips
+            let item = recorder.recording ? nil : song?.tracks.first { $0.id == show.selectedTrackForActions }?.clips.lazy
                 .filter { $0.midi != nil && $0.startTime <= cursor && cursor < $0.startTime + $0.duration }
                 .max { $0.startTime < $1.startTime }
             let beat = song.map { meter in
@@ -77,12 +125,21 @@ struct RecordingPianoPreview: View {
             } ?? 0.5
             let scope = TimeScope(song: transport.songId, playing: playing, session: pass?.session, pass: pass?.index)
             let editable = !playing && !transport.subPlay.playing && !recorder.recording && item?.frozenMIDI != true
-            MIDIEditor(show: show, project: show.snapshot.project.id, item: item?.id, close: {}, preview: { controls in
-                AnyView(previewGrid(controls, playing: playing, cursor: cursor, song: song, item: item,
-                                    beat: beat, scope: scope, passStart: pass?.start, recording: recorder.recording,
-                                    editable: editable, takes: Array(takes)))
-            })
-        }.accessibilityLabel("MIDI Preview")
+            let state = ToolbarState(item: item?.id, editable: editable && item != nil)
+            Group {
+                if controls.showsScore {
+                    MIDIStaffView(song: song, clip: item, channel: controls.filter, revision: show.projectRevision)
+                } else {
+                    previewGrid(controls, playing: playing, cursor: cursor, song: song, item: item,
+                        beat: beat, scope: scope, passStart: pass?.start, recording: recorder.recording,
+                        editable: editable, takes: Array(takes))
+                // The clock repaints the grid. Controls update at an item or
+                // playback-state boundary, keeping the toolbar out of each frame.
+                }
+            }
+                .onAppear { if toolbar != state { toolbar = state } }
+                .onChange(of: state) { toolbar = $0 }
+        }
     }
 
     private func previewGrid(_ controls: MIDIPreviewEditorControls, playing: Bool, cursor: Double, song: Song?,
@@ -94,15 +151,19 @@ struct RecordingPianoPreview: View {
                     let gridWidth = max(1, window.size.width - scrollbarSize)
                     let gridHeight = max(1, window.size.height - scrollbarSize)
                     let timeSpan = max(1, gridWidth - keyboardWidth) * beat / controls.zoom
-                    let center = timeSpan * (playing ? 0.875 : 0.5)
-                    let firstTime = playing ? min(cursor, passStart ?? 0) : -timeSpan / 2
+                    let center = timeSpan * 0.5
+                    let firstTime = playing ? min(cursor, passStart ?? -timeSpan / 2) : -timeSpan / 2
                     let lastTime = max(firstTime + timeSpan, cursor + timeSpan - center, recording ? 0 : song?.duration ?? 0)
                     let maximumLeft = max(firstTime, lastTime - timeSpan)
                     let scroll = manualTime.flatMap {
                         $0.scope == scope && (!playing || cursor + 0.03 >= $0.cursor) ? $0.left : nil
                     }
-                    let followLeft = min(maximumLeft, max(firstTime, cursor - center))
+                    let automaticLeft = playing
+                        ? cache.playbackOrigin(scope: scope, cursor: cursor, span: timeSpan)
+                        : cursor - center
+                    let followLeft = min(maximumLeft, max(firstTime, automaticLeft))
                     let left = min(maximumLeft, max(firstTime, scroll ?? followLeft))
+                    let _ = cache.rememberViewport(scope: scope, left: left)
                     let scrollTime: (Double) -> Void = { value in
                         let target = min(maximumLeft, max(firstTime, value))
                         guard abs(target - left) > 0.000001 else { return }
@@ -115,7 +176,8 @@ struct RecordingPianoPreview: View {
                     let latestPlayback = playbackNotes.last { $0.start <= cursor }.map {
                         RecordedNoteSpan(pitch: $0.pitch, start: $0.start)
                     }
-                    let latestNote = histories.compactMap(\.latestNoteOn).max { $0.start < $1.start } ?? (playing ? latestPlayback : nil)
+                    let latestNote = histories.compactMap(\.latestNoteOn)
+                        .filter { controls.filter == 0 || $0.channel == controls.filter }.max { $0.start < $1.start } ?? (playing ? latestPlayback : nil)
                     let ticks = cache.ticks(song: song, revision: show.projectRevision, left: left, span: timeSpan,
                                             scale: max(1, gridWidth - keyboardWidth) / timeSpan)
                     let preferredPitch = 67 - visibleKeys / 2
@@ -131,7 +193,7 @@ struct RecordingPianoPreview: View {
                         HStack(spacing: 0) {
                             Canvas { context, size in
                                 draw(context, size: size, takes: takes, notes: editable && item != nil ? [] : playbackNotes.filter { controls.filter == 0 || $0.channel == controls.filter }, ticks: ticks, left: left, timeSpan: timeSpan,
-                                     topPitch: topPitch, cursor: cursor, color: cursorColor, recording: recording, keyHeight: keyHeight)
+                                     topPitch: topPitch, cursor: cursor, color: cursorColor, recording: recording, keyHeight: keyHeight, channel: controls.filter)
                             }
                             .overlay {
                                 MIDIPreviewInput(controls: controls, clip: editable ? item : nil, segments: editable ? cache.itemSegments : [],
@@ -154,7 +216,7 @@ struct RecordingPianoPreview: View {
                                     guard point.x >= keyboardWidth, let song = show.current else { return }
                                     let scale = max(1, gridWidth - keyboardWidth) / timeSpan
                                     let time = TimelineTempo.snap(left + (point.x - keyboardWidth) / scale, song: song,
-                                        pixelsPerSecond: scale, enabled: TimelineSnapPreference.enabled && !flags.contains(.shift),
+                                        pixelsPerSecond: scale, enabled: controls.snapEnabled && !flags.contains(.shift),
                                         includeItemEdges: true)
                                     if !playing {
                                         manualTime = ManualTime(scope: scope, left: left, cursor: time)
@@ -164,8 +226,7 @@ struct RecordingPianoPreview: View {
                                     #else
                                     let editPreference = TimelineEditPreferences.native
                                     #endif
-                                    let seekOnBeat = point.y < rulerHeight && TimelineEditPreferences.enabled(editPreference)
-                                    show.send(seekOnBeat ? .queueBeatSeek : .editSeek, value: time)
+                                    show.send(point.y < rulerHeight ? TimelineEditPreferences.seekCommand(editPreference) : .editSeek, value: time)
                                 })
                             }.frame(width: gridWidth, height: gridHeight)
                             MIDIPreviewScrollBar(vertical: true, position: topPitch, first: 0, last: 128,
@@ -198,6 +259,20 @@ struct RecordingPianoPreview: View {
         private var noteValues: [MIDIPlaybackNote] = []
         private var tempo: [TimelineTempoSection] = []
         private var labels = TimelineTimeRuler.MusicalLabels(sections: [])
+        private var viewport: (scope: TimeScope, left: Double)?
+        func playbackOrigin(scope: TimeScope, cursor: Double, span: Double) -> Double {
+            // Keep the current viewport until the needle reaches its center.
+            // A seek or a new recording pass outside it reveals the new position.
+            if let viewport, viewport.scope.song == scope.song,
+               viewport.scope.session == scope.session, viewport.scope.pass == scope.pass,
+               cursor >= viewport.left, cursor < viewport.left + span {
+                return max(viewport.left, cursor - span / 2)
+            }
+            return cursor - span * 0.1
+        }
+        func rememberViewport(scope: TimeScope, left: Double) {
+            viewport = (scope, left)
+        }
         private func prepare(_ song: Song?, revision: UInt64) {
             guard songID != song?.id || self.revision != revision else { return }
             identity = nil; songID = song?.id; self.revision = revision
@@ -223,14 +298,14 @@ struct RecordingPianoPreview: View {
                 labels = TimelineTimeRuler.MusicalLabels(sections: tempo)
             }
             return TimelineTimeRuler.ticks(in: tempo, from: max(0, left), to: end,
-                                           pixelsPerSecond: scale, divisions: 4, musical: labels)
+                                           pixelsPerSecond: scale, divisions: song.projectTime.divisions, musical: labels)
         }
     }
 
     private func draw(_ context: GraphicsContext, size: CGSize, takes: [RecordingPreviewTake],
                       notes: [MIDIPlaybackNote], ticks: [TimelineTimeRuler.Tick],
                       left: Double, timeSpan: Double, topPitch: Double,
-                      cursor: Double, color: Color, recording: Bool, keyHeight: CGFloat) {
+                      cursor: Double, color: Color, recording: Bool, keyHeight: CGFloat, channel: Int) {
         let width = max(1, size.width - keyboardWidth)
         func x(_ time: Double) -> CGFloat { keyboardWidth + (time - left) * width / timeSpan }
         func y(_ pitch: Int) -> CGFloat { rulerHeight + (Double(127 - pitch) - topPitch) * keyHeight }
@@ -277,7 +352,7 @@ struct RecordingPianoPreview: View {
             notes.clip(to: Path(CGRect(x: keyboardWidth, y: rulerHeight, width: width, height: max(0, size.height-rulerHeight))))
             for take in takes {
                 take.drawNotes(in: &notes, from: left, to: min(cursor, left+timeSpan), x: x, y: y,
-                               height: keyHeight-1, color: JarasTheme.green, labels: true)
+                               height: keyHeight-1, color: JarasTheme.green, labels: true, channel: channel)
             }
         }
         let needle = x(cursor)
@@ -292,6 +367,8 @@ private struct MIDIPreviewEditorControls {
     let zoom, height: Double
     let changeZoom, changeHeight: (Double) -> Void
     let velocity, filter: Int
+    let snapEnabled: Bool
+    let showsScore: Bool
     let selected: Set<UUID>
     let select: (Set<UUID>) -> Void
     let commit: ([MIDINote]) -> Void
@@ -319,6 +396,7 @@ private struct MIDIPreviewInput: NSViewRepresentable {
         view.click = click
         if view.previewItem != clip?.id { view.cancelPreviewGesture(); view.previewItem = clip?.id }
         view.isEditable = clip != nil
+        view.snapEnabled = controls.snapEnabled
         view.creationVelocity = controls.velocity
         view.channelFilter = controls.filter
         view.insertChord = controls.insertChord
@@ -444,10 +522,26 @@ private struct MIDIPreviewScrollBar: NSViewRepresentable {
     }
 }
 
+final class MIDIPreviewVisibility: ObservableObject {
+    @Published private(set) var active = false
+    func setActive(_ value: Bool) {
+        if active != value { active = value }
+    }
+}
+
+struct DesktopRecordingPianoPreview: View {
+    let show: ShowController
+    @ObservedObject var visibility: MIDIPreviewVisibility
+    var body: some View {
+        RecordingPianoPreview(show: show, active: visibility.active)
+    }
+}
+
 @MainActor final class RecordingPianoWindow: NSObject, ObservableObject, NSWindowDelegate {
     @Published private(set) var detached = false
-    @Published private(set) var visible = false
+    var visible: Bool { visibility.active }
     private var panel: NSWindow?
+    let visibility = MIDIPreviewVisibility()
     func present(_ show: ShowController) {
         if panel == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 300),
@@ -455,21 +549,167 @@ private struct MIDIPreviewScrollBar: NSViewRepresentable {
             window.title = "MIDI Preview"
             window.contentMinSize = NSSize(width: 360, height: 200)
             window.isReleasedWhenClosed = false; window.delegate = self
-            window.contentView = NSHostingView(rootView: RecordingPianoPreview(show: show).interfaceScaled())
+            window.contentView = NSHostingView(rootView: DesktopRecordingPianoPreview(show: show, visibility: visibility).interfaceScaled())
             InterfaceScaling.shared.register(window)
             if !window.setFrameUsingName("CatLiveMIDIPreview") { window.center() }
             window.setFrameAutosaveName("CatLiveMIDIPreview")
             ProjectionWindow.followWorkspaceWindow(window, independent: true)
             panel = window
         }
-        detached = true; visible = true
-        if let panel { ProjectionWindow.presentWorkspaceWindow(panel) }
+        if !detached { detached = true }
+        visibility.setActive(true)
+        if let panel { ProjectionWindow.presentWorkspaceWindow(panel, activates: false) }
     }
-    func hide() { panel?.orderOut(nil); visible = false }
-    func dock() { panel?.delegate = nil; panel?.close(); panel = nil; detached = false; visible = false }
+    func hide() {
+        panel?.orderOut(nil)
+        visibility.setActive(false)
+    }
+    func dock() {
+        panel?.delegate = nil; panel?.close(); panel = nil
+        visibility.setActive(false)
+        if detached { detached = false }
+    }
     func windowShouldClose(_ sender: NSWindow) -> Bool { hide(); return false }
 }
 #endif
+
+private struct MIDIStaffView: View {
+    let song: Song?
+    let clip: AudioClip?
+    let channel: Int
+    let revision: UInt64
+    @State private var measures: [Measure] = []
+
+    private struct Input: Hashable { let song, clip: UUID?; let channel: Int; let revision: UInt64 }
+    private struct Measure {
+        let number, beats, unit: Int
+        let start, quarter, duration: Double
+        var notes: [MIDIPlaybackNote] = []
+    }
+
+    private static let diatonic = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6]
+    private static func step(for pitch: Int) -> Int { pitch / 12 * 7 + diatonic[pitch % 12] - 37 }
+
+    var body: some View {
+        GeometryReader { viewport in
+            let columns = min(4, max(1, Int(viewport.size.width / 155)))
+            ScrollView {
+                if measures.isEmpty {
+                    Text("Nenhum item MIDI").font(.jarasCaption).foregroundStyle(JarasTheme.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 80)
+                } else {
+                    LazyVStack(spacing: 4) {
+                        ForEach(0..<((measures.count + columns - 1) / columns), id: \.self) { row in
+                            let start = row * columns
+                            let bars = measures[start..<min(start + columns, measures.count)]
+                            staff(bars, columns: columns)
+                        }
+                    }.padding(10)
+                }
+            }
+        }
+        .background(JarasTheme.background)
+        .accessibilityLabel("Partitura MIDI")
+        .task(id: Input(song: song?.id, clip: clip?.id, channel: channel, revision: revision)) { buildMeasures() }
+    }
+
+    private func buildMeasures() {
+        guard let song, var clip, clip.midi != nil, clip.duration > 0 else { measures = []; return }
+        let end = clip.startTime + clip.duration
+        let sections = song.tempoSections(until: end)
+        clip.muted = false; clip.gain = 1; clip.fadeIn = nil; clip.fadeOut = nil
+        let notes = song.midiPlaybackNotes(in: clip).filter { channel == 0 || $0.channel == channel }
+        var nextNote = 0, nextNumber = 1
+        var result: [Measure] = []
+        for section in sections {
+            let bar = section.barSeconds
+            let count = max(1, Int(ceil((section.end - section.start) / bar - 1e-9)))
+            defer { nextNumber += count }
+            let first = max(0, Int(floor((clip.startTime - section.start) / bar)))
+            guard first < count else { continue }
+            for index in first..<count {
+                let start = section.start + Double(index) * bar, limit = min(section.end, start + bar)
+                guard start < end, limit > clip.startTime else { continue }
+                var measure = Measure(number: nextNumber + index, beats: section.beats, unit: section.unit,
+                    start: start, quarter: 60 / section.bpm, duration: limit - start)
+                while nextNote < notes.count && notes[nextNote].start < limit - 1e-9 {
+                    measure.notes.append(notes[nextNote])
+                    nextNote += 1
+                }
+                result.append(measure)
+            }
+        }
+        measures = result
+    }
+
+    private func staff(_ bars: ArraySlice<Measure>, columns: Int) -> some View {
+        let pitches = bars.lazy.flatMap(\.notes).map { Self.step(for: $0.pitch) }
+        let below = max(0, -(pitches.min() ?? 0)) * 4
+        let above = max(0, (pitches.max() ?? 8) - 8) * 4
+        let top = CGFloat(25 + above), bottom = top + 32
+        return Canvas { context, size in
+            let barWidth = max(12, (size.width - 38) / CGFloat(columns))
+            let right = 38 + CGFloat(bars.count) * barWidth
+            let ink = JarasTheme.text
+            func line(_ x1: CGFloat, _ y1: CGFloat, _ x2: CGFloat, _ y2: CGFloat) {
+                var path = Path()
+                path.move(to: CGPoint(x: x1, y: y1)); path.addLine(to: CGPoint(x: x2, y: y2))
+                context.stroke(path, with: .color(ink.opacity(0.65)), lineWidth: 0.8)
+            }
+            for i in 0..<5 { line(4, top + CGFloat(i * 8), right, top + CGFloat(i * 8)) }
+            context.draw(Text("𝄞").font(.system(size: 41)).foregroundColor(ink), at: CGPoint(x: 18, y: top + 14))
+            for (index, bar) in bars.enumerated() {
+                let x = 38 + CGFloat(index) * barWidth
+                context.draw(Text(String(bar.number)).font(.jarasCaption).foregroundColor(JarasTheme.secondary),
+                    at: CGPoint(x: x + 5, y: top - 15), anchor: .leading)
+                if index == 0 || bars[bars.index(bars.startIndex, offsetBy: index - 1)].beats != bar.beats ||
+                    bars[bars.index(bars.startIndex, offsetBy: index - 1)].unit != bar.unit {
+                    context.draw(Text(String(bar.beats)).font(.system(size: 13, weight: .semibold)).foregroundColor(ink),
+                        at: CGPoint(x: x + 5, y: top + 9))
+                    context.draw(Text(String(bar.unit)).font(.system(size: 13, weight: .semibold)).foregroundColor(ink),
+                        at: CGPoint(x: x + 5, y: top + 23))
+                }
+                line(x + barWidth, top, x + barWidth, bottom)
+                if bar.notes.isEmpty {
+                    context.fill(Path(CGRect(x: x + barWidth / 2 - 4, y: top + 8, width: 8, height: 4)), with: .color(ink))
+                }
+                for note in bar.notes {
+                    let position = min(1, max(0, (note.start - bar.start) / bar.duration))
+                    let nx = x + 26 + position * max(1, barWidth - 36)
+                    let step = Self.step(for: note.pitch)
+                    let ny = bottom - CGFloat(step * 4)
+                    if step <= -2 {
+                        for ledger in stride(from: -2, through: step, by: -2) { line(nx - 8, bottom - CGFloat(ledger * 4), nx + 8, bottom - CGFloat(ledger * 4)) }
+                    } else if step >= 10 {
+                        for ledger in stride(from: 10, through: step, by: 2) { line(nx - 8, bottom - CGFloat(ledger * 4), nx + 8, bottom - CGFloat(ledger * 4)) }
+                    }
+                    if [1, 3, 6, 8, 10].contains(note.pitch % 12) {
+                        context.draw(Text("♯").font(.system(size: 14)).foregroundColor(ink), at: CGPoint(x: nx - 10, y: ny))
+                    }
+                    let length = (note.end - note.start) / bar.quarter
+                    let dotted = [0.375, 0.75, 1.5, 3, 6].contains { abs($0 - length) < 0.035 }
+                    let written = dotted ? length / 1.5 : length
+                    let head = Path(ellipseIn: CGRect(x: nx - 5, y: ny - 3, width: 10, height: 6))
+                    if written >= 1.75 { context.stroke(head, with: .color(ink), lineWidth: 1.2) }
+                    else { context.fill(head, with: .color(ink)) }
+                    if written < 3.5 {
+                        let direction: CGFloat = step < 4 ? -1 : 1
+                        let stemX = nx - 4 * direction, stemY = ny + direction * 21
+                        line(stemX, ny, stemX, stemY)
+                        let flags = written >= 0.75 ? 0 : written >= 0.375 ? 1 : written >= 0.1875 ? 2 : 3
+                        for flag in 0..<flags {
+                            let y = stemY - direction * CGFloat(flag * 4)
+                            line(stemX, y, stemX + 5, y - direction * 6)
+                        }
+                    }
+                    if dotted {
+                        context.fill(Path(ellipseIn: CGRect(x: nx + 7, y: ny - 1, width: 2, height: 2)), with: .color(ink))
+                    }
+                }
+            }
+        }.frame(height: CGFloat(84 + above + below))
+    }
+}
 
 private enum MIDIPianoLimits {
     static let zoom = 24.0...360.0
@@ -477,24 +717,65 @@ private enum MIDIPianoLimits {
 }
 
 private struct MIDIEditor: View {
-    @ObservedObject var show: ShowController
+    let show: ShowController
+    @ObservedObject private var projectPresentation: ShowProjectPresentation
     let project: UUID
     let item: UUID?
+    let updateTitle: ((String) -> Void)?
+    let cursor: Double
+    let previewEditable: Bool
     let close: () -> Void
-    var preview: ((MIDIPreviewEditorControls) -> AnyView)? = nil
+    let detached: Bool
+    let toggleDock: (() -> Void)?
+    let preview: ((MIDIPreviewEditorControls) -> AnyView)?
+    private let sharedViewport: Binding<MIDIPianoViewport>?
+    @State private var localViewport = MIDIPianoViewport()
+    @AppStorage("jaras.midiEditor.snapEnabled") private var snapEnabled = true
+    @State private var showsScore = false
+    init(show: ShowController, project: UUID, item: UUID?, cursor: Double = 0,
+         previewEditable: Bool = false, updateTitle: ((String) -> Void)? = nil, close: @escaping () -> Void,
+         viewport: Binding<MIDIPianoViewport>? = nil, detached: Bool = false, toggleDock: (() -> Void)? = nil,
+         preview: ((MIDIPreviewEditorControls) -> AnyView)? = nil) {
+        self.show = show
+        _projectPresentation = ObservedObject(wrappedValue: show.projectPresentation)
+        self.project = project
+        self.item = item
+        self.updateTitle = updateTitle
+        self.cursor = cursor
+        self.previewEditable = previewEditable
+        self.close = close
+        self.sharedViewport = viewport
+        self.detached = detached
+        self.toggleDock = toggleDock
+        self.preview = preview
+    }
     private var followsGrid: Bool { preview != nil }
     private static let emptyPreview = AudioClip(id: UUID(), name: "", startTime: 0, duration: 0, midi: MIDIItem())
     private var editable: Bool {
         guard let clip, clip.frozenMIDI != true, show.canControl(), !TrackRecording.shared.recording else { return false }
         guard followsGrid else { return true }
+        guard previewEditable else { return false }
         let t = show.timelinePlaybackTransport, pos = show.timelinePlaybackTransport.editPosition ?? show.timelinePlaybackTransport.position
         return !t.playing && t.paused != true && !t.subPlay.playing && row?.id == show.selectedTrackForActions && clip.startTime <= pos && pos < clip.startTime + clip.duration
     }
     @State private var selected = Set<UUID>()
-    @State private var scale = 100.0
-    @State private var keyHeight = 18.0
-    @State private var zoomMemory: Double?
-    @State private var heightMemory: Double?
+    private var viewport: Binding<MIDIPianoViewport> { sharedViewport ?? $localViewport }
+    private var scale: Double {
+        get { viewport.wrappedValue.scale }
+        nonmutating set { viewport.wrappedValue.scale = newValue }
+    }
+    private var keyHeight: Double {
+        get { viewport.wrappedValue.keyHeight }
+        nonmutating set { viewport.wrappedValue.keyHeight = newValue }
+    }
+    private var zoomMemory: Double? {
+        get { viewport.wrappedValue.zoomMemory }
+        nonmutating set { viewport.wrappedValue.zoomMemory = newValue }
+    }
+    private var heightMemory: Double? {
+        get { viewport.wrappedValue.heightMemory }
+        nonmutating set { viewport.wrappedValue.heightMemory = newValue }
+    }
     @State private var creationVelocity = 100
     @State private var strength = 1.0
     @State private var quantizeLengths = false
@@ -555,15 +836,7 @@ private struct MIDIEditor: View {
                             else if scale > zoom.lowerBound { zoomMemory = scale; scale = zoom.lowerBound }
                         }))
     }
-    private func editorTitle(_ clip: AudioClip) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "pianokeys").foregroundStyle(JarasTheme.green)
-            Text(row?.name ?? "MIDI").fontWeight(.semibold).lineLimit(1)
-            Text(clip.name).foregroundStyle(JarasTheme.secondary).lineLimit(1)
-        }
-    }
-
-    private var editorActions: some View {
+    private var creationVelocityControl: some View {
         HStack(spacing: 10) {
             #if os(iOS)
             HStack(spacing: 7) {
@@ -577,17 +850,33 @@ private struct MIDIEditor: View {
                     Image(systemName: "plus").frame(width: 29, height: 28).contentShape(Rectangle())
                 }.disabled(creationVelocity == 127).accessibilityLabel("Increase Create Velocity")
             }.disabled(!editable)
-            Divider().frame(height: 20)
             #else
             Text(verbatim: "Create Velocity")
             Stepper(value: $creationVelocity, in: 1...127) {
                 Text("\(creationVelocity)").monospacedDigit().frame(width: 30)
             }.frame(width: 75).accessibilityLabel(Text(verbatim: "Create Velocity")).disabled(!editable)
             #endif
-            Button { show.undo() } label: { Image(systemName: "arrow.uturn.backward") }.jarasHelp("Desfazer")
-            Button { show.redo() } label: { Image(systemName: "arrow.uturn.forward") }.jarasHelp("Refazer")
-            Button(show.snapshot.transport.playing ? "Pausar" : "Play") { show.send(show.snapshot.transport.playing ? .pause : .play) }
         }.fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var viewModeButtons: some View {
+        HStack(spacing: 2) {
+            ForEach([false, true], id: \.self) { score in
+                Button { showsScore = score } label: {
+                    Group {
+                        if score { Text("𝄞").font(.system(size: 20)) }
+                        else { Image(systemName: "pianokeys").rotationEffect(.degrees(90)) }
+                    }
+                    .foregroundStyle(showsScore == score ? JarasTheme.green : JarasTheme.secondary)
+                    .frame(width: 27, height: 25)
+                    .background(showsScore == score ? JarasTheme.panel : Color.clear, in: RoundedRectangle(cornerRadius: 4))
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityLabel(score ? "Partitura" : "Piano Roll")
+                    .accessibilityIdentifier(score ? "midi-score-mode" : "midi-keys-mode")
+                    .accessibilityAddTraits(showsScore == score ? .isSelected : [])
+            }
+        }
     }
 
     var body: some View {
@@ -615,42 +904,36 @@ private struct MIDIEditor: View {
                         }.padding(16).frame(width:320)
                     }
                 }.fixedSize(horizontal: true, vertical: false).disabled(!editable)
-                #if os(iOS)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) {
-                        editorTitle(clip).fixedSize(horizontal: true, vertical: false)
-                        Spacer(minLength: 0)
-                        editorActions
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        editorTitle(clip)
-                        ScrollView(.horizontal, showsIndicators: false) { editorActions }
-                    }
+                HStack(spacing: 10) {
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        HStack(spacing: 12) {
+                            viewModeButtons
+                            gridControls
+                            creationVelocityControl
+                        }.fixedSize(horizontal: true, vertical: false)
+                    }.fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 5) {
+                        if let toggleDock {
+                            Button(action: toggleDock) {
+                                Image(systemName: detached ? "arrow.down.to.line" : "arrow.up.right.square")
+                                    .font(.jarasSystem(size: 14, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 32, height: 24)
+                                    .background(Color(hex: 0x454545), in: RoundedRectangle(cornerRadius: 4))
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                                .accessibilityLabel(detached ? "Indexar MIDI Preview" : "Desindexar MIDI Preview")
+                                .accessibilityIdentifier("native-midi-preview-dock")
+                        }
+                        zoomControls
+                    }.fixedSize(horizontal: true, vertical: false)
                 }.padding(.horizontal, 10).padding(.vertical, 6)
                 Divider()
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
-                        gridControls
-                        Spacer(minLength: 0)
-                        zoomControls.fixedSize(horizontal: true, vertical: false)
-                    }
-                    VStack(alignment: .trailing, spacing: 4) {
-                        ScrollView(.horizontal, showsIndicators: false) { gridControls }
-                        zoomControls.fixedSize(horizontal: true, vertical: false)
-                    }
-                }.padding(.horizontal, 10).padding(.vertical, 6)
-                #else
-                HStack(spacing: 10) { editorTitle(clip); Spacer(); editorActions }.padding(10)
-                Divider()
-                HStack(spacing: 12) {
-                    gridControls
-                    Spacer(minLength: 0)
-                    zoomControls.fixedSize(horizontal: true, vertical: false)
-                }.padding(.horizontal, 10).padding(.vertical, 8)
-                #endif
-                if let preview {
+                if showsScore && !followsGrid {
+                    MIDIStaffView(song: show.current, clip: clip, channel: channel, revision: show.projectRevision)
+                } else if let preview {
                     preview(.init(zoom: scale, height: keyHeight, changeZoom: changeScale, changeHeight: changeHeight, velocity: creationVelocity, filter: channel,
-                                  selected: selected, select: { selected = $0 }, commit: { notes in
+                                  snapEnabled: snapEnabled, showsScore: showsScore, selected: selected, select: { selected = $0 }, commit: { notes in
                         guard editable, let current = self.clip, current.id == clip.id, var value = current.midi else { return }
                         value.notes = notes; show.setMIDIItem(current.id, midi: value)
                     }, insertChord: insertChord, undo: { show.undo() }, redo: { show.redo() }))
@@ -658,10 +941,10 @@ private struct MIDIEditor: View {
                 #if os(macOS)
                 MIDIPianoRoll(clip: clip, selected: $selected, scale: scale, keyHeight: keyHeight, creationVelocity: creationVelocity,
                     channel: max(1, channel), channelFilter: channel, zoomChanged: changeScale, heightChanged: changeHeight,
-                    cursor: show.snapshot.transport.playing ? show.snapshot.transport.position :
-                        show.snapshot.transport.editPosition ?? show.snapshot.transport.position,
+                    cursor: cursor, snapEnabled: snapEnabled,
                     followsGrid: followsGrid, enabled: show.canControl() && !TrackRecording.shared.recording,
                     segments:show.current?.tempoAudioSegments(clip) ?? [clip],
+                    song: show.current, revision: show.projectRevision,
                     commit:{ notes in var next=midi; next.notes=notes; show.setMIDIItem(clip.id,midi:next) },
                     insertChord: insertChord, seek:{ show.send(show.snapshot.transport.playing ? .seek : .editSeek,value:$0) },
                     undo:{ show.undo() },redo:{ show.redo() })
@@ -673,23 +956,43 @@ private struct MIDIEditor: View {
                     Text("Shift: mover e redimensionar sem encaixe").foregroundStyle(JarasTheme.secondary)
                     #endif
                     Spacer()
-                    Text("Velocity")
-                    SelectedVelocityControl(notes: visibleNotes, selection: visibleSelection) { value in
-                        guard editable, var next = self.clip?.midi, !visibleSelection.isEmpty else { return }
-                        for i in next.notes.indices where visibleSelection.contains(next.notes[i].id) {
-                            next.notes[i].velocity = value
-                        }
-                        show.setMIDIItem(clip.id, midi: next)
-                    }.disabled(visibleSelection.isEmpty)
-                    Picker(selection:$channel) {
-                        Text(verbatim:JarasLocalization.string("All channels")).tag(0)
-                        ForEach(1...16,id:\.self) { Text("\($0)").tag($0) }
-                    } label: { Text(verbatim:JarasLocalization.string("Channel")) }
-                        .frame(width:132).jarasHelp("Show notes from all channels or only the selected channel")
-                    Text(channel == 0 ? "\(midi.notes.count) notas" : "\(visibleNotes.count)/\(midi.notes.count) notas").foregroundStyle(JarasTheme.secondary)
-                }.font(.jarasCaption).padding(10).disabled(!editable)
+                    Picker(selection: $channel) {
+                        Text(verbatim: "Omni").tag(0)
+                        ForEach(1...16, id: \.self) { Text("\($0)").tag($0) }
+                    } label: { Text(verbatim: "Filter") }
+                        .frame(width: 104)
+                        .accessibilityIdentifier("midi-channel-filter")
+                        .jarasHelp("Show notes from all channels or only the selected channel")
+                    Button { snapEnabled.toggle() } label: {
+                        TransportControlIcon(name: "magnet")
+                            .foregroundStyle(snapEnabled ? JarasTheme.green : JarasTheme.yellow)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                        .accessibilityLabel("MIDI snapping")
+                        .accessibilityIdentifier(followsGrid ? "midi-preview-snap" : "piano-roll-snap")
+                        .accessibilityValue(snapEnabled ? "On" : "Off")
+                        .jarasHelp(snapEnabled ? "Snap on — Shift temporarily disables snapping" : "Snap off — free positioning")
+                    HStack(spacing: 10) {
+                        Text("Velocity")
+                        SelectedVelocityControl(notes: visibleNotes, selection: visibleSelection) { value in
+                            guard editable, var next = self.clip?.midi, !visibleSelection.isEmpty else { return }
+                            for i in next.notes.indices where visibleSelection.contains(next.notes[i].id) {
+                                next.notes[i].velocity = value
+                            }
+                            show.setMIDIItem(clip.id, midi: next)
+                        }.disabled(visibleSelection.isEmpty)
+                        Text(channel == 0 ? "\(midi.notes.count) notas" : "\(visibleNotes.count)/\(midi.notes.count) notas").foregroundStyle(JarasTheme.secondary)
+                    }.disabled(!editable)
+                }.font(.jarasCaption)
+                    .controlSize(followsGrid ? .small : .regular)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, followsGrid ? 2 : 10)
             } else { Text("O item MIDI foi removido.").padding(); Button("Fechar",action:close) }
         }.background(JarasTheme.background).foregroundStyle(JarasTheme.text)
+            .onChange(of: updateTitle == nil ? nil : row?.name) { name in
+                if let name { updateTitle?(name) }
+            }
             .onChange(of:item) { _ in selected.removeAll(); quantizeOpen = false }
             .onChange(of:channel) { value in
                 selected.formIntersection((clip?.midi?.notes ?? []).filter { value == 0 || $0.channel == value }.map(\.id))
@@ -741,9 +1044,12 @@ private struct MIDIPianoRoll: NSViewRepresentable {
     let channelFilter: Int
     let zoomChanged, heightChanged: (Double) -> Void
     let cursor: Double
+    let snapEnabled: Bool
     let followsGrid: Bool
     let enabled: Bool
     let segments: [AudioClip]
+    let song: Song?
+    let revision: UInt64
     let commit: ([MIDINote]) -> Void
     let insertChord: (LibraryMIDIChord) -> Bool
     let seek: (Double) -> Void
@@ -762,11 +1068,13 @@ private struct MIDIPianoRoll: NSViewRepresentable {
         let previousScale = canvas.scale, previousHeight = canvas.keyHeight, previousCursor = canvas.cursorBeat
         let origin = scroll.contentView.bounds.origin
         canvas.followsGrid = followsGrid
+        canvas.snapEnabled = snapEnabled
         canvas.insertChord = insertChord
         canvas.commit=commit; canvas.selectionChanged={ selected=$0 };canvas.undoEdit=undo;canvas.redoEdit=redo;canvas.seek=seek
         canvas.creationVelocity = creationVelocity
         canvas.channel=channel;canvas.channelFilter=channelFilter;canvas.isEditable=enabled
-        canvas.update(clip:clip,selected:selected,scale:scale,keyHeight:keyHeight,cursor:cursor,width:scroll.contentSize.width,segments:segments)
+        canvas.update(clip:clip,selected:selected,scale:scale,keyHeight:keyHeight,cursor:cursor,width:scroll.contentSize.width,segments:segments,
+                      song: song, revision: revision)
         if canvas.initialScroll, (previousScale != canvas.scale || previousHeight != canvas.keyHeight) {
             let target = canvas.rescaledOrigin(origin, viewportHeight: scroll.contentSize.height,
                                                previousScale: previousScale, previousHeight: previousHeight)
@@ -931,17 +1239,31 @@ class MIDIPianoCanvas: NSView {
     private var selected=Set<UUID>(), grid=MIDIGrid(), sourceStart=0.0, sourceEnd=16.0
     private(set) var cursorBeat = 0.0
     var followsGrid = false
+    var snapEnabled = true
     private(set) var horizontalPadding: CGFloat = 0
     private var beatOrigin: CGFloat { keyboardWidth + horizontalPadding }
     private var dragOrigin=CGPoint.zero, originals:[MIDINote]=[], edit:Edit?, box:CGRect?
     private var sourceBPM=120.0, playbackSegments:[AudioClip]=[]
     private var rulerPress:CGPoint?, rulerDragged=false
+    private var contextPress: CGPoint?
+    private var menuActions: [() -> Void] = []
+    private var song: Song?
+    private var gridRevision: UInt64?
+    private var rulerSections: [TimelineTempoSection] = []
+    private var musicalLabels = TimelineTimeRuler.MusicalLabels(sections: [])
     private enum Edit { case create(UUID),move(UUID),left(UUID),right(UUID),select }
-    func update(clip:AudioClip,selected:Set<UUID>,scale:Double,keyHeight:Double = 18,cursor:Double,width:CGFloat,segments:[AudioClip] = []) {
+    func update(clip:AudioClip,selected:Set<UUID>,scale:Double,keyHeight:Double = 18,cursor:Double,width:CGFloat,segments:[AudioClip] = [],
+                song: Song? = nil, revision: UInt64 = 0) {
         guard let midi=clip.midi else{return}
         if edit == nil { notes=midi.notes; self.selected=selected.intersection(visibleNotes.map(\.id)) }
         self.keyHeight = keyHeight
         grid=midi.grid
+        if self.song?.id != song?.id || gridRevision != revision {
+            self.song = song
+            gridRevision = revision
+            rulerSections = song.map { $0.tempoSections(until: $0.timelineScrollEnd) } ?? []
+            musicalLabels = TimelineTimeRuler.MusicalLabels(sections: rulerSections)
+        }
         sourceBPM=midi.sourceBPM;playbackSegments=segments.isEmpty ? [clip] : segments
         sourceStart=clip.sourceOffset*midi.sourceBPM/60
         sourceEnd=sourceStart+clip.duration*clip.audioRate*midi.sourceBPM/60
@@ -994,15 +1316,43 @@ class MIDIPianoCanvas: NSView {
                       width: max(2,x(n.end)-start), height: keyHeight-2)
     }
     private var rulerRect:CGRect { CGRect(x:visibleRect.minX+keyboardWidth,y:visibleRect.minY,width:max(0,visibleRect.width-keyboardWidth),height:rulerHeight) }
-    private func seekFromRuler(_ point:CGPoint,free:Bool) {
-        guard let first=playbackSegments.first,let last=playbackSegments.last,sourceBPM>0 else{return}
-        let source=grid.snap(beat(point),bypass:free)*60/sourceBPM
-        let bounded=min(last.sourceOffset+last.duration*last.audioRate,max(first.sourceOffset,source))
-        guard let segment=playbackSegments.last(where:{$0.sourceOffset<=bounded}) ?? playbackSegments.first,
-              segment.audioRate>0 else{return}
-        let position=min(segment.startTime+segment.duration,max(segment.startTime,segment.startTime+(bounded-segment.sourceOffset)/segment.audioRate))
-        guard position.isFinite else{return}
-        cursorBeat=bounded*sourceBPM/60;seek(position);needsDisplay=true
+    private func timelineTime(for sourceBeat: Double) -> Double {
+        let source = sourceBeat * 60 / sourceBPM
+        guard let segment = playbackSegments.last(where: { $0.sourceOffset <= source }) ?? playbackSegments.first else { return 0 }
+        return segment.startTime + (source - segment.sourceOffset) / segment.audioRate
+    }
+    private func sourceBeat(at time: Double) -> Double {
+        guard let segment = playbackSegments.last(where: { $0.startTime <= time }) ?? playbackSegments.first else { return 0 }
+        return (segment.sourceOffset + (time - segment.startTime) * segment.audioRate) * sourceBPM / 60
+    }
+    private func rulerExtent(in visible: CGRect) -> (start: Double, end: Double, pixelsPerSecond: Double) {
+        let start = timelineTime(for: beat(CGPoint(x: visible.minX + keyboardWidth, y: 0)))
+        let end = timelineTime(for: beat(CGPoint(x: visible.maxX, y: 0)))
+        let scale = Double(max(1, visible.width - keyboardWidth)) / max(1e-9, end - start)
+        return (max(0, start), end, scale)
+    }
+    func projectRulerMarks(in visible: CGRect) -> [TimelineTimeRuler.Tick] {
+        guard let song else { return [] }
+        let extent = rulerExtent(in: visible)
+        return TimelineTimeRuler.ticks(in: rulerSections, from: extent.start, to: extent.end,
+            pixelsPerSecond: extent.pixelsPerSecond, divisions: song.projectTime.divisions, musical: musicalLabels)
+    }
+    private func seekFromRuler(_ point: CGPoint, free: Bool) {
+        guard let first = playbackSegments.first, let last = playbackSegments.last else { return }
+        let source = beat(point)
+        let time: Double
+        if let song {
+            time = TimelineTempo.snap(timelineTime(for: source), song: song,
+                pixelsPerSecond: rulerExtent(in: visibleRect).pixelsPerSecond, enabled: !free && snapEnabled,
+                includeItemEdges: true, rulerSections: rulerSections)
+        } else {
+            time = timelineTime(for: grid.snap(source, bypass: free || !snapEnabled))
+        }
+        let position = min(last.startTime + last.duration, max(first.startTime, time))
+        guard position.isFinite else { return }
+        cursorBeat = sourceBeat(at: position)
+        seek(position)
+        needsDisplay = true
     }
     private static var noteLabels = [Int: (NSAttributedString, CGFloat)]()
     private static func label(for note: MIDINote) -> (NSAttributedString, CGFloat) {
@@ -1033,19 +1383,25 @@ class MIDIPianoCanvas: NSView {
             NSColor(white:black ? 0.105:0.145,alpha:1).setFill();CGRect(x:keyboardWidth,y:y,width:bounds.width-keyboardWidth,height:keyHeight).fill()
             NSColor(white:note%12==0 ? 0.32:0.20,alpha:1).setFill();CGRect(x:keyboardWidth,y:y+keyHeight-0.5,width:bounds.width-keyboardWidth,height:0.5).fill()
         }}
-        let a=max(0,Int(beat(CGPoint(x:visible.minX,y:0))/grid.step)-2),b=max(a,Int(beat(CGPoint(x:visible.maxX,y:0))/grid.step)+2)
-        let strideValue=max(1,Int(ceil(4/(grid.step*Double(scale)))))
-        for i in stride(from:a,through:b,by:strideValue) {
-            let beat=grid.line(i),x=beatOrigin+CGFloat(beat)*scale
-            let bar=abs(beat/4-(beat/4).rounded())<0.000001
-            NSColor(JarasTheme.green).withAlphaComponent(bar ? 0.48:0.18).setFill()
-            CGRect(x:x,y:visible.minY,width:bar ? 1:0.5,height:visible.height).fill()
+        let marks = projectRulerMarks(in: visible)
+        for tick in marks where tick.drawsInGrid {
+            let x = beatOrigin + sourceBeat(at: tick.time) * scale
+            NSColor(JarasTheme.green).withAlphaComponent(tick.primary ? 0.48 : 0.18).setFill()
+            CGRect(x: x, y: visible.minY, width: tick.primary ? 1 : 0.5, height: visible.height).fill()
         }
+        let bodyLeft = visible.minX + keyboardWidth
+        let itemLeft = min(visible.maxX, max(bodyLeft, beatOrigin + sourceStart * scale))
+        let itemRight = min(visible.maxX, max(itemLeft, beatOrigin + sourceEnd * scale))
+        let bodyTop = visible.minY + rulerHeight
+        let bodyHeight = max(0, visible.maxY - bodyTop)
+        NSColor.white.withAlphaComponent(0.035).setFill()
+        CGRect(x: itemLeft, y: bodyTop, width: itemRight - itemLeft, height: bodyHeight).fill()
         drawNotes(in: visible)
-        // Trim boundaries and transport cursor share the same source transform.
-        for (value,color) in [(sourceStart,NSColor.yellow),(sourceEnd,NSColor.yellow),(cursorBeat,NSColor(JarasTheme.green))] {
-            let x=beatOrigin+CGFloat(value)*scale;color.setFill();CGRect(x:x,y:visible.minY,width:1,height:visible.height).fill()
-        }
+        NSColor.black.withAlphaComponent(0.25).setFill()
+        CGRect(x: bodyLeft, y: bodyTop, width: max(0, itemLeft - bodyLeft), height: bodyHeight).fill()
+        CGRect(x: itemRight, y: bodyTop, width: visible.maxX - itemRight, height: bodyHeight).fill()
+        NSColor(JarasTheme.green).setFill()
+        CGRect(x: beatOrigin + cursorBeat * scale, y: visible.minY, width: 1, height: visible.height).fill()
         if let box {NSColor(JarasTheme.green).withAlphaComponent(0.15).setFill();box.fill();NSColor(JarasTheme.green).setStroke();NSBezierPath(rect:box).stroke()}
         // Pin keyboard and ruler inside the native scroll viewport.
         NSColor(white:0.12,alpha:1).setFill();CGRect(x:visible.minX,y:visible.minY,width:keyboardWidth,height:visible.height).fill()
@@ -1055,10 +1411,18 @@ class MIDIPianoCanvas: NSView {
             if note%12==0 && keyHeight >= 13 {("C\(note/12-1)" as NSString).draw(at:CGPoint(x:visible.minX+32,y:y+(keyHeight-13)/2),withAttributes:[.font:NSFont.jarasSystemFont(ofSize:10,weight:.semibold),.foregroundColor:NSColor.black])}
         }}
         NSColor(white:0.09,alpha:1).setFill();CGRect(x:visible.minX,y:visible.minY,width:visible.width,height:rulerHeight).fill()
-        let firstBeat=max(0,Int(beat(CGPoint(x:visible.minX+keyboardWidth,y:0))/4)*4)
-        for value in stride(from:firstBeat,through:Int(beat(CGPoint(x:visible.maxX,y:0)))+4,by:4) {
-            let x=beatOrigin+CGFloat(value)*scale
-            if x>=visible.minX+keyboardWidth {("\(value/4+1)" as NSString).draw(at:CGPoint(x:x+3,y:visible.minY+5),withAttributes:[.font:NSFont.jarasMonospacedSystemFont(ofSize:10,weight:.semibold),.foregroundColor:NSColor(JarasTheme.green)])}
+        let labelAttributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.jarasMonospacedSystemFont(ofSize: 10, weight: .semibold),
+            .foregroundColor: NSColor(JarasTheme.green)
+        ]
+        for tick in marks {
+            let x = beatOrigin + sourceBeat(at: tick.time) * scale
+            NSColor(JarasTheme.green).withAlphaComponent(tick.primary ? 0.48 : 0.18).setFill()
+            let height: CGFloat = tick.primary ? rulerHeight : 5
+            CGRect(x: x, y: visible.minY + rulerHeight - height, width: 1, height: height).fill()
+            if !tick.label.isEmpty {
+                (tick.label as NSString).draw(at: CGPoint(x: x + 3, y: visible.minY + 5), withAttributes: labelAttributes)
+            }
         }
         let cursorX=beatOrigin+CGFloat(cursorBeat)*scale
         if cursorX>=rulerRect.minX,cursorX<=rulerRect.maxX {
@@ -1080,7 +1444,7 @@ class MIDIPianoCanvas: NSView {
             edit=p.x<=r.minX+edge ? .left(n.id):p.x>=r.maxX-edge ? .right(n.id):.move(n.id)
         } else if event.clickCount == 2 {
             if previewLayout != nil && !(sourceStart..<max(sourceStart,sourceEnd)).contains(beat(p)) { return }
-            let n=MIDINote(start:grid.snap(beat(p),bypass:event.modifierFlags.contains(.shift)),length:grid.step,pitch:pitch(p),velocity:creationVelocity,channel:channelFilter == 0 ? channel : channelFilter)
+            let n=MIDINote(start:grid.snap(beat(p),bypass:!snapEnabled || event.modifierFlags.contains(.shift)),length:grid.step,pitch:pitch(p),velocity:creationVelocity,channel:channelFilter == 0 ? channel : channelFilter)
             notes.append(n);selected=[n.id];edit = .create(n.id)
         } else {
             selected.removeAll(); edit = .select
@@ -1094,7 +1458,7 @@ class MIDIPianoCanvas: NSView {
             return
         }
         guard let edit else{return};autoscroll(with:event)
-        let p=point(event),free=event.modifierFlags.contains(.shift),minimum=1.0/960
+        let p=point(event),free = !snapEnabled || event.modifierFlags.contains(.shift),minimum=1.0/960
         switch edit {
         case .create(let id):
             if let i=notes.firstIndex(where:{$0.id==id}) {notes[i].length=max(minimum,grid.snap(beat(p),bypass:free)-notes[i].start);notes[i].pitch=pitch(p)}
@@ -1133,13 +1497,94 @@ class MIDIPianoCanvas: NSView {
         }
         if edit != nil,notes != originals {commit(notes)};edit=nil;box=nil;needsDisplay=true
     }
-    override func rightMouseDown(with event:NSEvent) {
-        let p=point(event)
-        guard isEditable,p.x>=visibleRect.minX+keyboardWidth,p.y>=visibleRect.minY+rulerHeight else{return}
-        window?.makeFirstResponder(self);dragOrigin=p;originals=notes;edit = .select;selected=[];selectionChanged(selected)
+    override func rightMouseDown(with event: NSEvent) {
+        let location = point(event)
+        let keys = previewLayout?.keys ?? keyboardWidth
+        let ruler = previewLayout?.ruler ?? rulerHeight
+        guard isEditable, visibleRect.contains(location), location.x >= visibleRect.minX + keys,
+              location.y >= visibleRect.minY + ruler else { return }
+        window?.makeFirstResponder(self)
+        contextPress = location
+        dragOrigin = location
+        originals = notes
     }
-    override func rightMouseDragged(with event:NSEvent) {mouseDragged(with:event)}
-    override func rightMouseUp(with event:NSEvent) {edit=nil;box=nil;needsDisplay=true}
+    override func rightMouseDragged(with event: NSEvent) {
+        guard let press = contextPress, hypot(point(event).x - press.x, point(event).y - press.y) > 3 || edit != nil else { return }
+        edit = .select
+        mouseDragged(with: event)
+    }
+    override func rightMouseUp(with event: NSEvent) {
+        defer { contextPress = nil; edit = nil; box = nil; needsDisplay = true }
+        guard contextPress != nil, edit == nil, isEditable else { return }
+        let location = point(event)
+        let menu = NSMenu()
+        menuActions.removeAll(keepingCapacity: true)
+        func add(_ title: String, to menu: NSMenu, action: @escaping () -> Void) {
+            let entry = NSMenuItem(title: JarasLocalization.string(title), action: #selector(runMIDIMenu(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.tag = menuActions.count
+            menuActions.append(action)
+            menu.addItem(entry)
+        }
+        if let note = visibleNotes.reversed().first(where: { rect($0).contains(location) }) {
+            if !selected.contains(note.id) { setSelection([note.id]) }
+            add("Copy", to: menu) { [weak self] in self?.copySelection(cut: false) }
+            add("Cut", to: menu) { [weak self] in self?.copySelection(cut: true) }
+            menu.addItem(.separator())
+            for (title, range, field) in [("Velocity", 1...127, \MIDINote.velocity), ("Channel", 1...16, \MIDINote.channel)] {
+                let entry = NSMenuItem(title: JarasLocalization.string(title), action: nil, keyEquivalent: "")
+                let values = NSMenu()
+                for value in range {
+                    add(String(value), to: values) { [weak self] in self?.setSelectionValue(field, value: value) }
+                }
+                entry.submenu = values
+                menu.addItem(entry)
+            }
+        } else if MIDINoteClipboard.hasNotes {
+            let start = grid.snap(beat(location), bypass: !snapEnabled || event.modifierFlags.contains(.shift))
+            add("Paste", to: menu) { [weak self] in self?.pasteNotes(at: start) }
+        }
+        if menu.numberOfItems > 0 { menu.popUp(positioning: nil, at: location, in: self) }
+    }
+    @objc private func runMIDIMenu(_ sender: NSMenuItem) {
+        guard isEditable, menuActions.indices.contains(sender.tag) else { return }
+        menuActions[sender.tag]()
+    }
+    private func setSelection(_ ids: Set<UUID>) {
+        selected = ids.intersection(visibleNotes.map(\.id))
+        selectionChanged(selected)
+        needsDisplay = true
+    }
+    func copySelection(cut: Bool) {
+        let chosen = visibleNotes.filter { selected.contains($0.id) }
+        guard !chosen.isEmpty else { return }
+        MIDINoteClipboard.copy(chosen)
+        if cut {
+            let ids = Set(chosen.map(\.id))
+            notes.removeAll { ids.contains($0.id) }
+            setSelection([])
+            commit(notes)
+        }
+    }
+    func setSelectionValue(_ field: WritableKeyPath<MIDINote, Int>, value: Int) {
+        let next = notes.map { note in
+            guard selected.contains(note.id) else { return note }
+            var note = note
+            note[keyPath: field] = value
+            return note
+        }
+        guard next != notes else { return }
+        notes = next
+        setSelection(selected)
+        commit(notes)
+    }
+    func pasteNotes(at start: Double) {
+        let added = MIDINoteClipboard.paste(at: max(0, start))
+        guard !added.isEmpty else { return }
+        notes += added
+        setSelection(Set(added.map(\.id)))
+        commit(notes)
+    }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if trackingAreas.isEmpty {
@@ -1194,6 +1639,9 @@ class MIDIPianoCanvas: NSView {
         if event.modifierFlags.contains(.command) {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "a":selected=Set(visibleNotes.map(\.id));selectionChanged(selected);needsDisplay=true;return
+            case "c": copySelection(cut: false); return
+            case "x": copySelection(cut: true); return
+            case "v": pasteNotes(at: grid.snap(max(sourceStart, cursorBeat), bypass: !snapEnabled)); return
             case "z":if event.modifierFlags.contains(.shift){redoEdit()}else{undoEdit()};return
             default:break
             }
@@ -1218,7 +1666,6 @@ private struct MIDIPreviewInput: View {
 
     @State private var gesture: NoteDrag?
     @State private var panOffset = CGSize.zero
-    @GestureState private var pinchScale: CGFloat = 1
 
     private struct NoteDrag {
         enum Edge { case move, start, end }
@@ -1256,48 +1703,47 @@ private struct MIDIPreviewInput: View {
         guard location.x >= keys, location.y >= ruler else { return nil }
         return notes.last { noteRect($0).contains(location) }
     }
-    private func tap(_ location: CGPoint, count: Int) {
+    private func tap(_ location: CGPoint, count: Int, flags: UIKeyModifierFlags) {
         guard location.x >= keys else { return }
         guard count == 2 else {
             if let note = hit(location) {
                 controls.select(controls.selected.contains(note.id) ? controls.selected.subtracting([note.id]) : controls.selected.union([note.id]))
             } else {
                 controls.select([])
-                click(location, [])
+                click(location, flags)
             }
             return
         }
         guard location.y >= ruler, hit(location) == nil, let clip, let midi = clip.midi else { return }
         let position = time(at: location.x)
         guard clip.startTime <= position, position < clip.startTime + clip.duration else { return }
-        let note = MIDINote(start: max(0, midi.grid.snap(sourceBeat(at: position))), length: midi.grid.step,
+        let note = MIDINote(start: max(0, midi.grid.snap(sourceBeat(at: position), bypass: !controls.snapEnabled || flags.contains(.shift))), length: midi.grid.step,
                             pitch: pitch(at: location.y), velocity: controls.velocity, channel: max(1, controls.filter))
         controls.commit(midi.notes + [note])
         controls.select([note.id])
     }
-    private func drag(_ value: DragGesture.Value) {
-        guard pinchScale == 1 else { return }
-        if gesture == nil, let note = hit(value.startLocation), let midi = clip?.midi {
+    private func drag(from start: CGPoint, to location: CGPoint, flags: UIKeyModifierFlags) {
+        if gesture == nil, let note = hit(start), let midi = clip?.midi {
             let rect = noteRect(note)
             let edge = min(10, rect.width / 3)
             let selection = controls.selected.contains(note.id) ? controls.selected : [note.id]
             gesture = NoteDrag(original: midi.notes, draft: midi.notes, selection: selection, anchor: note,
-                               edge: value.startLocation.x <= rect.minX + edge ? .start :
-                                    value.startLocation.x >= rect.maxX - edge ? .end : .move)
+                               edge: start.x <= rect.minX + edge ? .start :
+                                    start.x >= rect.maxX - edge ? .end : .move)
             controls.select(selection)
         }
         guard var editing = gesture, let grid = clip?.midi?.grid else {
-            scroll(CGPoint(x: value.translation.width - panOffset.width, y: value.translation.height - panOffset.height))
-            panOffset = value.translation
+            scroll(CGPoint(x: (location.x - start.x) - panOffset.width, y: (location.y - start.y) - panOffset.height))
+            panOffset = CGSize(width: location.x - start.x, height: location.y - start.y)
             return
         }
-        let offset = sourceBeat(at: time(at: value.location.x)) - sourceBeat(at: time(at: value.startLocation.x))
+        let offset = sourceBeat(at: time(at: location.x)) - sourceBeat(at: time(at: start.x))
         let anchor = editing.edge == .end ? editing.anchor.end : editing.anchor.start
-        let amount = grid.snap(anchor + offset) - anchor
+        let amount = grid.snap(anchor + offset, bypass: !controls.snapEnabled || flags.contains(.shift)) - anchor
         let chosen = editing.original.filter { editing.selection.contains($0.id) }
         let earliest = chosen.map(\.start).min() ?? 0
         let shortest = chosen.map(\.length).min() ?? 0
-        let pitchOffset = pitch(at: value.location.y) - pitch(at: value.startLocation.y)
+        let pitchOffset = pitch(at: location.y) - pitch(at: start.y)
         let pitchDelta = min(127 - (chosen.map(\.pitch).max() ?? 127), max(-(chosen.map(\.pitch).min() ?? 0), pitchOffset))
         editing.draft = editing.original.map { original in
             guard editing.selection.contains(original.id) else { return original }
@@ -1315,6 +1761,45 @@ private struct MIDIPreviewInput: View {
         gesture = editing
     }
 
+    private func noteMenu(at location: CGPoint) -> UIMenu? {
+        guard let clip, let midi = clip.midi, location.x >= keys, location.y >= ruler else { return nil }
+        if let note = hit(location) {
+            let targets = controls.selected.contains(note.id) ? controls.selected : [note.id]
+            let chosen = notes.filter { targets.contains($0.id) }
+            let ids = Set(chosen.map(\.id))
+            controls.select(ids)
+            let copy = UIAction(title: JarasLocalization.string("Copy")) { _ in MIDINoteClipboard.copy(chosen) }
+            let cut = UIAction(title: JarasLocalization.string("Cut")) { _ in
+                MIDINoteClipboard.copy(chosen)
+                controls.commit(midi.notes.filter { !ids.contains($0.id) })
+                controls.select([])
+            }
+            func values(_ title: String, _ range: ClosedRange<Int>, _ key: WritableKeyPath<MIDINote, Int>) -> UIMenu {
+                UIMenu(title: JarasLocalization.string(title), children: range.map { value in
+                    UIAction(title: String(value)) { _ in
+                        let changed = midi.notes.map { original in
+                            guard ids.contains(original.id) else { return original }
+                            var note = original
+                            note[keyPath: key] = value
+                            return note
+                        }
+                        controls.commit(changed)
+                        controls.select(ids.intersection(changed.filter { controls.filter == 0 || $0.channel == controls.filter }.map(\.id)))
+                    }
+                })
+            }
+            return UIMenu(children: [copy, cut, values("Velocity", 1...127, \.velocity), values("Channel", 1...16, \.channel)])
+        }
+        let time = time(at: location.x)
+        guard MIDINoteClipboard.hasNotes, time >= clip.startTime, time < clip.startTime + clip.duration else { return nil }
+        let start = midi.grid.snap(sourceBeat(at: time), bypass: !controls.snapEnabled)
+        return UIMenu(children: [UIAction(title: JarasLocalization.string("Paste")) { _ in
+            let added = MIDINoteClipboard.paste(at: start)
+            controls.commit(midi.notes + added)
+            controls.select(Set(added.filter { controls.filter == 0 || $0.channel == controls.filter }.map(\.id)))
+        }])
+    }
+
     var body: some View {
         Canvas { graphics, size in
             var context = graphics
@@ -1328,16 +1813,16 @@ private struct MIDIPreviewInput: View {
                 RecordingPreviewTake.drawNoteLabel(in: &context, rect: bounds, pitch: note.pitch, velocity: note.velocity)
             }
         }
-        .contentShape(Rectangle())
-        .gesture(SpatialTapGesture(count: 2).onEnded { tap($0.location, count: 2) }
-            .exclusively(before: SpatialTapGesture().onEnded { tap($0.location, count: 1) }))
-        .simultaneousGesture(DragGesture(minimumDistance: 5).onChanged(drag).onEnded { _ in
-            if let gesture, gesture.draft != gesture.original { controls.commit(gesture.draft) }
-            gesture = nil
-            panOffset = .zero
-        })
-        .simultaneousGesture(MagnificationGesture().updating($pinchScale) { value, state, _ in state = value }
-            .onEnded { value in zoomAt(min(MIDIPianoLimits.zoom.upperBound, max(MIDIPianoLimits.zoom.lowerBound, controls.zoom * value)), x(for: sourceBeat(at: cursor))) })
+        .overlay {
+            MIDIPreviewTouchSurface(tap: tap, move: drag, finish: { committed in
+                if committed, let gesture, gesture.draft != gesture.original { controls.commit(gesture.draft) }
+                gesture = nil
+                panOffset = .zero
+            }, zoom: { factor, location in
+                let next = min(MIDIPianoLimits.zoom.upperBound, max(MIDIPianoLimits.zoom.lowerBound, controls.zoom * factor))
+                zoomAt(next, location.x)
+            }, menu: noteMenu)
+        }
         .onChange(of: clip?.id) { _ in gesture = nil; panOffset = .zero }
         .onDrop(of: [UTType(exportedAs: LibraryMIDIChord.transferType)], isTargeted: nil) { providers in
             guard clip != nil, let provider = providers.first else { return false }
@@ -1349,6 +1834,59 @@ private struct MIDIPreviewInput: View {
                 }
             }
             return true
+        }
+    }
+}
+
+private struct MIDIPreviewTouchSurface: UIViewRepresentable {
+    let tap: (CGPoint, Int, UIKeyModifierFlags) -> Void
+    let move: (CGPoint, CGPoint, UIKeyModifierFlags) -> Void
+    let finish: (Bool) -> Void
+    let zoom: (CGFloat, CGPoint) -> Void
+    let menu: (CGPoint) -> UIMenu?
+
+    func makeUIView(context: Context) -> Surface { Surface() }
+    func updateUIView(_ view: Surface, context: Context) { view.actions = self }
+
+    final class Surface: UIView, UIContextMenuInteractionDelegate {
+        var actions: MIDIPreviewTouchSurface?
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            let doubleTap = UITapGestureRecognizer(target: self, action: #selector(didTap(_:)))
+            doubleTap.numberOfTapsRequired = 2
+            let singleTap = UITapGestureRecognizer(target: self, action: #selector(didTap(_:)))
+            singleTap.require(toFail: doubleTap)
+            addGestureRecognizer(singleTap)
+            addGestureRecognizer(doubleTap)
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(didPan(_:)))
+            pan.maximumNumberOfTouches = 1
+            addGestureRecognizer(pan)
+            addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(didPinch(_:))))
+            addInteraction(UIContextMenuInteraction(delegate: self))
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        @objc private func didTap(_ recognizer: UITapGestureRecognizer) {
+            actions?.tap(recognizer.location(in: self), recognizer.numberOfTapsRequired, recognizer.modifierFlags)
+        }
+        @objc private func didPan(_ recognizer: UIPanGestureRecognizer) {
+            switch recognizer.state {
+            case .began, .changed, .ended:
+                let point = recognizer.location(in: self)
+                let moved = recognizer.translation(in: self)
+                actions?.move(CGPoint(x: point.x - moved.x, y: point.y - moved.y), point, recognizer.modifierFlags)
+                if recognizer.state == .ended { actions?.finish(true) }
+            case .cancelled, .failed: actions?.finish(false)
+            default: break
+            }
+        }
+        @objc private func didPinch(_ recognizer: UIPinchGestureRecognizer) {
+            if recognizer.state == .ended { actions?.zoom(recognizer.scale, recognizer.location(in: self)) }
+        }
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+            configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+            guard let menu = actions?.menu(location) else { return nil }
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
         }
     }
 }
@@ -1386,7 +1924,8 @@ private struct MIDIPreviewScrollBar: View {
 #if os(iOS)
 struct IpadWorkspaceFloatingPanel<Content: View>: View {
     let title: String
-    let dock: () -> Void
+    var minimumHeight: CGFloat = 200
+    var dock: (() -> Void)? = nil
     let close: () -> Void
     @ViewBuilder let content: () -> Content
     @State private var position = CGPoint(x: 24, y: 82)
@@ -1397,14 +1936,16 @@ struct IpadWorkspaceFloatingPanel<Content: View>: View {
     var body: some View {
         GeometryReader { viewport in
             let width = min(920, viewport.size.width)
-            let currentHeight = min(viewport.size.height, max(200, height + resize))
+            let currentHeight = min(viewport.size.height, max(minimumHeight, height + resize))
             let xLimit = max(0, viewport.size.width - width)
             let yLimit = max(0, viewport.size.height - currentHeight)
             VStack(spacing: 0) {
                 HStack {
                     Text(verbatim: title).font(.jarasHeadline)
                     Spacer()
-                    Button(action: dock) { Image(systemName: "pin.fill").frame(width: 36, height: 36) }.accessibilityLabel("Indexar")
+                    if let dock {
+                        Button(action: dock) { Image(systemName: "pin.fill").frame(width: 36, height: 36) }.accessibilityLabel("Indexar")
+                    }
                     Button(action: close) { Image(systemName: "xmark").frame(width: 36, height: 36) }.accessibilityLabel("Close")
                 }.padding(.horizontal, 10).contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 5, coordinateSpace: .global)
@@ -1419,7 +1960,7 @@ struct IpadWorkspaceFloatingPanel<Content: View>: View {
                     .frame(maxWidth: .infinity).frame(height: 16).contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
                         .updating($resize) { drag, value, _ in value = drag.translation.height }
-                        .onEnded { drag in height = min(viewport.size.height, max(200, height + drag.translation.height)) })
+                        .onEnded { drag in height = min(viewport.size.height, max(minimumHeight, height + drag.translation.height)) })
                     .accessibilityLabel(Text("Resize \(title)"))
             }.frame(width: width, height: currentHeight)
                 .background(JarasTheme.panel)

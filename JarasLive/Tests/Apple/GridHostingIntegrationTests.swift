@@ -12,6 +12,7 @@ extension NSFont {
 // The host fixture does not load a project or accept plug-in drops.
 @MainActor struct NativeLibraryTrackDrop {
     static let type = NSPasteboard.PasteboardType("com.catlive.library-effect")
+    static let types = [type]
     func operation(for sender: NSDraggingInfo, in view: NSView) -> NSDragOperation { [] }
     func perform(_ sender: NSDraggingInfo, in view: NSView) -> Bool { false }
 }
@@ -187,7 +188,11 @@ precondition(abs(state.seeks.last!-(inner.contentView.bounds.minX+340)) < 0.001,
 window.close()
 print("GRID_SWIFTUI_HOSTING_PINNED_INPUT_SEEK_SELECTION_AND_SCROLL_OK")
 
-struct NormalizationFixtureClip { let id: UUID; var audioFile: Bool? = true }
+struct NormalizationFixtureClip {
+    let id: UUID
+    var audioFile: Bool? = true
+    func audioMedia(on track: NormalizationFixtureTrack) -> Bool? { audioFile }
+}
 struct NormalizationFixtureTrack { enum Kind { case standard, video }; let kind: Kind; let clips: [NormalizationFixtureClip] }
 struct NormalizationFixtureSong { let tracks: [NormalizationFixtureTrack] }
 final class NormalizationFixtureShow: ObservableObject {
@@ -207,16 +212,17 @@ struct NormalizationFixtureRoot: View {
 struct NormalizationFixtureContent: View, Equatable {
     let show: NormalizationFixtureShow
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.show === rhs.show }
-    @State private var showingNormalize = false
-    @State private var normalizingItems = Set<UUID>()
+    @State private var normalization: ItemNormalizationRequest?
     private func beginTempoMarker() { show.tempoEditors += 1 }
     var gridInteractionBlocked = false
     var selectedClips: Set<UUID> { [show.audio, show.video, show.silent] }
     var body: some View {
-        Text(showingNormalize ? "Normalize" : "Grid").frame(width: 200, height: 100)
+        Text(normalization == nil ? "Grid" : "Normalize").frame(width: 200, height: 100)
             NORMALIZATION_NOTIFICATION
             TEMPO_NOTIFICATION
-            .onChange(of: showingNormalize) { if $0 { show.displayed.append(normalizingItems) } }
+            .onChange(of: normalization?.id) { _ in
+                if let normalization { show.displayed.append(normalization.items) }
+            }
     }
 }
 let normalizationShow = NormalizationFixtureShow()
@@ -714,13 +720,22 @@ precondition(retainedControl.count == 2, "the retained control continues editing
 resizeWindow.close()
 print("HOSTED_RESIZE_PRESERVES_NATIVE_CONTROLS_STATE_LIVE_ENVIRONMENT_ACTIONS_AND_DOCUMENT_GEOMETRY_OK")
 
-// Minimum zoom preserves the same overview duration at every viewport width.
+// The calibrated desktop scale also applies to navigation saved by older builds.
 for width: CGFloat in [0, 1, 511, 512, 513, 1024, 1025, 3840, 7680] {
-    let minimum = TimelineZoomLimits.minimumZoom(viewportWidth: width)
-    precondition(abs(max(1, Double(width)) / (10 * minimum) - 45 * 3600) < 0.00001,
-        "Maximum overview shows 45 hours regardless of viewport width")
+    precondition(abs(TimelineZoomLimits.minimumZoom(viewportWidth: width) - 0.03651216238088901) < 1e-12)
 }
-print("WINDOW_RESIZE_45_HOUR_OVERVIEW_OK")
+let currentDomain = "catlive-test-viewport-" + UUID().uuidString
+let legacyDomain = "catlive-test-viewport-" + UUID().uuidString
+let currentSettings = UserDefaults(suiteName: currentDomain)!, legacySettings = UserDefaults(suiteName: legacyDomain)!
+legacySettings.set(0.001, forKey: TimelineViewportPreferences.zoomKey)
+precondition(TimelineViewportPreferences.restoredZoom(from: currentSettings, legacy: legacySettings) == TimelineZoomLimits.minimum)
+currentSettings.set(1.5, forKey: TimelineViewportPreferences.zoomKey)
+precondition(TimelineViewportPreferences.restoredZoom(from: currentSettings, legacy: legacySettings) == 1.5)
+currentSettings.set(0.002, forKey: TimelineViewportPreferences.zoomKey)
+precondition(TimelineViewportPreferences.restoredZoom(from: currentSettings, legacy: legacySettings) == TimelineZoomLimits.minimum)
+currentSettings.removePersistentDomain(forName: currentDomain)
+legacySettings.removePersistentDomain(forName: legacyDomain)
+print("DESKTOP_CALIBRATED_ZOOM_RESTORE_OK")
 
 final class HeightZoomFixtureState: ObservableObject {
     @Published var height: CGFloat = 64

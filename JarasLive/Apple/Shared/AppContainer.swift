@@ -84,6 +84,9 @@ enum AppStartupPresentation {
     let projectAudio: StemAudioPlayback
     private let tabContext: Bool
     init(preview: Bool = false, sharedAuth: AuthService? = nil, audio: StemAudioPlayback? = nil) throws {
+        TimelineAudioWaveform.configureSeekIndexWorker(build: { url, frames, rate, cancelled in
+            JarasPreparedMediaReservation.buildSeekIndex(for: url, frames: frames, sampleRate: rate, cancelled: cancelled)
+        }, shouldYield: { JarasWaveformSeekIndexShouldYield() })
         self.projectRecorder = sharedAuth == nil ? TrackRecording.shared : TrackRecording()
         self.projectAudio = audio ?? StemAudioPlayback.shared
         self.tabContext = sharedAuth != nil
@@ -207,6 +210,7 @@ enum AppStartupPresentation {
                 return audio?.pendingSeekPreparation(snapshot, revision: revision, position: position)
             }
             show.cancelDestinationPreparations = { [weak audio] in audio?.cancelDestinationPreparations() }
+            show.advanceMediaPreparationGeneration = { [weak audio] in audio?.advanceMediaPreparationGeneration() }
             var repeatWasEnabled = show.snapshot.transport.loop.enabled
             show.audioUpdate = { [weak self, weak show] snapshot, revision in
                 #if os(iOS)
@@ -224,7 +228,10 @@ enum AppStartupPresentation {
                 repeatWasEnabled = repeatEnabled
                 do {
                     try audio.update(snapshot, revision: revision, sampledAt: show?.timelinePlaybackSampleTime ?? ProcessInfo.processInfo.systemUptime)
-                    if foreground { TrackRecording.shared.observe(snapshot); VideoPlayback.shared.update(snapshot, revision: show?.projectRevision ?? revision) }
+                    if foreground, let show {
+                        TrackRecording.shared.observe(snapshot, playbackAdvance: show.timelinePlaybackAdvance)
+                        VideoPlayback.shared.update(snapshot, revision: show.projectRevision)
+                    }
                     if foreground, repeatEnabled, let start = snapshot.transport.loop.start, let end = snapshot.transport.loop.end, let song = snapshot.transport.songId {
                         TimelineAreaSelection.shared.update(song: song, from: start, to: end)
                     }
@@ -251,6 +258,7 @@ enum AppStartupPresentation {
             show.audioFX = { audio.previewFX($0, settings: $1) }
             show.audioClipFX = { audio.previewClipFX($0, settings: $1) }
             show.audioClipFXBypass = { audio.previewClipFXBypass($0, bypassed: $1) }
+            show.audioItemWaveLFO = { audio.previewWaveLFO($0, envelope: $1) }
             show.audioItemFade = { audio.previewItemFade($0, fadeIn: $1, seconds: $2) }
             show.audioItemFadeShape = { audio.previewItemFadeShape($0, fadeIn: $1, curvature: $2, sCurve: $3) }
             show.audioItemPhase = { audio.previewItemPhase($0, inverted: $1) }
@@ -259,7 +267,7 @@ enum AppStartupPresentation {
             show.itemSourceInfo = { [weak audio] file in
                 let url: URL
                 if file.path.hasPrefix("/") { url = URL(fileURLWithPath: file.path) }
-                else if let directory = audio?.mediaDirectory { url = directory.appendingPathComponent(file.path) }
+                else if let directory = audio?.mediaDirectory { url = directory.projectMedia(file.path) }
                 else { return nil }
                 let header = TimelineAudioWaveform.shared.header(url)
                 return (url, header.flatMap { $0.rate > 0 ? Double($0.frames) / $0.rate : nil })
@@ -295,6 +303,7 @@ enum AppStartupPresentation {
             }
             #endif
             show.audioRouting = { audio.previewRouting($0) }
+            show.audioSendGain = { audio.previewTrackSendGain($0, gain: $1) }
             show.audioMatrixPatch = { audio.previewMatrixPatch(routes: $0, outputs: $1, master: $2) }
             show.audioPatches = { [weak show] track, patches in
                 audio.previewPatches(track, patches: patches)
@@ -589,7 +598,7 @@ enum AppStartupPresentation {
                 protected.formUnion(project.projectAudio.activeMediaURLs)
                 if let directory = project.documents.currentURL?.deletingLastPathComponent() {
                     protected.formUnion(project.show.snapshot.project.mediaPaths.map {
-                        directory.appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath()
+                        directory.projectMedia($0).standardizedFileURL.resolvingSymlinksInPath()
                     })
                 }
             }
@@ -773,6 +782,7 @@ enum AppStartupPresentation {
             do {
                 if project.show.hasUnsavedChanges && !project.documents.isTemporary {
                     let alert = NSAlert()
+                    alert.icon = ProjectSaveAlert.appIcon
                     alert.messageText = JarasLocalization.string("Do you want to save this project?")
                     alert.informativeText = project.show.snapshot.project.name
                     alert.addButton(withTitle: JarasLocalization.string("Save"))

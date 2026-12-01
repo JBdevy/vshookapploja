@@ -153,8 +153,11 @@ class Workspace::Setlist final : public Component,
         list.repaint();
         return true;
     }
-    bool deleteSelectedEntries() {
-        requestEntryRemoval(selectedEntryIDs());
+    bool deleteSelectedBlocks() {
+        auto targets = selectedEntryIDs();
+        for (const auto &entry : entries)
+            if (!entry.block) targets.erase(entry.id);
+        requestEntryRemoval(targets);
         return true;
     }
     int blockNumber(const ID &id) const {

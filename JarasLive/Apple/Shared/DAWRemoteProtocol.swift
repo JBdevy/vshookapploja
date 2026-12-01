@@ -11,6 +11,7 @@ enum DAWRemoteWire {
         case noticeReceipt(DAWRemoteNoticeReceipt), imageAsset(DAWRemoteImageAsset)
         case accessRequest(DAWRemoteAccessRequest), accessStatus(DAWRemoteAccessStatus)
         case mainAudioSubscription(Bool), mainAudio(Data)
+        case waveformRequest(DAWRemoteWaveformRequest), waveformPage(DAWRemoteWaveformPage)
     }
     enum Failure: Error { case invalid }
     private static func encode<T: Encodable>(_ value: T, kind: UInt8) throws -> Data {
@@ -29,6 +30,8 @@ enum DAWRemoteWire {
     static func mainAudio(_ payload: Data) -> Data {
         Data([0x4a, 0x4c, version, 10]) + payload
     }
+    static func waveformRequest(_ value: DAWRemoteWaveformRequest) throws -> Data { try encode(value, kind: 11) }
+    static func waveformPage(_ value: DAWRemoteWaveformPage) throws -> Data { try encode(value, kind: 12) }
     static func command(_ value: DAWRemoteCommand) throws -> Data {
         guard value.valid else { throw Failure.invalid }
         return try encode(value, kind: 1)
@@ -93,10 +96,83 @@ enum DAWRemoteWire {
         case 10:
             guard (8...8200).contains(payload.count), payload.count.isMultiple(of: 4) else { throw Failure.invalid }
             return .mainAudio(Data(payload))
+        case 11:
+            guard payload.count <= 256 else { throw Failure.invalid }
+            let request = try decoder.decode(DAWRemoteWaveformRequest.self, from: payload)
+            guard request.valid else { throw Failure.invalid }
+            return .waveformRequest(request)
+        case 12:
+            guard payload.count <= 32_768 else { throw Failure.invalid }
+            let page = try decoder.decode(DAWRemoteWaveformPage.self, from: payload)
+            guard page.valid else { throw Failure.invalid }
+            return .waveformPage(page)
         default: throw Failure.invalid
         }
     }
 }
+struct DAWRemoteWaveformRequest: Codable {
+    static let pageSize = 32
+    static let maximumItems = 65_536
+    var revision: UUID
+    var offset: Int
+    var valid: Bool {
+        (0..<Self.maximumItems).contains(offset) && offset.isMultiple(of: Self.pageSize)
+    }
+}
+
+struct DAWRemoteWaveformPage: Codable {
+    static let bins = 256
+    struct Entry: Codable {
+        var id: UUID
+        var peaks: Data
+    }
+    var revision: UUID
+    var offset: Int
+    var finished: Bool
+    var entries: [Entry]
+    var valid: Bool {
+        DAWRemoteWaveformRequest(revision: revision, offset: offset).valid &&
+            entries.count <= DAWRemoteWaveformRequest.pageSize &&
+            entries.allSatisfy { $0.peaks.count == Self.bins }
+    }
+    static func amplitude(_ peaks: Data, fraction: Double, span: Double) -> Double {
+        guard !peaks.isEmpty, fraction.isFinite, span.isFinite else { return 0 }
+        let count = Double(peaks.count)
+        let first = Int(min(count - 1, max(0, fraction * count)))
+        let last = Int(min(count, max(Double(first + 1), ceil((fraction + span) * count))))
+        return Double(peaks[(peaks.startIndex + first)..<(peaks.startIndex + last)].max() ?? 0) / 255
+    }
+}
+
+struct DAWRemoteWaveformTransfer {
+    private(set) var revision: UUID?
+    private var offset = 0
+    private var staged: [UUID: Data] = [:]
+    private(set) var complete = false
+
+    mutating func reset(_ revision: UUID?) {
+        self = Self()
+        self.revision = revision
+    }
+    var request: DAWRemoteWaveformRequest? {
+        guard !complete, let revision else { return nil }
+        let request = DAWRemoteWaveformRequest(revision: revision, offset: offset)
+        return request.valid ? request : nil
+    }
+    mutating func receive(_ page: DAWRemoteWaveformPage) -> [UUID: Data]? {
+        guard let request, request.revision == page.revision, request.offset == page.offset, page.valid else { return nil }
+        for entry in page.entries { staged[entry.id] = entry.peaks }
+        if page.finished || offset + DAWRemoteWaveformRequest.pageSize >= DAWRemoteWaveformRequest.maximumItems {
+            complete = true
+            let result = staged
+            staged.removeAll()
+            return result
+        }
+        offset += DAWRemoteWaveformRequest.pageSize
+        return nil
+    }
+}
+
 enum DAWRemoteAccess: String, Codable { case director, observer, notices }
 
 struct DAWRemoteBatteryWarning {
@@ -245,7 +321,7 @@ struct DAWRemoteCommand: Codable {
                 (-1...2).contains(value) && value.rounded() == value
         case .noticeDestination: return target == nil && (value == 1 || value == 2) && enabled != nil
         case .openRecentProject, .openRecentProjectInNewTab, .selectProjectTab, .closeProjectTab: return target != nil && value == 0
-        case .clipGain: return target != nil && (0...pow(10, 24.0 / 20)).contains(value)
+        case .clipGain: return target != nil && (0...AudioClip.maximumGain).contains(value)
         case .clipMute, .queueSection, .browseRegion: return target != nil && value == 0
         case .volume: return (0...4).contains(value)
         case .pan: return (-1...1).contains(value)
@@ -404,6 +480,8 @@ struct DAWRemoteState: Codable, Equatable {
     var saving: Bool
     var message: String
     var transportPreparing: Bool? = nil
+    var tunerLocked: Bool? = nil
+    var tunerInputAllowed: Bool { !playing && !subPlaying && recording != true && transportPreparing != true && tunerLocked != true }
     var transportControlRunning: Bool { playing || paused || transportPreparing == true }
     var tempoNeedsRender: Bool? = nil
     var loopStart: Double? = nil
@@ -469,10 +547,14 @@ struct DAWRemoteState: Codable, Equatable {
     /// Missing fields identify a host without Preview control support.
     var previewActive: Bool? = nil
     var previewPage: Int? = nil
+    var previewSlots: TeleprompterPreviewSlots? = nil
     var vinhetas: DAWRemoteVinhetas? = nil
     var recording: Bool? = nil
     var smkLoopName: String? = nil
     var smkLoopColor: UInt32? = nil
+    var trackMixerStripeOnly: Bool? = nil
+    var gridInvertsWaveforms: Bool? = nil
+    var waveformRevision: UUID? = nil
     /// Original unified songs keep their active child; only aliases replace the displayed row ID.
     var setlistCurrentEntryId: UUID? {
         if let id = currentPlaylistEntryId, regions.contains(where: { $0.id == id && $0.sourceRegionId != nil }) { return id }
@@ -696,11 +778,11 @@ struct DAWRemoteControlFeedback {
         case .subPlay, .subStop: put(\.subPlaying, command.action == .subPlay, host: host, now: now)
         case .tempo: put(\.bpm, command.value, host: host, now: now)
         case .pitch:
-            guard let target, display.pitchRegion == target else { return false }
+            guard host.tunerInputAllowed, display.tunerInputAllowed, let target, display.pitchRegion == target else { return false }
             let semitones = Int(command.value)
             add(Key(field: \State.pitchSemitones, target: target), host: host, now: now,
-                matches: { $0.pitchRegion != target || $0.pitchSemitones == semitones },
-                apply: { if $0.pitchRegion == target { $0.pitchSemitones = semitones } })
+                matches: { !$0.tunerInputAllowed || $0.pitchRegion != target || $0.pitchSemitones == semitones },
+                apply: { if $0.tunerInputAllowed && $0.pitchRegion == target { $0.pitchSemitones = semitones } })
         case .masterMono: put(\.masterMono, !display.masterMono, host: host, now: now)
         case .mute, .solo, .volume, .pan, .resetMeterPeak, .setOutputRoutes:
             let gain = min(pow(10, 12.0 / 20), command.value)
@@ -886,8 +968,9 @@ struct DAWRemoteControlFeedback {
         let solos = Set(tracks.lazy.filter(\.solo).map(\.id))
         guard !solos.isEmpty else { return Set(tracks.lazy.filter(\.mute).map(\.id)) }
         let soloAncestors = solos.reduce(into: Set<UUID>()) { $0.formUnion(hierarchy.ancestors(of: $1)) }
+        let activeSolos = solos.subtracting(soloAncestors)
         return Set(tracks.lazy.filter { track in
-            track.mute || (!solos.contains(track.id) && !soloAncestors.contains(track.id) && !hierarchy.ancestors(of: track.id).contains(where: solos.contains))
+            track.mute || (!solos.contains(track.id) && !soloAncestors.contains(track.id) && !hierarchy.ancestors(of: track.id).contains(where: activeSolos.contains))
         }.map(\.id))
     }
 }
@@ -1122,37 +1205,16 @@ enum DAWRemotePhonePanel: CaseIterable {
     }
 }
 
-struct DAWRemotePanelWidths: Equatable {
+struct TabletWorkspacePanelWidths {
     let track: Double
-    let setlist: Double
-    var grid: Double { max(0, 1 - track - setlist) }
-    init(track: Double, setlist: Double) {
-        self.track = track.isFinite ? min(1, max(0, track)) : 0
-        self.setlist = setlist.isFinite ? min(1 - self.track, max(0, setlist)) : 0
-    }
-    func resizingTrack(by translation: Double) -> Self {
-        guard translation.isFinite else { return self }
-        return Self(track: track + translation, setlist: setlist)
-    }
-    func resizingSetlist(by translation: Double) -> Self {
-        guard translation.isFinite else { return self }
-        let width = min(1, max(0, setlist - translation))
-        return Self(track: min(track, 1 - width), setlist: width)
-    }
-}
-
-struct NativeWorkspacePanelWidths {
-    let track: Double
-    let trackIcons: Double
     let setlist: Double
     let grid: Double
 
-    init(preferred: DAWRemotePanelWidths, reference: Double, available: Double,
-         minimumTrack: Double, iconWidth: Double) {
-        track = preferred.track > 0 ? min(available, max(minimumTrack, preferred.track * reference)) : 0
-        trackIcons = track > 0 ? min(iconWidth, max(0, available - track)) : 0
-        setlist = min(preferred.setlist * reference, max(0, available - track - trackIcons))
-        grid = max(0, available - track - trackIcons - setlist)
+    init(trackVisible: Bool, trackWidth: Double, setlistFraction: Double, reference: Double, available: Double) {
+        let available = max(0, available)
+        track = trackVisible ? min(available, trackWidth) : 0
+        setlist = min(setlistFraction * reference, available - track)
+        grid = available - track - setlist
     }
 }
 
@@ -1167,7 +1229,8 @@ enum NativeRegionDrawerSwipe {
 /// Match desktop lane heights while retaining alignment between mixer and grid.
 enum DAWRemoteItemLayout {
     static let defaultLaneHeight = 86.0
-    static func heightScale(_ value: Double) -> Double { value.isFinite ? min(3, max(0.1, value)) : 1 }
+    static let maximumHeightScale = 3.0
+    static func heightScale(_ value: Double) -> Double { value.isFinite ? min(maximumHeightScale, max(0.1, value)) : 1 }
     static func laneHeight(_ track: DAWRemoteState.Track, scale: Double = 1) -> Double {
         max((track.laneCount ?? 1) > 1 ? 26 : 24, defaultLaneHeight * ((track.laneCount ?? 1) > 1 ? 0.7 : 1) * heightScale(scale) * (track.heightScale ?? 1))
     }

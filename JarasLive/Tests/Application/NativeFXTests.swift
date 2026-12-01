@@ -32,6 +32,24 @@ import XCTest
     }
 }
 final class NativeFXTests: XCTestCase {
+
+    func testAudioUnitSlotAcceptsCanonicalComponentIdentity() throws {
+        let identity = "AU-61756678-64656C79-6170706C"
+        var plugin = ExternalPlugin(classID: identity, name: "Delay", path: "au://" + identity)
+        var settings = NativeFXSettings()
+        settings.externalPlugins = [plugin]
+        settings.inserted = [plugin.effectKey]
+
+        try settings.validate()
+        let reloaded = try JSONDecoder().decode(NativeFXSettings.self, from: JSONEncoder().encode(settings))
+        try reloaded.validate()
+        XCTAssertEqual(reloaded.externalPlugins?.first?.classID, identity)
+
+        plugin.classID = "AU-61756678-64656C79"
+        settings.externalPlugins = [plugin]
+        XCTAssertThrowsError(try settings.validate())
+    }
+
     func testCatSynthPresetSlotsSurviveProjectEncodingAndEffectBypass() throws {
         var settings = NativeFXSettings()
         let key = settings.appendNative("CatSynth", asInstance: true)
@@ -526,12 +544,12 @@ final class NativeFXTests: XCTestCase {
         XCTAssertEqual(overview.snapshot[0].max()!,0.8,accuracy: 0.0001)
         XCTAssertEqual(overview.snapshot[1].max()!,0.4,accuracy: 0.0001)
     }
-    func testEQBandLimitAndSlopeResponse() throws {
+    func testEQManyBandsAndSlopeResponse() throws {
         var fx = NativeFXSettings()
         XCTAssertEqual(fx.bands.count, 5)
-        for _ in 0..<5 { fx.bands.append(EQBand(frequency: 1000)) }
+        for _ in 0..<20 { fx.bands.append(EQBand(frequency: 1000)) }
         try fx.validate()
-        fx.bands.append(EQBand(frequency: 1000))
+        fx.bands.append(fx.bands[0])
         XCTAssertThrowsError(try fx.validate())
         for rate in [44100.0,48000.0] {
             for slope in [6,12,24,36,48,72,96,192] {

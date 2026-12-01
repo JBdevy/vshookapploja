@@ -4,11 +4,13 @@ cd "$(dirname "$0")/.."
 python3 - "${1:-}" <<'PY'
 import json, os, pathlib, plistlib, shutil, subprocess, sys, tempfile, time
 def command(*args): return subprocess.check_output(args, text=True).strip()
-devices = [d for group in json.loads(command('xcrun','simctl','list','devices','available','-j'))['devices'].values() for d in group]
+groups = json.loads(command('xcrun','simctl','list','devices','available','-j'))['devices']
+devices = [dict(d, runtime=runtime) for runtime, group in groups.items() for d in group]
 device = next((d for d in devices if d['udid'] == sys.argv[1]), None) if sys.argv[1] else next((d for d in devices if d['state'] == 'Booted'), None)
 if device is None: device = next((d for d in devices if 'iPad' in d['name']), None)
 if device is None: raise SystemExit('An iOS simulator is required.')
 udid = device['udid']; booted_here = device['state'] != 'Booted'
+isolated = os.environ.get('CI') == 'true' and not sys.argv[1]
 bundle = 'com.catlive.tests.remoteitemvolume'
 folder = pathlib.Path(tempfile.mkdtemp(prefix='catlive-remote-item-volume-'))
 installed = False
@@ -25,20 +27,49 @@ try:
     subprocess.run(['swiftc','-swift-version','5','-target',os.uname().machine+'-apple-ios16.0-simulator',
         '-sdk',command('xcrun','--sdk','iphonesimulator','--show-sdk-path'),'-parse-as-library',
         str(folder/'Fixture.swift'),'-o',str(app/'VolumeProbe')], check=True)
-    if booted_here:
-        subprocess.run(['xcrun','simctl','boot',udid], check=True)
-        subprocess.run(['xcrun','simctl','bootstatus',udid,'-b'], check=True)
-    subprocess.run(['xcrun','simctl','install',udid,str(app)], check=True); installed = True
-    container = pathlib.Path(command('xcrun','simctl','get_app_container',udid,bundle,'data'))
-    result = container/'Documents/result.txt'; result.unlink(missing_ok=True)
-    subprocess.run(['xcrun','simctl','launch',udid,bundle], check=True)
+    # Start with the runner's provisioned simulator. Creating a replacement
+    # on every retry restarts the first-boot data migration.
+    for attempt in range(2):
+        try:
+            if isolated and attempt and not any(
+                d['udid'] == udid
+                for group in json.loads(command('xcrun','simctl','list','devices','available','-j'))['devices'].values()
+                for d in group
+            ):
+                udid = subprocess.check_output(
+                    ['xcrun','simctl','create','CatLive Volume Test',device['deviceTypeIdentifier'],device['runtime']],
+                    text=True, timeout=45).strip()
+                booted_here = True
+            subprocess.run(['xcrun','simctl','bootstatus',udid,'-b'], check=True, timeout=360)
+            subprocess.run(['xcrun','simctl','install',udid,str(app)], check=True, timeout=150)
+            installed = True
+            container = pathlib.Path(subprocess.check_output(
+                ['xcrun','simctl','get_app_container',udid,bundle,'data'], text=True, timeout=90).strip())
+            result = container/'Documents/result.txt'
+            result.unlink(missing_ok=True)
+            subprocess.run(['xcrun','simctl','launch',udid,bundle], check=True, timeout=90)
+            break
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            if attempt == 1:
+                raise
+            print(f'Retrying simulator setup after {error}', flush=True)
     deadline = time.monotonic()+45
     while not result.exists() and time.monotonic()<deadline: time.sleep(.2)
     if not result.exists(): raise SystemExit('Remote item volume fixture timed out.')
     output=result.read_text(); print(output)
     if not output.startswith('REMOTE_ITEM_VOLUME_'): raise SystemExit(1)
 finally:
-    if installed: subprocess.run(['xcrun','simctl','uninstall',udid,bundle], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if booted_here: subprocess.run(['xcrun','simctl','shutdown',udid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    cleanup = []
+    if isolated and udid != device['udid']:
+        cleanup.append(['delete',udid])
+    else:
+        if installed: cleanup.append(['uninstall',udid,bundle])
+        if booted_here: cleanup.append(['shutdown',udid])
+    for args in cleanup:
+        try:
+            subprocess.run(['xcrun','simctl',*args], timeout=30,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            pass
     shutil.rmtree(folder)
 PY

@@ -30,6 +30,31 @@ if case .mainAudio(let decoded) = try DAWRemoteWire.decode(DAWRemoteWire.mainAud
     require(decoded == stereoAudio, "Main audio preserves the sample rate and signed stereo PCM")
 } else { fatalError("Invalid Main audio packet kind") }
 require((try? DAWRemoteWire.decode(DAWRemoteWire.mainAudio(stereoAudio.dropLast()))) == nil, "Reject partial stereo frames")
+// The tablet publishes the loaded waveforms together, even when a page is delayed.
+do {
+    let revision = UUID(), first = UUID(), second = UUID()
+    let peakData = Data(repeating: 190, count: DAWRemoteWaveformPage.bins)
+    var transfer = DAWRemoteWaveformTransfer()
+    transfer.reset(revision)
+    let request = transfer.request!
+    if case .waveformRequest(let decoded) = try DAWRemoteWire.decode(DAWRemoteWire.waveformRequest(request)) {
+        require(decoded.revision == revision && decoded.offset == 0, "Waveform request identifies the first page")
+    } else { fatalError("Invalid waveform request kind") }
+    let leading = DAWRemoteWaveformPage(revision: revision, offset: 0, finished: false, entries: [.init(id: first, peaks: peakData)])
+    let trailing = DAWRemoteWaveformPage(revision: revision, offset: 32, finished: true, entries: [.init(id: second, peaks: peakData)])
+    require(transfer.receive(trailing) == nil && transfer.request?.offset == 0, "An out-of-order page cannot advance the transfer")
+    require(transfer.receive(leading) == nil && transfer.request?.offset == 32, "A partial waveform page cannot replace placeholders")
+    if case .waveformPage(let decoded) = try DAWRemoteWire.decode(DAWRemoteWire.waveformPage(trailing)) {
+        require(transfer.receive(decoded) == [first: peakData, second: peakData], "The last page publishes both clips")
+    } else { fatalError("Invalid waveform page kind") }
+    transfer.reset(UUID())
+    require(transfer.receive(leading) == nil && transfer.request?.offset == 0, "Old-project pages cannot update the new grid")
+    var invalid = leading
+    invalid.entries[0].peaks = Data([4])
+    require((try? DAWRemoteWire.decode(DAWRemoteWire.waveformPage(invalid))) == nil, "Malformed peak blocks are rejected")
+    require(DAWRemoteWaveformPage.amplitude(peakData, fraction: 0.8, span: 0.1) == 190.0 / 255, "The preview reflects the transmitted peak level")
+    print("REMOTE_TABLET_WAVEFORMS_PAGE_ORDER_ATOMIC_SWAP_AND_PROJECT_RESET_OK")
+}
 var fixture = DAWRemoteState(project: project, projectName: "Remote native test", song: song, songName: "Test",
     songs: [.init(id: song, name: "Test")],
     tracks: [.init(id: trackID, name: "Track", color: 0x828282, volume: 1, pan: 0, mute: false, solo: false,
@@ -76,8 +101,18 @@ let legacyTrackJSON = try JSONSerialization.jsonObject(with: Data(legacyTrackPac
 require((legacyTrackJSON["tracks"] as! [[String: Any]])[0]["linkedTrack"] == nil, "unlinked state omits optional link metadata for older peers")
 if case .state(let decoded) = try DAWRemoteWire.decode(legacyTrackPacket) {
     require(decoded.tracks[0].linkedTrack == nil, "legacy state without link metadata remains compatible")
+    require(decoded.trackMixerStripeOnly == nil && decoded.gridInvertsWaveforms == nil, "Legacy hosts may omit appearance preferences")
     require(decoded.tempoNeedsRender == nil, "older hosts without the tempo indicator remain compatible")
 } else { fatalError("legacy track state packet") }
+for enabled in [true, false] {
+    var appearance = fixture
+    appearance.trackMixerStripeOnly = enabled
+    appearance.gridInvertsWaveforms = enabled
+    if case .state(let decoded) = try DAWRemoteWire.decode(DAWRemoteWire.state(appearance)) {
+        require(decoded.trackMixerStripeOnly == enabled && decoded.gridInvertsWaveforms == enabled,
+                "Keep both explicit host appearance choices in the Remote state")
+    } else { fatalError("appearance state packet") }
+}
 for pending in [true, false] {
     var tempoFixture = fixture
     tempoFixture.tempoNeedsRender = pending
@@ -135,54 +170,28 @@ for gain in [0.01, 0.1, 1.0, 2.0] {
 require(DAWRemoteScrollRange.clamp(-200, content: 2000, viewport: 500) == 0, "track scrolling upper bound")
 require(DAWRemoteScrollRange.clamp(3000, content: 2000, viewport: 500) == 1500, "track scrolling lower bound")
 require(DAWRemoteScrollRange.clamp(50, content: 100, viewport: 500) == 0, "short list does not scroll")
-let panelStart = DAWRemotePanelWidths(track: 0.30, setlist: 0.32)
-require(panelStart.resizingTrack(by: 2) == .init(track: 1, setlist: 0), "mixer can occupy the whole content area and push grid/setlist closed")
-require(panelStart.resizingSetlist(by: -2) == .init(track: 0, setlist: 1), "setlist can occupy the whole content area and push grid/mixer closed")
-require(panelStart.resizingTrack(by: -2) == .init(track: 0, setlist: 0.32), "mixer can collapse fully while preserving setlist")
-require(panelStart.resizingSetlist(by: 2) == .init(track: 0.30, setlist: 0), "setlist can collapse fully while preserving mixer")
-let expandedTrack = panelStart.resizingTrack(by: 0.5)
-require(abs(expandedTrack.track - 0.8) < 0.000001 && abs(expandedTrack.setlist - 0.2) < 0.000001 && expandedTrack.grid < 0.000001,
-        "expanding mixer first consumes grid then pushes setlist")
-let expandedSetlist = panelStart.resizingSetlist(by: -0.5)
-require(abs(expandedSetlist.setlist - 0.82) < 0.000001 && abs(expandedSetlist.track - 0.18) < 0.000001 && expandedSetlist.grid < 0.000001,
-        "expanding setlist first consumes grid then pushes mixer")
-for delta in [0.0, 0.1, 2.0, 0.5, 0.0, -2.0, -0.1, 0.0] {
-    for widths in [panelStart.resizingTrack(by: delta), panelStart.resizingSetlist(by: delta)] {
-        require(widths.track >= 0 && widths.setlist >= 0 && widths.grid >= 0 && abs(widths.track + widths.setlist + widths.grid - 1) < 0.000001,
-                "full-range resize and reversals stay within the physical content width")
-    }
-}
-require(panelStart.resizingTrack(by: 0) == panelStart && panelStart.resizingSetlist(by: 0) == panelStart,
-        "reversing to the original pointer restores both original pane widths after either was pushed closed")
-let onlySetlist = DAWRemotePanelWidths(track: 0, setlist: 1)
-let restoredMixer = onlySetlist.resizingTrack(by: 0.3)
-require(abs(restoredMixer.track - 0.3) < 0.000001 && abs(restoredMixer.setlist - 0.7) < 0.000001,
-        "the retained mixer handle can reopen a collapsed mixer from full-screen setlist")
-let onlyMixer = DAWRemotePanelWidths(track: 1, setlist: 0)
-let restoredSetlist = onlyMixer.resizingSetlist(by: -0.3)
-require(abs(restoredSetlist.setlist - 0.3) < 0.000001 && abs(restoredSetlist.track - 0.7) < 0.000001,
-        "the retained setlist handle can reopen a collapsed setlist from full-screen mixer")
-require(onlyMixer.resizingTrack(by: -0.2).grid > 0.19 && onlySetlist.resizingSetlist(by: 0.2).grid > 0.19,
-        "retracting the full-width panel restores grid space")
-require(panelStart.resizingTrack(by: .nan) == panelStart && panelStart.resizingSetlist(by: .infinity) == panelStart,
-        "invalid drag values cannot corrupt panel layout")
-print("REMOTE_FULL_RANGE_PANEL_WIDTHS_COLLAPSE_RESTORE_AND_REVERSALS_OK")
-let nativeWidths = DAWRemotePanelWidths(track: 0.30, setlist: 0.25)
-func nativePaneWidths(available: Double, preferred: DAWRemotePanelWidths = nativeWidths) -> NativeWorkspacePanelWidths {
-    NativeWorkspacePanelWidths(preferred: preferred, reference: 1_000, available: available,
-                               minimumTrack: 338, iconWidth: 40)
+func nativePaneWidths(available: Double, trackVisible: Bool = true, setlist: Double = 0.25) -> TabletWorkspacePanelWidths {
+    TabletWorkspacePanelWidths(trackVisible: trackVisible, trackWidth: 328, setlistFraction: setlist,
+                               reference: 1_000, available: available)
 }
 let undockedPanes = nativePaneWidths(available: 1_000)
 let withFocus = nativePaneWidths(available: 760)
 let withFocusAndLibrary = nativePaneWidths(available: 455)
-require(undockedPanes.track == 338 && withFocus.track == undockedPanes.track &&
+require(undockedPanes.track == 328 && withFocus.track == undockedPanes.track &&
         withFocus.setlist == undockedPanes.setlist && withFocus.grid < undockedPanes.grid,
         "Opening a Native dock consumes only the grid while there is room")
 require(withFocusAndLibrary.track == withFocus.track && withFocusAndLibrary.grid == 0 &&
-        withFocusAndLibrary.setlist == 77, "Setlist gives up width before the Track Mixer")
+        withFocusAndLibrary.setlist == 127, "Setlist gives up width before the Track Mixer")
 require(nativePaneWidths(available: 250).track == 250 &&
-        nativePaneWidths(available: 760, preferred: .init(track: 0, setlist: 0.25)).track == 0,
-        "Minimum width yields only to the available space and a hidden Track Mixer stays hidden")
+        nativePaneWidths(available: 760, trackVisible: false).track == 0,
+        "The fixed width yields only to the available space and a hidden Track Mixer stays hidden")
+require(nativePaneWidths(available: 1_000, setlist: 0.8).track == 328 &&
+        nativePaneWidths(available: 1_000, setlist: 0).grid == 672,
+        "Resizing or hiding the Native Setlist preserves the fixed Track Mixer width")
+let remotePanes = TabletWorkspacePanelWidths(trackVisible: true, trackWidth: 320, setlistFraction: 1,
+                                             reference: 900, available: 900)
+require(remotePanes.track == 320 && remotePanes.setlist == 580 && remotePanes.grid == 0,
+        "Remote Setlist cannot resize the fixed Track Mixer")
 require(NativeRegionDrawerSwipe.expansion(x: -45, y: 5) == true &&
         NativeRegionDrawerSwipe.expansion(x: 45, y: 5) == false &&
         NativeRegionDrawerSwipe.expansion(x: -20, y: 0) == nil &&
@@ -303,6 +312,25 @@ if case .state(let state) = try DAWRemoteWire.decode(DAWRemoteWire.state(fixture
 } else { fatalError("state packet") }
 for data in [Data(), Data([0x4a,0x4c,1,1]), Data([0x4a,0x4c,2,99]), Data(repeating: 0, count: DAWRemoteWire.maximumPacket + 1)] {
     require((try? DAWRemoteWire.decode(data)) == nil, "reject old mirroring protocol and malformed packets")
+}
+do {
+    var state = fixture
+    state.pitchRegion = regionID; state.pitchSemitones = 3
+    state.playing = false; state.subPlaying = false; state.recording = false
+    var feedback = DAWRemoteControlFeedback()
+    let command = DAWRemoteCommand(project: state.project, song: state.song, action: .pitch, target: regionID, value: 4)
+    for mode in 0..<4 {
+        var running = state
+        if mode == 0 { running.playing = true }
+        if mode == 1 { running.subPlaying = true }
+        if mode == 2 { running.recording = true }
+        if mode == 3 { running.tunerLocked = true }
+        require(!running.tunerInputAllowed, "Remote Tuner must dim while the host is running")
+        require(!feedback.record(command, display: state, host: running, now: 1), "Stale Remote display predicted a live pitch edit")
+        require(!feedback.record(command, display: running, host: state, now: 1), "Remote display accepted a pitch edit while running")
+    }
+    require(state.tunerInputAllowed && feedback.record(command, display: state, host: state, now: 1), "Stopped Remote Tuner did not unlock")
+    print("REMOTE_TUNER_MAIN_SUBPLAY_RECORDING_STALE_DISPLAY_AND_STOP_OK")
 }
 for semitones in [-12.0, -7, 7, 12] {
     let pitch = DAWRemoteCommand(project: project, action: .pitch, target: regionID, value: semitones)

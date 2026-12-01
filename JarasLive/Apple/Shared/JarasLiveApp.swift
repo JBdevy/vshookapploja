@@ -101,6 +101,7 @@ import UIKit
                 Button("Copy") { RegionShortcutView.performClipboard("c") }.keyboardShortcut("c")
                 Button("Paste") { RegionShortcutView.performClipboard("v") }.keyboardShortcut("v")
                 Button("Duplicate") { RegionShortcutView.performClipboard("d") }.keyboardShortcut("d")
+                Button("Select all") { RegionShortcutView.performClipboard("a") }.keyboardShortcut("a")
             }
         }
         #else
@@ -113,10 +114,26 @@ import UIKit
             UIApplication.shared.isIdleTimerDisabled = phase == .active
             if phase == .active { JarasMobileApplicationDelegate.updateOrientations() }
         }
+        WindowGroup("CatLive Video", id: IpadVideoDetachedWindow.sceneID, for: UUID.self) { $request in
+            IpadVideoDetachedWindow(request: request)
+        }
         #endif
     }
 }
+#if os(iOS)
+struct NativeSaveProgressBar: View {
+    let progress: TemporaryProjectSession.SaveProgress
+    var body: some View {
+        ProgressView(value: progress.stage == .preparing ? nil : progress.fraction)
+            .progressViewStyle(JarasProgressBarStyle(height: SongProgressBar.panelHeight))
+            .accessibilityLabel("Saving project…")
+            .accessibilityValue(Text(verbatim: "\(Int(progress.fraction * 100))%  \(progress.fileName)"))
+            .allowsHitTesting(false)
+    }
+}
+#endif
 struct RootView: View {
+    @AppStorage(TransportPanelColor.key) private var transportPanelColor = ""
     @AppStorage(JarasInterfaceTheme.preferenceKey) private var interfaceTheme = JarasInterfaceTheme.defaultTheme
     @AppStorage("jaras.language") private var language = "en"
     @ObservedObject var container: AppContainer
@@ -183,13 +200,20 @@ struct RootView: View {
                                        returnToProject: documents.ready ? { browsingDesktop = false } : nil,
                                        navigation: desktopBrowserRequest)
                         .frame(width: 600, height: 432)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(interfaceTheme.line).allowsHitTesting(false) }
-                        .shadow(color: .black.opacity(0.60), radius: 20, y: 6)
+                        .clipShape(RoundedRectangle(cornerRadius: documents.ready ? 10 : 0))
+                        .overlay {
+                            if documents.ready {
+                                RoundedRectangle(cornerRadius: 10).strokeBorder(interfaceTheme.line).allowsHitTesting(false)
+                            }
+                        }
+                        .shadow(color: documents.ready ? .black.opacity(0.60) : .clear, radius: 20, y: 6)
                         .opacity(desktopBrowserVisible ? 1 : 0)
                         .allowsHitTesting(desktopBrowserVisible)
                         .accessibilityHidden(!desktopBrowserVisible)
                     if !documents.ready { ProjectTitlebarContent { EmptyView() } }
+                }
+                .background {
+                    if !documents.ready { interfaceTheme.homeBackground.ignoresSafeArea() }
                 }
                 #endif
             }
@@ -207,13 +231,15 @@ struct RootView: View {
         .background(InterfaceScaleAnchor(preserveFrame: true))
         .background(TrialTitlebar(auth: auth))
         .background(ProjectWindowSizing(editor: canEnter && (documents.ready || documents.projectTabCount > 1),
-                                        login: desktopLoginVisible, documents: documents, chromeColor: interfaceTheme.titlebar))
+                                        login: desktopLoginVisible, documents: documents,
+                                        chromeColor: canEnter && documents.ready ? TransportPanelColor.resolved(transportPanelColor).topColor : interfaceTheme.titlebar))
         .overlay {
             GeometryReader { geometry in
-                interfaceTheme.titlebar
+                let inWorkspace = canEnter && documents.ready
+                (inWorkspace ? TransportPanelColor.resolved(transportPanelColor).topColor : interfaceTheme.titlebar)
                     .frame(height: geometry.safeAreaInsets.top)
                     .overlay(alignment: .bottom) {
-                        Rectangle().fill(JarasTheme.line.opacity(0.65)).frame(height: 1)
+                        if !inWorkspace { Rectangle().fill(JarasTheme.line.opacity(0.65)).frame(height: 1) }
                     }
                     .frame(maxHeight: .infinity, alignment: .top)
                     .ignoresSafeArea(edges: .top)
@@ -230,6 +256,7 @@ struct RootView: View {
             if ["ziplive", "zip"].contains(url.pathExtension.lowercased()) { documents.importPortablePackage(url) }
             #endif
         }
+        #if os(macOS)
         .overlay {
             if let progress = documents.temporarySaveProgress {
                 ZStack {
@@ -259,6 +286,13 @@ struct RootView: View {
                 }
             }
         }
+        #else
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if browsingNative || !documents.ready, let progress = documents.temporarySaveProgress {
+                NativeSaveProgressBar(progress: progress).padding(.horizontal, 6)
+            }
+        }
+        #endif
         #if os(iOS)
         .disabled(documents.showsBlockingProgress)
         .overlay {
@@ -341,7 +375,7 @@ struct RootView: View {
                          showProjects: showProjects)
             .environment(\.locale,locale).environment(\.colorScheme,.dark)
             .environment(\.gridInteractionBlocked, browserVisible)
-            .environment(\.controlActiveState, .active)
+            .workspaceControlsAppearActive()
             .environment(\.displayScale,displayScale).font(.jarasBody))
     }
     final class Deck: NSView {
@@ -670,6 +704,14 @@ private struct ClosingLogoView: View {
 /// Save confirmation shared visually with Windows, with an explicit app logo.
 /// AppKit can omit the app icon from NSAlert sheets, so own this small surface.
 @MainActor final class ProjectSaveAlert: NSObject {
+    static let appIcon: NSImage? = {
+        if let url = Bundle.main.url(forResource: "CatLiveIcon", withExtension: "icns"),
+           let image = NSImage(contentsOf: url) {
+            return image
+        }
+        return NSImage(named: "CatLiveLogo")
+    }()
+
     private final class Panel: NSPanel {
         override var canBecomeKey: Bool { true }
     }
@@ -726,7 +768,8 @@ private struct ClosingLogoView: View {
         content.layer?.cornerRadius = 25; content.layer?.masksToBounds = true
         content.layer?.borderWidth = 1; content.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
         let logo = NSImageView(frame: NSRect(x: (content.bounds.width-64)/2, y: 24, width: 64, height: 64))
-        logo.image = NSApp.applicationIconImage; logo.imageScaling = .scaleProportionallyUpOrDown
+        logo.image = Self.appIcon ?? NSApp.applicationIconImage
+        logo.imageScaling = .scaleProportionallyUpOrDown
         logo.setAccessibilityLabel("CatLive")
         content.addSubview(logo)
         let title = NSTextField(wrappingLabelWithString: messageText)

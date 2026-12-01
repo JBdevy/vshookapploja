@@ -42,6 +42,19 @@ public struct MIDINote: Codable, Equatable, Identifiable, Sendable {
     }
     public var end: Double { start + length }
 }
+enum MIDINoteClipboard {
+    private static var notes: [MIDINote] = []
+    static var hasNotes: Bool { !notes.isEmpty }
+    static func copy(_ selected: [MIDINote]) { if !selected.isEmpty { notes = selected } }
+    static func paste(at start: Double) -> [MIDINote] {
+        guard let first = notes.map(\.start).min() else { return [] }
+        return notes.map {
+            MIDINote(start: start + ($0.start - first), length: $0.length, pitch: $0.pitch,
+                velocity: $0.velocity, channel: $0.channel)
+        }
+    }
+}
+
 public enum MIDIGridMode: String, Codable, CaseIterable, Sendable {
     case straight, triplet, dotted, swing
     public var title: String { rawValue.capitalized }
@@ -180,10 +193,9 @@ public extension AudioClip {
 public extension Song {
     func instrumentPlaybackNotes(in clip: AudioClip, track: Track?) -> [MIDIPlaybackNote] {
         let notes = midiPlaybackNotes(in: clip)
-        guard track?.fx?.arpeggiatesMIDI == true || (clip.fxBypassed != true && clip.fx?.arpeggiatesMIDI == true) else {
-            return notes
-        }
-        return MIDIArpeggiator.notes(notes) { tempoSection(at: $0).bpm }
+        let parameters = track?.fx?.midiArpeggio ?? (clip.fxBypassed == true ? nil : clip.fx?.midiArpeggio)
+        guard let parameters else { return notes }
+        return MIDIArpeggiator.notes(notes, parameters: parameters) { tempoSection(at: $0).bpm }
     }
 
     func midiPlaybackNotes(in clip: AudioClip) -> [MIDIPlaybackNote] {
@@ -208,29 +220,34 @@ public extension Song {
 }
 
 enum MIDIArpeggiator {
-    static let gate = 0.75
-    static func interval(bpm: Double) -> Double { 15 / max(20, bpm) }
-
-    static func notes(_ ordered: [MIDIPlaybackNote], bpm: (Double) -> Double) -> [MIDIPlaybackNote] {
+    static func notes(_ ordered: [MIDIPlaybackNote], parameters: NativeArpeggiatorSettings,
+                      bpm: (Double) -> Double) -> [MIDIPlaybackNote] {
         guard let first = ordered.first else { return [] }
         var pending = 0, position = first.start
         var active: [MIDIPlaybackNote] = [], result: [MIDIPlaybackNote] = []
-        var previousPitch = -1
+        var index = 0
         while pending < ordered.count || !active.isEmpty {
+            let pendingBefore = pending
             while pending < ordered.count && ordered[pending].start <= position + 1e-8 {
                 active.append(ordered[pending]); pending += 1
             }
+            let activeBefore = active.count
             active.removeAll { $0.end <= position + 1e-8 }
+            if pending != pendingBefore || active.count != activeBefore {
+                if parameters.direction != 3 { active.sort { ($0.pitch, $0.channel) < ($1.pitch, $1.channel) } }
+                index = 0
+            }
             guard !active.isEmpty else {
                 guard pending < ordered.count else { break }
-                position = ordered[pending].start; previousPitch = -1
+                position = ordered[pending].start
                 continue
             }
-            let ascending = active.min { $0.pitch < $1.pitch }!
-            var note = active.lazy.filter { $0.pitch > previousPitch }.min { $0.pitch < $1.pitch } ?? ascending
-            let step = interval(bpm: bpm(position))
-            previousPitch = note.pitch
-            note.start = position; note.end = min(note.end, position + step * gate)
+            let selected = parameters.step(index, count: active.count) { active[$0].pitch }
+            index += 1
+            var note = active[selected.note]
+            let step = parameters.interval(transportBPM: bpm(position))
+            note.pitch += selected.transpose
+            note.start = position; note.end = min(note.end, position + step * parameters.gateFraction)
             // A repeated pitch may derive from one sustained source note. Give
             // each trigger a stable scheduling identity for the MIDI bridge.
             var bytes = note.sourceID.uuid
@@ -255,16 +272,17 @@ public struct RecordedNoteSpan: Equatable, Sendable {
     public var velocity: Int = 100
     public let start: Double
     public var end: Double?
+    public var channel: Int = 1
 }
 public struct RecordedNoteHistory: Sendable {
     public private(set) var pages: [[RecordedNoteSpan]] = []
     private var ends: [Double] = []
     private(set) var low = 127, high = 0
     public private(set) var latestNoteOn: RecordedNoteSpan?
-    mutating func noteOn(_ pitch: Int, velocity: Int = 100, at position: Double) {
+    mutating func noteOn(_ pitch: Int, velocity: Int = 100, at position: Double, channel: Int = 1) {
         low = min(low, pitch)
         high = max(high, pitch)
-        latestNoteOn = RecordedNoteSpan(pitch: pitch, velocity: velocity, start: position, end: nil)
+        latestNoteOn = RecordedNoteSpan(pitch: pitch, velocity: velocity, start: position, end: nil, channel: channel)
     }
     mutating func append(_ span: RecordedNoteSpan) {
         guard let end = span.end else { return }
@@ -290,6 +308,11 @@ public struct RecordingCycle: Sendable {
               range.upperBound-range.lowerBound >= 0.001 else { return nil }
         self.range = range
     }
+    public init?(loop: LoopState) {
+        guard loop.enabled, let start = loop.start, let end = loop.end,
+              start.isFinite, end.isFinite, end > start else { return nil }
+        self.init(start...end)
+    }
     public func pass(start: Double, elapsed: Double) -> (index: Int, position: Double) {
         let time = start + max(0, elapsed)
         guard time >= range.upperBound else { return (0, time) }
@@ -300,6 +323,15 @@ public struct RecordingCycle: Sendable {
         if index == 0 { return (start, 0, range.upperBound-start) }
         let length = range.upperBound-range.lowerBound
         return (range.lowerBound, range.upperBound-start+Double(index-1)*length, length)
+    }
+
+    public func transportDeviation(from previous: Double, to position: Double, advance: Double, wrapped: Bool) -> Double {
+        let expected = previous + max(0, advance)
+        let length = range.upperBound - range.lowerBound
+        guard wrapped, range.contains(position) else {
+            return abs(position - expected)
+        }
+        return abs((position - expected).remainder(dividingBy: length))
     }
 }
 
@@ -320,7 +352,7 @@ public struct MIDIRecordingTake: Sendable {
     private var notes: [MIDINote] = []
     public private(set) var previewHistory = RecordedNoteHistory()
     public var previewHeld: [RecordedNoteSpan] {
-        pressed.values.map { RecordedNoteSpan(pitch: $0.note.pitch, velocity: $0.note.velocity, start: $0.startPosition, end: nil) }
+        pressed.values.map { RecordedNoteSpan(pitch: $0.note.pitch, velocity: $0.note.velocity, start: $0.startPosition, end: nil, channel: $0.note.channel) }
     }
     public init(track: UUID, song: Song, startTime: Double, lane: Int = 0, id: UUID = UUID(), name: String = "MIDI recording") {
         self.track = track; self.song = song; self.startTime = startTime; self.lane = lane; self.id = id; self.name = name
@@ -339,7 +371,7 @@ public struct MIDIRecordingTake: Sendable {
         guard var press = pressed.removeValue(forKey: key) else { return }
         press.note.length = max(1.0 / 960, beat - press.note.start)
         notes.append(press.note)
-        previewHistory.append(.init(pitch: press.note.pitch, velocity: press.note.velocity, start: press.startPosition, end: max(position, press.startPosition)))
+        previewHistory.append(.init(pitch: press.note.pitch, velocity: press.note.velocity, start: press.startPosition, end: max(position, press.startPosition), channel: press.note.channel))
     }
     public mutating func receive(source: Int32, status: UInt8, number: UInt8, value: UInt8, position: Double) {
         guard position.isFinite, position >= startTime, number < 128, value < 128 else { return }
@@ -350,7 +382,7 @@ public struct MIDIRecordingTake: Sendable {
         if kind == 0x90 && value > 0 {
             guard notes.count + pressed.count < 100_000 else { return }
             release(key, at: time, position: position)
-            previewHistory.noteOn(Int(number), velocity: Int(value), at: position)
+            previewHistory.noteOn(Int(number), velocity: Int(value), at: position, channel: channel)
             pressed[key] = Press(note: MIDINote(start: time, length: 1.0 / 960, pitch: Int(number), velocity: Int(value), channel: channel), startPosition: position)
         } else if kind == 0x80 || (kind == 0x90 && value == 0) {
             if sustain.contains(pedal) { pressed[key]?.released = true }
@@ -375,7 +407,7 @@ public struct MIDIRecordingTake: Sendable {
             let note = MIDINote(start: 0, length: 1.0 / 960, pitch: press.note.pitch,
                                 velocity: press.note.velocity, channel: press.note.channel)
             next.pressed[key] = Press(note: note, startPosition: next.startTime, released: press.released)
-            next.previewHistory.noteOn(note.pitch, velocity: note.velocity, at: next.startTime)
+            next.previewHistory.noteOn(note.pitch, velocity: note.velocity, at: next.startTime, channel: note.channel)
         }
     }
     public mutating func finish(at position: Double) -> AudioClip? {

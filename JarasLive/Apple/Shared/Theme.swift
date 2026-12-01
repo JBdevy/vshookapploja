@@ -1,6 +1,16 @@
 import SwiftUI
 import ImageIO
 
+enum TimelineEditingBarMetrics {
+    static let controlHeight: CGFloat = 28
+    static let height: CGFloat = 36
+    static let labelSize: CGFloat = 11
+    static let sliderWidth: CGFloat = 96
+    static let groupSpacing: CGFloat = 14
+    static let nativeScrollIndicatorHeight: CGFloat = 7
+    static var nativeHeight: CGFloat { height + nativeScrollIndicatorHeight }
+}
+
 private struct JarasNativePaletteKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -88,6 +98,8 @@ enum JarasTheme {
     static let desktopTransportGradient = [Color(hex: 0x262626), Color(hex: 0x1a1a1a)]
     static let transportControlGroup = Color(hex: 0x343434)
     static let workspaceTransportGradient = [Color(hex: 0x10291c), Color(hex: 0x07100b)]
+    static let proTransportTop = Color(hex: 0x160e20)
+    static let proTransportGradient = Gradient(colors: [proTransportTop, Color(hex: 0x08060c)])
     static let licenseTitleGreen = Color(hex: 0x54ff93)
     static let transportPlay = Color(hex: 0x24f06a)
     static let liveOffRed = Color(hex: 0xff3030)
@@ -130,6 +142,7 @@ enum MixerTrackStyle: String {
     case standard = "default"
     case stripeOnly
 
+    static let defaultStyle: Self = .stripeOnly
     static let trackMixerKey = "jaras.trackMixer.trackStyle"
     static let hozMixerKey = "jaras.hozMixer.trackStyle"
     static let trackStripeWidth: CGFloat = 5
@@ -202,14 +215,27 @@ extension EnvironmentValues {
     }
 }
 
+private struct DesktopEditingStripChromeKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var desktopEditingStripChrome: Bool {
+        get { self[DesktopEditingStripChromeKey.self] }
+        set { self[DesktopEditingStripChromeKey.self] = newValue }
+    }
+}
+
 struct DesktopToolbarChrome: ViewModifier {
+    @Environment(\.desktopEditingStripChrome) private var editingStrip
     @Environment(\.compactDesktopToolbar) private var compact
     var tone: DesktopToolbarTone
 
     func body(content: Content) -> some View {
         content.font(.jarasSystem(size: compact ? 12 : 14, weight: .semibold))
             .foregroundStyle(tone.foreground)
-            .lineLimit(1).fixedSize().padding(.horizontal, compact ? 2 : 6).frame(height: 24)
+            .lineLimit(1).fixedSize().padding(.horizontal, compact ? 2 : 6).frame(height: editingStrip ? TimelineEditingBarMetrics.controlHeight : 24)
+            .background(editingStrip ? Color(hex: 0x454545) : .clear, in: RoundedRectangle(cornerRadius: 6))
             .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(.white.opacity(0.14), lineWidth: 0.7).allowsHitTesting(false) }
             .contentShape(Rectangle())
     }
@@ -221,14 +247,20 @@ struct DesktopToolbarLabel: View {
     var active = false
     @Environment(\.compactDesktopToolbar) private var compact
     var tone: DesktopToolbarTone? = nil
+    var showsTitle = false
 
     var body: some View {
-        ControlIcon(name: systemImage, active: (tone ?? (active ? .selected : .neutral)) != .neutral, size: compact ? 16 : 18, toolbar: true)
-            .accessibilityElement(children: .ignore)
-            .frame(width: compact ? 16 : 18, height: compact ? 16 : 18)
-            .modifier(DesktopToolbarChrome(tone: tone ?? (active ? .selected : .neutral)))
-            .accessibilityLabel(Text(LocalizedStringKey(title)))
-            .desktopIconTooltip(title == "File" ? nil : title)
+        let style = tone ?? (active ? .selected : .neutral)
+        let iconSize: CGFloat = compact || showsTitle ? 16 : 18
+        HStack(spacing: 4) {
+            ControlIcon(name: systemImage, active: style != .neutral, size: iconSize, toolbar: true)
+                .frame(width: iconSize, height: iconSize)
+            if showsTitle { Text(verbatim: title).font(.jarasSystem(size: TimelineEditingBarMetrics.labelSize, weight: .semibold)) }
+        }
+        .accessibilityElement(children: .ignore)
+        .modifier(DesktopToolbarChrome(tone: style))
+        .accessibilityLabel(Text(LocalizedStringKey(title)))
+        .desktopIconTooltip(title == "File" ? nil : title)
     }
 }
 
@@ -359,11 +391,37 @@ struct TransportControlIcon: View {
 }
 
 struct TransportDetailSurface: View {
+    var cornerRadius: CGFloat = 4
+    var glass = false
     var body: some View {
-        RoundedRectangle(cornerRadius: 4)
-            .fill(JarasTheme.transportControlGroup)
-            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color(hex: 0x3b3b3b)))
-            .allowsHitTesting(false)
+        TransportControlSurface(radius: cornerRadius, fill: JarasTheme.transportControlGroup,
+                                border: Color(hex: 0x3b3b3b), glass: glass)
+    }
+}
+
+struct TransportControlSurface: View {
+    let radius: CGFloat
+    let fill: Color
+    var border: Color = .clear
+    var glass = true
+    var glassTintOpacity = 0.38
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius)
+        Group {
+            #if os(macOS) && compiler(>=6.2)
+            if #available(macOS 26.0, *), glass, !reduceTransparency {
+                Color.clear.glassEffect(.regular.tint(fill.opacity(glassTintOpacity)), in: shape)
+            } else {
+                shape.fill(fill).overlay { shape.strokeBorder(border) }
+            }
+            #else
+            shape.fill(fill).overlay { shape.strokeBorder(border) }
+            #endif
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -545,12 +603,14 @@ private final class NativeJarasBlinkHost: NSHostingView<AnyView> {
     }
 }
 
-/// CatLive factory colors. Explicit user timeline choices remain intact.
+/// CatLive factory timeline appearance. Explicit user choices remain intact.
 enum TimelineAppearanceDefaults {
     static let leadingSpace: CGFloat = 6
+    static let invertWaveformColorsKey = "jaras.timeline.invertWaveformColors"
+    static let invertWaveformColors = true
     static let secondaryGrid = 0x333235
     static let playCursor = 0xF44336
-    static let editCursor = 0x00A65A
+    static let editCursor = 0xFFC107
     static let subPlayCursor = Int(JarasTheme.setlistQueuedYellow)
 }
 
@@ -606,6 +666,7 @@ struct BPMDetectionProgress: View {
 }
 
 struct JarasProgressBarStyle: ProgressViewStyle {
+    var height: CGFloat = 6
     func makeBody(configuration: Configuration) -> some View {
         GeometryReader { geometry in
             let width = geometry.size.width
@@ -621,7 +682,7 @@ struct JarasProgressBarStyle: ProgressViewStyle {
                     }
                 }
             }.clipShape(Capsule())
-        }.frame(height: 6)
+        }.frame(height: height)
     }
 }
 

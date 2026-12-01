@@ -5,11 +5,15 @@ import Combine
 import UIKit
 #endif
 enum SidebarWidthLimits {
-    static let trackMixer: CGFloat = 277.921875
     #if os(macOS)
-    static let trackMixerDefault: CGFloat = 280.7578125
+    static let trackMixer: CGFloat = 283.3671875
+    static let trackMixerDefault = trackMixer
     #else
-    static let nativeTrackMixer: CGFloat = 337.921875
+    static let trackMixer: CGFloat = 277.921875
+    static let nativeTrackMixer: CGFloat = 327.921875
+    static let nativeTrackMixerMinimum: CGFloat = nativeTrackMixer - 69
+    static let nativeTrackMixerPatchThreshold: CGFloat = nativeTrackMixer - 14
+    static let nativeTrackMixerEnvelopeThreshold: CGFloat = nativeTrackMixer - 28
     static let trackMixerDefault = trackMixer
     #endif
     static let setlistDefault: CGFloat = 335.63671875
@@ -26,9 +30,9 @@ struct TrackMixerColumnGeometry {
     let iconExtension: CGFloat
     var totalWidth: CGFloat { bodyWidth > 0 ? bodyWidth + iconExtension : 0 }
 
-    init(requestedWidth: CGFloat, maximum: CGFloat, showsIcons: Bool) {
+    init(requestedWidth: CGFloat, maximum: CGFloat, showsIcons: Bool, extraWidth: CGFloat = 0) {
         bodyWidth = requestedWidth <= 0 ? 0 : min(maximum, max(SidebarWidthLimits.trackMixer, requestedWidth))
-        iconExtension = showsIcons ? Self.iconWidth + Self.spacing : 0
+        iconExtension = (showsIcons ? Self.iconWidth + Self.spacing : 0) + extraWidth
     }
 
     func storedWidth(for total: CGFloat) -> CGFloat { max(0, total - iconExtension) }
@@ -36,28 +40,99 @@ struct TrackMixerColumnGeometry {
 private struct FooterDisplayIdentity: Hashable {
     let show: ObjectIdentifier
     let theme: JarasInterfaceTheme
+    let showsSetlist: Bool
+    let showsNotices: Bool
 }
 private struct WorkspaceProjectIdentity: Hashable {
     let project: UUID
     let document: URL?
     let missingAudioPaths: Set<String>
     let remotePresentation: Bool
-    let libraryOpen: Bool
-    let focusOpen: Bool
-    let partsLeftOpen: Bool
-    let partsRightOpen: Bool
-    let partsLeftHorizontal: Bool
-    let footerMixerOpen: Bool
-    let keyboardOpen: Bool
-    let midiPreviewDocked: Bool
-    let vinhetasDocked: Bool
-    let proDockOpen: Bool
+    let midiPreviewDetached: Bool
+    let padsDetached: Bool
     let setlistPlacement: SetlistPlacement
     let interfaceTheme: JarasInterfaceTheme
 }
+private struct WorkspaceSetlistIdentity: Hashable {
+    let controller: ObjectIdentifier
+    let project: UUID
+    let document: URL?
+    let theme: JarasInterfaceTheme
+}
+#if os(macOS)
+private final class DesktopPerformanceDocks: ObservableObject {
+    @Published var keyboardOpen = false
+    let midiPreview = MIDIPreviewVisibility()
+    @Published var focusOpen = false
+}
+private let desktopLibraryVisibilityKey = "jaras.layout.library.open"
+#endif
+#if os(macOS)
+/// Commands read and write the saved dimension directly. Only the regions of
+/// the window whose layout depends on it subscribe to the preference.
+@MainActor @propertyWrapper private struct SidebarPreference<Value: Hashable> {
+    let preference: WorkspacePreference<Value>
+    init(wrappedValue: Double, _ key: String, store: UserDefaults) where Value == Double {
+        preference = WorkspacePreference(wrappedValue: wrappedValue, key, store: store)
+    }
+    init(wrappedValue: Bool, _ key: String, store: UserDefaults) where Value == Bool {
+        preference = WorkspacePreference(wrappedValue: wrappedValue, key, store: store)
+    }
+    var wrappedValue: Value {
+        get { preference.wrappedValue }
+        nonmutating set { preference.wrappedValue = newValue }
+    }
+    var projectedValue: Binding<Value> { preference.projectedValue }
+    func observing<Content: View>(@ViewBuilder _ content: @escaping (Value) -> Content) -> some View {
+        SidebarPreferenceContent(preference, content: content)
+    }
+}
+
+private struct SidebarPreferenceContent<Value: Hashable, Content: View>: View {
+    @WorkspacePreference private var value: Value
+    let content: (Value) -> Content
+    init(_ preference: WorkspacePreference<Value>, @ViewBuilder content: @escaping (Value) -> Content) {
+        _value = preference
+        self.content = content
+    }
+    var body: some View { content(value) }
+}
+private final class DesktopRightPanelSelection: ObservableObject {
+    enum Panel { case notes, samplers }
+    @Published var panel: Panel?
+    func toggle(_ requested: Panel) { panel = panel == requested ? nil : requested }
+}
+private struct DesktopRightPanelContent<Content: View>: View {
+    @ObservedObject var selection: DesktopRightPanelSelection
+    @ViewBuilder var content: (DesktopRightPanelSelection.Panel?) -> Content
+    var body: some View { content(selection.panel) }
+}
+private struct DesktopSidebarWidths<Content: View>: View {
+    @WorkspacePreference private var mixer: Double
+    @WorkspacePreference private var setlist: Double
+    @WorkspacePreference private var restore: Double
+    @WorkspacePreference private var parts: Bool
+    let content: (Double, Double, Double, Bool) -> Content
+
+    init(mixer: SidebarPreference<Double>, setlist: SidebarPreference<Double>, restore: SidebarPreference<Double>,
+         parts: SidebarPreference<Bool>,
+         @ViewBuilder content: @escaping (Double, Double, Double, Bool) -> Content) {
+        _mixer = mixer.preference
+        _setlist = setlist.preference
+        _restore = restore.preference
+        _parts = parts.preference
+        self.content = content
+    }
+
+    var body: some View { content(mixer, setlist, restore, parts) }
+}
+#else
+private typealias SidebarPreference<Value> = AppStorage<Value>
+#endif
+
 struct MainView: View {
     @Environment(\.gridInteractionBlocked) private var workspaceInputBlocked
-    @ObservedObject private var recording = TrackRecording.shared
+    @State private var recordingError = ""
     @ObservedObject private var mappings = ControlMappings.shared
     let show: ShowController
     var remotePresentation = false
@@ -88,66 +163,96 @@ struct MainView: View {
     @State private var fullLyricsTarget: FullLyricsTarget?
     @State private var lastObservedProjectID: UUID?
     @State private var presentedSessionID: UUID?
-    @AppStorage(JarasInterfaceTheme.preferenceKey) private var interfaceTheme = JarasInterfaceTheme.defaultTheme
-    @AppStorage("jaras.language") private var language = "en"
-    @AppStorage("jaras.layout.mixer.open", store: WorkspaceLayoutPreferences.storage) private var footerMixerOpen = false
+    @WorkspacePreference(JarasInterfaceTheme.preferenceKey) private var interfaceTheme = JarasInterfaceTheme.defaultTheme
+    @WorkspacePreference("jaras.language") private var language = "en"
     #if os(macOS)
-    @AppStorage("jaras.layout.library.open", store: WorkspaceLayoutPreferences.storage) private var libraryOpen = false
-    @AppStorage("jaras.layout.focus.open", store: WorkspaceLayoutPreferences.storage) private var focusOpen = false
-    @State private var midiPreviewOpen = false
-    @State private var proNotesOpen = false
-    @State private var proSamplersOpen = false
+    private var footerMixerPreferenceKey: String { remotePresentation ? "jaras.remote.layout.mixer.open" : "jaras.layout.mixer.open" }
+    private var footerMixerOpen: Bool {
+        get { WorkspaceLayoutPreferences.storage.bool(forKey: footerMixerPreferenceKey) }
+        nonmutating set { WorkspaceLayoutPreferences.storage.set(newValue, forKey: footerMixerPreferenceKey) }
+    }
+    private var libraryOpen: Bool {
+        get { WorkspaceLayoutPreferences.storage.bool(forKey: desktopLibraryVisibilityKey) }
+        nonmutating set { WorkspaceLayoutPreferences.storage.set(newValue, forKey: desktopLibraryVisibilityKey) }
+    }
+    @State private var performanceDockState = DesktopPerformanceDocks()
+    private var focusOpen: Bool {
+        get { performanceDockState.focusOpen }
+        nonmutating set { if newValue != focusOpen { performanceDockState.focusOpen = newValue } }
+    }
+    private var midiPreviewOpen: Bool {
+        get { performanceDockState.midiPreview.active }
+        nonmutating set { performanceDockState.midiPreview.setActive(newValue) }
+    }
+    @State private var rightPanel = DesktopRightPanelSelection()
+    @State private var proNotesTab = WorkspaceNotesDock.Tab.notes
     @StateObject private var midiPreviewWindow = RecordingPianoWindow()
     @StateObject private var detachedMixer = DetachedMixerWindow()
     @StateObject private var detachedParts = DetachedPartsWindow()
     @StateObject private var detachedSetlist = DetachedSetlistWindow()
-    @StateObject private var toolWindows = WorkspaceToolWindows()
+    @State private var toolWindows = WorkspaceToolWindows()
     @State private var timelineToolbar = DesktopTimelineToolbar()
     @State private var showingFileExport = false
     @State private var showingProjectShare = false
-    @State private var showingResolume = false
-    @State private var showingGrandMA2 = false
+    @State private var showingProjectSaveOptions = false
+    @State private var showingProjectReduction = false
+    #else
+    @WorkspacePreference("jaras.layout.mixer.open", store: WorkspaceLayoutPreferences.storage) private var footerMixerOpen = false
     #endif
-    @State private var keyboardOpen = false
     #if os(macOS)
-    @AppStorage("jaras.vinhetas.visible", store: WorkspaceLayoutPreferences.storage) private var vinhetasOpen = false
+    private var keyboardOpen: Bool {
+        get { performanceDockState.keyboardOpen }
+        nonmutating set { if newValue != keyboardOpen { performanceDockState.keyboardOpen = newValue } }
+    }
+    #else
+    @State private var keyboardOpen = false
+    #endif
+    #if os(macOS)
+    private var vinhetasOpen: Bool {
+        get { WorkspaceLayoutPreferences.storage.bool(forKey: "jaras.vinhetas.visible") }
+        nonmutating set {
+            if newValue != vinhetasOpen { WorkspaceLayoutPreferences.storage.set(newValue, forKey: "jaras.vinhetas.visible") }
+        }
+    }
     @StateObject private var vinhetasWindow = VinhetasWindow()
     #endif
-    @AppStorage("jaras.layout.parts.open", store: WorkspaceLayoutPreferences.storage) private var partsLeftOpen = false
-    @AppStorage("jaras.layout.parts.horizontal", store: WorkspaceLayoutPreferences.storage) private var partsLeftHorizontal = false
-    @AppStorage("jaras.layout.parts.heightScale", store: WorkspaceLayoutPreferences.storage) private var partsHeightScale = 1.0
-    @AppStorage("jaras.layout.partsRight.open", store: WorkspaceLayoutPreferences.storage) private var partsRightOpen = false
-    @AppStorage("jaras.layout.setlist.placement", store: WorkspaceLayoutPreferences.storage) private var setlistPlacement: SetlistPlacement = .right
-    @AppStorage("jaras.layout.setlist.dockSide", store: WorkspaceLayoutPreferences.storage) private var setlistDockPlacement: SetlistPlacement = .right
+    @WorkspacePreference("jaras.layout.parts.open", store: WorkspaceLayoutPreferences.storage) private var partsLeftOpen = false
+    @WorkspacePreference("jaras.layout.parts.horizontal", store: WorkspaceLayoutPreferences.storage) private var partsLeftHorizontal = false
+    @WorkspacePreference("jaras.layout.parts.heightScale", store: WorkspaceLayoutPreferences.storage) private var partsHeightScale = 1.0
+    @SidebarPreference("jaras.layout.partsRight.open", store: WorkspaceLayoutPreferences.storage) private var partsRightOpen = false
+    @WorkspacePreference("jaras.layout.setlist.placement", store: WorkspaceLayoutPreferences.storage) private var setlistPlacement: SetlistPlacement = .right
+    @WorkspacePreference("jaras.layout.setlist.dockSide", store: WorkspaceLayoutPreferences.storage) private var setlistDockPlacement: SetlistPlacement = .right
     @State private var keyboardSettings = false
-    @AppStorage("catlive.footerDisplayHeight", store: WorkspaceLayoutPreferences.storage) private var storedFooterHeight = 27.0
-    @AppStorage("jaras.footerMixerHeight", store: WorkspaceLayoutPreferences.storage) private var footerMixerHeight = 273.0
+    @WorkspacePreference("jaras.footerMixerHeight", store: WorkspaceLayoutPreferences.storage) private var footerMixerHeight = Double(FooterHorizontalMixer.minimumDockHeight)
     @State private var footerResizeCoordinator = FooterVerticalResizeCoordinator()
     private func maximumFooterHeight(workspaceHeight: CGFloat) -> CGFloat {
         min(161.046875, max(27, workspaceHeight - 150 - (keyboardOpen ? 108 : 0)
-            - (footerMixerOpen ? min(723.55859375, max(273, footerMixerHeight)) : 0)))
+            - (footerMixerOpen ? max(FooterHorizontalMixer.minimumDockHeight, footerMixerHeight) : 0)))
     }
-    @AppStorage("jaras.trackColumnWidth", store: WorkspaceLayoutPreferences.storage) private var mixerWidth = Double(SidebarWidthLimits.trackMixerDefault)
-    @AppStorage("jaras.trackColumnRestoreWidth", store: WorkspaceLayoutPreferences.storage) private var mixerRestoreWidth = Double(SidebarWidthLimits.trackMixerDefault)
+    @SidebarPreference("jaras.trackColumnWidth", store: WorkspaceLayoutPreferences.storage) private var mixerWidth = Double(SidebarWidthLimits.trackMixerDefault)
+    @SidebarPreference("jaras.trackColumnRestoreWidth", store: WorkspaceLayoutPreferences.storage) private var mixerRestoreWidth = Double(SidebarWidthLimits.trackMixerDefault)
     #if os(macOS)
     @State private var setlistScrollController = SidebarScrollController()
+    @WorkspacePreference(TrackMixerVU.preferenceKey) private var showsTrackVU = false
     #endif
-    @AppStorage("jaras.setlistWidth", store: WorkspaceLayoutPreferences.storage) private var setlistWidth = Double(SidebarWidthLimits.setlistDefault)
-    @AppStorage("jaras.setlistRestoreWidth", store: WorkspaceLayoutPreferences.storage) private var setlistRestoreWidth = 240.0
+    @SidebarPreference("jaras.setlistWidth", store: WorkspaceLayoutPreferences.storage) private var setlistWidth = Double(SidebarWidthLimits.setlistDefault)
+    @SidebarPreference("jaras.setlistRestoreWidth", store: WorkspaceLayoutPreferences.storage) private var setlistRestoreWidth = 240.0
     init(show: ShowController, remotePresentation: Bool = false, auth: AuthService, backend: any BackendClient, documents: ProjectDocuments,
          showProjects: @escaping (Bool) -> Void = { _ in }) {
         self.show = show; self.remotePresentation = remotePresentation
         self.auth = auth; self.backend = backend; self.documents = documents; self.showProjects = showProjects
         let prefix = remotePresentation ? "jaras.remote." : "jaras."
-        _footerMixerOpen = AppStorage(wrappedValue: false, prefix + "layout.mixer.open", store: WorkspaceLayoutPreferences.storage)
-        _partsLeftOpen = AppStorage(wrappedValue: false, prefix + "layout.parts.open", store: WorkspaceLayoutPreferences.storage)
-        _partsRightOpen = AppStorage(wrappedValue: false, prefix + "layout.partsRight.open", store: WorkspaceLayoutPreferences.storage)
-        _setlistPlacement = AppStorage(wrappedValue: .right, prefix + "layout.setlist.placement", store: WorkspaceLayoutPreferences.storage)
-        _setlistDockPlacement = AppStorage(wrappedValue: .right, prefix + "layout.setlist.dockSide", store: WorkspaceLayoutPreferences.storage)
-        _mixerWidth = AppStorage(wrappedValue: remotePresentation ? 280 : Double(SidebarWidthLimits.trackMixerDefault), prefix + "trackColumnWidth", store: WorkspaceLayoutPreferences.storage)
-        _mixerRestoreWidth = AppStorage(wrappedValue: remotePresentation ? 280 : Double(SidebarWidthLimits.trackMixerDefault), prefix + "trackColumnRestoreWidth", store: WorkspaceLayoutPreferences.storage)
-        _setlistWidth = AppStorage(wrappedValue: remotePresentation ? 370 : Double(SidebarWidthLimits.setlistDefault), prefix + "setlistWidth", store: WorkspaceLayoutPreferences.storage)
-        _setlistRestoreWidth = AppStorage(wrappedValue: remotePresentation ? 370 : 240, prefix + "setlistRestoreWidth", store: WorkspaceLayoutPreferences.storage)
+        #if !os(macOS)
+        _footerMixerOpen = WorkspacePreference(wrappedValue: false, prefix + "layout.mixer.open", store: WorkspaceLayoutPreferences.storage)
+        #endif
+        _partsLeftOpen = WorkspacePreference(wrappedValue: false, prefix + "layout.parts.open", store: WorkspaceLayoutPreferences.storage)
+        _partsRightOpen = SidebarPreference(wrappedValue: false, prefix + "layout.partsRight.open", store: WorkspaceLayoutPreferences.storage)
+        _setlistPlacement = WorkspacePreference(wrappedValue: .right, prefix + "layout.setlist.placement", store: WorkspaceLayoutPreferences.storage)
+        _setlistDockPlacement = WorkspacePreference(wrappedValue: .right, prefix + "layout.setlist.dockSide", store: WorkspaceLayoutPreferences.storage)
+        _mixerWidth = SidebarPreference(wrappedValue: remotePresentation ? 280 : Double(SidebarWidthLimits.trackMixerDefault), prefix + "trackColumnWidth", store: WorkspaceLayoutPreferences.storage)
+        _mixerRestoreWidth = SidebarPreference(wrappedValue: remotePresentation ? 280 : Double(SidebarWidthLimits.trackMixerDefault), prefix + "trackColumnRestoreWidth", store: WorkspaceLayoutPreferences.storage)
+        _setlistWidth = SidebarPreference(wrappedValue: remotePresentation ? 370 : Double(SidebarWidthLimits.setlistDefault), prefix + "setlistWidth", store: WorkspaceLayoutPreferences.storage)
+        _setlistRestoreWidth = SidebarPreference(wrappedValue: remotePresentation ? 370 : 240, prefix + "setlistRestoreWidth", store: WorkspaceLayoutPreferences.storage)
     }
     private func toggleBarMixer() {
         #if os(macOS)
@@ -156,6 +261,7 @@ struct MainView: View {
             else { showDetachedMixer() }
             return
         }
+        if !footerMixerOpen { activatePerformancePanel(.mixer) }
         #endif
         footerMixerOpen.toggle()
     }
@@ -174,13 +280,17 @@ struct MainView: View {
         toolWindows.openAdvanced(show: show, documents: documents)
         #endif
     }
-    private var setlistCollapsed: Bool {
+    private var setlistCollapsed: Bool { isSetlistCollapsed(at: setlistWidth) }
+    private func isSetlistCollapsed(at width: Double) -> Bool {
         #if os(macOS)
         if setlistPlacement == .detached { return !detachedSetlist.isVisible }
         #endif
-        return setlistWidth <= 0
+        return width <= 0
     }
     private func toggleSetlist() {
+        #if os(macOS)
+        if setlistCollapsed && rightPanel.panel == .notes { proNotesTab = .notes }
+        #endif
         #if os(macOS)
         if setlistPlacement == .detached {
             if detachedSetlist.isVisible { detachedSetlist.hide() }
@@ -192,6 +302,7 @@ struct MainView: View {
     }
     private func placeSetlist(_ placement: SetlistPlacement) {
         #if os(macOS)
+        if rightPanel.panel == .notes { proNotesTab = .notes }
         if placement == .left { partsLeftOpen = false }
         if placement == .detached {
             setlistPlacement = .detached
@@ -209,22 +320,39 @@ struct MainView: View {
     }
     private func toggleRightParts() { setRightPartsOpen(!partsRightOpen) }
     private func setLeftPartsOpen(_ visible: Bool) {
-        if visible && partsLeftHorizontal { partsRightOpen = false }
+        if visible && partsLeftHorizontal {
+            #if os(macOS)
+            activatePerformancePanel(.parts)
+            #endif
+            partsRightOpen = false
+        }
         #if os(macOS)
         if visible && !partsLeftHorizontal { focusOpen = false }
         #endif
         partsLeftOpen = visible
     }
     #if os(macOS)
-    private func closePads() {
-        vinhetasOpen = false
-        if vinhetasWindow.visible { vinhetasWindow.hide() }
+    private enum PerformancePanel {
+        case parts, mixer, pads, midiPreview, keyboard
     }
 
-    private func closePanelsForPads() {
-        keyboardOpen = false
-        midiPreviewOpen = false
-        if midiPreviewWindow.visible { midiPreviewWindow.hide() }
+    private func activatePerformancePanel(_ panel: PerformancePanel) {
+        if panel != .parts && partsLeftHorizontal && partsLeftOpen { partsLeftOpen = false }
+        if panel != .mixer {
+            if footerMixerOpen { footerMixerOpen = false }
+            if detachedMixer.isVisible { detachedMixer.hide() }
+        }
+        if panel != .pads { closePads() }
+        if panel != .midiPreview && panel != .keyboard {
+            midiPreviewOpen = false
+            if midiPreviewWindow.visible { midiPreviewWindow.hide() }
+            keyboardOpen = false
+        }
+    }
+
+    private func closePads() {
+        if vinhetasOpen { vinhetasOpen = false }
+        if vinhetasWindow.visible { vinhetasWindow.hide() }
     }
 
     private func toggleFocus() {
@@ -233,7 +361,7 @@ struct MainView: View {
     private func setFocusOpen(_ visible: Bool) {
         focusOpen = visible
         if visible && !partsLeftHorizontal {
-            partsLeftOpen = false
+            if partsLeftOpen { partsLeftOpen = false }
             if detachedParts.isVisible { detachedParts.hide() }
         }
     }
@@ -244,17 +372,20 @@ struct MainView: View {
     private func restoreGlobalPanels() {
         guard !remotePresentation, DesktopProjectTabs.shared.isForeground(show) else { return }
         let defaults = WorkspaceLayoutPreferences.storage
-        if partsLeftOpen && (!partsLeftHorizontal || partsRightOpen) { setLeftPartsOpen(true) }
+        if partsLeftOpen && !partsLeftHorizontal { setLeftPartsOpen(true) }
         if defaults.bool(forKey: "jaras.layout.vinhetas.detached") {
             let visible = defaults.object(forKey: "jaras.layout.vinhetas.visible") as? Bool ?? true
-            if visible { closePanelsForPads() }; vinhetasOpen = false; vinhetasWindow.open(show: show)
+            vinhetasOpen = false; vinhetasWindow.open(show: show)
             if !visible { vinhetasWindow.hide() }
         }
         if defaults.bool(forKey: "jaras.layout.mixer.detached") {
             let visible = defaults.object(forKey: "jaras.layout.mixer.visible") as? Bool ?? true
-            showDetachedMixer()
+            showDetachedMixer(activate: false)
             if !visible { detachedMixer.hide() }
         }
+        if footerMixerOpen || detachedMixer.isVisible { activatePerformancePanel(.mixer) }
+        else if partsLeftHorizontal && partsLeftOpen { setLeftPartsOpen(true) }
+        else if vinhetasOpen || vinhetasWindow.visible { activatePerformancePanel(.pads) }
         if !partsLeftHorizontal, defaults.bool(forKey: "jaras.layout.parts.detached") {
             let visible = defaults.object(forKey: "jaras.layout.parts.visible") as? Bool ?? true
             partsLeftOpen = false; detachedParts.open(show: show)
@@ -274,7 +405,8 @@ struct MainView: View {
                 .environment(\.multitrackAction, documents.openMultitrackExport)
         }
     }
-    private func showDetachedMixer() {
+    private func showDetachedMixer(activate: Bool = true) {
+        if activate { activatePerformancePanel(.mixer) }
         footerMixerOpen = false
         detachedMixer.open(show: show, openFX: openDesktopFX, editTrack: { request in
             guard request.project == show.snapshot.project.id else { return }
@@ -293,7 +425,10 @@ struct MainView: View {
     }
     #endif
     private static func togglePanel(width: Binding<Double>, restore: Binding<Double>, minimum: CGFloat) {
-        if width.wrappedValue > 0 { restore.wrappedValue = width.wrappedValue; width.wrappedValue = 0 }
+        if width.wrappedValue > 0 {
+            if restore.wrappedValue != width.wrappedValue { restore.wrappedValue = width.wrappedValue }
+            width.wrappedValue = 0
+        }
         else { width.wrappedValue = max(Double(minimum), restore.wrappedValue) }
     }
     var body: some View {
@@ -302,27 +437,55 @@ struct MainView: View {
         // so a resize does not recreate their closures and invalidate every
         // control. Their own layouts still receive the current proposed size.
         #if os(macOS)
-        let share: (() -> Void)? = shareProject
-        let notesOpen = proNotesOpen, samplersOpen = proSamplersOpen
-        let notesAction = { proNotesOpen.toggle(); if proNotesOpen { proSamplersOpen = false } }
-        let samplersAction = { proSamplersOpen.toggle(); if proSamplersOpen { proNotesOpen = false } }
+        let saveOptions: (() -> Void)? = openProjectSaveOptions
+        let notesAction = {
+            if rightPanel.panel != .notes { proNotesTab = .notes }
+            rightPanel.toggle(.notes)
+        }
+        let samplersAction = { rightPanel.toggle(.samplers) }
         #else
-        let share: (() -> Void)? = nil
-        let notesOpen = false, samplersOpen = false
+        let saveOptions: (() -> Void)? = nil
         let notesAction: () -> Void = {}, samplersAction: () -> Void = {}
         #endif
-        let transport = TransportView(show: show, documents: documents, remotePresentation: remotePresentation,
+        #if os(macOS)
+        let masterWorkspaceButtons: AnyView? = desktopExtras ? AnyView(desktopFileButton.buttonStyle(.plain)) : nil
+        let masterFooterButtons: AnyView? = desktopExtras ? AnyView(desktopMasterFooterButtons) : nil
+        let timerReadout: AnyView? = desktopExtras ? AnyView(desktopTimerReadout) : nil
+        let statusControls: AnyView? = desktopExtras ? AnyView(desktopStatusControls) : nil
+        #else
+        let masterWorkspaceButtons: AnyView? = nil
+        let masterFooterButtons: AnyView? = nil
+        let timerReadout: AnyView? = nil
+        let statusControls: AnyView? = nil
+        #endif
+        func makeTransport(mixerCollapsed: Bool, setlistCollapsed: Bool, notesOpen: Bool = false, samplersOpen: Bool = false) -> TransportView {
+            TransportView(show: show, documents: documents, remotePresentation: remotePresentation,
             mediaDirectory: documents.currentURL?.deletingLastPathComponent(),
             toggleNavigation: openProjects,
-            mixerCollapsed: mixerWidth <= 0, setlistCollapsed: setlistCollapsed,
+            mixerCollapsed: mixerCollapsed, setlistCollapsed: setlistCollapsed,
             toggleMixer: toggleMixer, toggleSetlist: toggleSetlist,
             setlistPlacement: setlistPlacement, placeSetlist: placeSetlist,
-            shareProject: share, proNotesOpen: notesOpen, proSamplersOpen: samplersOpen,
-            toggleProNotes: notesAction, toggleProSamplers: samplersAction)
+            showSaveOptions: saveOptions, proNotesOpen: notesOpen, proSamplersOpen: samplersOpen,
+            toggleProNotes: notesAction, toggleProSamplers: samplersAction,
+            masterWorkspaceButtons: masterWorkspaceButtons, masterFooterButtons: masterFooterButtons,
+            timerReadout: timerReadout, statusControls: statusControls)
+        }
+        #if os(macOS)
+        let transport = _mixerWidth.observing { width in
+            _setlistWidth.observing { setlist in
+                DesktopRightPanelContent(selection: rightPanel) { panel in
+                    makeTransport(mixerCollapsed: width <= 0, setlistCollapsed: isSetlistCollapsed(at: setlist),
+                                  notesOpen: panel == .notes, samplersOpen: panel == .samplers)
+                }
+            }
+        }
+        #else
+        let transport = makeTransport(mixerCollapsed: mixerWidth <= 0, setlistCollapsed: setlistCollapsed)
+        #endif
         let editor = VStack(spacing: 0) {
             #if os(macOS)
             if desktopExtras && documents.projectTabCount > 1 { DesktopProjectTabBar().frame(height: 24) }
-            desktopToolBar.fixedSize(horizontal: false, vertical: true)
+            if remotePresentation { desktopToolBar.fixedSize(horizontal: false, vertical: true) }
             #endif
             GeometryReader { geometry in
                 workspace(width: geometry.size.width, height: geometry.size.height, transport: transport)
@@ -334,33 +497,38 @@ struct MainView: View {
                 AudioExportView(project: show.snapshot.project, song: show.current, mediaDirectory: documents.currentURL?.deletingLastPathComponent())
             }
             .sheet(isPresented: $showingProjectShare) { PortableProjectExportView(documents: documents) }
+            .sheet(isPresented: $showingProjectReduction) { ProjectReductionView(documents: documents) }
+            .background(RegionBPMHost(show: show, documents: documents))
         #else
         return presentWorkspace(editor)
         #endif
     }
     #if os(macOS)
+    private func openProjectSaveOptions() {
+        guard documents.ready, !documents.busy, !show.saving,
+              !TrackRecording.shared.recording, !TrackRecording.shared.busy else { return }
+        showingProjectSaveOptions = true
+    }
+
     private func shareProject() {
         guard documents.ready, !documents.busy, !TrackRecording.shared.recording, !TrackRecording.shared.busy else { return }
         showingProjectShare = true
     }
-    @ViewBuilder private func timelineDocks(mixerLimit: CGFloat) -> some View {
+    @ViewBuilder private func timelineDocks(mixerLimit: CGFloat, horizontalPartsVisible: Bool) -> some View {
         if desktopExtras {
-            FooterMixerPanel(show: show, active: footerMixerOpen,
-                maximumHeight: mixerLimit,
-                resizeCoordinator: footerResizeCoordinator)
-            if partsLeftOpen && partsLeftHorizontal && !detachedParts.isDetached {
+            if horizontalPartsVisible {
                 HorizontalPartsDock(heightScale: $partsHeightScale) {
                     SmoothSeekPanel(show: show, placement: .left, horizontal: true)
                 }
             }
-
+            DesktopHozMixerDock(show: show, maximumHeight: mixerLimit, resizeCoordinator: footerResizeCoordinator)
         }
     }
-    @ViewBuilder private func performanceDocks() -> some View {
+    @ViewBuilder private func performanceDocks(keyboardOpen: Bool, padsOpen: Bool) -> some View {
         if desktopExtras {
             if keyboardOpen { FooterPianoKeyboard().frame(height: 108) }
             FooterNativeHeightHost(storedHeight: 240, minimum: 240, maximum: 240,
-                active: vinhetasOpen && !vinhetasWindow.detached,
+                active: padsOpen,
                 identity: AnyHashable(ObjectIdentifier(show)), role: .auxiliary) {
                 VinhetasPanel(createTrack: { _ = show.createVinhetasTrack() })
                     .onAppear { VinhetasController.shared.bind(show: show) }
@@ -374,85 +542,121 @@ struct MainView: View {
                 #if os(macOS)
                 transport.frame(height: TransportView.desktopHeight(width: workspaceWidth, remote: remotePresentation,
                                                                      multipleProjects: documents.projectTabCount > 1))
+                if !remotePresentation {
+                    DesktopTimelineEditingBar(show: show, mixerButtons: AnyView(desktopMixerButtons),
+                        workspaceButtons: AnyView(desktopEditingWorkspaceButtons), liveButtons: AnyView(desktopEditingLiveButtons))
+                }
                 #else
                 transport
                 #endif
                     #if os(macOS)
                     GeometryReader { geometry in
-                        let proDockOpen = proNotesOpen || proSamplersOpen
-                        let focusWidth = focusOpen ? FooterHorizontalMixer.focusWidth : 0
-                        let preferredMixer = mixerWidth > 0 ? min(486.5, max(SidebarWidthLimits.trackMixer, CGFloat(mixerWidth))) : 0
-                        let minimumEditorWidth = preferredMixer + focusWidth + (libraryOpen ? 122 : 0) + 90
-                        SectionListDock(visible: proDockOpen, storageKey: "catlive.proDock.width",
-                                        minimumPrimaryWidth: max(700, minimumEditorWidth + (setlistWidth > 0 ? SidebarWidthLimits.setlist : 0)),
-                                        defaultFraction: 0.22, enforcesMinimumPrimaryWidth: true) {
-                        SectionListDock(visible: partsRightOpen && setlistWidth > 0 && setlistPlacement != .detached, storageKey: "catlive.sections.width", minimumPrimaryWidth: 620, defaultFraction: 0.22) {
-                        NativeWorkspaceSplit(width: CGFloat(setlistWidth), restoreWidth: CGFloat(setlistRestoreWidth),
-                            minimum: SidebarWidthLimits.setlist, minimumTimelineWidth: proDockOpen ? max(420, minimumEditorWidth) : 420,
+                        DesktopSidebarWidths(mixer: _mixerWidth, setlist: _setlistWidth, restore: _setlistRestoreWidth, parts: _partsRightOpen) {
+                            trackColumnWidth, listWidth, restoreWidth, rightPartsVisible in
+                        DesktopRightPanelContent(selection: rightPanel) { panel in
+                        let vuWidth = showsTrackVU && desktopExtras ? TrackMixerVU.columnWidth : 0
+                        let preferredMixer = TrackMixerColumnGeometry(requestedWidth: CGFloat(trackColumnWidth),
+                            maximum: 486.5 - vuWidth, showsIcons: false, extraWidth: vuWidth).totalWidth
+                        let minimumGridWidth: CGFloat = desktopExtras ? 84 : 260
+                        let gridReserve = minimumGridWidth + TimelineVerticalBar.width + 6
+                        DesktopRightDockEditorWidth(enabled: desktopExtras, docks: performanceDockState,
+                            baseWidth: preferredMixer + gridReserve) { minimumEditorWidth in
+                        SectionListDock(visible: panel != nil, storageKey: "catlive.proDock.width",
+                                        minimumPrimaryWidth: max(700, minimumEditorWidth + (listWidth > 0 ? SidebarWidthLimits.setlist : 0)),
+                                        defaultFraction: 0.22, enforcesMinimumPrimaryWidth: true,
+                                        maximumSidebarWidth: 558.80078125,
+                                        usesNativeResizeHandle: true, retainsTrailingPane: true) {
+                        SectionListDock(visible: rightPartsVisible && listWidth > 0 && setlistPlacement != .detached,
+                            storageKey: "catlive.sections.width", minimumPrimaryWidth: max(620, minimumEditorWidth + SidebarWidthLimits.setlist),
+                            defaultFraction: 0.22, enforcesMinimumPrimaryWidth: true, retainedSectionID: ObjectIdentifier(show)) {
+                        NativeWorkspaceSplit(width: CGFloat(listWidth), restoreWidth: CGFloat(restoreWidth),
+                            minimum: SidebarWidthLimits.setlist, minimumTimelineWidth: max(420, minimumEditorWidth),
                             scrollController: setlistScrollController,
                             sidebarLeading: setlistPlacement == .left, sidebarDetached: setlistPlacement == .detached,
                             contentIdentity: WorkspaceProjectIdentity(project: show.snapshot.project.id, document: documents.currentURL,
                                 missingAudioPaths: documents.missingAudioPaths, remotePresentation: remotePresentation,
-                                libraryOpen: libraryOpen,
-                                focusOpen: focusOpen, partsLeftOpen: partsLeftOpen,
-                                partsRightOpen: partsRightOpen, partsLeftHorizontal: partsLeftHorizontal,
-                                footerMixerOpen: footerMixerOpen, keyboardOpen: keyboardOpen,
-                                midiPreviewDocked: midiPreviewOpen && !midiPreviewWindow.detached, vinhetasDocked: vinhetasOpen && !vinhetasWindow.detached,
-                                proDockOpen: proDockOpen, setlistPlacement: setlistPlacement,
+                                midiPreviewDetached: midiPreviewWindow.detached, padsDetached: vinhetasWindow.detached,
+                                setlistPlacement: setlistPlacement,
                                 interfaceTheme: interfaceTheme),
+                            trailingContentIdentity: WorkspaceSetlistIdentity(controller: ObjectIdentifier(show),
+                                project: show.snapshot.project.id, document: documents.currentURL,
+                                theme: interfaceTheme),
                             onToggle: toggleSetlist, onEnd: { finalWidth in
-                                if finalWidth > 0 { setlistRestoreWidth = finalWidth }
+                                if finalWidth > 0 {
+                                    setlistRestoreWidth = finalWidth
+                                    if rightPanel.panel == .notes { proNotesTab = .notes }
+                                }
                                 setlistWidth = finalWidth
                             }) {
+                            DesktopPartsLayout(remote: remotePresentation, detached: detachedParts) { leftParts, bottomParts, partsHeight in
                             GeometryReader { editing in
-                                DesktopWorkspaceDocks(show: show, availableHeight: editing.size.height,
-                                    padsHeight: desktopExtras && vinhetasOpen && !vinhetasWindow.detached ? 240 : 0,
-                                    keyboardHeight: desktopExtras && keyboardOpen ? 108 : 0,
-                                    partsHeight: partsLeftOpen && partsLeftHorizontal && !detachedParts.isDetached
-                                        ? 192 * min(1.5, max(1, partsHeightScale)) : 0,
-                                    mixerOpen: footerMixerOpen,
-                                    previewOpen: desktopExtras && midiPreviewOpen && !midiPreviewWindow.detached
-                                ) { workspaceHeight, mixerHeight, preview in
+                                DesktopWorkspaceDocks(show: show, desktopExtras: desktopExtras,
+                                    availableHeight: editing.size.height,
+                                    performanceDockState: performanceDockState,
+                                    midiPreviewDetached: midiPreviewWindow.detached, padsDetached: vinhetasWindow.detached,
+                                    partsHeight: partsHeight,
+                                    resizeCoordinator: footerResizeCoordinator
+                                ) { panels, preview in
                                     HStack(alignment: .top, spacing: 0) {
-                                        if desktopExtras && libraryOpen {
-                                            let reserved = proDockOpen ? preferredMixer + 90 : 220
-                                            let available = max(100, editing.size.width - focusWidth - reserved)
-                                            DesktopLibraryPane(theme: interfaceTheme, show: show, available: available)
-                                        }
-                                        if desktopExtras && focusOpen {
-                                            FooterHorizontalMixer(show: show, focused: true)
-                                                .frame(width: FooterHorizontalMixer.focusWidth)
+                                        if desktopExtras {
+                                            let available = max(0, editing.size.width - panels.focusWidth - preferredMixer - gridReserve)
+                                            DesktopLibraryDock(theme: interfaceTheme, show: show, available: available)
+                                            RetainedWorkspacePane(width: panels.focusWidth, visible: panels.focusWidth > 0,
+                                                identity: AnyHashable(ObjectIdentifier(show))) {
+                                                FooterHorizontalMixer(show: show, focused: true)
+                                            }
+                                            .frame(width: panels.focusWidth, alignment: .leading)
+                                            .accessibilityHidden(panels.focusWidth == 0)
                                         }
                                         VStack(spacing: 0) {
                                             VStack(spacing: 0) {
-                                                SectionListDock(visible: partsLeftOpen && !partsLeftHorizontal, storageKey: "catlive.parts.left.width",
-                                                                minimumPrimaryWidth: 260 + max(0, CGFloat(mixerWidth)), defaultFraction: 0.24, leading: true) {
-                                                    TimelineGridView(show: show, documents: documents, remotePresentation: remotePresentation,
-                                                                     toggleMixer: toggleMixer).equatable()
-                                                        .environment(\.minimumTimelineBodyWidth, proDockOpen ? 84 : 260)
-                                                        .foregroundStyle(JarasTheme.text)
+                                                SectionListDock(visible: leftParts, storageKey: "catlive.parts.left.width",
+                                                                minimumPrimaryWidth: preferredMixer + gridReserve,
+                                                                defaultFraction: 0.24, leading: true, enforcesMinimumPrimaryWidth: true, retainedSectionID: ObjectIdentifier(show)) {
+                                                    VStack(spacing: 0) {
+                                                        TimelineGridView(show: show, documents: documents, remotePresentation: remotePresentation,
+                                                                         isSetlistVisible: { !setlistCollapsed }, toggleMixer: toggleMixer).equatable()
+                                                            .environment(\.minimumTimelineBodyWidth, minimumGridWidth)
+                                                            .foregroundStyle(JarasTheme.text)
+                                                        timelineDocks(mixerLimit: panels.spareHeight, horizontalPartsVisible: bottomParts)
+                                                    }
                                                 } sections: { SmoothSeekPanel(show: show, placement: .left) }
-                                                timelineDocks(mixerLimit: mixerHeight)
-                                            }.frame(height: workspaceHeight, alignment: .top).clipped()
+                                            }.frame(maxHeight: .infinity, alignment: .top).clipped()
                                             preview
                                         }
                                     }
-                                } lowerDocks: {
-                                    performanceDocks()
+                                } lowerDocks: { keyboardOpen, padsOpen in
+                                    performanceDocks(keyboardOpen: keyboardOpen, padsOpen: padsOpen)
                                 }
                             }
+                            }
                         } trailing: {
-                            SongListView(show: show, mediaDirectory: documents.currentURL?.deletingLastPathComponent(), sidebarScrollController: setlistScrollController,
-                                partsOpen: partsRightOpen, toggleParts: toggleRightParts)
-                                .environment(\.multitrackAction, documents.openMultitrackExport)
-                                .foregroundStyle(JarasTheme.text)
+                            _partsRightOpen.observing { visible in
+                                SongListView(show: show, mediaDirectory: documents.currentURL?.deletingLastPathComponent(),
+                                    sidebarScrollController: setlistScrollController, partsOpen: visible, toggleParts: toggleRightParts)
+                                    .environment(\.multitrackAction, documents.openMultitrackExport)
+                                    .foregroundStyle(JarasTheme.text)
+                            }
                         }
                         } sections: { SmoothSeekPanel(show: show) }
                         } sections: {
-                            if proNotesOpen { WorkspaceNotesDock(theme: interfaceTheme) }
-                            else { WorkspaceLibrary(theme: interfaceTheme, show: show, samplersOnly: true) }
+                            ZStack {
+                                DesktopSamplerPane(theme: interfaceTheme, show: show, visible: panel == .samplers)
+                                GeometryReader { geometry in
+                                    RetainedWorkspacePane(width: geometry.size.width, visible: panel == .notes,
+                                        identity: AnyHashable(WorkspaceDockContentIdentity(project: show.snapshot.project.id,
+                                            controller: ObjectIdentifier(show), theme: interfaceTheme))) {
+                                        WorkspaceNotesDock(theme: interfaceTheme, show: show, tab: $proNotesTab) {
+                                            if !setlistCollapsed { toggleSetlist() }
+                                        }
+                                    }
+                                }.allowsHitTesting(panel == .notes).accessibilityHidden(panel != .notes)
+                            }
                         }
                         .frame(width: geometry.size.width, height: geometry.size.height)
+                        }
+                        }
+                        }
                     }
                     #else
                     SectionListDock(visible: partsRightOpen, storageKey: "catlive.local.sections.width",
@@ -467,20 +671,34 @@ struct MainView: View {
                     }
                     #endif
                 #if os(macOS)
-                FooterNativeHeightHost(storedHeight: CGFloat(storedFooterHeight), minimum: 27, maximum: 161.046875,
-                    active: true, identity: AnyHashable(FooterDisplayIdentity(show: ObjectIdentifier(show), theme: interfaceTheme)), role: .display,
+                _setlistWidth.observing { width in
+                let showsFooterSetlist = !isSetlistCollapsed(at: width)
+                DesktopFooterDockInputs(docks: performanceDockState, mixerKey: footerMixerPreferenceKey) { keyboardOpen, mixerOpen, footerHeight in
+                FooterNativeHeightHost(storedHeight: showsFooterSetlist ? CGFloat(footerHeight.wrappedValue) : 27,
+                    minimum: 27, maximum: showsFooterSetlist ? 161.046875 : 27,
+                    active: true, identity: AnyHashable(FooterDisplayIdentity(show: ObjectIdentifier(show), theme: interfaceTheme,
+                        showsSetlist: showsFooterSetlist, showsNotices: !remotePresentation)), role: .display,
                     resizeCoordinator: footerResizeCoordinator,
                     displayAvailableHeight: workspaceHeight - 150 - (keyboardOpen ? 108 : 0),
-                    fallbackMixerHeight: footerMixerOpen ? min(723.55859375, max(273, footerMixerHeight)) : 0) {
+                    fallbackMixerHeight: mixerOpen ? max(FooterHorizontalMixer.minimumDockHeight, footerMixerHeight) : 0) {
                     GeometryReader { geometry in
                         HStack(spacing: 14) {
-                            ResourceUsageView().fixedSize(horizontal: true, vertical: false)
-                            FooterPlaylistDisplay(show: show, scalesToAvailableHeight: true, showsNotices: !remotePresentation)
-                                .frame(maxWidth: .infinity)
-                                .overlay(FooterDisplayResizeInput(height: geometry.size.height, maximum: maximumFooterHeight(workspaceHeight: workspaceHeight),
-                                    changed: { _ in }, ended: { storedFooterHeight = $0 }))
-                        }.buttonStyle(.plain).frame(height: geometry.size.height)
+                            if showsFooterSetlist {
+                                FooterPlaylistDisplay(show: show, scalesToAvailableHeight: true, showsNotices: !remotePresentation)
+                                    .frame(maxWidth: .infinity)
+                                    .overlay(FooterDisplayResizeInput(height: geometry.size.height, maximum: maximumFooterHeight(workspaceHeight: workspaceHeight),
+                                        changed: { _ in }, ended: { footerHeight.wrappedValue = $0 }))
+                            }
+                        }.buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading).frame(height: geometry.size.height)
+                        .overlay {
+                            if !showsFooterSetlist && !remotePresentation {
+                                FooterInformationDisplay(show: show, embedded: true, alignment: .center)
+                                    .padding(.horizontal, 140)
+                            }
+                        }
                     }.font(.jarasSystem(size: 9, weight: .medium, design: .monospaced)).padding(.horizontal, 14).background(interfaceTheme.panel)
+                }
+                }
                 }
                 #else
                 GeometryReader { geometry in
@@ -489,7 +707,6 @@ struct MainView: View {
                     let audioWidth = min(230, max(100, sideWidth * 0.4))
                     HStack(spacing: 0) {
                         HStack(spacing: 8) {
-                            ResourceUsageView().fixedSize(horizontal: true, vertical: false)
                             #if os(macOS)
                             Text(verbatim: "|").foregroundStyle(JarasTheme.secondary)
                             AudioStatusView { openSettings(.audio) }.frame(width: audioWidth, alignment: .leading)
@@ -501,7 +718,8 @@ struct MainView: View {
                                 .frame(maxWidth: .infinity)
                                 #endif
                         }.buttonStyle(.plain).padding(.trailing, 14).frame(width: sideWidth, alignment: .leading).clipped()
-                        FooterInformationDisplay(show: show).frame(width: displayWidth)
+                        FooterInformationDisplay(show: show, embedded: true, alignment: .center)
+                            .frame(width: displayWidth)
                         #if os(macOS)
                         Color.clear.frame(width: sideWidth)
                         #else
@@ -518,7 +736,10 @@ struct MainView: View {
     // changing geometry. Rebuilding these modifiers inside GeometryReader
     // publishes new action closures through every nested hosting boundary.
     private func presentWorkspace<Content: View>(_ content: Content) -> some View {
-        content.background(interfaceTheme.background).foregroundStyle(JarasTheme.text).jarasHideScrollIndicators()
+        #if os(macOS)
+        toolWindows.updateItemActions(show: show, library: Binding(get: { libraryOpen }, set: { libraryOpen = $0 }))
+        #endif
+        return content.background(interfaceTheme.background).foregroundStyle(JarasTheme.text).jarasHideScrollIndicators()
             #if os(macOS)
             .background(ProjectTitlebarContent {
                 FooterProjectNameDisplay(show: show, documents: documents, titlebar: true)
@@ -562,13 +783,18 @@ struct MainView: View {
                 if !fxTargets.contains(where: { $0.id == target.id }) { fxTargets.append(target) }
                 #endif
             })
+            #if os(macOS)
+            .environment(\.openClipFXChain, toolWindows.clipFXAction)
+            #else
             .environment(\.openClipFXChain, { clip in
-                #if os(macOS)
-                FXWindows.shared.openClipChain(show: show, clip: clip, openLibrary: { libraryOpen = true })
-                #else
                 if !clipFXTargets.contains(clip) { clipFXTargets.append(clip) }
-                #endif
             })
+            #endif
+            #if os(macOS)
+            .onReceive(NotificationCenter.default.publisher(for: .catLiveOpenPluginSettings, object: show)) { _ in
+                openSettings(.plugins)
+            }
+            #endif
             .onReceive(show.$snapshot.map { $0.project.id }.removeDuplicates()) { projectID in
                 // A recreated publisher immediately emits its current ID. Only
                 // a different project dismisses an existing editing panel.
@@ -580,23 +806,20 @@ struct MainView: View {
                 }
                 if lastObservedProjectID != projectID { lastObservedProjectID = projectID }
             }
+            #if os(macOS)
+            .environment(\.editTextItem, toolWindows.editTextAction)
+            .environment(\.addFullLyrics, toolWindows.fullLyricsAction)
+            #else
             .environment(\.editTextItem, { id in
-                #if os(macOS)
-                toolWindows.openTextItem(show: show, id: id)
-                #else
                 textItemTarget = id
-                #endif
             })
             .environment(\.addFullLyrics, { track in
-                #if os(macOS)
-                toolWindows.openFullLyrics(show: show, track: track)
-                #else
                 do { fullLyricsTarget = try FullLyricsTarget(show: show, track: track) }
                 catch { show.message = error.localizedDescription }
-                #endif
             })
+            #endif
             #if os(macOS)
-            .background(NativeTimelineModalGate(blocked: workspaceInputBlocked || panel != nil || textItemTarget != nil || trackEdit != nil || mappings.editing != nil))
+            .background(NativeTimelineModalGate(blocked: workspaceInputBlocked || panel != nil || textItemTarget != nil || trackEdit != nil || mappings.editing != nil || showingProjectSaveOptions))
             #else
             .environment(\.gridInteractionBlocked, panel != nil || textItemTarget != nil || trackEdit != nil || mappings.editing != nil)
             #endif
@@ -605,7 +828,7 @@ struct MainView: View {
                 trackEdit = request
             })
             #if os(macOS)
-            .onChange(of: partsRightOpen) { visible in detachedSetlist.setPartsVisible(visible) }
+            .onReceive(_partsRightOpen.preference.values) { visible in detachedSetlist.setPartsVisible(visible) }
             #endif
             .onChange(of: show.snapshot.project.id) { _ in
                 trackEdit = nil
@@ -659,17 +882,19 @@ struct MainView: View {
                 // MIDI/SMK/Remote pads must be ready before their UI is opened.
                 if DesktopProjectTabs.shared.isForeground(show) {
                     VinhetasController.shared.bind(show: show)
+                    mappings.bind(show)
                 }
                 DAWRemoteHostBridge.bind(show)
                 ResolumeController.shared.bind(show)
-                #endif
+                #else
                 mappings.bind(show)
+                #endif
                 #if os(macOS)
                 show.smkPartsVisibility = { (partsLeftOpen || detachedParts.isVisible, partsRightOpen) }
                 #else
                 show.smkPartsVisibility = { (false, partsRightOpen) }
                 #endif
-                show.smkRecord = { recording.toggle(show: show) }
+                show.smkRecord = { TrackRecording.shared.toggle(show: show) }
                 show.togglePartsPanel = toggleRightParts
                 show.showPartsPanel = {
                     #if os(macOS)
@@ -698,17 +923,14 @@ struct MainView: View {
                 if !DesktopProjectTabs.shared.isForeground(show) {
                     detachedMixer.close(preserveState: true); detachedSetlist.close(preserveState: true); detachedParts.close(preserveState: true); vinhetasWindow.hide(preserveState: true)
                     toolWindows.closeAll()
+                    WorkspaceToolWindows.closePatch(for: show)
                 } else { restoreGlobalPanels(); VinhetasController.shared.bind(show: show) }
             }
             #endif
-            .onChange(of: workspaceInputBlocked || textItemTarget != nil || trackEdit != nil || mappings.editing != nil) { blocked in
-                #if os(macOS)
-                if !remotePresentation { RightClickRouter.shared.interactionBlocked = blocked }
-                #endif
-            }
             .onDisappear {
                 #if os(macOS)
                 toolWindows.closeAll(); midiPreviewWindow.dock()
+                WorkspaceToolWindows.closePatch(for: show)
                 #endif
                 guard !remotePresentation else { return }
                 #if os(macOS)
@@ -724,18 +946,22 @@ struct MainView: View {
                 #if os(macOS)
                 ResolumeController.shared.stop()
                 FXWindows.shared.closeAll()
-                RightClickRouter.shared.interactionBlocked = false
                 #endif
             }
-            .alert(Text(verbatim: recording.error.isEmpty ? "" : JarasLocalization.string("Recording")), isPresented: Binding(get: { !recording.error.isEmpty }, set: { if !$0 { recording.error = "" } })) { Button("OK") { recording.error = "" } } message: { Text(LocalizedStringKey(recording.error)) }
+            .onReceive(TrackRecording.shared.$error.removeDuplicates()) { recordingError = $0 }
+            .alert(Text(verbatim: JarasLocalization.string("Recording")), isPresented: Binding(
+                get: { !recordingError.isEmpty },
+                set: { if !$0 { TrackRecording.shared.error = "" } }
+            )) { Button("OK") { TrackRecording.shared.error = "" } } message: { Text(LocalizedStringKey(recordingError)) }
             .overlay {
-                #if os(macOS)
-                let settingsOpen = toolWindows.settingsOpen
-                #else
-                let settingsOpen = false
-                #endif
-                if mappings.editing != nil && mappings.editing?.presentedInline != true && mappings.editing?.fxParameter == nil && panel == nil && !settingsOpen {
-                    ZStack { Color.black.opacity(0.25).contentShape(Rectangle()).onTapGesture { mappings.editing = nil }; ControlMappingEditor() }
+                if mappings.editing != nil && mappings.editing?.presentedInline != true && mappings.editing?.fxParameter == nil && panel == nil {
+                    #if os(macOS)
+                    WorkspaceToolStateView(windows: toolWindows) { windows in
+                        if !windows.settingsOpen { mappingOverlay }
+                    }
+                    #else
+                    mappingOverlay
+                    #endif
                 }
             }
             .overlay {
@@ -744,13 +970,32 @@ struct MainView: View {
                    let item = track.clips.first(where: { $0.id == id }) {
                     ZStack {
                         Color.black.opacity(0.25).contentShape(Rectangle()).onTapGesture { textItemTarget = nil }
-                        TextItemEditor(text: item.text ?? "", apply: { show.updateTextItem(id, text: $0) }, close: { textItemTarget = nil })
+                        TextItemEditor(text: item.text ?? "", semitones: show.current?.pitchRegion(at: item.startTime)?.semitones ?? 0,
+                                       apply: { show.updateTextItem(id, text: $0) }, close: { textItemTarget = nil })
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                             .shadow(color: .black.opacity(0.4), radius: 18)
                             .id(id)
                     }
                 }
             }
+            #if os(macOS)
+            .accessibilityHidden(showingProjectSaveOptions)
+            .overlay {
+                if showingProjectSaveOptions {
+                    ZStack {
+                        Color.black.opacity(0.48).contentShape(Rectangle()).onTapGesture {}
+                            .accessibilityHidden(true)
+                        ProjectSaveOptions(
+                            initialName: documents.currentURL?.deletingPathExtension().lastPathComponent ?? show.snapshot.project.name,
+                            rename: { try await documents.renameProject($0) },
+                            share: shareProject, reduce: { showingProjectReduction = true },
+                            close: { showingProjectSaveOptions = false }
+                        ).padding(20)
+                    }
+                }
+            }
+            .onChange(of: show.projectSessionID) { _ in showingProjectSaveOptions = false }
+            #endif
             .sheet(item: $fullLyricsTarget) { target in
                 FullLyricsEditor(show: show, target: target, close: { fullLyricsTarget = nil })
             }
@@ -775,6 +1020,12 @@ struct MainView: View {
             }
             #endif
     }
+    private var mappingOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.25).contentShape(Rectangle()).onTapGesture { mappings.editing = nil }
+            ControlMappingEditor()
+        }
+    }
     private func openProjects() {
         #if os(macOS)
         showProjects(false)
@@ -784,11 +1035,15 @@ struct MainView: View {
     }
     #if os(macOS)
     private var desktopToolBar: some View {
+        DesktopToolbarDockInputs(docks: performanceDockState, detachedPreview: midiPreviewWindow.visibility, mixerKey: footerMixerPreferenceKey,
+            content: desktopToolBarContent)
+    }
+    private func desktopToolBarContent(_ indicators: DesktopDockIndicators) -> some View {
         Group {
             if #available(macOS 13, *) {
                 ViewThatFits(in: .horizontal) {
-                    desktopToolbarRow(compact: false)
-                    desktopToolbarRow(compact: true)
+                    desktopToolbarRow(compact: false, indicators: indicators)
+                    desktopToolbarRow(compact: true, indicators: indicators)
                     VStack(spacing: 0) {
                         HStack(spacing: 3) { desktopToolButtons; Spacer(minLength: 0) }
                             .frame(height: 28)
@@ -802,22 +1057,15 @@ struct MainView: View {
                         .environment(\.compactDesktopToolbar, true)
                 }
             } else {
-                desktopToolbarRow(compact: true)
+                desktopToolbarRow(compact: true, indicators: indicators)
             }
         }
         .frame(maxWidth: .infinity)
         .buttonStyle(.plain)
         .background(interfaceTheme.titlebar)
         .overlay(alignment: .bottom) { Rectangle().fill(JarasTheme.secondary.opacity(0.2)).frame(height: 1) }
-        .workspaceEditor("Resolume", isPresented: $showingResolume,
-            size: CGSize(width: 680, height: show.snapshot.project.resolume?.usesIntegration == true ? 660 : 560)) {
-                ResolumeSettingsView(show: show)
-            }
-        .workspaceEditor("grandMA2", isPresented: $showingGrandMA2, size: CGSize(width: 720, height: 650)) {
-            GrandMA2SettingsView(show: show)
-        }
     }
-    private func desktopToolbarRow(compact: Bool) -> some View {
+    private func desktopToolbarRow(compact: Bool, indicators: DesktopDockIndicators) -> some View {
         HStack(spacing: compact ? 3 : 6) {
             desktopToolButtons
             Spacer(minLength: 0)
@@ -832,9 +1080,7 @@ struct MainView: View {
 
     @ViewBuilder private var desktopLiveButtons: some View {
         if desktopExtras {
-            let directory = documents.currentURL?.deletingLastPathComponent()
-            TeleprompterToggleButton(show: show, directory: directory, index: 1)
-            TeleprompterToggleButton(show: show, directory: directory, index: 2)
+            DesktopTeleprompterSelector(show: show, directory: documents.currentURL?.deletingLastPathComponent())
             TeleprompterPreviewButton()
             VideoToggleButton()
             RemoteToggleButton(show: show)
@@ -845,116 +1091,187 @@ struct MainView: View {
         AudioStatusView(showsDeviceName: false) { openSettings(.audio) }
             .font(.jarasSystem(size: 9, weight: .medium, design: .monospaced))
             .fixedSize(horizontal: true, vertical: false).frame(height: 24)
-        Button { openSettings() } label: {
-            toolbarLabel("Settings", "gearshape", active: toolWindows.settingsOpen)
-        }.accessibilityLabel("Configurações")
+        WorkspaceToolStateView(windows: toolWindows) { windows in
+            Button { openSettings() } label: {
+                toolbarLabel("Settings", "gearshape", active: windows.settingsOpen)
+            }.accessibilityLabel("Configurações")
+        }
     }
 
-    @ViewBuilder private var desktopToolButtons: some View {
+    private var desktopFileButton: some View {
         DesktopFileMenu(show: show, documents: documents, session: openProjects,
                         label: { toolbarLabel("File", "line.3.horizontal") }, export: { showingFileExport = true },
                         share: shareProject)
-        if desktopExtras {
-            Button { libraryOpen.toggle() } label: {
-                toolbarLabel("Library", "books.vertical", active: libraryOpen)
+    }
+    private var desktopTimerReadout: some View {
+        TeleprompterTimerToolbarReadout().fixedSize()
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private var desktopStatusControls: some View {
+        HStack(spacing: 6) { desktopToolbarSettings }.buttonStyle(.plain)
+    }
+    private func desktopTrackMixerButton(showsTitle: Bool = false) -> some View {
+        _mixerWidth.observing { width in
+            Button(action: toggleMixer) {
+                toolbarLabel("Track Mixer", "trackMixer", active: width > 0, showsTitle: showsTitle)
             }
-            .accessibilityIdentifier("workspace-library").help(Text(verbatim: "Library"))
-            Button(action: toggleFocus) {
-                toolbarLabel("Track - I", "trackInspector", active: focusOpen)
-            }
-            .accessibilityIdentifier("workspace-focus").help(Text(verbatim: "Track - I"))
+            .accessibilityLabel(width <= 0 ? "Expandir Track-Mixer" : "Recolher Track-Mixer").help(Text("Track Mixer"))
         }
-        Button(action: toggleMixer) {
-            toolbarLabel("Track Mixer", "trackMixer", active: mixerWidth > 0)
-        }
-        .accessibilityLabel(mixerWidth <= 0 ? "Expandir Track-Mixer" : "Recolher Track-Mixer").help(Text("Track Mixer"))
-
-        if desktopExtras {
-            Button(action: toggleBarMixer) {
-                toolbarLabel("Hoz Mixer", "hozMixer", active: footerMixerOpen || detachedMixer.isVisible)
-            }
-            .accessibilityLabel("Hoz-Mixer").help(Text("Hoz Mixer"))
-
-            .contextMenu {
-                Button(LocalizedStringKey(detachedMixer.isDetached ? "Dock mixer" : "Undock mixer")) {
-                    if detachedMixer.isDetached {
-                        detachedMixer.close(); footerMixerOpen = true
-                    } else { showDetachedMixer() }
+    }
+    private var desktopMasterFooterButtons: some View {
+        DesktopToolbarDockInputs(docks: performanceDockState, detachedPreview: midiPreviewWindow.visibility, mixerKey: footerMixerPreferenceKey) { indicators in
+            HStack(spacing: 4) {
+                Button { libraryOpen.toggle() } label: {
+                    toolbarLabel("Library", "books.vertical", active: indicators.library, showsTitle: true)
+                }.accessibilityIdentifier("workspace-library")
+                Button(action: toggleFocus) {
+                    toolbarLabel("Track - I", "trackInspector", active: indicators.focus, showsTitle: true)
+                }.accessibilityIdentifier("workspace-focus")
+                WorkspaceToolStateView(windows: toolWindows) { windows in
+                    Menu {
+                        Button { windows.openGrandMA2(show: show) } label: {
+                            workspaceMenuItem("grandMA2", active: windows.grandMA2Open)
+                        }
+                        Button { windows.openResolume(show: show) } label: {
+                            workspaceMenuItem("Resolume", active: windows.resolumeOpen)
+                        }
+                    } label: {
+                        workspaceSelectorLabel("Integration", active: windows.grandMA2Open || windows.resolumeOpen)
+                    }.menuStyle(.borderlessButton).menuIndicator(.hidden)
+                        .accessibilityIdentifier("workspace-integration")
                 }
-            }
-            Button { toolWindows.openMatrixPatch(show: show) } label: {
-                toolbarLabel("Matrix Patch", "square.grid.3x3", active: toolWindows.matrixPatchOpen)
-            }
-            .accessibilityLabel("Matrix Patch").help(Text("Matrix Patch"))
-            Button {
+            }.buttonStyle(.plain)
+        }
+    }
+
+    private var desktopMixerButtons: some View {
+        DesktopToolbarDockInputs(docks: performanceDockState, detachedPreview: midiPreviewWindow.visibility, mixerKey: footerMixerPreferenceKey) { indicators in
+            HStack(spacing: 6) {
+                desktopTrackMixerButton(showsTitle: true)
+                Button(action: toggleBarMixer) {
+                    toolbarLabel("Hoz Mixer", "hozMixer", active: indicators.mixer || detachedMixer.isVisible, showsTitle: true)
+                }.accessibilityLabel("Hoz-Mixer").help(Text("Hoz Mixer"))
+                    .contextMenu {
+                        Button(LocalizedStringKey(detachedMixer.isDetached ? "Dock mixer" : "Undock mixer")) {
+                            if detachedMixer.isDetached {
+                                activatePerformancePanel(.mixer)
+                                detachedMixer.close(); footerMixerOpen = true
+                            } else { showDetachedMixer() }
+                        }
+                    }
+                WorkspaceToolStateView(windows: toolWindows) { windows in
+                    desktopPanelSelector(indicators: indicators, windows: windows)
+                }
+            }.buttonStyle(.plain)
+        }
+    }
+
+    private func desktopPanelSelector(indicators: DesktopDockIndicators, windows: WorkspaceToolWindows) -> some View {
+        let partsActive = partsLeftOpen || detachedParts.isVisible
+        let padsActive = indicators.pads || vinhetasWindow.visible
+        return Menu {
+            workspacePanelToggle("Parts Vert", active: partsActive && !partsLeftHorizontal) {
                 if detachedParts.isDetached {
                     if detachedParts.isVisible { detachedParts.hide() }
                     else { showLeftDetachedParts() }
-                } else { setLeftPartsOpen(!partsLeftOpen) }
-            } label: {
-                toolbarLabel("Parts", "list.bullet.indent", active: partsLeftOpen || detachedParts.isVisible)
-            }
-                .accessibilityLabel("Parts à esquerda").help(Text("Parts"))
-                .contextMenu {
-                    Button(LocalizedStringKey(detachedParts.isDetached ? "Dock Parts" : "Undock Parts")) {
-                        if detachedParts.isDetached { detachedParts.close(); setLeftPartsOpen(true) }
-                        else { partsLeftOpen = false; showLeftDetachedParts() }
-                    }.disabled(partsLeftHorizontal)
-                    Button(partsLeftHorizontal ? "Vert-Parts" : "Hoz-Parts") {
-                        partsLeftHorizontal.toggle()
-                        setLeftPartsOpen(true)
-                    }.disabled(detachedParts.isDetached)
+                } else {
+                    let opening = !partsLeftOpen || partsLeftHorizontal
+                    partsLeftHorizontal = false
+                    setLeftPartsOpen(opening)
                 }
-        }
-        MacProjectionRail(show: show)
-        TeleprompterTimerToolbarButton()
-        if desktopExtras {
-            Button {
-                if !keyboardOpen { closePads() }
-                keyboardOpen.toggle()
-            } label: {
-                toolbarLabel("Keyboard", "pianokeys", active: keyboardOpen)
             }
-
-            .immediateRightClick { keyboardSettings = true }.help(Text(verbatim: "Keyboard"))
-            .sheet(isPresented: $keyboardSettings) { KeyboardSettingsView() }
-            Button {
+            workspacePanelToggle("Parts Hoz", active: partsLeftOpen && partsLeftHorizontal) {
+                let opening = !partsLeftOpen || !partsLeftHorizontal
+                partsLeftHorizontal = true
+                setLeftPartsOpen(opening)
+            }.disabled(detachedParts.isDetached)
+            workspacePanelToggle("Pads", active: padsActive) {
                 VinhetasController.shared.bind(show: show)
-                if !(vinhetasWindow.detached ? vinhetasWindow.visible : vinhetasOpen) { closePanelsForPads() }
+                if !(vinhetasWindow.detached ? vinhetasWindow.visible : vinhetasOpen) { activatePerformancePanel(.pads) }
                 if vinhetasWindow.detached { vinhetasWindow.toggle(show: show) }
                 else { vinhetasOpen.toggle() }
-            } label: {
-                toolbarLabel("Pads", "square.grid.3x2.fill", active: vinhetasOpen || vinhetasWindow.visible)
             }
-                .accessibilityLabel("Pads").help(Text("Pads")).contextMenu {
-                    Button(vinhetasWindow.detached ? "Indexar" : "Desindexar") {
-                        closePanelsForPads()
-                        if vinhetasWindow.detached { vinhetasWindow.dock(); vinhetasOpen = true }
-                        else { vinhetasOpen = false; vinhetasWindow.open(show: show) }
-                    }
-                }
-
-            Button {
-                if !(midiPreviewWindow.detached ? midiPreviewWindow.visible : midiPreviewOpen) { closePads() }
+            workspacePanelToggle("Keyboard", active: indicators.keyboard) {
+                if !keyboardOpen { activatePerformancePanel(.keyboard) }
+                keyboardOpen.toggle()
+            }
+            workspacePanelToggle("Matrix Control", active: windows.matrixPatchOpen) { windows.openMatrixPatch(show: show) }
+            workspacePanelToggle("MIDI Preview", active: indicators.midiPreview) {
+                if !(midiPreviewWindow.detached ? midiPreviewWindow.visible : midiPreviewOpen) { activatePerformancePanel(.midiPreview) }
                 if midiPreviewWindow.detached {
                     if midiPreviewWindow.visible { midiPreviewWindow.hide() } else { midiPreviewWindow.present(show) }
                 } else { midiPreviewOpen.toggle() }
-            } label: {
-                toolbarLabel("MIDI Preview", "midiPreview", active: midiPreviewOpen || midiPreviewWindow.visible)
-            }.accessibilityLabel(Text(verbatim: "MIDI Preview")).accessibilityIdentifier("workspace-midi-preview").help(Text(verbatim: "MIDI Preview")).contextMenu {
-                Button(midiPreviewWindow.detached ? "Indexar" : "Desindexar") {
-                    closePads()
-                    if midiPreviewWindow.detached { midiPreviewWindow.dock(); midiPreviewOpen = true }
-                    else { midiPreviewOpen = false; midiPreviewWindow.present(show) }
-                }
             }
-            Button(action: openAdvanced) { toolbarLabel("Advanced", "info.circle", active: toolWindows.advancedOpen) }.help(Text(verbatim: "Advanced"))
-            Button { showingGrandMA2 = true } label: { toolbarLabel("grandMA2", "stageLights", active: showingGrandMA2) }.help(Text(verbatim: "grandMA2"))
-            Button { showingResolume = true } label: { toolbarLabel("Resolume", "projection", active: showingResolume) }.help(Text(verbatim: "Resolume"))
+            Divider()
+            Button(midiPreviewWindow.detached ? "Dock MIDI Preview" : "Undock MIDI Preview") {
+                activatePerformancePanel(.midiPreview)
+                if midiPreviewWindow.detached { midiPreviewWindow.dock(); midiPreviewOpen = true }
+                else { midiPreviewOpen = false; midiPreviewWindow.present(show) }
+            }
+            Button("Keyboard Settings") { keyboardSettings = true }
+            Button(LocalizedStringKey(detachedParts.isDetached ? "Dock Parts" : "Undock Parts")) {
+                if detachedParts.isDetached { detachedParts.close(); setLeftPartsOpen(true) }
+                else { partsLeftOpen = false; showLeftDetachedParts() }
+            }.disabled(partsLeftHorizontal)
+            Button(vinhetasWindow.detached ? "Dock Pads" : "Undock Pads") {
+                activatePerformancePanel(.pads)
+                if vinhetasWindow.detached { vinhetasWindow.dock(); vinhetasOpen = true }
+                else { vinhetasOpen = false; vinhetasWindow.open(show: show) }
+            }
+        } label: {
+            workspaceSelectorLabel("Panel", active: partsActive || padsActive || indicators.keyboard || windows.matrixPatchOpen || indicators.midiPreview)
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden)
+            .accessibilityIdentifier("workspace-panel-selector")
+            .sheet(isPresented: $keyboardSettings) { KeyboardSettingsView() }
+    }
+
+    private func workspacePanelToggle(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Toggle(isOn: Binding(get: { active }, set: { _ in action() })) { Text(verbatim: title) }
+    }
+
+    private func workspaceSelectorLabel(_ title: String, active: Bool) -> some View {
+        HStack(spacing: 5) {
+            Text(verbatim: title).font(.jarasSystem(size: TimelineEditingBarMetrics.labelSize, weight: .semibold))
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+        }.modifier(DesktopToolbarChrome(tone: active ? .selected : .neutral))
+    }
+
+    @ViewBuilder private func workspaceMenuItem(_ title: String, active: Bool) -> some View {
+        if active { Label { Text(verbatim: title) } icon: { Image(systemName: "checkmark") } }
+        else { Text(verbatim: title) }
+    }
+
+    private var desktopEditingWorkspaceButtons: some View {
+        HStack(spacing: 6) { desktopWorkspaceToolButtons }.buttonStyle(.plain)
+    }
+    private var desktopEditingLiveButtons: some View {
+        HStack(spacing: 10) {
+            TimelineAlignmentMenu(show: show)
+                .overlay(alignment: .trailing) {
+                    Rectangle().fill(.white.opacity(0.17)).frame(width: 1, height: 22)
+                        .offset(x: 5).allowsHitTesting(false)
+                }
+            TimelineLockSelector(show: show)
+            desktopLiveButtons
+        }.buttonStyle(.plain)
+    }
+    private var desktopToolButtons: some View {
+        Group {
+            desktopFileButton
+            desktopTrackMixerButton()
         }
     }
-    private func toolbarLabel(_ title: String, _ symbol: String, active: Bool = false) -> some View {
-        DesktopToolbarLabel(title: title, systemImage: symbol, active: active)
+    @ViewBuilder private var desktopWorkspaceToolButtons: some View {
+        if desktopExtras {
+            WorkspaceToolStateView(windows: toolWindows) { windows in
+                Button(action: openAdvanced) { toolbarLabel("Advanced", "a.circle", active: windows.advancedOpen, showsTitle: true) }
+                    .help(Text(verbatim: "Advanced"))
+            }
+
+        }
+    }
+    private func toolbarLabel(_ title: String, _ symbol: String, active: Bool = false, showsTitle: Bool = false) -> some View {
+        DesktopToolbarLabel(title: title, systemImage: symbol, active: active, showsTitle: showsTitle)
     }
     #endif
 }
@@ -963,11 +1280,92 @@ struct MainPreview: PreviewProvider { static var previews: some View { let conta
 #if os(macOS)
 import AppKit
 
+private struct WorkspaceToolStateView<Content: View>: View {
+    @ObservedObject var windows: WorkspaceToolWindows
+    @ViewBuilder let content: (WorkspaceToolWindows) -> Content
+    var body: some View { content(windows) }
+}
+
+private struct DesktopDockIndicators {
+    let pads: Bool
+    let library: Bool
+    let mixer: Bool
+    let focus: Bool
+    let keyboard: Bool
+    let midiPreview: Bool
+}
+
+/// Dock toggles update their indicators and layout consumers independently of MainView.
+private struct DesktopToolbarDockInputs<Content: View>: View {
+    @ObservedObject var docks: DesktopPerformanceDocks
+    @ObservedObject private var midiPreview: MIDIPreviewVisibility
+    @ObservedObject private var detachedPreview: MIDIPreviewVisibility
+    @WorkspacePreference(desktopLibraryVisibilityKey, store: WorkspaceLayoutPreferences.storage) private var libraryOpen = false
+    @WorkspacePreference("jaras.vinhetas.visible", store: WorkspaceLayoutPreferences.storage) private var padsOpen = false
+    @WorkspacePreference private var mixerOpen: Bool
+    let content: (DesktopDockIndicators) -> Content
+
+    init(docks: DesktopPerformanceDocks, detachedPreview: MIDIPreviewVisibility, mixerKey: String, content: @escaping (DesktopDockIndicators) -> Content) {
+        self.docks = docks; self.content = content
+        _midiPreview = ObservedObject(wrappedValue: docks.midiPreview)
+        _detachedPreview = ObservedObject(wrappedValue: detachedPreview)
+        _mixerOpen = WorkspacePreference(wrappedValue: false, mixerKey, store: WorkspaceLayoutPreferences.storage)
+    }
+
+    var body: some View {
+        content(DesktopDockIndicators(pads: padsOpen, library: libraryOpen, mixer: mixerOpen, focus: docks.focusOpen,
+            keyboard: docks.keyboardOpen, midiPreview: midiPreview.active || detachedPreview.active))
+    }
+}
+
+private struct DesktopFooterDockInputs<Content: View>: View {
+    let docks: DesktopPerformanceDocks
+    @WorkspacePreference private var mixerOpen: Bool
+    @WorkspacePreference("catlive.footerDisplayHeight", store: WorkspaceLayoutPreferences.storage) private var storedFooterHeight = 27.0
+    @State private var keyboardOpen: Bool?
+    @ViewBuilder let content: (Bool, Bool, Binding<Double>) -> Content
+
+    init(docks: DesktopPerformanceDocks, mixerKey: String, @ViewBuilder content: @escaping (Bool, Bool, Binding<Double>) -> Content) {
+        self.docks = docks; self.content = content
+        _mixerOpen = WorkspacePreference(wrappedValue: false, mixerKey, store: WorkspaceLayoutPreferences.storage)
+    }
+
+    var body: some View {
+        content(keyboardOpen ?? docks.keyboardOpen, mixerOpen, $storedFooterHeight)
+            .onReceive(docks.$keyboardOpen.removeDuplicates()) { if keyboardOpen != $0 { keyboardOpen = $0 } }
+    }
+}
+
+private struct DesktopRightDockEditorWidth<Content: View>: View {
+    let enabled: Bool
+    let docks: DesktopPerformanceDocks
+    let baseWidth: CGFloat
+    @ViewBuilder let content: (CGFloat) -> Content
+    @WorkspacePreference(desktopLibraryVisibilityKey, store: WorkspaceLayoutPreferences.storage) private var libraryOpen = false
+    @WorkspacePreference("jaras.layout.library.width", store: WorkspaceLayoutPreferences.storage) private var libraryWidth = 344.0
+    @WorkspacePreference(WorkspaceLibrary.folderWidthKey, store: WorkspaceLayoutPreferences.storage)
+    private var libraryFolders = WorkspaceLibrary.defaultFolderWidth
+    @State private var focusWidth: CGFloat?
+
+    var body: some View {
+        let library = enabled && libraryOpen ? WorkspaceLibrary.maximumWidth(folders: libraryFolders,
+            available: max(WorkspaceLibrary.minimumPanelWidth, libraryWidth)) : 0
+        let focus = enabled ? (focusWidth ?? (docks.focusOpen ? FooterHorizontalMixer.desktopFocusWidth : 0)) : 0
+        content(baseWidth + focus + library)
+            .onReceive(docks.$focusOpen.removeDuplicates()) { open in
+                guard enabled else { return }
+                let width = open ? FooterHorizontalMixer.desktopFocusWidth : 0
+                if focusWidth != width { focusWidth = width }
+            }
+            .onChange(of: enabled) { if !$0 { focusWidth = nil } }
+    }
+}
+
 private struct DetachedSetlistContent: View {
     let show: ShowController
     let mediaDirectory: URL?
     @Binding var partsOpen: Bool
-    @AppStorage("jaras.language") private var language = "en"
+    @WorkspacePreference("jaras.language") private var language = "en"
     var body: some View {
         SectionListDock(visible: partsOpen, storageKey: "catlive.parts.detached.width",
                         minimumPrimaryWidth: SidebarWidthLimits.setlist, defaultFraction: 0.42) {
@@ -1100,7 +1498,7 @@ struct RegionTunerControl: View {
     @State private var editing: Part?
     @State private var hoveredStep: Int?
     private func step(_ delta: Int) {
-        guard let song = show.current, let region = show.pitchRegion else { return }
+        guard show.tunerInputAllowed, let song = show.current, let region = show.pitchRegion else { return }
         let targets = song.pitchTargets(region)
         show.setRegionPitch(region.id, semitones: min(12, max(-12, region.semitones + delta)), tracks: targets.tracks, groups: targets.groups)
     }
@@ -1115,7 +1513,7 @@ struct RegionTunerControl: View {
                 .font(.jarasSystem(size: 11, weight: .semibold, design: .monospaced)).monospacedDigit()
                 .frame(width: 34, height: 23)
                 #if os(macOS)
-                .immediateRightClick { editing = show.pitchRegion }
+                .immediateRightClick { if show.tunerInputAllowed { editing = show.pitchRegion } }
                 #else
                 .modifier(NativeTunerTargets(show: show))
                 #endif
@@ -1125,7 +1523,11 @@ struct RegionTunerControl: View {
                 .onHover { updateHover(1, inside: $0) }
         }.buttonStyle(.plain).foregroundStyle(JarasTheme.green)
         .padding(.horizontal, 6).frame(width: panelWidth, height: panelHeight)
-        .background(TransportDetailSurface())
+        .background(TransportDetailSurface(cornerRadius: panelWidth == nil ? 4 : TransportControlMetrics.desktopCornerRadius,
+                                           glass: panelWidth != nil))
+        .disabled(!show.tunerInputAllowed)
+        .opacity(show.tunerInputAllowed ? 1 : 0.45)
+        .onChange(of: show.tunerInputAllowed) { if !$0 { editing = nil } }
         .sheet(item: $editing) { region in
             if let song = show.current {
                 RegionPitchTargets(show: show, song: song, region: region, close: { editing = nil })
@@ -1146,29 +1548,36 @@ struct RegionTunerControl: View {
     }
 }
 struct RegionPitchTargets: View {
-    let show: ShowController
-    let song: Song
+    @ObservedObject var show: ShowController
+    private let individualTracks: [Track]
+    private let folders: [Track]
     let region: Part
     let close: () -> Void
     @State private var tab = 0
     @State private var tracks: Set<UUID>
     private let groupTracks: [UUID: Set<UUID>]
     init(show: ShowController, song: Song, region: Part, close: @escaping () -> Void) {
-        self.show = show; self.song = song; self.region = region; self.close = close
+        self.show = show; self.region = region; self.close = close
+        let folders = song.pitchGroups
+        let folderIDs = Set(folders.map(\.id))
+        let individuals = song.tracks.filter { $0.kind == .standard && !folderIDs.contains($0.id) }
+        self.folders = folders
+        self.individualTracks = individuals
         let hierarchy = TrackHierarchy(song.tracks)
         var contents: [UUID: Set<UUID>] = [:]
-        for track in song.pitchTracks {
+        for track in individuals {
             for parent in hierarchy.ancestors(of: track.id) {
                 contents[parent, default: []].insert(track.id)
             }
         }
         groupTracks = contents
-        let selection = song.pitchTargets(region)
-        _tracks = State(initialValue: selection.groups.reduce(into: selection.tracks) { result, group in
+        let selection = Set(region.pitchTrackIDs ?? individuals.map(\.id))
+        let groups = region.pitchGroupIDs.map(Set.init) ?? folderIDs
+        _tracks = State(initialValue: groups.reduce(into: selection) { result, group in
             result.formUnion(contents[group] ?? [])
         })
     }
-    private var visibleTracks: [Track] { tab == 0 ? song.pitchTracks : song.pitchGroups }
+    private var visibleTracks: [Track] { tab == 0 ? individualTracks : folders }
     private var allSelected: Bool { !visibleTracks.isEmpty && visibleTracks.allSatisfy(isSelected) }
     private func targetIDs(_ track: Track) -> Set<UUID> {
         tab == 0 ? [track.id] : groupTracks[track.id] ?? []
@@ -1207,7 +1616,7 @@ struct RegionPitchTargets: View {
                     show.setRegionPitch(region.id, semitones: current.semitones, tracks: tracks, groups: [])
                 }
                 close()
-            }.keyboardShortcut(.defaultAction) }
+            }.keyboardShortcut(.defaultAction).disabled(!show.tunerInputAllowed) }
         }.padding(20).frame(width: 410).background(JarasTheme.panel).foregroundStyle(JarasTheme.text)
     }
 }
@@ -1215,9 +1624,9 @@ struct RegionPitchTargets: View {
 struct FooterPianoKeyboard: View {
     var active = true
     @ObservedObject private var state = KeyboardMIDIMonitor.shared
-    @AppStorage("jaras.keyboard.whiteColor") private var whiteColor = 0x54ff93
-    @AppStorage("jaras.keyboard.blackColor") private var blackColor = 0x54ff93
-    @AppStorage("jaras.keyboard.style") private var style = "default"
+    @WorkspacePreference("jaras.keyboard.whiteColor") private var whiteColor = 0x54ff93
+    @WorkspacePreference("jaras.keyboard.blackColor") private var blackColor = 0x54ff93
+    @WorkspacePreference("jaras.keyboard.style") private var style = "default"
     @State private var pressed: Set<UInt8> = []
     #if os(iOS)
     @Environment(\.scenePhase) private var scenePhase
@@ -1313,8 +1722,8 @@ private struct FooterKeyboardTouchInput: UIViewRepresentable {
 
 private struct KeyboardSettingsView: View {
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("jaras.keyboard.whiteColor") private var whiteColor = 0x54ff93
-    @AppStorage("jaras.keyboard.blackColor") private var blackColor = 0x54ff93
+    @WorkspacePreference("jaras.keyboard.whiteColor") private var whiteColor = 0x54ff93
+    @WorkspacePreference("jaras.keyboard.blackColor") private var blackColor = 0x54ff93
     private func color(_ value: Binding<Int>) -> Binding<Color> {
         Binding(get: { Color(hex: UInt32(value.wrappedValue)) }, set: { color in
             #if os(macOS)
@@ -1402,6 +1811,7 @@ private struct FooterProjectNameDisplay: View {
 private struct DesktopFileMenu<Label: View>: View {
     let show: ShowController
     @ObservedObject var documents: ProjectDocuments
+    @ObservedObject private var recording = TrackRecording.shared
     let session: () -> Void
     @ViewBuilder let label: () -> Label
     let export: () -> Void
@@ -1417,20 +1827,20 @@ private struct DesktopFileMenu<Label: View>: View {
         Menu {
             Button(action: session) { Text("Home") }
             Button { documents.browse(onlyCatLiveProject: true) } label: { Text(verbatim: "Open") }
+            Button { documents.createTemporary(fromFileMenu: true) } label: { Text(verbatim: "New Session") }
+                .disabled(documents.busy || show.saving || recording.recording || recording.busy)
             Menu {
                 if documents.recent.isEmpty { Text("No recent projects found.") }
                 ForEach(documents.recent, id: \.self) { url in
                     Button { documents.open(url, fromFileRecents: true) } label: { Text(verbatim: url.deletingPathExtension().lastPathComponent) }
                 }
             } label: { Text(verbatim: "Project Recents") }
-                .disabled(documents.busy || TrackRecording.shared.recording || TrackRecording.shared.busy)
-            Button { documents.createTemporary(fromFileMenu: true) } label: { Text(verbatim: "Temporary Session") }
-                .disabled(documents.busy || show.saving || TrackRecording.shared.recording || TrackRecording.shared.busy)
+                .disabled(documents.busy || recording.recording || recording.busy)
             Button {
                 documents.chooseStems(adding: true)
                 if documents.folderReview != nil { session() }
             } label: { Text(verbatim: "Add Stems") }
-                .disabled(!documents.ready || documents.currentURL == nil || documents.busy || TrackRecording.shared.recording || TrackRecording.shared.busy)
+                .disabled(!documents.ready || documents.currentURL == nil || documents.busy || recording.recording || recording.busy)
             Divider()
             Button { Task { await show.save() } } label: { Text(verbatim: "Save") }
                 .disabled(!documents.ready || documents.busy)
@@ -1448,7 +1858,7 @@ private struct DesktopFileMenu<Label: View>: View {
                             confirmingBackup = true
                         } label: {
                             Text(verbatim: "Backup \(index + 1)     " + FooterProjectNameDisplay.backupDate.string(from: backups[index].date))
-                        }.disabled(documents.busy || TrackRecording.shared.recording || TrackRecording.shared.busy)
+                        }.disabled(documents.busy || recording.recording || recording.busy)
                     }
                 }
             } label: { Text(verbatim: "Backups") }
@@ -1460,15 +1870,14 @@ private struct DesktopFileMenu<Label: View>: View {
             } label: { Text(verbatim: "Import") }
             Button(action: export) { Text(verbatim: "Export") }.disabled(!documents.ready)
             Button(action: share) { Text(verbatim: "Share") }
-                .disabled(!documents.ready || documents.busy || TrackRecording.shared.recording || TrackRecording.shared.busy)
+                .disabled(!documents.ready || documents.busy || recording.recording || recording.busy)
             Divider()
             Button { (NSApp.mainWindow ?? NSApp.keyWindow)?.performClose(nil) } label: { Text(verbatim: "Quit") }
-        } label: { Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle()) }
+        } label: { label().fixedSize().contentShape(Rectangle()) }
         .menuStyle(.borderlessButton)
         .modifier(DesktopFileMenuIndicator())
         .accessibilityLabel(Text(verbatim: "File"))
         .accessibilityIdentifier("workspace-file")
-        .modifier(DesktopFileMenuFace(label: label))
         .task(id: documents.currentURL) { await loadBackups() }
         .onReceive(show.$lastSavedAt) { value in
             savedAt = value
@@ -1515,13 +1924,6 @@ private struct DesktopFileMenu<Label: View>: View {
     }
 }
 
-private struct DesktopFileMenuFace<Label: View>: ViewModifier {
-    @ViewBuilder let label: () -> Label
-    func body(content: Content) -> some View {
-        label().fixedSize().accessibilityHidden(true).overlay { content }
-    }
-}
-
 private struct DesktopFileMenuIndicator: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if #available(macOS 12, *) { content.menuIndicator(.hidden) }
@@ -1533,71 +1935,112 @@ private struct DesktopFileMenuIndicator: ViewModifier {
 #if os(macOS)
 /// Keep the live height inside the retained workspace root so a drag moves
 /// the grid boundary without replacing the AppKit split view's hosted content.
-private struct DesktopWorkspaceDocks<Upper: View, Lower: View>: View {
+private struct DesktopWorkspacePanels {
+    let focusWidth: CGFloat
+    let spareHeight: CGFloat
+}
+private struct DesktopHozMixerDock: View {
     let show: ShowController
-    let availableHeight: CGFloat
-    let padsHeight: CGFloat
-    let keyboardHeight: CGFloat
-    let partsHeight: CGFloat
-    let mixerOpen: Bool
-    let previewOpen: Bool
-    @ViewBuilder let upper: (CGFloat, CGFloat, DesktopMIDIPreviewDock) -> Upper
-    @ViewBuilder let lowerDocks: () -> Lower
-    @AppStorage("jaras.midiPreview.height", store: WorkspaceLayoutPreferences.storage) private var savedHeight = 273.0
-    @State private var liveHeight: CGFloat?
+    let maximumHeight: CGFloat
+    let resizeCoordinator: FooterVerticalResizeCoordinator
+    @WorkspacePreference("jaras.layout.mixer.open", store: WorkspaceLayoutPreferences.storage) private var visible = false
 
     var body: some View {
-        let otherDocks = padsHeight + keyboardHeight
-        let spare = max(0, availableHeight - otherDocks - partsHeight - 128)
-        let mixerReserve = mixerOpen ? min(160, spare / 2) : 0
-        let maximum = min(723.55859375, spare - mixerReserve)
-        let minimum = min(273, maximum)
-        let previewHeight = previewOpen ? min(maximum, max(minimum, liveHeight ?? savedHeight)) : 0
+        FooterMixerPanel(show: show, active: visible, maximumHeight: maximumHeight, resizeCoordinator: resizeCoordinator)
+    }
+}
+// Parts changes the available space, while the workspace and timeline keep their identities.
+private struct DesktopPartsLayout<Content: View>: View {
+    @WorkspacePreference private var open: Bool
+    @WorkspacePreference("jaras.layout.parts.horizontal", store: WorkspaceLayoutPreferences.storage) private var horizontal = false
+    @WorkspacePreference("jaras.layout.parts.heightScale", store: WorkspaceLayoutPreferences.storage) private var heightScale = 1.0
+    @ObservedObject var detached: DetachedPartsWindow
+    @ViewBuilder var content: (Bool, Bool, CGFloat) -> Content
+    init(remote: Bool, detached: DetachedPartsWindow, @ViewBuilder content: @escaping (Bool, Bool, CGFloat) -> Content) {
+        _open = WorkspacePreference(wrappedValue: false, (remote ? "jaras.remote." : "jaras.") + "layout.parts.open",
+                           store: WorkspaceLayoutPreferences.storage)
+        self.detached = detached
+        self.content = content
+    }
+    var body: some View {
+        let bottom = open && horizontal && !detached.isDetached
+        content(open && !horizontal, bottom, bottom ? 192 * min(1.5, max(1, heightScale)) : 0)
+    }
+}
+private struct DesktopWorkspaceDocks<Upper: View, Lower: View>: View {
+    let show: ShowController
+    let desktopExtras: Bool
+    let availableHeight: CGFloat
+    @ObservedObject var performanceDockState: DesktopPerformanceDocks
+    let midiPreviewDetached: Bool
+    let padsDetached: Bool
+    let partsHeight: CGFloat
+    let resizeCoordinator: FooterVerticalResizeCoordinator
+    @ViewBuilder let upper: (DesktopWorkspacePanels, DesktopMIDIPreviewDock) -> Upper
+    @ViewBuilder let lowerDocks: (Bool, Bool) -> Lower
+    @AppStorage("jaras.vinhetas.visible", store: WorkspaceLayoutPreferences.storage) private var padsOpen = false
+    @AppStorage("jaras.midiPreview.height", store: WorkspaceLayoutPreferences.storage) private var savedHeight = 273.0
+
+    var body: some View {
+        let showsPads = desktopExtras && padsOpen && !padsDetached
+        let showsKeyboard = desktopExtras && performanceDockState.keyboardOpen
+        let otherDocks: CGFloat = (showsPads ? 240 : 0) + (showsKeyboard ? 108 : 0)
+        let spare = max(0, availableHeight - otherDocks - partsHeight)
         let workspaceHeight = max(0, availableHeight - otherDocks)
+        let focused = desktopExtras && performanceDockState.focusOpen
+        let panels = DesktopWorkspacePanels(focusWidth: focused ? FooterHorizontalMixer.desktopFocusWidth : 0,
+            spareHeight: spare)
         VStack(spacing: 0) {
-            upper(workspaceHeight - previewHeight, spare - previewHeight,
-                DesktopMIDIPreviewDock(show: show, height: previewHeight, minimum: minimum, maximum: maximum,
-                    changed: { liveHeight = $0 },
-                    ended: { height in savedHeight = height; liveHeight = nil },
-                    cancelled: { liveHeight = nil }))
+            upper(panels, DesktopMIDIPreviewDock(show: show, visibility: performanceDockState.midiPreview,
+                enabled: desktopExtras && !midiPreviewDetached,
+                storedHeight: $savedHeight, spareHeight: spare,
+                resizeCoordinator: resizeCoordinator))
                 .frame(height: workspaceHeight, alignment: .top).clipped()
-            lowerDocks()
+            lowerDocks(showsKeyboard, showsPads)
         }
     }
 }
 
 private struct DesktopMIDIPreviewDock: View {
     let show: ShowController
-    let height: CGFloat
-    let minimum: CGFloat
-    let maximum: CGFloat
-    let changed: (CGFloat) -> Void
-    let ended: (CGFloat) -> Void
-    let cancelled: () -> Void
+    @ObservedObject var visibility: MIDIPreviewVisibility
+    let enabled: Bool
+    @Binding var storedHeight: Double
+    let spareHeight: CGFloat
+    let resizeCoordinator: FooterVerticalResizeCoordinator
+    @AppStorage("jaras.layout.mixer.open", store: WorkspaceLayoutPreferences.storage) private var mixerVisible = false
 
     var body: some View {
-        if height > 0 {
-            let gripHeight = min(10, height)
+        let active = enabled && visibility.active
+        let previewBudget = max(0, spareHeight - 128)
+        let mixerReserve = mixerVisible ? min(160, previewBudget / 2) : 0
+        let maximum = min(723.55859375, previewBudget - mixerReserve)
+        let minimum = min(273, maximum)
+        return FooterNativeHeightHost(storedHeight: storedHeight, minimum: minimum, maximum: maximum,
+            active: active, identity: AnyHashable(ObjectIdentifier(show)), role: .midiPreview,
+            resizeCoordinator: resizeCoordinator, workspaceSpareHeight: spareHeight) {
             VStack(spacing: 0) {
-                FooterMixerResizeInput(height: height, minimum: minimum, maximum: maximum,
-                    changed: changed, ended: ended, cancelled: cancelled)
-                    .frame(height: gripHeight)
+                FooterMixerResizeInput(height: storedHeight, minimum: minimum, maximum: maximum,
+                    changed: { _ in }, ended: { storedHeight = $0 })
+                    .frame(height: 10)
                     .accessibilityLabel("Resize MIDI Preview")
-                RecordingPianoPreview(show: show)
-                    .frame(height: height - gripHeight)
+                DesktopRecordingPianoPreview(show: show, visibility: visibility)
+                    .frame(maxHeight: .infinity)
                     .clipped()
-            }.frame(height: height, alignment: .top).clipped()
-        }
+            }
+        }.clipped().allowsHitTesting(active).accessibilityHidden(!active)
     }
 }
 
-enum FooterHeightRole { case display, mixer, auxiliary }
+enum FooterHeightRole { case display, mixer, midiPreview, auxiliary }
 
 /// Shares only native geometry. No publications, project edits or preferences
 /// are emitted while a divider is moving.
 final class FooterVerticalResizeCoordinator {
     private weak var display: FooterHeightContainerView?
     private weak var mixer: FooterHeightContainerView?
+    private weak var midiPreview: FooterHeightContainerView?
+    private var workspaceSpareHeight: CGFloat?
     private var availableHeight: CGFloat = 900
     private var fallbackMixerHeight: CGFloat = 0
     func configure(availableHeight: CGFloat, mixerHeight: CGFloat) {
@@ -1605,14 +2048,30 @@ final class FooterVerticalResizeCoordinator {
         display?.refreshHeight()
     }
     func register(_ view: FooterHeightContainerView, role: FooterHeightRole) {
-        if role == .display { display = view } else { mixer = view }
+        switch role {
+        case .display: display = view
+        case .mixer: mixer = view
+        case .midiPreview: midiPreview = view; mixer?.refreshHeight()
+        case .auxiliary: break
+        }
         display?.refreshHeight()
     }
+    func configureMixerBudget(_ height: CGFloat) {
+        guard workspaceSpareHeight != height else { return }
+        workspaceSpareHeight = height
+        mixer?.refreshHeight()
+    }
+    var mixerMaximum: CGFloat? {
+        workspaceSpareHeight.map { max(0, $0 - (midiPreview?.effectiveHeight ?? 0)) }
+    }
     var displayMaximum: CGFloat {
-        let mixerHeight = mixer.map { $0.active ? max(273, $0.effectiveHeight) : 0 } ?? fallbackMixerHeight
+        let mixerHeight = mixer.map { $0.active ? $0.effectiveHeight : 0 } ?? fallbackMixerHeight
         return min(161.046875, max(27, availableHeight - mixerHeight))
     }
-    func heightChanged(role: FooterHeightRole) { if role == .mixer { display?.refreshHeight() } }
+    func heightChanged(role: FooterHeightRole) {
+        if role == .midiPreview { mixer?.refreshHeight() }
+        if role == .mixer { display?.refreshHeight() }
+    }
 }
 
 struct FooterNativeHeightHost<Content: View>: NSViewRepresentable {
@@ -1625,6 +2084,7 @@ struct FooterNativeHeightHost<Content: View>: NSViewRepresentable {
     var resizeCoordinator: FooterVerticalResizeCoordinator? = nil
     var displayAvailableHeight: CGFloat? = nil
     var fallbackMixerHeight: CGFloat = 0
+    var workspaceSpareHeight: CGFloat? = nil
     @ViewBuilder let content: () -> Content
     @Environment(\.locale) private var locale
     @Environment(\.colorScheme) private var colorScheme
@@ -1652,6 +2112,7 @@ struct FooterNativeHeightHost<Content: View>: NSViewRepresentable {
         if let displayAvailableHeight {
             resizeCoordinator?.configure(availableHeight: displayAvailableHeight, mixerHeight: fallbackMixerHeight)
         }
+        if let workspaceSpareHeight { resizeCoordinator?.configureMixerBudget(workspaceSpareHeight) }
         view.configure(storedHeight: storedHeight, minimum: minimum, maximum: maximum, active: active,
                        role: role, coordinator: resizeCoordinator)
         view.openFX = openFX; view.editTrackDetails = editTrackDetails
@@ -1661,7 +2122,7 @@ struct FooterNativeHeightHost<Content: View>: NSViewRepresentable {
             // descendants. Forward presentation and actions explicitly instead.
             AnyView(content().environment(\.locale, environment.locale)
                     .environment(\.colorScheme, environment.colorScheme)
-                .environment(\.controlActiveState, .active)
+                .workspaceControlsAppearActive()
                 .environment(\.font, environment.font)
                 .environment(\.controlSize, environment.controlSize).environment(\.isEnabled, environment.isEnabled)
                 .environment(\.layoutDirection, environment.layoutDirection).environment(\.dynamicTypeSize, environment.dynamicTypeSize)
@@ -1712,7 +2173,11 @@ final class FooterHeightContainerView: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: effectiveHeight) }
-    var heightMaximum: CGFloat { role == .display ? min(maximum, coordinator?.displayMaximum ?? maximum) : maximum }
+    var heightMaximum: CGFloat {
+        if role == .display { return min(maximum, coordinator?.displayMaximum ?? maximum) }
+        if role == .mixer { return min(maximum, coordinator?.mixerMaximum ?? maximum) }
+        return maximum
+    }
     var heightMinimum: CGFloat { min(minimum, heightMaximum) }
     func configure(storedHeight: CGFloat, minimum: CGFloat, maximum: CGFloat, active: Bool,
                    role: FooterHeightRole, coordinator: FooterVerticalResizeCoordinator?) {
@@ -1722,7 +2187,7 @@ final class FooterHeightContainerView: NSView {
         // Once opened, keep the controls in their original window. Detaching
         // this hosting root tears down nested SwiftUI window environments on
         // close and forces cold preparation again on every reopen.
-        host.isHidden = !active
+        if host.isHidden == active { host.isHidden = !active }
         if active {
             if host.superview !== self { addSubview(host) }
         } else {
@@ -1821,7 +2286,16 @@ class FooterVerticalResizeView: NSView, NativeTimelineInputObserver {
         cancelPendingHeight(); lastResizeTime = nil
         origin = (event.locationInWindow.y, boundary?.effectiveHeight ?? height)
         lastHeight = origin?.height
-        NativeSidebarResizeActivity.shared.begin(owner: self)
+        if defersWindowLayoutDuringDrag { beginResize() }
+    }
+    private func beginResizeIfMoved(to value: CGFloat) -> Bool {
+        if cursorPushed { return true }
+        guard let origin, abs(value - origin.height) >= 1 else { return false }
+        beginResize()
+        return true
+    }
+    private func beginResize() {
+        NativeSidebarResizeActivity.shared.begin(owner: self, retainsTimelineHeight: defersWindowLayoutDuringDrag)
         NotificationCenter.default.post(name: Notification.Name("CatLiveFooterResizeBegan"), object: window)
         NSCursor.resizeUpDown.push(); cursorPushed = true
         if let window, !(window.firstResponder is TimelineGridKeyboardTarget) { window.makeFirstResponder(self) }
@@ -1870,20 +2344,29 @@ class FooterVerticalResizeView: NSView, NativeTimelineInputObserver {
         // scheduleHeight already retains the newest pointer destination. Reading
         // NSApplication's event queue here reenters Ventura's display/layout
         // cycle inside the drag callback, before the pending height is applied.
-        guard let value = resizedHeight(event) else { return }
+        guard let value = resizedHeight(event), beginResizeIfMoved(to: value) else { return }
         scheduleHeight(value)
     }
     override func mouseUp(with event: NSEvent) {
         guard let value = resizedHeight(event) else { return }
+        guard beginResizeIfMoved(to: value) else {
+            origin = nil; dragBoundary = nil
+            return
+        }
+        let finalHeightChanged = value != lastHeight
         cancelPendingHeight()
         apply(value); origin = nil
-        window?.contentView?.layoutSubtreeIfNeeded()
-        boundary?.finishHeight(commit: true); dragBoundary = nil; finishCursor(); ended?(value)
+        boundary?.finishHeight(commit: true); dragBoundary = nil; finishCursor()
+        // A mixer release can arrive at a new position before its pending
+        // drag frame. The display already applies its final geometry in apply.
+        if finalHeightChanged && defersWindowLayoutDuringDrag { window?.contentView?.layoutSubtreeIfNeeded() }
+        ended?(value)
     }
     func cancelDrag() {
         guard origin != nil else { return }
         cancelPendingHeight()
         origin = nil; lastHeight = nil
+        guard cursorPushed else { dragBoundary = nil; return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let container = boundary
         container?.finishHeight(commit: false)

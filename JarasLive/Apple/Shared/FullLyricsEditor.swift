@@ -40,18 +40,22 @@ struct FullLyricsEditor: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Full lyrics").font(.jarasHeadline)
-            Text(verbatim: target.range.name).font(.jarasSystem(size: 14, weight: .semibold)).lineLimit(1)
+            Text(verbatim: TeleprompterTrackButtons.lyricsTitle).font(.jarasHeadline)
+            HStack {
+                Text(verbatim: target.range.name).font(.jarasSystem(size: 14, weight: .semibold)).lineLimit(1)
+                Spacer()
+                TeleprompterChordHelpButton()
+            }
             Text("Separate each stanza with two blank lines. Items will fill the whole song equally.")
                 .font(.jarasSystem(size: 12)).foregroundStyle(JarasTheme.secondary)
-            Group {
+            TeleprompterChordEditorPreview(draft: draft, semitones: show.current?.pitchRegion(at: target.range.start)?.semitones ?? 0) {
                 #if os(macOS)
                 TextItemNotepad(text: $draft, apply: createItems, cancel: close, outlineStanzas: true)
                 #else
                 NativeFullLyricsInput(text: $draft)
                 #endif
             }
-            .accessibilityLabel("Full lyrics").frame(minHeight: 150)
+            .accessibilityLabel(Text(verbatim: TeleprompterTrackButtons.lyricsTitle)).frame(minHeight: 150)
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(JarasTheme.secondary.opacity(0.35)).allowsHitTesting(false))
             HStack {
                 Button("Cancel", action: close).keyboardShortcut(.cancelAction)
@@ -59,7 +63,7 @@ struct FullLyricsEditor: View {
                 Button("Create items", action: createItems).buttonStyle(.borderedProminent).tint(JarasTheme.green)
             }
         }.padding(18).background(JarasTheme.background).foregroundStyle(JarasTheme.text)
-            .alert("Full lyrics", isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } })) {
+            .alert(Text(verbatim: TeleprompterTrackButtons.lyricsTitle), isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } })) {
                 Button("OK") { warning = nil }
             } message: { Text(LocalizedStringKey(warning ?? "")) }
     }
@@ -73,6 +77,7 @@ struct NativeFullLyricsInput: UIViewRepresentable {
     @Binding var text: String
     var outlineStanzas = true
     var font: UIFont = .systemFont(ofSize: 15)
+    var startsEditingOnAppear = false
 
     private var defaultAttributes: [NSAttributedString.Key: Any] {
         [.font: font, .foregroundColor: UIColor(JarasTheme.text)]
@@ -81,6 +86,7 @@ struct NativeFullLyricsInput: UIViewRepresentable {
     func makeUIView(context: Context) -> UITextView {
         let view = StanzaTextView(usingTextLayoutManager: false)
         view.outlineStanzas = outlineStanzas
+        view.focusOnAttach = startsEditingOnAppear
         view.backgroundColor = UIColor(JarasTheme.background)
         view.textContainerInset = UIEdgeInsets(top: 9, left: 10, bottom: 9, right: 10)
         for run in ItemTextColors.runs(text) {
@@ -97,6 +103,10 @@ struct NativeFullLyricsInput: UIViewRepresentable {
     }
     func updateUIView(_ view: UITextView, context: Context) { context.coordinator.parent = self }
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+    static func dismantleUIView(_ view: UITextView, coordinator: Coordinator) {
+        if view.isFirstResponder { view.resignFirstResponder() }
+        view.delegate = nil
+    }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: NativeFullLyricsInput
@@ -132,6 +142,18 @@ struct NativeFullLyricsInput: UIViewRepresentable {
     }
 }
 private final class StanzaTextView: UITextView {
+    var focusOnAttach = false
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, focusOnAttach else { return }
+        focusOnAttach = false
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window != nil else { return }
+            self.becomeFirstResponder()
+            self.selectedRange = NSRange(location: (self.text as NSString?)?.length ?? 0, length: 0)
+        }
+    }
+
     var outlineStanzas = true
     static let colorKey = NSAttributedString.Key("CatLiveItemColor")
     override func draw(_ rect: CGRect) {

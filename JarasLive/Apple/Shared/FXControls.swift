@@ -8,7 +8,7 @@ enum NativeFXAppearance {
     static let plum = [Color(red: 0.18, green: 0.12, blue: 0.23), Color(red: 0.09, green: 0.06, blue: 0.13)]
     static func accent(_ effect: String) -> Color {
         switch effect {
-        case "EQ", "Arpeggiator", "Pitch": return violet
+        case "EQ", "EQ - 31 Band", "Arpeggiator", "Pitch": return violet
         case "Compressor", "Limiter", "Cat Gate", "CatLive Trigger", "Amp":
             return Color(red: 0.93, green: 0.72, blue: 0.41)
         case "Phaser", "Chorus": return Color(red: 0.48, green: 0.78, blue: 0.93)
@@ -57,6 +57,9 @@ struct FXKnob: View {
         self.title = title; _value = value; self.range = range; self.unit = unit
         self.multiplier = multiplier; self.logarithmic = logarithmic; self.reset = reset; self.parameter = parameter; self.dialOnly = dialOnly
     }
+    private var valueText: String {
+        String(format: unit == "s" && logarithmic ? "%.3f %@" : "%.1f %@", value * multiplier, unit)
+    }
     private var fraction: Double {
         let offset = range.lowerBound == 0 ? 0.001 : 0
         let amount = logarithmic ? log((max(range.lowerBound,value)+offset)/(range.lowerBound+offset))/log((range.upperBound+offset)/(range.lowerBound+offset)) : (value-range.lowerBound)/(range.upperBound-range.lowerBound)
@@ -102,10 +105,10 @@ struct FXKnob: View {
                     set((origin ?? fraction) - translation.height / 180)
                 }, ended: { origin = nil }, reset: { value = reset }))
                 #endif
-                .accessibilityElement().accessibilityLabel(Text(verbatim: title)).accessibilityValue(String(format: "%.1f %@",value*multiplier,unit))
+                .accessibilityElement().accessibilityLabel(Text(verbatim: title)).accessibilityValue(valueText)
                 .accessibilityAdjustableAction { set(fraction + ($0 == .increment ? 0.01 : -0.01)) }
             if !dialOnly {
-                Text(verbatim: String(format: "%.1f %@", value * multiplier, unit))
+                Text(verbatim: valueText)
                 .font(.jarasSystem(size: 11, weight: .semibold, design: .monospaced)).monospacedDigit()
                 .foregroundStyle(accent).padding(.horizontal, 7).padding(.vertical, 2)
                 .background(Color.black.opacity(0.30), in: RoundedRectangle(cornerRadius: 4))
@@ -113,61 +116,74 @@ struct FXKnob: View {
         }.frame(maxWidth: dialOnly ? diameter : .infinity).jarasHelp("Drag vertically. Double-click to reset.")
     }
 }
-struct ArpeggioPatternPreview: View {
-    @State private var chord = 0
-    private let chords = ["C", "Cm", "Cmaj7"]
-    private var pitches: [Int] { [[0, 4, 7], [0, 3, 7], [0, 4, 7, 11]][chord] }
+struct ArpeggiatorControls: View {
+    @Binding var parameters: NativeArpeggiatorSettings
+    private let pitches = [60, 64, 67]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text(verbatim: "Pattern preview").font(.jarasSystem(size: 15, weight: .semibold))
                 Spacer()
-                Picker("Preview chord", selection: $chord) {
-                    ForEach(chords.indices, id: \.self) { index in Text(verbatim: chords[index]).tag(index) }
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 158).accessibilityLabel("Preview chord")
+                Toggle("Sync", isOn: $parameters.sync).toggleStyle(.switch).tint(JarasTheme.green)
             }
             Canvas { context, size in
-                let left: CGFloat = 30, top: CGFloat = 20
-                let step = max(1, (size.width - left) / 16)
-                let lane = (size.height - top) / 12
+                let count = parameters.division
+                let step = size.width / CGFloat(count)
+                let lanes = parameters.octaves * pitches.count
+                let lane = size.height / CGFloat(lanes)
                 let color = NativeFXAppearance.violet
-                for column in 0..<16 {
-                    let x = left + CGFloat(column) * step
-                    if column.isMultiple(of: 4) {
-                        context.draw(Text(verbatim: String(column / 4 + 1)).font(.jarasCaption2).foregroundColor(.white),
-                                     at: CGPoint(x: x + 3, y: 7), anchor: .leading)
-                    }
-                    let stroke = CGRect(x: x, y: top, width: 1, height: size.height - top)
-                    context.fill(Path(stroke), with: .color(.white.opacity(column.isMultiple(of: 4) ? 0.23 : 0.065)))
-                }
-                for (index, pitch) in pitches.enumerated() {
-                    let y = top + CGFloat(11 - pitch) * lane
-                    let name = ["C", chord == 1 ? "E♭" : "E", "G", "B"][index]
-                    context.draw(Text(verbatim: name).font(.jarasCaption2).foregroundColor(color),
-                                 at: CGPoint(x: 0, y: y + lane / 2), anchor: .leading)
-                    context.fill(Path(CGRect(x: left, y: y, width: size.width - left, height: lane)),
-                                 with: .color(color.opacity(0.06)))
-                }
-                for column in 0..<16 {
-                    let pitch = pitches[column % pitches.count]
-                    let rect = CGRect(x: left + CGFloat(column) * step + 1, y: top + CGFloat(11 - pitch) * lane + 1,
-                                      width: step * 0.75, height: max(2, lane - 2))
+                for column in 0..<count {
+                    let x = CGFloat(column) * step
+                    let stroke = CGRect(x: x, y: 0, width: 1, height: size.height)
+                    context.fill(Path(stroke), with: .color(.white.opacity(column.isMultiple(of: max(1, count / 4)) ? 0.23 : 0.08)))
+                    let pitch = parameters.step(column, count: pitches.count) { pitches[$0] }
+                    let row = lanes - 1 - (pitch.transpose / 12 * pitches.count + pitch.note)
+                    let rect = CGRect(x: x, y: CGFloat(row) * lane + 1,
+                                      width: max(1, step * parameters.gateFraction), height: max(1, lane - 2))
                     context.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(color))
                 }
-            }.frame(height: 122).accessibilityHidden(true)
-            HStack(spacing: 22) {
-                readout("Direction", "Ascending")
-                readout("Rate", "1/16")
-                readout("Gate", "75%")
+            }.frame(height: 112).accessibilityHidden(true)
+            HStack(alignment: .top, spacing: 14) {
+                control("Rate") {
+                    Picker("Rate", selection: $parameters.division) {
+                        ForEach(NativeArpeggiatorSettings.divisions, id: \.self) { rate in
+                            Text(verbatim: rate.isMultiple(of: 3) ? "1/\(rate * 2 / 3)T" : "1/\(rate)").tag(rate)
+                        }
+                    }.labelsHidden().pickerStyle(.menu)
+                }
+                control("Direction") {
+                    Picker("Direction", selection: $parameters.direction) {
+                        ForEach(NativeArpeggiatorSettings.directions.indices, id: \.self) { index in
+                            Text(verbatim: NativeArpeggiatorSettings.directions[index]).tag(index)
+                        }
+                    }.labelsHidden().pickerStyle(.menu)
+                }
+                control("Octaves") {
+                    Picker("Octaves", selection: $parameters.octaves) {
+                        ForEach(1...4, id: \.self) { value in Text(verbatim: String(value)).tag(value) }
+                    }.labelsHidden().pickerStyle(.menu)
+                }
+                control("Gate") {
+                    Stepper(value: $parameters.gate, in: 5...100) {
+                        Text(verbatim: "\(parameters.gate)%").monospacedDigit()
+                    }.accessibilityLabel("Gate").accessibilityValue("\(parameters.gate)%")
+                }
+                control("BPM") {
+                    Stepper(value: $parameters.bpm, in: 20...400) {
+                        Text(verbatim: String(parameters.bpm)).monospacedDigit()
+                    }.accessibilityLabel("BPM").accessibilityValue(String(parameters.bpm)).disabled(parameters.sync)
+                }
             }
         }.padding(16).nativeFXRack()
     }
 
-    private func readout(_ label: String, _ value: String) -> some View {
-        HStack(spacing: 6) {
-            Text(verbatim: label).foregroundStyle(Color.white.opacity(0.62))
-            Text(verbatim: value).foregroundStyle(.white)
+    private func control<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: label).foregroundStyle(Color.white.opacity(0.72))
+            content()
         }.font(.jarasSystem(size: 12, weight: .medium))
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -179,6 +195,7 @@ struct DynamicsThresholdMeter: View {
     let compressor: Bool
     @State private var input = SIMD2<Double>.zero
     @State private var reduction = 0.0
+    @State private var lastMeterTime = ProcessInfo.processInfo.systemUptime
     @State private var clock = Timer.publish(every: 1.0/30, on: .main, in: .common).autoconnect()
     private var floorDB: Double { compressor ? -60 : -80 }
     private let railHeight: CGFloat = 152
@@ -255,7 +272,9 @@ struct DynamicsThresholdMeter: View {
             let engine = StemAudioPlayback.shared
             let peaks = engine.effectPeaks(track, effect: effect)
             guard peaks.count >= 2 else { return }
-            let decay = pow(10.0, -TrackMeterLevel.releaseDecibelsPerSecond / (30 * 20))
+            let now = ProcessInfo.processInfo.systemUptime
+            let decay = pow(10.0, floorDB * (now - lastMeterTime) / (20 * TrackMeterLevel.releaseSeconds))
+            lastMeterTime = now
             var next = input * decay
             for channel in 0..<2 {
                 next[channel] = max(next[channel], Double(peaks[channel]))
@@ -289,6 +308,7 @@ struct EffectVerticalMeters: View {
     let effect: String
     @StateObject private var input = TrackMeterLevel()
     @StateObject private var output = TrackMeterLevel()
+    @State private var lastMeterTime = ProcessInfo.processInfo.systemUptime
     @State private var clock = Timer.publish(every: 1.0/30,on: .main,in: .common).autoconnect()
     var body: some View {
         HStack(spacing: 9) {
@@ -298,8 +318,11 @@ struct EffectVerticalMeters: View {
         }.frame(width: 104,height: 145)
         .onReceive(clock) { _ in
             let values = StemAudioPlayback.shared.effectPeaks(track,effect: effect)
-            input.update(left: Double(values[0]),right: Double(values[1]),elapsed: 1.0/30)
-            output.update(left: Double(values[2]),right: Double(values[3]),elapsed: 1.0/30)
+            let now = ProcessInfo.processInfo.systemUptime
+            let elapsed = now - lastMeterTime
+            lastMeterTime = now
+            input.update(left: Double(values[0]),right: Double(values[1]),elapsed: elapsed)
+            output.update(left: Double(values[2]),right: Double(values[3]),elapsed: elapsed)
         }
     }
     private func bars(_ values: SIMD2<Double>, title: String) -> some View {

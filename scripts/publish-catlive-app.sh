@@ -19,7 +19,7 @@ esac
 BRANCH="$(git branch --show-current)"
 [[ -n "$BRANCH" ]] || { echo 'Selecione uma branch antes de continuar.' >&2; exit 1; }
 VERSION="${1:-}"
-if [[ -z "$VERSION" ]]; then read -r -p 'Versão do CatLive (ex.: 1.16): ' VERSION; fi
+if [[ -z "$VERSION" ]]; then read -r -p 'Versão do CatLive [2.02]: ' VERSION; VERSION=${VERSION:-2.02}; fi
 VERSION="${VERSION#v}"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]{2}$ ]] || { echo 'Use X.XX (ex.: 1.08).' >&2; exit 1; }
 MESSAGE="${2:-}"

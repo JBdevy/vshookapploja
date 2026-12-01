@@ -1,6 +1,9 @@
 #import "JarasEffects.h"
 #include "JarasOutputChannelMap.hpp"
 #include "JarasRealtimeClock.hpp"
+#include "../../Core/Tracks/OverlapCrossfade.hpp"
+#include "../../Core/Audio/RealtimeBorrowedPointer.hpp"
+#include "../../Core/Audio/DiskIOActivity.hpp"
 #include "../../Core/Include/CatDynamicsDSP.hpp"
 #include "CatMIDISequenceBridge.h"
 #include "../../Core/Audio/CreativeEffects.hpp"
@@ -25,6 +28,10 @@
 #include "JarasPadSource.inc"
 
 #include "../../Core/MIDI/ChordName.hpp"
+
+void JarasBeginAudioDiskIO(void) { catlive::audio::diskIOActivity.begin(); }
+void JarasEndAudioDiskIO(void) { catlive::audio::diskIOActivity.end(); }
+int64_t JarasAudioDiskOccupiedNanoseconds(void) { return catlive::audio::diskIOActivity.occupiedNanoseconds(); }
 
 @implementation JarasRemoteMainAudio {
     jaras::audio::RemoteMainAudio audio;
@@ -149,9 +156,11 @@ static void updateEffectSilenceFlag(AudioUnitRenderActionFlags* flags,
 struct StereoLevelPeaks {
     std::atomic<bool> enabled{false};
     std::array<std::atomic<float>,2> peaks{};
+    std::atomic<float> meanMagnitude{0};
     StereoLevelPeaks() { for(auto& peak:peaks) peak.store(0,std::memory_order_relaxed); }
     void capture(const AudioBufferList *buffers,unsigned frames) {
         if(!enabled.load(std::memory_order_relaxed) || !frames || !buffers->mNumberBuffers) return;
+        float level=0;
         for(unsigned ch=0;ch<2;++ch) {
             const auto& buffer=buffers->mBuffers[std::min(ch,buffers->mNumberBuffers-1)];
             auto data=static_cast<const float*>(buffer.mData);
@@ -162,11 +171,19 @@ struct StereoLevelPeaks {
             vDSP_maxmgv(data,stride,&peak,frames);
             float old=peaks[ch].load(std::memory_order_relaxed);
             while(peak>old && !peaks[ch].compare_exchange_weak(old,peak,std::memory_order_relaxed)) {}
+            if (peak > 0.0001f) {
+                float channelMean=0;
+                vDSP_meamgv(data,stride,&channelMean,frames);
+                level=std::max(level,channelMean);
+            }
         }
+        float old=meanMagnitude.load(std::memory_order_relaxed);
+        while(level>old && !meanMagnitude.compare_exchange_weak(old,level,std::memory_order_relaxed)) {}
     }
     float take(NSUInteger channel) {
         return channel<peaks.size() ? peaks[channel].exchange(0,std::memory_order_relaxed) : 0;
     }
+    float takeMeanMagnitude() { return meanMagnitude.exchange(0,std::memory_order_relaxed); }
 };
 // Storage is prepared on the control thread. The render block uses only
 // bounded arithmetic and atomic snapshots, never locks, files or allocations.
@@ -243,7 +260,7 @@ struct VoiceGainKernel {
     float current=1;
     std::atomic<bool> resetRequested{true};
     unsigned capacity=0, channels=0;
-    std::vector<float> silence;
+    std::unique_ptr<float[]> silence;
 };
 @interface JarasVoiceGainUnit : AUAudioUnit {
 @public VoiceGainKernel gain;
@@ -268,7 +285,9 @@ struct VoiceGainKernel {
     if(![super allocateRenderResourcesAndReturnError:error]) return NO;
     gain.sampleRate=_output.format.sampleRate;
     gain.capacity=self.maximumFramesToRender; gain.channels=_output.format.channelCount;
-    gain.silence.assign(gain.capacity*gain.channels,0);
+    // The silent branch clears the entire returned range before handing it to
+    // the host. Reserve the fallback without writing every idle voice's pages.
+    gain.silence.reset(new float[size_t(gain.capacity)*gain.channels]);
     gain.resetRequested.store(true,std::memory_order_release);
     return YES;
 }
@@ -281,7 +300,7 @@ struct VoiceGainKernel {
         if(!state->enabled.load(std::memory_order_acquire)) {
             for(unsigned ch=0;ch<output->mNumberBuffers && ch<state->channels;++ch) {
                 auto& buffer=output->mBuffers[ch];
-                if(!buffer.mData) buffer.mData=state->silence.data()+ch*state->capacity;
+                if(!buffer.mData) buffer.mData=state->silence.get()+ch*state->capacity;
                 buffer.mDataByteSize=frames*sizeof(float)*buffer.mNumberChannels;
                 memset(buffer.mData,0,buffer.mDataByteSize);
             }
@@ -353,7 +372,23 @@ struct VoiceGainKernel {
 // Sample-clock item envelope, independent of UI timers and repeated source
 // segments. The control thread publishes bounded atomic snapshots; rendering
 // never allocates, locks, or rebuilds the graph.
+#include "../../Core/Audio/WaveLFO.hpp"
 struct ItemFadeKernel {
+    jaras::WaveLFO wave;
+    std::vector<jaras::overlap::Ramp> envelope;
+    catlive::audio::RealtimeBorrowedPointer<std::vector<jaras::overlap::Ramp>> publishedEnvelope;
+    std::atomic<bool> hasEnvelope{false};
+    void setEnvelope(NSData *data) {
+        using Ramp = jaras::overlap::Ramp;
+        hasEnvelope.store(false);
+        publishedEnvelope.withdrawAndWait();
+        envelope.resize(data.length / sizeof(Ramp));
+        if (!envelope.empty()) {
+            memcpy(envelope.data(), data.bytes, envelope.size()*sizeof(Ramp));
+            publishedEnvelope.publish(&envelope);
+            hasEnvelope.store(true);
+        }
+    }
     std::atomic<uint64_t> boundaryHost{0};
     void gate(AudioBufferList* buffers,unsigned frames,const AudioTimeStamp* time) {
         const auto physical = jaras::physicalRenderTime(*time, rate); time = &physical;
@@ -369,20 +404,21 @@ struct ItemFadeKernel {
             }
         }
     }
-    std::array<std::atomic<double>,10> pending{};
+    static constexpr size_t parameterCount = 16;
+    std::array<std::atomic<double>,parameterCount> pending{};
     std::atomic<unsigned> generation{0};
     unsigned consumedGeneration=~0u;
-    double parameters[10]{0,0,0,0,0,0,1,1,1,1};
+    std::array<double,parameterCount> parameters{0,0,0,0,0,0,1,1,1,1};
     double rate=48000;
     const double hostSecondsPerTick=[] {
         mach_timebase_info_data_t timebase{};
         mach_timebase_info(&timebase);
         return double(timebase.numer)/double(timebase.denom)*1e-9;
     }();
-    void configure(double in,double out,double duration,double position,uint64_t host,double sample,double inCurve=0,double inS=1,double outCurve=0,double outS=1) {
+    void configure(double in,double out,double duration,double position,uint64_t host,double sample,double inCurve=0,double inS=1,double outCurve=0,double outS=1, bool waveEnabled=false,double attack=0,double hold=0,double decay=0,double sustain=1,double release=0) {
         generation.fetch_add(1,std::memory_order_acq_rel);
-        const double values[]={in,out,duration,position,host?double(host)*hostSecondsPerTick:0,sample,std::exp2(4*std::clamp(inCurve,-1.,1.)),std::clamp(inS,-1.,1.),std::exp2(4*std::clamp(outCurve,-1.,1.)),std::clamp(outS,-1.,1.)};
-        for(unsigned i=0;i<10;++i) pending[i].store(values[i],std::memory_order_relaxed);
+        const std::array<double,parameterCount> values={in,out,duration,position,host?double(host)*hostSecondsPerTick:0,sample,std::exp2(4*std::clamp(inCurve,-1.,1.)),std::clamp(inS,-1.,1.),std::exp2(4*std::clamp(outCurve,-1.,1.)),std::clamp(outS,-1.,1.),waveEnabled ? 1. : 0.,attack,hold,decay,sustain,release};
+        for(size_t i=0;i<values.size();++i) pending[i].store(values[i],std::memory_order_relaxed);
         generation.fetch_add(1,std::memory_order_release);
     }
     static double curve(double t) { t=std::clamp(t,0.0,1.0); return t*t*(3-2*t); }
@@ -391,13 +427,18 @@ struct ItemFadeKernel {
         const auto physical = jaras::physicalRenderTime(*time, rate); time = &physical;
         const auto before=generation.load(std::memory_order_acquire);
         if(!(before&1) && before!=consumedGeneration) {
-            double values[10];
-            for(unsigned i=0;i<10;++i) values[i]=pending[i].load(std::memory_order_relaxed);
-            if(generation.load(std::memory_order_acquire)==before) { std::copy(values,values+10,parameters); consumedGeneration=before; }
+            std::array<double,parameterCount> values;
+            for(size_t i=0;i<values.size();++i) values[i]=pending[i].load(std::memory_order_relaxed);
+            if(generation.load(std::memory_order_acquire)==before) {
+                parameters = values;
+                wave = values[10] ? jaras::WaveLFO::prepare(values[2], values[11], values[12], values[13], values[14], values[15]) : jaras::WaveLFO{};
+                consumedGeneration=before;
+            }
         }
         const double duration=parameters[2];
         const double in=std::min(duration,parameters[0]), out=std::min(duration,parameters[1]);
-        if(duration<=0 || (in<=0 && out<=0)) return;
+        const bool overlap = hasEnvelope.load(std::memory_order_acquire);
+        if(duration<=0 || (in<=0 && out<=0 && !overlap && !wave.enabled)) return;
         double position=parameters[3];
         if(parameters[4]>0 && (time->mFlags&kAudioTimeStampHostTimeValid))
             position+=double(time->mHostTime)*hostSecondsPerTick-parameters[4];
@@ -405,11 +446,13 @@ struct ItemFadeKernel {
         else return;
         // Outside both edge ramps the envelope is exactly unity. Keep the
         // original sample loop for blocks crossing an edge or overlapping fades.
-        if(!frames || ((in<=0 || position>=in) &&
+        if(!frames || (!overlap && !wave.enabled && (in<=0 || position>=in) &&
            (out<=0 || duration-(position+double(frames-1)/rate)>=out))) return;
+        auto lease = publishedEnvelope.read();
+        const auto *ramps = lease.get();
         for(unsigned frame=0;frame<frames;++frame) {
             const double t=position+double(frame)/rate;
-            const float gain=float((in>0?shaped(t/in,parameters[6],parameters[7]):1)*(out>0?shaped((duration-t)/out,parameters[8],parameters[9]):1));
+            const float gain=float(wave.gain(t)*(ramps ? jaras::overlap::gain(*ramps,t) : 1.)*(in>0?shaped(t/in,parameters[6],parameters[7]):1)*(out>0?shaped((duration-t)/out,parameters[8],parameters[9]):1));
             for(unsigned ch=0;ch<buffers->mNumberBuffers;++ch) {
                 auto& buffer=buffers->mBuffers[ch]; auto data=static_cast<float*>(buffer.mData);
                 if(!data) continue;
@@ -418,7 +461,21 @@ struct ItemFadeKernel {
         }
     }
 };
-static constexpr unsigned kSections=160;
+struct EQSection {
+    using Coefficients = std::array<double, 5>;
+    std::array<std::atomic<double>, 5> pending{};
+    Coefficients staged{}, desired{}, coefficients{};
+    // Direct-form histories retain their meaning when coefficients change.
+    struct History { double x1=0, x2=0, y1=0, y2=0; };
+    std::array<History, 2> history{};
+};
+struct EQStorage {
+    explicit EQStorage(size_t capacity) : sections(capacity) {}
+    std::vector<EQSection> sections;
+    // Earlier allocations remain valid if a render observed them just before
+    // publication. Geometric growth bounds their total size.
+    std::unique_ptr<EQStorage> previous;
+};
 struct EQKernel {
     ItemFadeKernel fade;
     jaras::PadGateRelease padRelease;
@@ -426,16 +483,13 @@ struct EQKernel {
     StereoLevelPeaks outputPeaks;
     std::unique_ptr<EffectAnalysis> inputStorage, outputStorage;
     std::atomic<EffectAnalysis*> inputAnalysis{nullptr}, outputAnalysis{nullptr};
-    std::array<std::array<std::atomic<double>,5>,kSections> pending;
-    double coefficients[kSections][5] = {};
-    // Direct-form histories retain their meaning when coefficients change.
-    // Transposed-II accumulator histories depend on the previous coefficients
-    // and turn a parameter edit into an impulse even for a constant input.
-    double x1[2][kSections] = {}, x2[2][kSections] = {}, y1[2][kSections] = {}, y2[2][kSections] = {};
+    std::unique_ptr<EQStorage> storage;
+    std::atomic<EQStorage *> published{nullptr};
+    EQStorage *renderStorage=nullptr;
     double coefficientSmoothing = -std::expm1(-1.0/(48000.0*0.005));
-    std::atomic<unsigned> count{0}, generation{0};
-    double desired[kSections][5] = {};
-    unsigned activeSections=0;
+    std::atomic<size_t> count{0};
+    std::atomic<unsigned> generation{0};
+    size_t activeSections=0;
     unsigned consumedGeneration=~0u;
     bool coefficientsSettled=false;
     std::atomic<unsigned> effectChannels{3};
@@ -459,7 +513,57 @@ struct EQKernel {
     unsigned inputRampRemaining=0;
     bool inputGainInitialized=false;
     double mix=0;
-    EQKernel() { for(unsigned n=0;n<kSections;n++) for(unsigned j=0;j<5;j++) { pending[n][j].store(j==0?1:0); coefficients[n][j]=j==0?1:0; desired[n][j]=j==0?1:0; } }
+    void configure(NSArray<NSArray<NSNumber *> *> *values, bool on) {
+        const auto requested=values.count;
+        const auto capacity=storage ? storage->sections.size() : 0;
+        if (requested>capacity) {
+            auto expanded=std::make_unique<EQStorage>(std::max<size_t>(8, std::max<size_t>(requested, capacity*2)));
+            expanded->previous=std::move(storage);
+            storage=std::move(expanded);
+        }
+        generation.fetch_add(1,std::memory_order_acq_rel);
+        for (size_t n=0; n<requested; ++n) {
+            auto &pending=storage->sections[n].pending;
+            const auto value=values[n];
+            for (size_t j=0; j<pending.size(); ++j)
+                pending[j].store(value.count==5 ? value[j].doubleValue : (j==0 ? 1.0 : 0.0),std::memory_order_relaxed);
+        }
+        published.store(storage.get(),std::memory_order_release);
+        count.store(requested,std::memory_order_release);
+        enabled.store(on,std::memory_order_relaxed);
+        generation.fetch_add(1,std::memory_order_release);
+    }
+    void clearHistory(unsigned channel) {
+        for (size_t n=0; n<activeSections; ++n) renderStorage->sections[n].history[channel]={};
+    }
+    void updateCoefficients() {
+        const auto before=generation.load(std::memory_order_acquire);
+        if ((before&1)!=0 || before==consumedGeneration) return;
+        const auto requested=count.load(std::memory_order_acquire);
+        auto *next=published.load(std::memory_order_acquire);
+        for (size_t n=0; n<requested; ++n) {
+            auto &section=next->sections[n];
+            for (size_t j=0; j<section.staged.size(); ++j)
+                section.staged[j]=section.pending[j].load(std::memory_order_relaxed);
+        }
+        if (generation.load(std::memory_order_acquire)!=before) return;
+        for (size_t n=0; n<requested; ++n) {
+            auto &section=next->sections[n];
+            section.desired=section.staged;
+            // A new filter starts with its real coefficients and clean history.
+            if (mix==0 || n>=activeSections) {
+                section.coefficients=section.desired;
+                section.history={};
+            } else if (next!=renderStorage) {
+                section.coefficients=renderStorage->sections[n].coefficients;
+                section.history=renderStorage->sections[n].history;
+            }
+        }
+        renderStorage=next;
+        activeSections=requested;
+        consumedGeneration=before;
+        coefficientsSettled=false;
+    }
     void process(AudioBufferList *buffers, unsigned frames) {
         if (padReleaseRequested.exchange(false, std::memory_order_acq_rel)) padRelease.begin(sampleRate);
         if (padRelease.started) {
@@ -474,7 +578,7 @@ struct EQKernel {
             if (padRelease.finished()) padReleaseComplete.store(true, std::memory_order_release);
         }
         if (resetRequested.exchange(false, std::memory_order_acq_rel)) {
-            for (unsigned ch=0; ch<2; ++ch) for (unsigned n=0; n<kSections; ++n) x1[ch][n]=x2[ch][n]=y1[ch][n]=y2[ch][n]=0;
+            for (unsigned ch=0; ch<2; ++ch) clearHistory(ch);
             inputGainInitialized=false;
             inputRampRemaining=0;
         }
@@ -532,43 +636,24 @@ struct EQKernel {
                 scaleAudioBlock(data+frame,frames-frame,scale);
             }
         }
-        const auto before=generation.load(std::memory_order_acquire);
-        const auto requested=std::min(kSections,count.load(std::memory_order_acquire));
         const bool on=enabled.load(std::memory_order_relaxed);
         if(!on && mix==0) return;
-        double target[kSections][5];
-        if((before&1)==0 && before!=consumedGeneration) {
-            for(unsigned n=0;n<requested;n++) for(unsigned j=0;j<5;j++) target[n][j]=pending[n][j].load(std::memory_order_relaxed);
-            if(generation.load(std::memory_order_acquire)==before) {
-                const auto previousSections=activeSections;
-                activeSections=requested;
-                consumedGeneration=before; coefficientsSettled=false;
-                for(unsigned n=0;n<requested;n++) {
-                    // A newly inserted filter has no meaningful previous state.
-                    // Interpolating its denominator from identity creates a
-                    // different resonant filter before the requested EQ exists.
-                    const bool fresh = mix==0 || n>=previousSections;
-                    for(unsigned j=0;j<5;j++) {
-                        desired[n][j]=target[n][j];
-                        if(fresh) coefficients[n][j]=target[n][j];
-                    }
-                    if(fresh) for(unsigned ch=0;ch<2;ch++) x1[ch][n]=x2[ch][n]=y1[ch][n]=y2[ch][n]=0;
-                }
-            }
-        }
+        updateCoefficients();
         const unsigned channels=effectChannels.load(std::memory_order_relaxed);
-        const auto sections=activeSections;
-        if(on && mix==0) for(unsigned ch=0;ch<2;ch++) for(unsigned n=0;n<sections;n++) x1[ch][n]=x2[ch][n]=y1[ch][n]=y2[ch][n]=0;
+        if(on && mix==0) for(unsigned ch=0;ch<2;ch++) clearHistory(ch);
         for(unsigned frame=0;frame<frames;frame++) {
             const double targetMix=on?1.0:0.0;
             if(mix!=targetMix) { mix += (targetMix-mix)*0.02; if(std::abs(targetMix-mix)<(on?1e-14:1e-6)) mix=targetMix; }
             if(!coefficientsSettled) {
                 coefficientsSettled=true;
-                for(unsigned n=0;n<sections;n++) for(unsigned j=0;j<5;j++) {
-                    auto& value=coefficients[n][j]; const auto target=desired[n][j];
-                    value+=(target-value)*coefficientSmoothing;
-                    if(std::abs(target-value)<1e-14*std::max(1.0,std::abs(target))) value=target;
-                    else coefficientsSettled=false;
+                for(size_t n=0;n<activeSections;n++) {
+                    auto &section=renderStorage->sections[n];
+                    for(size_t j=0;j<section.coefficients.size();j++) {
+                        auto &value=section.coefficients[j]; const auto target=section.desired[j];
+                        value+=(target-value)*coefficientSmoothing;
+                        if(std::abs(target-value)<1e-14*std::max(1.0,std::abs(target))) value=target;
+                        else coefficientsSettled=false;
+                    }
                 }
             }
             for(unsigned ch=0;ch<std::min(2u,buffers->mNumberBuffers);ch++) {
@@ -578,27 +663,28 @@ struct EQKernel {
                 if(!std::isfinite(dry)) {
                     // An invalid upstream sample must not poison the recursive
                     // history, or survive recovery through the dry/wet blend.
-                    for(unsigned n=0;n<sections;n++) x1[ch][n]=x2[ch][n]=y1[ch][n]=y2[ch][n]=0;
+                    clearHistory(ch);
                     data[frame]=0;
                     continue;
                 }
                 double value=dry;
-                for(unsigned n=0;n<sections;n++) {
-                    auto k=coefficients[n];
-                    const double out=k[0]*value+k[1]*x1[ch][n]+k[2]*x2[ch][n]-k[3]*y1[ch][n]-k[4]*y2[ch][n];
-                    x2[ch][n]=x1[ch][n]; x1[ch][n]=value;
-                    y2[ch][n]=y1[ch][n]; y1[ch][n]=out;
+                for(size_t n=0;n<activeSections;n++) {
+                    auto &section=renderStorage->sections[n];
+                    const auto &k=section.coefficients;
+                    auto &history=section.history[ch];
+                    const double out=k[0]*value+k[1]*history.x1+k[2]*history.x2-k[3]*history.y1-k[4]*history.y2;
+                    history={value,history.x1,out,history.y1};
                     value=out;
                 }
                 if(!std::isfinite(value)) {
-                    for(unsigned n=0;n<sections;n++) x1[ch][n]=x2[ch][n]=y1[ch][n]=y2[ch][n]=0;
+                    clearHistory(ch);
                     value=0;
                 }
                 const float rendered=float(dry+(value-dry)*mix);
                 if(!std::isfinite(rendered)) {
                     // The double cascade can still overflow when narrowed to
                     // Float32. Contain this sample and recover on the next one.
-                    for(unsigned n=0;n<sections;n++) x1[ch][n]=x2[ch][n]=y1[ch][n]=y2[ch][n]=0;
+                    clearHistory(ch);
                     data[frame]=0;
                 } else data[frame]=rendered;
             }
@@ -655,10 +741,13 @@ struct EQKernel {
 + (void)setOutputMeteringEnabled:(AVAudioUnitEffect *)node enabled:(BOOL)enabled {
     auto &peaks=((JarasEQAudioUnit *)node.AUAudioUnit)->kernel.outputPeaks;
     peaks.enabled.store(enabled,std::memory_order_relaxed);
-    if(!enabled) { peaks.take(0); peaks.take(1); }
+    if(!enabled) { peaks.take(0); peaks.take(1); peaks.takeMeanMagnitude(); }
 }
 + (float)takeOutputPeak:(AVAudioUnitEffect *)node channel:(NSUInteger)channel {
     return ((JarasEQAudioUnit *)node.AUAudioUnit)->kernel.outputPeaks.take(channel);
+}
++ (float)takeOutputMeanMagnitude:(AVAudioUnitEffect *)node {
+    return ((JarasEQAudioUnit *)node.AUAudioUnit)->kernel.outputPeaks.takeMeanMagnitude();
 }
 + (AVAudioUnitEffect *)makeNode {
     static dispatch_once_t once;
@@ -667,13 +756,7 @@ struct EQKernel {
     return [[AVAudioUnitEffect alloc] initWithAudioComponentDescription:d];
 }
 + (void)configure:(AVAudioUnitEffect *)node coefficients:(NSArray<NSArray<NSNumber *> *> *)values enabled:(BOOL)enabled {
-    JarasEQAudioUnit *unit=(JarasEQAudioUnit *)node.AUAudioUnit;
-    unit->kernel.generation.fetch_add(1,std::memory_order_acq_rel);
-    auto count=std::min<NSUInteger>(kSections,values.count);
-    for(NSUInteger n=0;n<count;n++) if(values[n].count==5) for(unsigned j=0;j<5;j++) unit->kernel.pending[n][j].store(values[n][j].doubleValue,std::memory_order_relaxed);
-    unit->kernel.count.store((unsigned)count,std::memory_order_release);
-    unit->kernel.enabled.store(enabled,std::memory_order_relaxed);
-    unit->kernel.generation.fetch_add(1,std::memory_order_release);
+    ((JarasEQAudioUnit *)node.AUAudioUnit)->kernel.configure(values,enabled);
 }
 + (void)setEffectChannels:(AVAudioUnitEffect *)node mask:(NSUInteger)mask {
     ((JarasEQAudioUnit *)node.AUAudioUnit)->kernel.effectChannels.store(unsigned(mask) & 3u, std::memory_order_relaxed);
@@ -687,9 +770,29 @@ struct EQKernel {
 + (BOOL)isPadReleaseComplete:(AVAudioUnitEffect *)node {
     return ((JarasEQAudioUnit *)node.AUAudioUnit)->kernel.padReleaseComplete.load(std::memory_order_acquire);
 }
++ (NSDictionary<NSString *, NSData *> *)overlapEnvelopes:(NSArray<NSArray *> *)items {
+    std::vector<jaras::overlap::Item> entries;
+    for (NSArray *item in items) entries.push_back({[item[0] UTF8String], [item[1] doubleValue], [item[2] doubleValue]});
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    for (const auto &[id, ramps] : jaras::overlap::compile(std::move(entries)))
+        result[[NSString stringWithUTF8String:id.c_str()]] = [NSData dataWithBytes:ramps.data() length:ramps.size()*sizeof(jaras::overlap::Ramp)];
+    return result;
+}
++ (void)setOverlapEnvelope:(AVAudioUnitEffect *)node data:(NSData *)data {
+    ((JarasEQAudioUnit *)node.AUAudioUnit)->kernel.fade.setEnvelope(data);
+}
 + (void)setInputFade:(AVAudioUnitEffect *)node fadeIn:(double)fadeIn fadeOut:(double)fadeOut duration:(double)duration position:(double)position hostTime:(uint64_t)hostTime sampleTime:(double)sampleTime {
     if(!std::isfinite(fadeIn)||!std::isfinite(fadeOut)||!std::isfinite(duration)||!std::isfinite(position)||!std::isfinite(sampleTime)) return;
     ((JarasEQAudioUnit *)node.AUAudioUnit)->kernel.fade.configure(std::max(0.0,fadeIn),std::max(0.0,fadeOut),std::max(0.0,duration),position,hostTime,sampleTime);
+}
++ (void)setInputFade:(AVAudioUnitEffect *)node fadeIn:(double)fadeIn fadeOut:(double)fadeOut fadeInCurve:(double)inCurve fadeInSCurve:(double)inS fadeOutCurve:(double)outCurve fadeOutSCurve:(double)outS duration:(double)duration position:(double)position hostTime:(uint64_t)hostTime sampleTime:(double)sampleTime waveEnabled:(BOOL)waveEnabled attack:(double)attack decay:(double)decay sustain:(double)sustain release:(double)release {
+    [self setInputFade:node fadeIn:fadeIn fadeOut:fadeOut fadeInCurve:inCurve fadeInSCurve:inS fadeOutCurve:outCurve fadeOutSCurve:outS
+              duration:duration position:position hostTime:hostTime sampleTime:sampleTime waveEnabled:waveEnabled attack:attack hold:0
+                 decay:decay sustain:sustain release:release];
+}
++ (void)setInputFade:(AVAudioUnitEffect *)node fadeIn:(double)fadeIn fadeOut:(double)fadeOut fadeInCurve:(double)inCurve fadeInSCurve:(double)inS fadeOutCurve:(double)outCurve fadeOutSCurve:(double)outS duration:(double)duration position:(double)position hostTime:(uint64_t)hostTime sampleTime:(double)sampleTime waveEnabled:(BOOL)waveEnabled attack:(double)attack hold:(double)hold decay:(double)decay sustain:(double)sustain release:(double)release {
+    ((JarasEQAudioUnit *)node.AUAudioUnit)->kernel.fade.configure(fadeIn, fadeOut, duration, position, hostTime, sampleTime,
+        inCurve, inS, outCurve, outS, waveEnabled, attack, hold, decay, sustain, release);
 }
 + (void)setInputFade:(AVAudioUnitEffect *)node fadeIn:(double)fadeIn fadeOut:(double)fadeOut fadeInCurve:(double)inCurve fadeInSCurve:(double)inS fadeOutCurve:(double)outCurve fadeOutSCurve:(double)outS duration:(double)duration position:(double)position hostTime:(uint64_t)hostTime sampleTime:(double)sampleTime {
     if(!std::isfinite(fadeIn)||!std::isfinite(fadeOut)||!std::isfinite(duration)||!std::isfinite(position)||!std::isfinite(sampleTime)||!std::isfinite(inCurve)||!std::isfinite(inS)||!std::isfinite(outCurve)||!std::isfinite(outS)) return;
@@ -709,7 +812,7 @@ struct EQKernel {
     if(std::isfinite(gain)) ((JarasEQAudioUnit *)node.AUAudioUnit)->kernel.inputGain.store(std::clamp(gain,0.0,std::pow(10.0,24.0/20.0)),std::memory_order_relaxed);
 }
 + (void)setItemGain:(AVAudioUnitEffect *)node gain:(double)gain {
-    if(std::isfinite(gain)) ((JarasEQAudioUnit *)node.AUAudioUnit)->kernel.itemGain.store(gain<=0?0:std::clamp(gain,std::pow(10.0,-96.0/20.0),std::pow(10.0,24.0/20.0)),std::memory_order_relaxed);
+    if(std::isfinite(gain)) ((JarasEQAudioUnit *)node.AUAudioUnit)->kernel.itemGain.store(gain<=0?0:std::clamp(gain,std::pow(10.0,-96.0/20.0),std::pow(10.0,30.0/20.0)),std::memory_order_relaxed);
 }
 + (void)setAnalysisEnabled:(AVAudioUnitEffect *)node enabled:(BOOL)enabled {
     auto &kernel=((JarasEQAudioUnit *)node.AUAudioUnit)->kernel;
@@ -1413,10 +1516,13 @@ struct ChannelRouteKernel {
 + (void)setInputMeteringEnabled:(AVAudioUnitEffect *)node enabled:(BOOL)enabled {
     auto &peaks=((JarasChannelRouteUnit *)node.AUAudioUnit)->route.inputPeaks;
     peaks.enabled.store(enabled,std::memory_order_relaxed);
-    if(!enabled) { peaks.take(0); peaks.take(1); }
+    if(!enabled) { peaks.take(0); peaks.take(1); peaks.takeMeanMagnitude(); }
 }
 + (float)takeInputPeak:(AVAudioUnitEffect *)node channel:(NSUInteger)channel {
     return ((JarasChannelRouteUnit *)node.AUAudioUnit)->route.inputPeaks.take(channel);
+}
++ (float)takeInputMeanMagnitude:(AVAudioUnitEffect *)node {
+    return ((JarasChannelRouteUnit *)node.AUAudioUnit)->route.inputPeaks.takeMeanMagnitude();
 }
 + (AVAudioUnitEffect *)makeNode {
     static dispatch_once_t once;
@@ -1534,8 +1640,8 @@ namespace {
 struct CreativeKernel {
     std::atomic<float> reductionDB{0};
     std::unique_ptr<jaras::audio::CreativeEffectDSP> dsp;
-    std::array<std::atomic<double>,4> pending{};
-    std::array<double,4> values{};
+    std::array<std::atomic<double>,jaras::audio::graphicEQParameterCount> pending{};
+    std::array<double,jaras::audio::graphicEQParameterCount> values{};
     std::atomic<unsigned> revision{0};
     unsigned consumed=0;
     std::atomic<bool> enabled{false}, resetRequested{false};
@@ -1550,7 +1656,7 @@ struct CreativeKernel {
         if(!enabled.load(std::memory_order_relaxed) || buffers->mNumberBuffers < 1) return;
         auto serial=revision.load(std::memory_order_acquire);
         if (!(serial&1u) && serial!=consumed) {
-            std::array<double,4> next{};
+            decltype(values) next{};
             for(unsigned n=0;n<next.size();++n) next[n]=pending[n].load(std::memory_order_relaxed);
             if(serial==revision.load(std::memory_order_acquire)) { values=next; consumed=serial; }
         }
@@ -1754,7 +1860,7 @@ struct PitchFormantKernel {
     std::vector<jaras::PluginTempoMap::Point> sections;
     sections.reserve(points.count);
     for(NSDictionary<NSString *,NSNumber *> *point in points)
-        sections.push_back({point[@"seconds"].doubleValue,point[@"bpm"].doubleValue,point[@"beats"].intValue,point[@"unit"].intValue});
+        sections.push_back({point[@"seconds"].doubleValue,point[@"bpm"].doubleValue,point[@"beats"].intValue,point[@"unit"].intValue,point[@"bpmSlope"].doubleValue});
     k.tempos.push_back(std::make_unique<jaras::PluginTempoMap>(std::move(sections)));
     k.tempo.store(k.tempos.back().get(),std::memory_order_release);
 }
@@ -1762,3 +1868,27 @@ struct PitchFormantKernel {
     ((JarasCreativeAudioUnit *)node.AUAudioUnit)->kernel.clock.publish(position,clock,playing,start,end,tempo);
 }
 @end
+
+#include "JarasConvolution.inc"
+
+BOOL JarasRequestNativePlaybackReset(AVAudioUnit *node) {
+    AUAudioUnit *unit = node.AUAudioUnit;
+    if ([unit isKindOfClass:JarasVoiceGainUnit.class]) {
+        ((JarasVoiceGainUnit *)unit)->gain.resetRequested.store(true, std::memory_order_release);
+    } else if ([unit isKindOfClass:JarasEQAudioUnit.class]) {
+        ((JarasEQAudioUnit *)unit)->kernel.resetRequested.store(true, std::memory_order_release);
+        if ([unit isKindOfClass:CatItemEQCompressorAudioUnit.class])
+            ((CatItemEQCompressorAudioUnit *)unit)->compressorKernel.resetRequested.store(true, std::memory_order_release);
+    } else if ([unit isKindOfClass:JarasDynamicsAudioUnit.class]) {
+        ((JarasDynamicsAudioUnit *)unit)->kernel.resetRequested.store(true, std::memory_order_release);
+    } else if ([unit isKindOfClass:JarasPitchFormantUnit.class]) {
+        ((JarasPitchFormantUnit *)unit)->kernel.resetRequested.store(true, std::memory_order_release);
+    } else if ([unit isKindOfClass:JarasConvolutionUnit.class]) {
+        ((JarasConvolutionUnit *)unit)->kernel.resetRequested.store(true, std::memory_order_relaxed);
+    } else if ([unit isKindOfClass:JarasCreativeAudioUnit.class]) {
+        ((JarasCreativeAudioUnit *)unit)->kernel.resetRequested.store(true, std::memory_order_release);
+    } else {
+        return NO;
+    }
+    return YES;
+}

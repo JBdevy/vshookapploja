@@ -1,3 +1,4 @@
+#include "../Tracks/ElasticTime.hpp"
 #include <map>
 #include <functional>
 #include "Models.hpp"
@@ -219,7 +220,10 @@ void orderSpecialTracks(Project& project) {
     for (auto& song : project.songs) if (song.markers) {
         std::set<ID> endpoints;
         for (const auto& part : song.parts) for (const auto& loop : part.multiLoops) { endpoints.insert(loop.marker1); endpoints.insert(loop.marker2); }
-        for (auto& marker : *song.markers) if (!marker.tempoBPM && endpoints.count(marker.id)) { marker.section = true; marker.loopSection = true; }
+        for (auto& marker : *song.markers) if (!marker.tempoBPM) {
+            if (endpoints.count(marker.id)) { marker.section = true; marker.loopSection = true; }
+            if (marker.section.value_or(false) && marker.loopSection.value_or(false)) marker.color = loopSectionColor;
+        }
     }
     const auto rank = [](const Track& track) {
         return track.role.id == "programChange" ? -1 : track.role.id == "timecode" ? 0 : track.role.id == "teleprompt" ? 1 : track.role.id == "teleprompt2" ? 2 : track.role.id == "chords" ? 3 : track.role.id == "vinhetas" ? 4 : track.role.id == "generatedClick" ? 5 : track.role.id == "video" ? 6 : 7;
@@ -272,6 +276,7 @@ void validateClipFXJSON(const std::string& json) {
         "Instruments", "Drummer Pad 16", "Drummer Pad 48", "Arpeggiator", "EQ", "Compressor", "Pitch", "Delay", "Reverb", "Limiter", "CatLive Trigger", "Cat Gate", "CatStemSeparation 5"
     };
     auto available = nativeKinds;
+    available.insert("Wave LFO"); // One amplitude envelope per item, stored directly in the chain.
     const auto registerEffects = [&](const char* field, const char* prefix) {
         const auto list = settings.find(field);
         if (list == settings.end()) return;
@@ -466,7 +471,7 @@ void validate(const Project& p) {
                 for (int layer = isTeleprompterRole(t.role) ? 1 : 0; layer < (isTeleprompterRole(t.role) ? 2 : 1); ++layer) {
                 ordered.clear();
                 for (const auto& clip : t.clips) {
-                    const bool media = clip.audioFile && clip.audioFile->path.rfind("Videos/", 0) == 0;
+                    const bool media = clip.adjustedVideo || (clip.audioFile && clip.audioFile->path.rfind("Videos/", 0) == 0);
                     if (!isTeleprompterRole(t.role) || media == (layer == 1)) ordered.push_back(&clip);
                 }
                 std::sort(ordered.begin(), ordered.end(), [](const auto* a, const auto* b) { return a->startTime < b->startTime; });
@@ -545,10 +550,10 @@ void validate(const Project& p) {
                         require(!n.id.empty() && noteIDs.insert(n.id).second && finite(n.start) && finite(n.length) && n.start>=0 && n.length>0 && n.start+n.length<=10000000 && n.pitch>=0 && n.pitch<=127 && n.velocity>=1 && n.velocity<=127 && n.channel>=1 && n.channel<=16, "Invalid MIDI note");
                     }
                 }
-                require(t.role.id != "generatedClick" || !clip.audioFile || clip.audioFile->path.rfind("Videos/", 0) == 0, "Click items use the built-in sound");
+                require(t.role.id != "generatedClick" || !clip.audioFile || clip.adjustedVideo || clip.audioFile->path.rfind("Videos/", 0) == 0, "Click items use the built-in sound");
                 require(!clip.text || textTrack, "Text items require a Teleprompter or Chords track");
                 if (clip.text) validateClipText(*clip.text);
-                const bool media = clip.audioFile && clip.audioFile->path.rfind("Videos/", 0) == 0;
+                const bool media = clip.adjustedVideo || (clip.audioFile && clip.audioFile->path.rfind("Videos/", 0) == 0);
                 // Text can retain source timing for its visual repeat seams, without audio.
                 require(!textTrack || media || (!clip.audioFile && !clip.gain && !clip.muted && clip.waveform.empty() && clip.waveformChannels.empty() && (clip.loopLength || (clip.sourceOffset == 0 && !clip.loopStart))), "Text items cannot contain audio");
                 require(!clip.fxJSON || fixed.empty() || media, "Item FX requires an audio item");
@@ -562,6 +567,18 @@ void validate(const Project& p) {
                 require(!clip.timecodeEndOffset || (finite(*clip.timecodeEndOffset) && t.role.id == "timecode"), "Invalid Timecode end span");
                 require(t.role.id != "timecode" || media || (!clip.loopStart && !clip.loopLength), "Timecode items cannot repeat their source");
                 if (clip.audioFile) files.push_back(*clip.audioFile);
+                if (clip.adjustedVideo) {
+                    const auto& v=*clip.adjustedVideo;
+                    require(clip.audioFile && !v.path.empty() && v.points.size()>=2 && v.points.front().time==0,"Invalid adjusted video");
+                    double previous=-1,source=-1;
+                    for(const auto& point:v.points){
+                        require(finite(point.time) && finite(point.source) && point.time>previous && point.source>source && point.source>=0,"Invalid adjusted video clock");
+                        previous=point.time;source=point.source;
+                    }
+                    require((!v.loopStart || (finite(*v.loopStart) && *v.loopStart>=0)) &&
+                            (!v.loopLength || (finite(*v.loopLength) && *v.loopLength>0)),"Invalid adjusted video loop");
+                    files.push_back({v.path,{}});
+                }
                 require(!clip.loopStart || (finite(*clip.loopStart) && *clip.loopStart >= 0), "Invalid loop start");
                 require(!clip.loopLength || (finite(*clip.loopLength) && *clip.loopLength > 0), "Invalid loop length");
                 require(!clip.pan || (finite(*clip.pan) && *clip.pan >= -1 && *clip.pan <= 1), "Invalid item pan");
@@ -575,6 +592,7 @@ void validate(const Project& p) {
                 require(finite(clip.startTime) && finite(clip.duration) && clip.startTime >= 0 && clip.duration > 0 && clip.startTime + clip.duration <= s.duration, "Invalid clip interval");
                 require(finite(clip.playbackRate) && clip.playbackRate >= 1.0/32 && clip.playbackRate <= 32, "Invalid clip playback rate");
                 std::set<ID> tempoReferenceIDs;
+                require(elastic::valid(clip.elasticPoints) && std::isfinite(clip.elasticSourceScale) && clip.elasticSourceScale > 0, "Invalid elastic points");
                 for(const auto& reference:clip.tempoRateReferences)
                     require(!reference.markerID.empty() && tempoReferenceIDs.insert(reference.markerID).second && finite(reference.rate) && reference.rate>0,"Invalid item tempo reference");
                 require(!clip.tempoBasePlaybackRate || (finite(*clip.tempoBasePlaybackRate) && *clip.tempoBasePlaybackRate >= 1.0/32 && *clip.tempoBasePlaybackRate <= 32), "Invalid tempo playback reference");
@@ -599,11 +617,12 @@ void validate(const Project& p) {
             require(!marker.automaticSectionRepeatCount || (*marker.automaticSectionRepeatCount >= 1 && *marker.automaticSectionRepeatCount <= 20), "Invalid automatic section repeat count");
             if (marker.tempoBPM) {
                 const int unit = marker.tempoUnit.value_or(4);
-                require(finite(*marker.tempoBPM) && *marker.tempoBPM >= 60 && *marker.tempoBPM <= 300 && marker.tempoBeats.value_or(4) >= 1 && marker.tempoBeats.value_or(4) <= 32 && (unit == 1 || unit == 2 || unit == 4 || unit == 8 || unit == 16 || unit == 32 || unit == 64) && !marker.unifiedRegionID && !marker.sourceRegionID, "Invalid tempo marker");
+                require(finite(*marker.tempoBPM) && *marker.tempoBPM >= 60 && *marker.tempoBPM <= 600 && marker.tempoBeats.value_or(4) >= 1 && marker.tempoBeats.value_or(4) <= 32 && (unit == 1 || unit == 2 || unit == 4 || unit == 8 || unit == 16 || unit == 32 || unit == 64) && !marker.unifiedRegionID && !marker.sourceRegionID, "Invalid tempo marker");
                 require(!marker.tempoTimebase || *marker.tempoTimebase == "global" || *marker.tempoTimebase == "free" || *marker.tempoTimebase == "relative", "Invalid tempo marker timebase");
-                require(!marker.tempoReferenceBPM || (finite(*marker.tempoReferenceBPM) && *marker.tempoReferenceBPM >= 60 && *marker.tempoReferenceBPM <= 300), "Invalid tempo reference");
+                require(!marker.tempoCurve || *marker.tempoCurve == "square" || *marker.tempoCurve == "linear", "Invalid tempo automation curve");
+                require(!marker.tempoReferenceBPM || (finite(*marker.tempoReferenceBPM) && *marker.tempoReferenceBPM >= 60 && *marker.tempoReferenceBPM <= 600), "Invalid tempo reference");
                 require(!marker.tempoPlaybackRate || (finite(*marker.tempoPlaybackRate) && *marker.tempoPlaybackRate > 0), "Invalid tempo playback rate");
-            } else require(!marker.tempoBeats && !marker.tempoUnit && !marker.tempoTimebase && !marker.tempoReferenceBPM && !marker.tempoPlaybackRate && !marker.regionTempoAnchor, "Invalid tempo marker");
+            } else require(!marker.tempoBeats && !marker.tempoUnit && !marker.tempoTimebase && !marker.tempoReferenceBPM && !marker.tempoPlaybackRate && !marker.regionTempoAnchor && !marker.tempoCurve, "Invalid tempo marker");
             unique(marker.id);
             require(marker.name.find_first_not_of(" \t\r\n") != std::string::npos && marker.color <= 0xffffff && finite(marker.position) && marker.position >= 0 && marker.position <= s.duration, "Invalid marker");
         }
@@ -623,8 +642,8 @@ void validate(const Project& p) {
                 require(parent != s.parts.end() && !parent->parentRegionID && parent->id != part.id && part.startTime >= parent->startTime && part.endTime <= parent->endTime, "Invalid unified region");
             }
             require(!part.color || *part.color <= 0xFFFFFF, "Invalid region color");
-            require(!part.subplayInitSeconds || (finite(*part.subplayInitSeconds) && *part.subplayInitSeconds >= 0 && *part.subplayInitSeconds <= 5), "Invalid Config Init seconds");
-            require(!part.subplayInitBars || (*part.subplayInitBars >= 1 && *part.subplayInitBars <= 5), "Invalid Config Init bars");
+            require(!part.subplayInitSeconds || (finite(*part.subplayInitSeconds) && *part.subplayInitSeconds >= 0 && *part.subplayInitSeconds <= Part::maxSubplayInitSeconds), "Invalid Config Init seconds");
+            require(!part.subplayInitBars || (*part.subplayInitBars >= 1 && *part.subplayInitBars <= Part::maxSubplayInitBars), "Invalid Config Init bars");
             require(finite(part.startTime) && finite(part.endTime) && part.startTime >= 0 && part.endTime > part.startTime && part.endTime <= s.duration, "Invalid part interval");
         }
         std::sort(regionEdges.begin(), regionEdges.end());

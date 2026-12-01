@@ -8,7 +8,7 @@ private struct ProjectionFixtureRows: Equatable {
 }
 private struct ProjectionFixtureContent {
     var extent: Double = 1_000_000
-    var contentHeight: CGFloat = 700
+    var contentHeight: CGFloat = 2400
     var layoutWidth: CGFloat = 2_000_000
     var headerBands = TimelineHeaderBands(regionRows: 1)
     var rulerHeight: CGFloat { headerBands.height }
@@ -17,6 +17,7 @@ private struct ProjectionFixtureContent {
     var editPosition: Double = 0
     var sections = [TimelineTempoSection(start: 0, end: 1_000_000, bpm: 120, beats: 4, unit: 4, timebase: .free)]
     var divisions = 4
+    var selectionColor = CGColor(gray: 0.3, alpha: 0.2)
     var bands = [TimelineNativeGridBand(rect: CGRect(x: 0, y: 120, width: 100, height: 40), color: CGColor(gray: 0.3, alpha: 0.2))]
 }
 private struct ProjectionFixtureStyle {
@@ -40,11 +41,18 @@ private final class ProjectionFixtureController {
     let ruler = TimelineNativeRulerView()
     let header = ProjectionFixtureHeader()
     let selection = NSView()
+    final class SelectionClip: NSClipView {
+        var horizontalTileStep: CGFloat = 128
+    }
+    let selectionPin = SelectionClip()
+    init() { selectionPin.documentView = selection }
+    var vertical: NSClipView? = nil
     var zoom = 0.1203
     var pixelsPerSecond: CGFloat { zoom * 10 }
     var value = ProjectionFixtureContent()
     var style = ProjectionFixtureStyle()
 PRODUCTION_PROJECTION_STATE
+    func selectionBands(in tile: CGRect) -> [TimelineNativeGridBand] { value.bands }
     func contentChanged() { revision &+= 1 }
     func configure(_ value: ProjectionFixtureContent) {
         let previous: ProjectionFixtureContent? = self.value
@@ -53,9 +61,14 @@ PRODUCTION_DRAWING_INVALIDATION
         self.value = value
     }
     func project(_ viewport: CGRect) {
+        selectionPin.frame = CGRect(origin: .zero, size: viewport.size)
         let value = value, style = style
         let nativeBounds = viewport, left = viewport.minX
         let width = value.extent * pixelsPerSecond
+        let projected = Projection(revision: revision, zoom: zoom, viewport: viewport)
+        let geometryChanged = lastProjection?.revision != revision || lastProjection?.zoom != zoom ||
+            lastProjection?.viewport.size != viewport.size
+        lastProjection = projected
 PRODUCTION_SELECTION_VIEWPORT
 PRODUCTION_TILE_PROJECTION
     }
@@ -110,10 +123,12 @@ for scale: CGFloat in [1, 2] {
                  gridLayer.path!.boundingBoxOfPath.maxY == controller.value.rulerHeight,
                  "Primary grid lines begin at the numbers below the optional lanes")
     precondition(ticksLayer.path!.boundingBoxOfPath.minY >= headerBands.numberTop + rulerNumberLaneHeight)
-    precondition(headerBands.markerTop(tempo: false) == markerLaneHeight)
-    precondition(headerBands.tempoTop == 2 * markerLaneHeight)
-    precondition(headerBands.numberTop == 3 * markerLaneHeight)
-    precondition(headerBands.separators == [0.5, 15.5, 31.5, 47.5, 63.5, 79.5])
+    precondition(headerBands.markerTop(tempo: false) == 24)
+    precondition(headerBands.tempoTop == 48)
+    precondition(headerBands.numberTop == 48)
+    precondition(headerBands.markerTop(tempo: true) == headerBands.numberTop,
+                 "Tempo heads share the lane used by ruler numbers")
+    precondition(headerBands.separators == [0.5, 23.5, 47.5, 63.5, 79.5])
     let gridBeforeVertical = controller.backdrop.fixtureUpdates
     for y: CGFloat in [8, 20, 5, 0] {
         viewport.origin.y = y; controller.project(viewport)
@@ -130,7 +145,7 @@ for scale: CGFloat in [1, 2] {
     }
     precondition(controller.backdrop.fixtureUpdates == beforeCursor.0 && controller.ruler.fixtureUpdates == beforeCursor.1 && TimelineTimeRuler.fixtureTickBuilds == beforeCursor.2,
                  "arming/cancelling a section must not rebuild static timeline tiles")
-    viewport.origin.y = 600
+    viewport.origin.y = 1600
     controller.project(viewport)
     precondition(controller.backdrop.fixtureUpdates == initialBackdrop + 1 && controller.ruler.fixtureUpdates == initialRuler,
                  "vertical coverage invalidates only the backdrop, keeping the pinned ruler: \(controller.backdrop.fixtureUpdates)/\(controller.ruler.fixtureUpdates), initial \(initialBackdrop)/\(initialRuler), frame \(controller.backdrop.frame)")
@@ -172,10 +187,10 @@ for scale: CGFloat in [1, 2] {
         controller.project(viewport)
         precondition(controller.value.viewportSize.width == savedViewportWidth,
                      "a native divider drag does not publish the saved SwiftUI viewport per pixel")
-        precondition(controller.selection.frame.width == liveWidth && controller.selection.frame.height == controller.value.viewportSize.height,
+        precondition(controller.selection.frame.width == liveWidth + controller.selectionPin.horizontalTileStep && controller.selection.frame.height == controller.value.viewportSize.height,
                      "the selection input surface follows the actual clip even while the saved width is unchanged")
-        precondition(controller.selection.hitTest(CGPoint(x: liveWidth - 1, y: 10)) === controller.selection &&
-                     controller.selection.hitTest(CGPoint(x: liveWidth + 1, y: 10)) == nil,
+        precondition(controller.selectionPin.hitTest(CGPoint(x: liveWidth - 1, y: 10)) === controller.selection &&
+                     controller.selectionPin.hitTest(CGPoint(x: liveWidth + 1, y: 10)) == nil,
                      "newly exposed grid pixels accept input and the input surface stops at the real sidebar boundary")
         matchesFresh("native divider viewport")
     }

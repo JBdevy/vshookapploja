@@ -1,5 +1,12 @@
 #import <AVFoundation/AVFoundation.h>
 NS_ASSUME_NONNULL_BEGIN
+/// For native processors that consume parameter changes directly from their
+/// kernels, request a reset on the next render without locking the AU event queue.
+FOUNDATION_EXPORT BOOL JarasRequestNativePlaybackReset(AVAudioUnit *node);
+FOUNDATION_EXPORT void JarasBeginAudioDiskIO(void);
+FOUNDATION_EXPORT void JarasEndAudioDiskIO(void);
+FOUNDATION_EXPORT int64_t JarasAudioDiskOccupiedNanoseconds(void);
+
 @interface JarasMIDIChord : NSObject
 + (NSString *)nameForPitchClasses:(uint16_t)classes bass:(NSInteger)bass NS_SWIFT_NAME(name(pitchClasses:bass:));
 @end
@@ -20,9 +27,37 @@ NS_ASSUME_NONNULL_BEGIN
 /// Commits source rate/pitch edits together at the next graph render boundary.
 /// Control calls may be batched; the render callback never waits for an edit.
 @interface JarasPreparedClipTiming : NSObject
+@property(nonatomic, readonly) uint64_t mediaPreparationGeneration;
+- (void)advanceMediaPreparationGeneration;
+- (void)setMediaTransportIdle:(BOOL)idle;
 - (instancetype)initWithEngine:(AVAudioEngine *)engine;
 - (void)beginUpdates;
 - (void)endUpdates;
+@end
+FOUNDATION_EXPORT void JarasDeferWaveformSeekIndex(void);
+FOUNDATION_EXPORT BOOL JarasWaveformSeekIndexShouldYield(void);
+FOUNDATION_EXPORT void JarasBeginMediaStartup(void);
+FOUNDATION_EXPORT void JarasEndMediaStartup(void);
+/// Holds decoded source pages independently of any playback voice.
+@interface JarasPreparedMediaPreroll : NSObject
+@property(nonatomic, readonly) NSUInteger byteCount;
+@end
+
+/// Holds a shared file reader without allocating a playback voice.
+@interface JarasPreparedMediaReservation : NSObject
++ (nullable instancetype)reserveFile:(AVAudioFile *)file peakCache:(nullable NSURL *)peakCache NS_SWIFT_NAME(reserve(_:peakCache:));
++ (nullable NSData *)buildSeekIndexForURL:(NSURL *)url
+                                    frames:(int64_t)frames
+                                sampleRate:(double)sampleRate
+                                 cancelled:(BOOL (NS_NOESCAPE ^)(void))cancelled
+    NS_SWIFT_NAME(buildSeekIndex(for:frames:sampleRate:cancelled:));
+- (nullable JarasPreparedMediaPreroll *)preparePrerollFrom:(double)startTime
+                                                      to:(double)endTime
+                                              byteBudget:(NSUInteger)byteBudget
+                                               cancelled:(BOOL (NS_NOESCAPE ^)(void))cancelled
+    NS_SWIFT_NAME(preparePreroll(from:to:byteBudget:cancelled:));
+/// Attempt one packet-index step and return YES when the format/index is ready.
+- (BOOL)warmIndexStepUnlessCancelled:(BOOL (NS_NOESCAPE ^)(void))cancelled NS_SWIFT_NAME(warmIndexStep(cancelled:));
 @end
 /// File-backed source with the same lookahead pitch processing as Windows.
 /// Preparation reads/decodes on the control thread; playback reads bounded PCM
@@ -30,8 +65,8 @@ NS_ASSUME_NONNULL_BEGIN
 @interface JarasPreparedClip : NSObject
 + (NSDictionary<NSString *, NSNumber *> *)memoryDiagnostics;
 /// Release idle PCM/history leases while retaining the graph and DSP storage.
-/// Prepare again before scheduling this source; never call on an audible voice.
-- (void)suspendStreaming;
+/// If a callback is still reading, defer reclamation until the next idle pass.
+- (void)suspendIdleStreaming;
 @property(nonatomic, readonly) AVAudioSourceNode *node;
 @property(nonatomic, readonly) double sourcePosition;
 @property(nonatomic, readonly) BOOL playing;
@@ -42,7 +77,29 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)prepareURL:(NSURL *)url sourceFrame:(double)frame endFrame:(double)end
              rate:(double)rate pitch:(double)semitones loopStart:(double)loopStart loopEnd:(double)loopEnd
             error:(NSError **)error;
+- (BOOL)prepareURL:(NSURL *)url sourceFrame:(double)frame endFrame:(double)end
+             rate:(double)rate pitch:(double)semitones loopStart:(double)loopStart loopEnd:(double)loopEnd
+       generation:(uint64_t)generation error:(NSError **)error;
+- (BOOL)prepareURL:(NSURL *)url sourceFrame:(double)frame endFrame:(double)end
+             rate:(double)rate pitch:(double)semitones loopStart:(double)loopStart loopEnd:(double)loopEnd
+       generation:(uint64_t)generation peakCache:(nullable NSURL *)peakCache error:(NSError **)error;
+- (BOOL)prepareURL:(NSURL *)url sourceFrame:(double)frame endFrame:(double)end
+             rate:(double)rate pitch:(double)semitones loopStart:(double)loopStart loopEnd:(double)loopEnd
+       generation:(uint64_t)generation peakCache:(nullable NSURL *)peakCache
+    shortIdleStart:(BOOL)shortIdleStart error:(NSError **)error;
+- (BOOL)prepareURL:(NSURL *)url sourceFrame:(double)frame endFrame:(double)end
+             rate:(double)rate pitch:(double)semitones loopStart:(double)loopStart loopEnd:(double)loopEnd
+       generation:(uint64_t)generation peakCache:(nullable NSURL *)peakCache
+    shortIdleStart:(BOOL)shortIdleStart firstPageStart:(BOOL)firstPageStart error:(NSError **)error;
+- (BOOL)prepareURL:(NSURL *)url sourceFrame:(double)frame endFrame:(double)end
+             rate:(double)rate pitch:(double)semitones loopStart:(double)loopStart loopEnd:(double)loopEnd
+       generation:(uint64_t)generation peakCache:(nullable NSURL *)peakCache
+    shortIdleStart:(BOOL)shortIdleStart firstPageStart:(BOOL)firstPageStart
+        mediaHeader:(nullable AVAudioFile *)mediaHeader error:(NSError **)error;
+/// Fill the rolling reserve off-thread while this prepared source is silent.
+- (void)prefillReserve;
 - (void)startAtHostTime:(uint64_t)host ramp:(BOOL)ramp;
+- (void)startProgressivelyAtHostTime:(uint64_t)host NS_SWIFT_NAME(startProgressively(atHostTime:));
 - (void)setRate:(double)rate pitch:(double)semitones;
 - (void)setEndFrame:(double)end;
 - (void)stop;
@@ -68,12 +125,15 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly, nullable) AVAudioTime *renderTime;
 - (nullable AVAudioFormat *)configureAndReturnError:(NSError **)error;
 - (BOOL)startAndReturnError:(NSError **)error;
+// Quiesce the manual engine's pulls during an idle graph rebuild.
+- (void)suspendGraph;
 - (void)stop;
 - (void)discardPreparedOutput;
 - (void)beginStop;
 - (void)endStop;
 - (void)setOutputEnabled:(BOOL)enabled;
 - (void)setPlaybackSourceCount:(NSUInteger)count;
+- (void)setStandby:(BOOL)standby;
 - (void)setLiveInstrumentMonitoring:(BOOL)monitoring;
 - (NSDictionary<NSString *, id> *)diagnostics;
 @end
@@ -122,11 +182,16 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)beginPadRelease:(AVAudioUnitEffect *)node;
 + (BOOL)isPadReleaseComplete:(AVAudioUnitEffect *)node;
 + (void)setPlaybackBoundary:(AVAudioUnitEffect *)node hostTime:(uint64_t)hostTime;
++ (NSDictionary<NSString *, NSData *> *)overlapEnvelopes:(NSArray<NSArray *> *)items;
++ (void)setOverlapEnvelope:(AVAudioUnitEffect *)node data:(nullable NSData *)data;
 + (void)setInputFade:(AVAudioUnitEffect *)node fadeIn:(double)fadeIn fadeOut:(double)fadeOut duration:(double)duration position:(double)position hostTime:(uint64_t)hostTime sampleTime:(double)sampleTime;
 + (void)setInputFade:(AVAudioUnitEffect *)node fadeIn:(double)fadeIn fadeOut:(double)fadeOut fadeInCurve:(double)inCurve fadeInSCurve:(double)inS fadeOutCurve:(double)outCurve fadeOutSCurve:(double)outS duration:(double)duration position:(double)position hostTime:(uint64_t)hostTime sampleTime:(double)sampleTime;
++ (void)setInputFade:(AVAudioUnitEffect *)node fadeIn:(double)fadeIn fadeOut:(double)fadeOut fadeInCurve:(double)inCurve fadeInSCurve:(double)inS fadeOutCurve:(double)outCurve fadeOutSCurve:(double)outS duration:(double)duration position:(double)position hostTime:(uint64_t)hostTime sampleTime:(double)sampleTime waveEnabled:(BOOL)waveEnabled attack:(double)attack decay:(double)decay sustain:(double)sustain release:(double)release;
++ (void)setInputFade:(AVAudioUnitEffect *)node fadeIn:(double)fadeIn fadeOut:(double)fadeOut fadeInCurve:(double)inCurve fadeInSCurve:(double)inS fadeOutCurve:(double)outCurve fadeOutSCurve:(double)outS duration:(double)duration position:(double)position hostTime:(uint64_t)hostTime sampleTime:(double)sampleTime waveEnabled:(BOOL)waveEnabled attack:(double)attack hold:(double)hold decay:(double)decay sustain:(double)sustain release:(double)release;
 + (void)setInputChannelMode:(AVAudioUnitEffect *)node mode:(int)mode;
 + (void)setOutputMeteringEnabled:(AVAudioUnitEffect *)node enabled:(BOOL)enabled;
 + (float)takeOutputPeak:(AVAudioUnitEffect *)node channel:(NSUInteger)channel;
++ (float)takeOutputMeanMagnitude:(AVAudioUnitEffect *)node;
 + (void)setAnalysisEnabled:(AVAudioUnitEffect *)node enabled:(BOOL)enabled;
 + (nullable NSData *)analysisFrame:(AVAudioUnitEffect *)node input:(BOOL)input;
 @end
@@ -171,6 +236,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)beginStopFade:(AVAudioUnitEffect *)node;
 + (void)setInputMeteringEnabled:(AVAudioUnitEffect *)node enabled:(BOOL)enabled;
 + (float)takeInputPeak:(AVAudioUnitEffect *)node channel:(NSUInteger)channel;
++ (float)takeInputMeanMagnitude:(AVAudioUnitEffect *)node;
 + (void)configure:(AVAudioUnitEffect *)node first:(NSInteger)first count:(NSInteger)count;
 + (void)configurePatches:(AVAudioUnitEffect *)node firsts:(NSArray<NSNumber *> *)firsts counts:(NSArray<NSNumber *> *)counts;
 /// Use the graph's prepared format during live Patch edits; avoid querying an
@@ -207,6 +273,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setCapturing:(BOOL)capturing;
 - (void)captureBuffer:(AVAudioPCMBuffer *)buffer;
 - (nullable NSData *)nextPacket;
+@end
+
+@interface JarasConvolution : NSObject
++ (AVAudioUnitEffect *)makeNode;
++ (void)configure:(AVAudioUnitEffect *)node enabled:(BOOL)enabled mix:(float)mix response:(nullable NSURL *)url;
 @end
 
 @interface JarasCreativeEffects : NSObject

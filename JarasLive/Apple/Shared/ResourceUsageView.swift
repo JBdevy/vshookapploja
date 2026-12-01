@@ -7,6 +7,14 @@ enum ResourceMemoryScope { case application, device }
     @Published private(set) var cpu: Double?
     @Published private(set) var ram: Double?
     @Published private(set) var totalRam: Double?
+    @Published private(set) var disk: Double?
+    #if os(macOS)
+    struct DiskThroughput: Equatable {
+        let read: Int
+        let write: Int
+    }
+    @Published private(set) var diskThroughput: DiskThroughput?
+    #endif
     let memoryScope: ResourceMemoryScope
     let showsTotalMemory: Bool
     init(memoryScope: ResourceMemoryScope, showsTotalMemory: Bool) {
@@ -67,7 +75,221 @@ enum ResourceMemoryScope { case application, device }
             do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
         }
     }
+    func runDisk() async {
+        var previous: (time: Double, occupied: Int64)?
+        #if os(macOS)
+        var previousTransfers: (time: Double, read: UInt64, write: UInt64)?
+        #endif
+        while !Task.isCancelled {
+            let time = ProcessInfo.processInfo.systemUptime
+            #if os(macOS)
+            if previousTransfers.map({ time - $0.time >= 1 }) ?? true {
+                var info = rusage_info_v2()
+                let status = withUnsafeMutablePointer(to: &info) {
+                    $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+                        proc_pid_rusage(getpid(), RUSAGE_INFO_V2, $0)
+                    }
+                }
+                if status == 0 {
+                    let read = info.ri_diskio_bytesread, write = info.ri_diskio_byteswritten
+                    if let previousTransfers {
+                        let elapsed = (time - previousTransfers.time) * 1024
+                        let rates = DiskThroughput(
+                            read: Int((Double(read >= previousTransfers.read ? read - previousTransfers.read : 0) / elapsed).rounded()),
+                            write: Int((Double(write >= previousTransfers.write ? write - previousTransfers.write : 0) / elapsed).rounded()))
+                        if rates != diskThroughput { diskThroughput = rates }
+                    }
+                    previousTransfers = (time, read, write)
+                } else {
+                    if diskThroughput != nil { diskThroughput = nil }
+                    previousTransfers = nil
+                }
+            }
+            #endif
+            let occupied = JarasAudioDiskOccupiedNanoseconds()
+            if occupied >= 0 {
+                if let previous, time > previous.time {
+                    let value = min(100, max(0, Double(occupied - previous.occupied) / 10_000_000 / (time - previous.time))).rounded()
+                    if value != disk { disk = value }
+                }
+                previous = (time, occupied)
+            }
+            do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+        }
+    }
 }
+
+@MainActor final class TransportMIDIActivity: ObservableObject {
+    static let shared = TransportMIDIActivity()
+    @Published private(set) var active = false
+    private var lastEvent = 0.0
+    private var release: Task<Void, Never>?
+
+    func receive() {
+        lastEvent = ProcessInfo.processInfo.systemUptime
+        guard !active else { return }
+        active = true
+        release = Task {
+            while !Task.isCancelled {
+                let remaining = 0.20 - (ProcessInfo.processInfo.systemUptime - lastEvent)
+                if remaining <= 0 { active = false; release = nil; return }
+                do { try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) }
+                catch { return }
+            }
+        }
+    }
+}
+
+enum TransportPanelColor: String, CaseIterable {
+    static let key = "jaras.transport.panelColor"
+    static let defaultColor: Self = .darkGray
+    case darkGray, lightGray, purple, black
+
+    static func resolved(_ preference: String) -> Self {
+        Self(rawValue: preference) ?? defaultColor
+    }
+
+    var title: String {
+        switch self {
+        case .darkGray: return "Cinza Dark"
+        case .lightGray: return "Cinza Light"
+        case .purple: return "Purple"
+        case .black: return "Black"
+        }
+    }
+
+    var topColor: Color {
+        switch self {
+        case .darkGray: return Color(hex: 0x262626)
+        case .lightGray: return Color(hex: 0x555555)
+        case .purple: return JarasTheme.proTransportTop
+        case .black: return .black
+        }
+    }
+
+    var gradient: Gradient {
+        switch self {
+        case .darkGray: return Gradient(colors: JarasTheme.desktopTransportGradient)
+        case .lightGray: return Gradient(colors: [Color(hex: 0x555555), Color(hex: 0x414141)])
+        case .purple: return JarasTheme.proTransportGradient
+        case .black: return Gradient(colors: [.black, .black])
+        }
+    }
+}
+
+struct TransportResourceMeters: View {
+    enum Placement {
+        case desktop, remote, nativeTransport, nativeFooter
+    }
+
+    @AppStorage(TransportPanelColor.key) private var panelColor = ""
+    @Environment(\.locale) private var locale
+    static let width: CGFloat = 132
+    var placement: Placement = .desktop
+    @StateObject private var usage = ResourceUsage(memoryScope: .application, showsTotalMemory: false)
+    private var compactLabels: Bool { placement == .nativeTransport || placement == .nativeFooter }
+    private var showsDisk: Bool { placement == .desktop || placement == .nativeFooter }
+
+    var body: some View {
+        Group {
+            switch placement {
+            case .desktop:
+                HStack(spacing: 8) {
+                    cpuMeter
+                    ramMeter
+                    diskMeter
+                    midiMeter
+                }
+            case .remote, .nativeTransport:
+                HStack(spacing: 9) {
+                    cpuMeter
+                    ramMeter
+                }
+            case .nativeFooter:
+                HStack(spacing: 9) {
+                    diskMeter
+                    midiMeter
+                }
+            }
+        }.frame(width: placement == .desktop ? 248 : Self.width).contentShape(Rectangle())
+            .contextMenu {
+                if placement == .desktop || placement == .nativeTransport {
+                    ForEach(TransportPanelColor.allCases, id: \.self) { color in
+                        Button { panelColor = color.rawValue } label: {
+                            Label(color.title, systemImage: TransportPanelColor.resolved(panelColor) == color ? "checkmark" : "circle")
+                        }
+                    }
+                }
+            }
+            .task { if placement != .nativeFooter { await usage.run() } }
+            .task { if showsDisk { await usage.runDisk() } }
+    }
+
+    private var cpuMeter: some View {
+        Self.meter("CPU", value: usage.cpu, help: "CPU used by CatLive", compact: compactLabels)
+            .resourceMeterTooltip("CPU \(Self.percent(usage.cpu))")
+    }
+    private var ramMeter: some View {
+        Self.meter("RAM", value: usage.ram, help: "RAM used by CatLive", compact: compactLabels)
+            .resourceMeterTooltip("RAM \(Self.percent(usage.ram))")
+    }
+    private var diskMeter: some View {
+        let meter = Self.meter("HD", value: usage.disk, help: "Audio disk read and write load",
+                               compact: compactLabels, warningAt: 90)
+        #if os(macOS)
+        let read = usage.diskThroughput.map { "\($0.read) KB/s" } ?? "—"
+        let write = usage.diskThroughput.map { "\($0.write) KB/s" } ?? "—"
+        let format = JarasLocalization.string("Read %@ · Write %@", language: locale.identifier)
+        return meter.resourceMeterTooltip(String(format: format, read, write))
+        #else
+        return meter
+        #endif
+    }
+    private var midiMeter: some View { MIDIMeter(compact: compactLabels) }
+
+    private struct MIDIMeter: View {
+        @ObservedObject private var activity = TransportMIDIActivity.shared
+        let compact: Bool
+
+        var body: some View {
+            TransportResourceMeters.meter("MIDI", value: activity.active ? 100 : 0,
+                                          help: "MIDI input activity", compact: compact)
+        }
+    }
+    private static func percent(_ value: Double?) -> String {
+        value.map { "\(Int($0.rounded()))%" } ?? "—"
+    }
+
+    private static func meter(_ label: String, value: Double?, help: String, compact: Bool,
+                              warningAt: Double = .infinity) -> some View {
+        HStack(spacing: 4) {
+            Text(verbatim: label)
+                .font(compact ? .system(size: 7, weight: .semibold) : .jarasSystem(size: 8, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(JarasTheme.secondary).frame(width: 23, alignment: .leading)
+            Capsule().fill(Color.white.opacity(0.15)).frame(height: 4)
+                .overlay(alignment: .leading) {
+                    if let value {
+                        Capsule().fill(value >= warningAt ? JarasTheme.liveOffRed : JarasTheme.green)
+                            .frame(width: (Self.width - 9 - 54) / 2 * value / 100)
+                    }
+                }
+        }.frame(height: 10)
+            .accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: label))
+            .accessibilityValue(Text(verbatim: percent(value)))
+            .jarasHelp(help)
+    }
+}
+private extension View {
+    @ViewBuilder func resourceMeterTooltip(_ title: String) -> some View {
+        #if os(macOS)
+        help(Text(verbatim: title))
+        #else
+        self
+        #endif
+    }
+}
+
 struct ResourceUsageView: View {
     @StateObject private var usage: ResourceUsage
     init(memoryScope: ResourceMemoryScope = .application, showsTotalMemory: Bool = false) {

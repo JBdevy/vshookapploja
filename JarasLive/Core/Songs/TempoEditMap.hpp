@@ -3,6 +3,7 @@
 #include "TempoPlaybackRate.hpp"
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <unordered_map>
 #include "../Audio/PiecewiseTimeMap.hpp"
 #include "../Tracks/AutomationTiming.hpp"
@@ -62,16 +63,24 @@ class TempoEditMap {
     using Program = std::vector<RatePoint>;
     static Program program(const Song& song, const Part* part=nullptr) {
         if(!part) {
+            struct MarkerRange { const TimelineMarker* marker; double end; };
+            std::vector<MarkerRange> ranges;
             std::vector<double> times;
             if(song.markers)for(const auto& marker:*song.markers)if(marker.tempoBPM) {
+                const auto end=tempoPlayback::markerEnd(song,marker);
+                ranges.push_back({&marker,end});
                 times.push_back(marker.position);
-                const auto end=tempoPlayback::markerEnd(song,marker);if(std::isfinite(end))times.push_back(end);
+                if(std::isfinite(end))times.push_back(end);
             }
             std::sort(times.begin(),times.end());times.erase(std::unique(times.begin(),times.end()),times.end());
             Program result;
             for(const auto time:times) {
-                const auto* marker=tempoPlayback::active(song,time);
-                result.push_back({time,marker?tempoPlayback::rate(song,*marker):1.,marker?marker->id:ID{}});
+                const TimelineMarker* active=nullptr;
+                for(const auto& [marker,end]:ranges)
+                    if(marker->position<=time && time<end &&
+                       (!active || marker->position>active->position ||
+                        (marker->position==active->position && marker->id>active->id))) active=marker;
+                result.push_back({time,active?tempoPlayback::rate(song,*active):1.,active?active->id:ID{}});
             }
             return result;
         }
@@ -134,6 +143,19 @@ public:
             if(clip.frozenMIDI.value_or(false)||clip.renderedTiming.value_or(false)||clip.renderedTempo.value_or(false))return clip.playbackRate;
             const auto& program=points(clip);
             return clip.playbackRate*speedAt(program,time)/itemReference(clip,program,time);
+        }
+        void preserveImportedRate(AudioClip& clip) {
+            if ((!clip.audioFile && !clip.midi) || !clip.tempoRateReferences.empty()) return;
+            const auto& program = points(clip);
+            if (program.empty()) return;
+            const double end = clip.startTime + clip.duration;
+            auto first = std::upper_bound(program.begin(), program.end(), clip.startTime,
+                [](double time, const auto& point) { return time < point.time; });
+            if (first != program.begin()) --first;
+            std::set<ID> referenced;
+            for (auto point = first; point != program.end() && point->time < end; ++point)
+                if (!point->markerID.empty() && referenced.insert(point->markerID).second)
+                    clip.tempoRateReferences.push_back({point->markerID, point->speed});
         }
     };
     static const Part* tempoOwner(const Song& song, const AudioClip& clip) { return owner(song, clip); }

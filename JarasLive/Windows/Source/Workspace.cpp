@@ -7183,7 +7183,7 @@ bool Workspace::keyPressed(const KeyPress &key) {
     }
     if (code == KeyPress::deleteKey || code == KeyPress::backspaceKey) {
         ++shortcutCount;
-        if (selectionAreas.activeScope() == "setlist") return setlist->deleteSelectedEntries();
+        if (selectionAreas.activeScope() == "setlist") return setlist->deleteSelectedBlocks();
         if(selectionAreas.activeScope()=="grid" && session.selectedProgramMarker()) {
             const auto marker=session.selectedProgramChange;
             for(const auto &track:session.song()->tracks)if(track.role.id=="programChange") {
@@ -7474,7 +7474,7 @@ void Workspace::showFileMenu() {
             for (int i = 0; i < recent.size(); ++i)
                 recents.addItem(200 + i, File(recent[i]).getFileNameWithoutExtension());
             menu.addSubMenu("Project Recents", recents, ready);
-            menu.addItem(13, "Temporary Session", ready);
+            menu.addItem(13, "New Session", ready);
             menu.addItem(14, "Add Stems", ready && document != File{});
             menu.addSeparator();
             menu.addItem(4, "Save", ready); menu.addItem(5, "Save As", ready);

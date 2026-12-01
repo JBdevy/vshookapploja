@@ -20,7 +20,7 @@ struct MetalWaveformStroke {
     let channel: Int
     let scale: SIMD2<Float>
     let translation: SIMD2<Float>
-    let clip: CGRect
+    var clip: CGRect
     let color: SIMD4<Float>
     let itemRect: CGRect
     var firstSeamX: CGFloat? = nil
@@ -32,6 +32,7 @@ struct MetalWaveformStroke {
     // Prepared curve bias and S coefficient for each end.
     var fadeShape: SIMD4<Float> = SIMD4(1, 1, 1, 1)
     var fadeCenter: Float? = nil
+    var amplitudeBounds: SIMD2<Float>? = nil
 }
 
 struct MetalWaveformCoordinateSpace: Equatable {
@@ -69,7 +70,8 @@ struct MetalWaveformFrame {
         coordinateSpace == other.coordinateSpace && size == other.size && items == other.items && strokes.count == other.strokes.count && zip(strokes, other.strokes).allSatisfy { a, b in
             a.block === b.block && a.channel == b.channel && a.scale == b.scale && a.translation == b.translation &&
             a.clip == b.clip && a.color == b.color && a.itemRect == b.itemRect && a.firstSeamX == b.firstSeamX &&
-            a.repeatSpacing == b.repeatSpacing && a.lineWidth == b.lineWidth && a.itemCornerRadius == b.itemCornerRadius && a.fadeRange == b.fadeRange && a.fadeShape == b.fadeShape && a.fadeCenter == b.fadeCenter
+            a.repeatSpacing == b.repeatSpacing && a.lineWidth == b.lineWidth && a.itemCornerRadius == b.itemCornerRadius && a.fadeRange == b.fadeRange && a.fadeShape == b.fadeShape && a.fadeCenter == b.fadeCenter &&
+            a.amplitudeBounds == b.amplitudeBounds
         }
     }
 }
@@ -106,7 +108,6 @@ typealias MetalWaveformContainerBase = UIView
 final class MetalWaveformSurface: MetalWaveformContainerBase {
     var didPresent: ((MetalWaveformFrame) -> Void)?
     private let renderer = MetalWaveformRenderView()
-    private var latest: MetalWaveformFrame?
     private var presented: MetalWaveformFrame?
     private let itemClipMask = CAShapeLayer()
     var submittedFrameCount: UInt64 { renderer.submittedFrameCount }
@@ -127,7 +128,6 @@ final class MetalWaveformSurface: MetalWaveformContainerBase {
         renderer.didPresent = { [weak self] frame in
             guard let self else { return }
             self.presented = frame
-            self.applyPresentationGeometry()
             self.didPresent?(frame)
         }
     }
@@ -136,26 +136,32 @@ final class MetalWaveformSurface: MetalWaveformContainerBase {
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func layout() { super.layout(); applyPresentationGeometry() }
-    #else
-    override func layoutSubviews() { super.layoutSubviews(); applyPresentationGeometry() }
     #endif
 
     func submit(_ frame: MetalWaveformFrame) {
-        latest = frame
-        // Clip at the compositor too. A drawable already queued by Metal can
-        // briefly outlive its projection; its old pixels must never escape
-        // the current item/channel rectangles while AppKit commits a zoom.
-        updateItemClip(frame)
-        applyPresentationGeometry()
         // Only source-detail replacements with identical geometry may wait for
         // a free slot. Zoom, pan and edits present their new vertices in the
         // same transaction as the items and ruler, without bitmap reprojection.
         let sameGeometry = presented.map {
             $0.coordinateSpace != nil && $0.coordinateSpace == frame.coordinateSpace && $0.size == frame.size
         } ?? false
-        renderer.submit(frame, allowCoalescing: sameGeometry)
+        renderer.submit(frame, allowCoalescing: sameGeometry) {
+            // A queued drawable can outlive its projection. Install the new
+            // clip before drawing, and retain it through duplicate submissions.
+            updateItemClip(frame)
+        }
     }
+    #if os(macOS)
+    func deferOpeningUntilVisible() { renderer.defersOpeningUntilVisible = true }
+
+    /// AppKit can request a draw while the parent tile moves. Leave the previous
+    /// drawable alone until its replacement is submitted at the new origin.
+    func placeForProjection(_ placement: () -> Void) {
+        renderer.isPlacingProjection = true
+        defer { renderer.isPlacingProjection = false }
+        placement()
+    }
+    #endif
     private var surfaceLayer: CALayer? {
         #if os(macOS)
         layer
@@ -184,14 +190,6 @@ final class MetalWaveformSurface: MetalWaveformContainerBase {
         itemClipMask.path = path
         if surfaceLayer?.mask !== itemClipMask { surfaceLayer?.mask = itemClipMask }
     }
-    private func applyPresentationGeometry() {
-        guard let latest, !latest.isEmpty else { return }
-        let rect = CGRect(origin: .zero, size: latest.size)
-        let disabled = CATransaction.disableActions()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.setDisableActions(disabled) }
-        if renderer.frame != rect { renderer.frame = rect }
-    }
 }
 
 /// At most two command buffers are in flight. Superseded snapshots are replaced,
@@ -200,6 +198,7 @@ final class MetalWaveformSurface: MetalWaveformContainerBase {
 private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
     var didPresent: ((MetalWaveformFrame) -> Void)?
     private var lastPresentedSequence: UInt64 = 0
+    private var reportedInitialWaveform = false
     private struct ScheduledPresentation {
         let frame: MetalWaveformFrame
         let drawable: CAMetalDrawable
@@ -216,6 +215,15 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
     private var visibleBuffers: MetalWaveformEngine.SourceBuffers = [:]
     private let flights = FrameGate()
     private var rendering = false
+    #if os(macOS)
+    var isPlacingProjection = false
+    var defersOpeningUntilVisible = false
+    private var openingPassScheduled = false
+    private var openingLayoutSettled = false
+    private var openingFrameDisplayed = false
+    private var openingDisplayRetry: DispatchWorkItem?
+    private var openingDisplayAttempts = 0
+    #endif
     private var drawableRetryUsed = false
     #if os(macOS)
     private var windowVisibility: NSKeyValueObservation?
@@ -326,7 +334,7 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
     }
     #endif
 
-    func submit(_ frame: MetalWaveformFrame, allowCoalescing: Bool) {
+    func submit(_ frame: MetalWaveformFrame, allowCoalescing: Bool, updateClip: () -> Void) {
         // Playback meters and unrelated controls can invalidate their SwiftUI
         // ancestors. Identical source/transforms must not cause another GPU pass.
         if let latestFrame, latestFrame.hasSameContent(as: frame) {
@@ -336,6 +344,7 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
             retryPendingContent()
             return
         }
+        updateClip()
         let replacesContent = latestFrame.map {
             !$0.isEmpty && ($0.coordinateSpace != frame.coordinateSpace || $0.size != frame.size)
         } ?? false
@@ -347,12 +356,23 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
             pending = nil
             #if os(macOS)
             finishDrawableRecovery()
+            openingDisplayRetry?.cancel()
+            openingDisplayRetry = nil
+            openingDisplayAttempts = 0
+            openingFrameDisplayed = false
             #endif
             visibleBuffers.removeAll(keepingCapacity: false)
             for presentation in scheduledPresentations.values { presentation.lease.finish(2) }
             scheduledPresentations.removeAll(keepingCapacity: true)
             lastPresentedSequence = submittedFrameCount
+            #if os(macOS)
+            // Before any submission the backing layer is already empty.
+            // AppKit may skip drawing a zero-alpha MTKView, which would
+            // otherwise prevent the first waveform from ever becoming visible.
+            if submittedFrameCount > 0 { setContentVisible(false) }
+            #else
             setContentVisible(false)
+            #endif
             didPresent?(frame)
             return
         }
@@ -374,17 +394,35 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
         if pending != nil { coalescedFrameCount &+= 1 }
         pending = frame
         pendingRequestedAt = TimelineRenderDiagnostics.enabled ? CACurrentMediaTime() : 0
+        let rect = CGRect(origin: .zero, size: frame.size)
+        if self.frame != rect {
+            // AppKit can ask Metal to draw during layout. Replace the pending
+            // projection first and suppress that draw until the frame is set.
+            let disabled = CATransaction.disableActions()
+            CATransaction.setDisableActions(true)
+            rendering = true
+            self.frame = rect
+            rendering = false
+            CATransaction.setDisableActions(disabled)
+        }
         renderLatest()
-        if replacesContent && lastPresentedSequence == previousSequence {
+        if replacesContent && previousSequence > 0 && lastPresentedSequence == previousSequence {
             // The new viewport must never display the old viewport's pixels
             // if Metal could not present the replacement during this update.
+            // Before the first submission there are no old pixels to hide.
             setContentVisible(false)
         }
     }
 
     private func renderLatest() {
+        #if os(macOS)
+        guard !isPlacingProjection else { return }
+        #endif
         guard !rendering, window != nil, bounds.width > 0, bounds.height > 0,
               (requiresImmediateSubmission || flights.hasCapacity), let frame = pending, !frame.isEmpty, engine.isReady else { return }
+        #if os(macOS)
+        guard canDrawOpeningFrame() else { return }
+        #endif
         // MTKView acquires its drawable before invoking draw(in:). Resizing in
         // that delegate mixes the new viewport/scissor with the old texture and
         // can erase most of a waveform when a prepared viewport shrinks.
@@ -411,6 +449,24 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
     }
 
     #if os(macOS)
+    private func canDrawOpeningFrame() -> Bool {
+        guard defersOpeningUntilVisible, !openingFrameDisplayed else { return true }
+        guard canRetryVisibleDrawable else { openingLayoutSettled = false; return false }
+        if openingLayoutSettled { return true }
+        if !openingPassScheduled {
+            openingPassScheduled = true
+            // The initial clip view and its CAMetalLayer may still be moving
+            // into the window even after the visibility notification.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.openingPassScheduled = false
+                self.openingLayoutSettled = self.canRetryVisibleDrawable
+                if self.openingLayoutSettled { self.renderLatest() }
+            }
+        }
+        return false
+    }
+
     private var canRetryVisibleDrawable: Bool {
         pending != nil && window?.isVisible == true && window?.occlusionState.contains(.visible) == true &&
             !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty
@@ -433,6 +489,38 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
         visibleDrawableRetry = nil
         drawableRetryDelay = 1.0 / 30
     }
+
+    private func watchOpeningDisplay(sequence: UInt64, lease: FrameLease) {
+        openingDisplayRetry?.cancel()
+        openingDisplayRetry = nil
+        guard openingDisplayAttempts < 2 else { return }
+        let retry = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.openingDisplayRetry = nil
+            guard !self.openingFrameDisplayed, self.lastPresentedSequence == sequence,
+                  self.pending == nil, let frame = self.latestFrame, !frame.isEmpty else { return }
+            // AppKit may replace the backing layer after Metal accepts an
+            // opening draw. Keep the scene available until a drawable is seen
+            // on screen, even if the user never changes the viewport again.
+            self.openingDisplayAttempts += 1
+            self.pending = frame
+            self.pendingRequestedAt = TimelineRenderDiagnostics.enabled ? CACurrentMediaTime() : 0
+            self.requiresImmediateSubmission = true
+            self.drawableRetryUsed = false
+            lease.finish(2)
+            self.renderLatest()
+        }
+        openingDisplayRetry = retry
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: retry)
+    }
+
+    private func confirmOpeningDisplay(_ sequence: UInt64) {
+        guard lastPresentedSequence == sequence, latestFrame?.isEmpty == false else { return }
+        openingFrameDisplayed = true
+        openingDisplayRetry?.cancel()
+        openingDisplayRetry = nil
+    }
+
     #endif
 
     /// Projection caches may not submit again when a hidden window becomes
@@ -471,6 +559,9 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
+        #if os(macOS)
+        guard !isPlacingProjection else { return }
+        #endif
         guard !rendering else { return }
         // AppKit can invalidate the drawable while the timeline projection is
         // unchanged (backing updates, unhide, resizing another panel). A draw
@@ -491,6 +582,9 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
             rendering = false
             if !committed { flights.end() }
         }
+        #if os(macOS)
+        guard canDrawOpeningFrame() else { return }
+        #endif
         let density = backingDensity
         let pixels = drawablePixels(for: frame, density: density)
         if drawableSize != pixels { drawableSize = pixels }
@@ -573,21 +667,56 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
                          lease: FrameLease, requestedAt: Double) {
         guard sequence > lastPresentedSequence, let latestFrame, !latestFrame.isEmpty,
               frame.hasSameContent(as: latestFrame) else { lease.finish(2); return }
+        #if os(macOS)
+        let tracksOpeningDisplay = defersOpeningUntilVisible && !openingFrameDisplayed
+        if tracksOpeningDisplay { watchOpeningDisplay(sequence: sequence, lease: lease) }
+        #else
+        let tracksOpeningDisplay = false
+        #endif
         // Calling present only queues the drawable. Releasing the slot there
         // can exhaust the triple buffer before Core Animation displays it and
         // make nextDrawable block the UI thread for an entire timeout.
         #if !targetEnvironment(simulator)
         let pixelWidth = Double(drawable.texture.width), pixelHeight = Double(drawable.texture.height)
-        drawable.addPresentedHandler { presented in
-            let timestamp = TimelineRenderDiagnostics.enabled ? presented.presentedTime : 0
+        let diagnosticsEnabled = TimelineRenderDiagnostics.enabled
+        let reportsFirstWaveform = diagnosticsEnabled && !reportedInitialWaveform && !frame.strokes.isEmpty
+        let strokeCount = frame.strokes.count
+        let onDisplayed: (Double) -> Void = { [weak self] timestamp in
             lease.finish(2)
-            if TimelineRenderDiagnostics.enabled, timestamp > 0, requestedAt > 0 {
+            guard timestamp > 0 else { return }
+            if tracksOpeningDisplay || reportsFirstWaveform {
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    #if os(macOS)
+                    if tracksOpeningDisplay { self.confirmOpeningDisplay(sequence) }
+                    #endif
+                    if reportsFirstWaveform && !self.reportedInitialWaveform && self.lastPresentedSequence == sequence,
+                       let displayedFrame = self.latestFrame {
+                        #if os(macOS)
+                        let visible = self.visibleRect.intersection(self.bounds)
+                        #else
+                        let visible = self.bounds
+                        #endif
+                        // A centerline alone is not evidence of decoded audio.
+                        let visibleSources = displayedFrame.strokes.lazy.filter { stroke in
+                            (stroke.block.isPeakEnvelope || stroke.block.end - stroke.block.start > 1)
+                                && stroke.clip.intersection(stroke.itemRect).intersects(visible)
+                        }.count
+                        guard visibleSources > 0 else { return }
+                        self.reportedInitialWaveform = true
+                        NSLog("CatLive initial waveform presented, %ld strokes, %ld visible source strokes, %.0fx%.0f visible points",
+                            strokeCount, visibleSources, visible.width, visible.height)
+                    }
+                }
+            }
+            if diagnosticsEnabled, requestedAt > 0 {
                 // Read the display timestamp in this callback. Dispatching to
                 // the main queue would measure busy-run-loop delay instead.
                 TimelineRenderDiagnostics.record("metal.present", width: pixelWidth, height: pixelHeight,
                     milliseconds: max(0, timestamp - requestedAt) * 1000, eventTime: timestamp)
             }
         }
+        drawable.addPresentedHandler { onDisplayed($0.presentedTime) }
         #endif
         lastPresentedSequence = sequence
         // Join the run loop's implicit transaction. Starting and committing a
@@ -599,6 +728,16 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
         defer { CATransaction.setDisableActions(disabled) }
         didPresent?(frame)
         setContentVisible(true)
+        #if os(macOS)
+        if tracksOpeningDisplay && openingDisplayAttempts > 0 {
+            // The viewport has already committed by the retry. Let its first
+            // drawable reach the screen independently of the old transaction.
+            presentsWithTransaction = false
+            drawable.present()
+            presentsWithTransaction = true
+            return
+        }
+        #endif
         drawable.present()
         #if targetEnvironment(simulator)
         // Simulator Metal has no presented-handler API; retire on the next UI turn.
@@ -802,6 +941,7 @@ final class MetalWaveformEngine {
         var fadeRange: SIMD4<Float>
         var fadeShape: SIMD4<Float>
         var fadeCenterAndSteps: SIMD4<Float>
+        var amplitudeBounds: SIMD2<Float>
     }
 
     private struct ItemUniforms {
@@ -935,7 +1075,8 @@ final class MetalWaveformEngine {
                 colour: stroke.color,
                 corner: SIMD4(stroke.itemRect.width < 20 ? 0 : max(0, stroke.itemCornerRadius), peakColumns ? 2 : stroke.block.isPeakEnvelope ? 1 : 0, Float(stroke.block.channels[stroke.channel].count / 2), Float(drawRange.lowerBound)),
                 fadeRange: stroke.fadeRange, fadeShape: stroke.fadeShape,
-                fadeCenterAndSteps: SIMD4(stroke.fadeCenter ?? stroke.translation.y, Float(detailSteps), Float(columnFrames), Float(columnOffset)))
+                fadeCenterAndSteps: SIMD4(stroke.fadeCenter ?? stroke.translation.y, Float(detailSteps), Float(columnFrames), Float(columnOffset)),
+                amplitudeBounds: stroke.amplitudeBounds ?? SIMD2(-Float.greatestFiniteMagnitude, Float.greatestFiniteMagnitude))
             let pointsPerInstance = stroke.block.isPeakEnvelope ? 2 : 1
             encoder.setVertexBuffer(source.buffer, offset: stroke.block.isPeakEnvelope ? 0 : range.lowerBound * pointsPerInstance * MemoryLayout<SIMD2<Float>>.stride, index: 0)
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
@@ -1072,6 +1213,7 @@ final class MetalWaveformEngine {
         float4 fadeRange;
         float4 fadeShape;
         float4 fadeCenterAndSteps;
+        float2 amplitudeBounds;
     };
     float waveformCurve(float position, float bias, float shape) {
         float t = saturate(position);
@@ -1119,6 +1261,7 @@ final class MetalWaveformEngine {
             float fade = waveformFade(left + 0.5 / u.viewportAndWidth.w, u);
             float2 edge = float2(low, high) * u.transform.y + u.transform.w;
             edge = u.fadeCenterAndSteps.x + (edge - u.fadeCenterAndSteps.x) * fade;
+            edge = clamp(edge, u.amplitudeBounds.x, u.amplitudeBounds.y);
             float centerY = (edge.x + edge.y) * 0.5;
             float halfHeight = max(abs(edge.y - edge.x) * 0.5, 0.5 / u.viewportAndWidth.w);
             float y = corner.y * (halfHeight + 1.0 / u.viewportAndWidth.w);
@@ -1153,6 +1296,7 @@ final class MetalWaveformEngine {
             float x = mix(a.x, b.x, (corner.x + (second ? 1.0 : 0.0)) * 0.5);
             float fade = waveformFade(x, u);
             edge = u.fadeCenterAndSteps.x + (edge - u.fadeCenterAndSteps.x) * fade;
+            edge = clamp(edge, u.amplitudeBounds.x, u.amplitudeBounds.y);
             float centerY = (edge.x + edge.y) * 0.5;
             float halfHeight = max((edge.y - edge.x) * 0.5, 0.5 / u.viewportAndWidth.w);
             float y = corner.y * (halfHeight + 1.0 / u.viewportAndWidth.w);
@@ -1173,6 +1317,8 @@ final class MetalWaveformEngine {
         float2 b = mix(start, end, float(sub + 1) / float(steps));
         a.y = u.fadeCenterAndSteps.x + (a.y - u.fadeCenterAndSteps.x) * waveformFade(a.x, u);
         b.y = u.fadeCenterAndSteps.x + (b.y - u.fadeCenterAndSteps.x) * waveformFade(b.x, u);
+        a.y = clamp(a.y, u.amplitudeBounds.x, u.amplitudeBounds.y);
+        b.y = clamp(b.y, u.amplitudeBounds.x, u.amplitudeBounds.y);
         float2 delta = b - a;
         float length = metal::length(delta);
         float2 tangent = length > 0.000001 ? delta / length : float2(1, 0);

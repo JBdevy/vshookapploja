@@ -244,6 +244,38 @@ final class IncrementalTrackSettingsTests: XCTestCase {
         XCTAssertNil(show.copyFX(from: source, effect: kontakt.effectKey, to: destination.id, before: key))
         XCTAssertEqual(show.fxSettings(destination.id).externalPlugins, [plugin])
     }
+    @MainActor func testMixerClipboardPastesCapturedChainInOneEdit() throws {
+        var project = fixture()
+        let source = project.songs[0].tracks[1].id
+        var sourceFX = NativeFXSettings()
+        sourceFX.appendNative("EQ")
+        sourceFX.bands[2].gain = -9
+        sourceFX.appendNative("Compressor")
+        sourceFX.setEnabled("Compressor", enabled: false)
+        sourceFX.setStripBypass(true, fromSession: false)
+        project.songs[0].tracks[1].fx = sourceFX
+        var destination = Track(id: UUID(), name: "Destination", role: .other)
+        var destinationFX = NativeFXSettings()
+        destinationFX.appendNative("Delay")
+        destination.fx = destinationFX
+        project.songs[0].tracks.append(destination)
+        let (show, executor) = try show(project)
+
+        show.copyMixerFX(source)
+        show.removeFX(source, effect: "EQ")
+        show.pasteMixerFX(destination.id)
+
+        let pasted = show.fxSettings(destination.id)
+        XCTAssertEqual(pasted.effectKeys.map { pasted.kind(of: $0) }, ["Delay", "EQ", "Compressor"])
+        let eq = try XCTUnwrap(pasted.effectKeys.dropFirst().first)
+        XCTAssertNotEqual(eq, "EQ")
+        XCTAssertEqual(pasted.settings(for: eq).bands[2].gain, -9)
+        XCTAssertTrue(pasted.isEnabled(eq))
+        XCTAssertFalse(pasted.isEnabled(pasted.effectKeys.last ?? ""))
+        XCTAssertEqual(executor.fullEdits, 0)
+        show.undo()
+        XCTAssertEqual(show.fxSettings(destination.id), destinationFX)
+    }
     @MainActor func testMixerFXBatchBypassRemovalAndLivePluginStateUndo() throws {
         var project = fixture()
         project.songs[0].tracks.append(Track(id: UUID(), name: "Second", role: .other))
@@ -567,17 +599,20 @@ final class IncrementalTrackSettingsTests: XCTestCase {
         let (controller, executor) = try show(fixture())
         var changes = 0
         let subscription = controller.projectPresentation.objectWillChange.sink { changes += 1 }
-        defer { subscription.cancel() }
+        var selectionChanges = 0
+        let selectionSubscription = controller.trackSelectionPresentation.objectWillChange.sink { selectionChanges += 1 }
+        defer { subscription.cancel(); selectionSubscription.cancel() }
         executor.transport.position += 1
         for _ in 0..<30 { controller.tick() }
         XCTAssertEqual(changes, 0, "Playback position must not rebuild mixer controls")
         let track = try XCTUnwrap(controller.current?.tracks.last?.id)
         controller.setMixerTrackSelection([track], anchor: track)
-        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(selectionChanges, 1)
         controller.setMixerTrackSelection([track], anchor: track)
-        XCTAssertEqual(changes, 1, "Unchanged selection must not invalidate mixer")
+        XCTAssertEqual(selectionChanges, 1, "Unchanged selection must not invalidate mixer")
+        XCTAssertEqual(changes, 0, "Selection must not republish general project changes")
         controller.sendMixerControl(.volume, target: track, value: 0.5)
-        XCTAssertGreaterThan(changes, 1)
+        XCTAssertGreaterThan(changes, 0)
         let afterVolume = changes
         controller.sendMixerControl(.mute, target: track)
         XCTAssertGreaterThan(changes, afterVolume)

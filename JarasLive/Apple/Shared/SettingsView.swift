@@ -9,18 +9,20 @@ struct SettingsView: View {
     #if os(macOS)
     @AppStorage("jaras.startup.sound") private var startupSound = true
     @ObservedObject private var showMode = MacShowMode.shared
+    #elseif os(iOS)
+    @AppStorage(IpadNativeInterfaceScale.key) private var nativeScale = 100
     #endif
     @ObservedObject private var audio = AudioDeviceSettings.shared
     @ObservedObject private var recorder = TrackRecording.shared
     private var audioConfigurationLocked: Bool { recorder.recording || recorder.busy || show.isPlaying }
-    enum Section: String, CaseIterable { case tp1 = "Config TP 1", tp2 = "Config TP 2", notices = "Config Recados", general = "General", audio = "Audio", midi = "MIDI", smk37 = "SMK37PRO", actions = "Actions", mappings = "Mappings", plugins = "Plugins", account = "Account"
-        var icon: String { switch self { case .tp1, .tp2: return "list.bullet.indent"; case .notices: return "text.bubble"; case .general: return "slider.horizontal.3"; case .audio: return "speaker.wave.2"; case .midi, .smk37: return "pianokeys"; case .actions: return "tabs.actions"; case .mappings: return "tabs.mappings"; case .plugins: return "tabs.plugins"; case .account: return "tabs.account" } }
+    enum Section: String, CaseIterable { case remote = "Remote", tp1 = "Config TP 1", tp2 = "Config TP 2", notices = "Config Recados", general = "General", audio = "Audio", midi = "MIDI", smk37 = "SMK37PRO", actions = "Actions", mappings = "Mappings", plugins = "Plugins", account = "Account"
+        var icon: String { switch self { case .remote: return "dot.radiowaves.left.and.right"; case .tp1, .tp2: return "list.bullet.indent"; case .notices: return "text.bubble"; case .general: return "slider.horizontal.3"; case .audio: return "speaker.wave.2"; case .midi, .smk37: return "pianokeys"; case .actions: return "tabs.actions"; case .mappings: return "tabs.mappings"; case .plugins: return "tabs.plugins"; case .account: return "tabs.account" } }
     }
     private var availableSections: [Section] {
         #if os(iOS)
-        [.general, .audio, .midi, .actions, .tp1, .tp2, .notices]
+        [.general, .audio, .midi, .actions, .remote, .tp1, .tp2, .notices]
         #else
-        Section.allCases.filter { ![.tp1, .tp2, .notices].contains($0) }
+        Section.allCases.filter { ![.remote, .tp1, .tp2, .notices].contains($0) }
         #endif
     }
     @ObservedObject private var mappings = ControlMappings.shared
@@ -59,6 +61,12 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     Text(LocalizedStringKey(section.rawValue)).font(.jarasTitle2.bold())
                     switch section {
+                    case .remote:
+                        #if os(iOS)
+                        IpadRemoteHostSettings()
+                        #else
+                        EmptyView()
+                        #endif
                     case .tp1, .tp2:
                         TeleprompterConfig(embedded: true, preferences: section == .tp1 ? .shared : .second, close: {})
                             .frame(height: max(400, viewport.size.height - 90))
@@ -72,6 +80,17 @@ struct SettingsView: View {
                             Text(verbatim: "Dark").tag(JarasInterfaceTheme.dark)
                             Text(verbatim: "Light Dark").tag(JarasInterfaceTheme.lightDark)
                         }.pickerStyle(.segmented).labelsHidden()
+                        #if os(iOS)
+                        Text("Interface scale").font(.jarasHeadline)
+                        Picker("Interface scale", selection: Binding(
+                            get: { IpadNativeInterfaceScale.normalized(nativeScale) },
+                            set: { nativeScale = IpadNativeInterfaceScale.normalized($0) }
+                        )) {
+                            ForEach(IpadNativeInterfaceScale.percentages, id: \.self) { percent in
+                                Text(verbatim: "\(percent)%").tag(percent)
+                            }
+                        }.pickerStyle(.segmented).labelsHidden()
+                        #endif
                         #if os(macOS)
                         Text("Startup sound").font(.jarasHeadline)
                         Picker("Startup sound", selection: $startupSound) {
@@ -202,7 +221,7 @@ struct SettingsView: View {
         .sheet(isPresented: $signingIn) {
             LoginView(auth: auth, backend: backend, offersTrial: false, onAuthorized: { signingIn = false }).frame(width: 550, height: 620)
         }
-        .onDisappear { mappings.editing = nil }
+        .onDisappear { mappings.endEditing() }
         .task(id: section) { if section == .account { await auth.refreshDevices() } }
         .alert("Remover dispositivo?", isPresented: Binding(get: { pendingDevice != nil }, set: { if !$0 { pendingDevice = nil } }), presenting: pendingDevice) { device in
             Button("Cancelar", role: .cancel) { pendingDevice = nil }

@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+#endif
 import SwiftUI
 
 /// SwiftUI must own the transform as well as the layout proposal. Scaling a
@@ -17,44 +18,25 @@ struct InterfaceScaleLayout<Content: View>: View {
     }
 }
 
-private struct InterfaceScaleModifier: ViewModifier {
-    @AppStorage(InterfaceScale.key) private var value = 1.0
-    func body(content: Content) -> some View {
-        InterfaceScaleLayout(factor: CGFloat(InterfaceScale.factor(value)), content: content)
-    }
-}
-private struct InterfaceScaleFixedModifier: ViewModifier {
-    let width: CGFloat, height: CGFloat
-    @AppStorage(InterfaceScale.key) private var value = 1.0
-    func body(content: Content) -> some View {
-        let factor = CGFloat(InterfaceScale.factor(value))
-        content.frame(width: width, height: height)
-            .scaleEffect(factor, anchor: .center)
-            .frame(width: width * factor, height: height * factor)
-    }
-}
 extension View {
-    func interfaceScaled() -> some View { modifier(InterfaceScaleModifier()) }
+    #if os(macOS)
+    // Desktop layout uses the system scale. A geometry reader and an identity
+    // transform here would re-propose the entire workspace on a panel resize.
+    func interfaceScaled() -> some View { frame(maxWidth: .infinity, maxHeight: .infinity) }
     func interfaceScaledFrame(width: CGFloat, height: CGFloat) -> some View {
-        modifier(InterfaceScaleFixedModifier(width: width, height: height))
+        frame(width: width, height: height)
     }
+    #endif
 }
 
+#if os(macOS)
 /// Only panel sizing belongs to AppKit. Keep content views, responder chains,
 /// gesture coordinates and the window chrome in their normal coordinate space.
 @MainActor final class InterfaceScaling {
     static let shared = InterfaceScaling()
     private let windows = NSMapTable<NSWindow, ScaledWindow>(keyOptions: .weakMemory, valueOptions: .strongMemory)
-    private var observation: NSObjectProtocol?
     private let defaults: UserDefaults
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        observation = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
-            object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refresh() }
-            }
-    }
-    deinit { if let observation { NotificationCenter.default.removeObserver(observation) } }
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
     var factor: CGFloat { CGFloat(InterfaceScale.factor(defaults.object(forKey: InterfaceScale.key) as? Double ?? 1)) }
     func register(_ window: NSWindow, preserveFrame: Bool = false) {
         if let existing = windows.object(forKey: window) { existing.apply(factor); return }
@@ -97,15 +79,49 @@ struct InterfaceScaleAnchor: NSViewRepresentable {
     func updateNSView(_ view: Anchor, context: Context) { view.preserveFrame = preserveFrame; view.attach() }
     final class Anchor: NSView {
         var preserveFrame = false
+        private weak var registeredWindow: NSWindow?
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); attach() }
         func attach() {
-            guard let window else { return }
+            guard let window, registeredWindow !== window else { return }
+            registeredWindow = window
             DispatchQueue.main.async { [weak window, weak self] in
-                guard let self, let window else { return }
+                guard let self, let window, self.window === window else { return }
                 InterfaceScaling.shared.register(window, preserveFrame: self.preserveFrame)
             }
         }
+    }
+}
+#elseif os(iOS)
+enum IpadNativeInterfaceScale {
+    static let key = "jaras.ipad.native.interfaceScalePercent"
+    static let percentages = [100, 90]
+    static let coordinateSpace = "catlive.ipad.nativeWorkspace"
+
+    static func normalized(_ percent: Int) -> Int {
+        percentages.contains(percent) ? percent : percentages[0]
+    }
+}
+
+private struct IpadWorkspaceCoordinateSpaceKey: EnvironmentKey {
+    static let defaultValue: CoordinateSpace = .global
+}
+
+extension EnvironmentValues {
+    var ipadWorkspaceCoordinateSpace: CoordinateSpace {
+        get { self[IpadWorkspaceCoordinateSpaceKey.self] }
+        set { self[IpadWorkspaceCoordinateSpaceKey.self] = newValue }
+    }
+}
+
+struct IpadNativeInterfaceScaling: ViewModifier {
+    @AppStorage(IpadNativeInterfaceScale.key) private var percent = 100
+
+    func body(content: Content) -> some View {
+        InterfaceScaleLayout(factor: CGFloat(IpadNativeInterfaceScale.normalized(percent)) / 100,
+            content: content
+                .coordinateSpace(name: IpadNativeInterfaceScale.coordinateSpace)
+                .environment(\.ipadWorkspaceCoordinateSpace, .named(IpadNativeInterfaceScale.coordinateSpace)))
     }
 }
 #endif

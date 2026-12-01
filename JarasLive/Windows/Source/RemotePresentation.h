@@ -85,8 +85,10 @@ class Presentation final {
                 if (setlist.selectedId == item.id)
                     selected = &item;
             }
-        if (selected)
+        if (selected) {
             put(result, "selectedPlaylist", wireID(selected->id));
+            put(result, "selectedPlaylistName", text(selected->name));
+        }
         if (song) {
             for (const auto &track : song->tracks) {
                 if (!jaras::fixedTrackName(track.role).empty()) continue;

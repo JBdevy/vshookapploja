@@ -1,6 +1,10 @@
 #import "JarasCoreBridge.h"
 #include "../../Core/Transport/Engine.hpp"
 #include "../../Core/Import/TrackTaxonomy.hpp"
+#include "../../Core/Songs/RegionTempoAdjustment.hpp"
+#define DR_WAV_IMPLEMENTATION
+#include "../../Core/Audio/RegionTempoRender.hpp"
+#undef DR_WAV_IMPLEMENTATION
 #include <memory>
 #include <map>
 #include <set>
@@ -124,6 +128,9 @@ static TrackRouting readRouting(id value) {
         for (const auto tap : {TrackSendTap::preFX, TrackSendTap::postFX, TrackSendTap::preFader})
             if (value == sendTapID(tap)) r.sendTaps[str(key)] = tap;
     }
+    NSDictionary *gains = [d[@"sendGains"] isKindOfClass:NSDictionary.class] ? d[@"sendGains"] : nil;
+    for (NSString *key in gains)
+        if ([gains[key] isKindOfClass:NSNumber.class]) r.setSendGain(str(key), [gains[key] doubleValue]);
     if (d[@"mainReceiveSlot"] && d[@"mainReceiveSlot"] != NSNull.null) r.mainReceiveSlot=[d[@"mainReceiveSlot"] intValue];
     if (d[@"mainSendOrder"] && d[@"mainSendOrder"] != NSNull.null) r.mainSendOrder=[d[@"mainSendOrder"] intValue];
     return r;
@@ -133,14 +140,17 @@ static NSDictionary *routingJSON(const TrackRouting& r) {
     for(const auto& id:r.receives)[receives addObject:optionalID(id)];
     for(const auto& id:r.transmitters)[transmitters addObject:optionalID(id)];
     NSMutableDictionary *result=[@{@"receives":receives,@"transmitters":transmitters} mutableCopy];
-    NSMutableDictionary *taps = [NSMutableDictionary new];
+    NSMutableDictionary *taps = [NSMutableDictionary new], *gains = [NSMutableDictionary new];
     for (const auto &target : r.transmitters) {
         if (!target) continue;
         const auto tap = r.sendTap(*target);
+        const auto gain = r.sendGain(*target);
+        if (gain != 1) gains[text(*target)] = @(gain);
         if (tap != TrackSendTap::postFader)
             taps[[NSString stringWithUTF8String:target->c_str()]] = [NSString stringWithUTF8String:sendTapID(tap)];
     }
     if (taps.count) result[@"sendTaps"] = taps;
+    if (gains.count) result[@"sendGains"] = gains;
     if(r.mainReceiveSlot) result[@"mainReceiveSlot"]=@(*r.mainReceiveSlot);
     if(r.mainSendOrder) result[@"mainSendOrder"]=@(*r.mainSendOrder);
     return result;
@@ -148,6 +158,7 @@ static NSDictionary *routingJSON(const TrackRouting& r) {
 static NSDictionary* trackJSON(const Track& t, bool includeWaveforms = true) {
     NSMutableDictionary* d = [@{@"id":text(t.id), @"name":text(t.name), @"role":text(t.role.id), @"volume":@(t.volume), @"pan":@(t.pan), @"mute":@(t.mute), @"solo":@(t.solo), @"output":@(t.output)} mutableCopy];
     if(t.phaseInverted) d[@"phaseInverted"]=@(*t.phaseInverted);
+    if(t.stackedStems) d[@"stackedStems"]=@(*t.stackedStems);
     if(t.hiddenMixerComponents) d[@"hiddenMixerComponents"]=@(*t.hiddenMixerComponents);
     if(t.heightScale) d[@"heightScale"]=@(*t.heightScale);
     if(t.instrumentIcon) d[@"instrumentIcon"]=text(*t.instrumentIcon);
@@ -172,12 +183,32 @@ static NSDictionary* trackJSON(const Track& t, bool includeWaveforms = true) {
         if(clip.renderedTiming) item[@"renderedTiming"]=@(*clip.renderedTiming);
         if(clip.clickDouble) item[@"clickDouble"]=@(*clip.clickDouble); if(clip.renderedTempo) item[@"renderedTempo"]=@(*clip.renderedTempo);
         if(clip.tempoBasePlaybackRate) item[@"tempoBasePlaybackRate"]=@(*clip.tempoBasePlaybackRate);
+        if (clip.elasticSourceScale != 1) item[@"elasticSourceScale"] = @(clip.elasticSourceScale);
+        if (clip.adjustedVideo) {
+            const auto& visual=*clip.adjustedVideo;NSMutableArray *points=[NSMutableArray new];
+            for(const auto& p:visual.points)[points addObject:@{@"time":@(p.time),@"source":@(p.source)}];
+            NSMutableDictionary *v=[@{@"path":text(visual.path),@"points":points} mutableCopy];
+            if(visual.loopStart)v[@"loopStart"]=@(*visual.loopStart);
+            if(visual.loopLength)v[@"loopLength"]=@(*visual.loopLength);
+            item[@"adjustedVideo"]=v;
+        }
+        if (!clip.elasticPoints.empty()) {
+            NSMutableArray* points = [NSMutableArray new];
+            for (const auto& point : clip.elasticPoints) {
+                NSMutableDictionary* value = [@{@"position":@(point.position),@"source":@(point.source)} mutableCopy];
+                if (point.slopeBefore != 0) value[@"slopeBefore"] = @(point.slopeBefore);
+                if (point.slopeAfter != 0) value[@"slopeAfter"] = @(point.slopeAfter);
+                [points addObject:value];
+            }
+            item[@"elasticPoints"] = points;
+        }
         if(!clip.tempoRateReferences.empty()){NSMutableArray* refs=[NSMutableArray new];for(const auto& r:clip.tempoRateReferences)[refs addObject:@{@"markerID":text(r.markerID),@"rate":@(r.rate)}];item[@"tempoRateReferences"]=refs;}
         if(clip.pitchSemitones) item[@"pitchSemitones"]=@(*clip.pitchSemitones);
         if(clip.gain) item[@"gain"]=@(*clip.gain);
         if(clip.phaseInverted) item[@"phaseInverted"]=@(*clip.phaseInverted);
         if(clip.pan) item[@"pan"]=@(*clip.pan);
         if(clip.channelMode) item[@"channelMode"]=@(*clip.channelMode);
+        if(clip.fadeControlsEnabled) item[@"fadeControlsEnabled"]=@(*clip.fadeControlsEnabled);
         if(clip.fadeIn) item[@"fadeIn"]=@(*clip.fadeIn); if(clip.fadeOut) item[@"fadeOut"]=@(*clip.fadeOut); if(clip.fadeOutSCurve) item[@"fadeOutSCurve"]=@(*clip.fadeOutSCurve); if(clip.fadeOutCurve) item[@"fadeOutCurve"]=@(*clip.fadeOutCurve); if(clip.fadeInSCurve) item[@"fadeInSCurve"]=@(*clip.fadeInSCurve); if(clip.fadeInCurve) item[@"fadeInCurve"]=@(*clip.fadeInCurve);
         if(clip.normalizationGain) item[@"normalizationGain"]=@(*clip.normalizationGain);
         if(clip.fxBypassed) item[@"fxBypassed"]=@(*clip.fxBypassed);
@@ -353,6 +384,7 @@ static NSDictionary* projectJSON(const Project& p, bool includeWaveforms = true)
                 if (marker.tempoTimebase) value[@"tempoTimebase"] = text(*marker.tempoTimebase);
                 if (marker.tempoReferenceBPM) value[@"tempoReferenceBPM"] = @(*marker.tempoReferenceBPM); if(marker.tempoPlaybackRate) value[@"tempoPlaybackRate"]=@(*marker.tempoPlaybackRate);
                 if (marker.regionTempoAnchor) value[@"regionTempoAnchor"] = @(*marker.regionTempoAnchor);
+                if (marker.tempoCurve) value[@"tempoCurve"] = text(*marker.tempoCurve);
                 [markers addObject:value];
             }
             song[@"markers"]=markers;
@@ -386,12 +418,21 @@ static NSDictionary* projectJSON(const Project& p, bool includeWaveforms = true)
 }
 static Track readTrack(NSDictionary* td) {
  Track t; if(td[@"phaseInverted"] && td[@"phaseInverted"]!=NSNull.null)t.phaseInverted=[td[@"phaseInverted"] boolValue]; if(td[@"routing"] && td[@"routing"]!=NSNull.null)t.routing=readRouting(td[@"routing"]);t.id=str(td[@"id"]); t.name=str(td[@"name"]); t.role={str(td[@"role"])}; t.volume=number(td[@"volume"]); t.pan=number(td[@"pan"]); t.mute=number(td[@"mute"])!=0; t.solo=number(td[@"solo"])!=0; t.output=number(td[@"output"]);
+ if([td[@"stackedStems"] isKindOfClass:NSNumber.class])t.stackedStems=[td[@"stackedStems"] boolValue];
  if([td[@"hiddenMixerComponents"] isKindOfClass:NSNumber.class])t.hiddenMixerComponents=[td[@"hiddenMixerComponents"] intValue];
  if(td[@"heightScale"] && td[@"heightScale"]!=NSNull.null)t.heightScale=number(td[@"heightScale"]);
  if([td[@"instrumentIcon"] isKindOfClass:NSString.class])t.instrumentIcon=str(td[@"instrumentIcon"]); else t.instrumentIcon.reset();
             if (td[@"clickSound"] && td[@"clickSound"] != NSNull.null) { NSDictionary* f=object(td[@"clickSound"]); AudioFile file; file.path=str(f[@"path"]); if(f[@"sha256"] && f[@"sha256"]!=NSNull.null) file.sha256=str(f[@"sha256"]); t.clickSound=file; }
             if (td[@"audioFile"] && td[@"audioFile"] != NSNull.null) { NSDictionary* f=object(td[@"audioFile"]); AudioFile file; file.path=str(f[@"path"]); if (f[@"sha256"] && f[@"sha256"]!=NSNull.null) file.sha256=str(f[@"sha256"]); t.audioFile=file; }
-            for (id rawClip in array(td[@"clips"])) { NSDictionary* cd=object(rawClip); AudioClip clip; clip.id=str(cd[@"id"]); if(cd[@"regionOwnerID"] && cd[@"regionOwnerID"]!=NSNull.null) clip.regionOwnerID=str(cd[@"regionOwnerID"]); for(id stem in array(cd[@"separatedStemTracks"] ?: @[])) clip.separatedStemTracks.push_back(str(stem)); clip.name=str(cd[@"name"]); clip.startTime=number(cd[@"startTime"]); clip.duration=number(cd[@"duration"]); clip.sourceOffset=number(cd[@"sourceOffset"]); clip.playbackRate=cd[@"playbackRate"] && cd[@"playbackRate"]!=NSNull.null ? number(cd[@"playbackRate"]) : 1; for(id peak in array(cd[@"waveform"])) clip.waveform.push_back(number(peak)); if(cd[@"audioFile"] && cd[@"audioFile"]!=NSNull.null) { NSDictionary* f=object(cd[@"audioFile"]); AudioFile file; file.path=str(f[@"path"]); if(f[@"sha256"] && f[@"sha256"]!=NSNull.null) file.sha256=str(f[@"sha256"]); clip.audioFile=file; } if(cd[@"text"] && cd[@"text"]!=NSNull.null) clip.text=readClipText(cd[@"text"]); if(cd[@"midi"] && cd[@"midi"]!=NSNull.null) clip.midi=readMIDIItem(cd[@"midi"]); if(cd[@"frozenMIDI"] && cd[@"frozenMIDI"]!=NSNull.null) clip.frozenMIDI=clipFXBypass(cd[@"frozenMIDI"]); if(cd[@"renderedTiming"] && cd[@"renderedTiming"]!=NSNull.null) clip.renderedTiming=clipFXBypass(cd[@"renderedTiming"]); if(cd[@"clickDouble"] && cd[@"clickDouble"]!=NSNull.null) clip.clickDouble=clipFXBypass(cd[@"clickDouble"]); if(cd[@"renderedTempo"] && cd[@"renderedTempo"]!=NSNull.null) clip.renderedTempo=clipFXBypass(cd[@"renderedTempo"]); if(cd[@"tempoBasePlaybackRate"] && cd[@"tempoBasePlaybackRate"]!=NSNull.null) clip.tempoBasePlaybackRate=number(cd[@"tempoBasePlaybackRate"]); for(id rawReference in array(cd[@"tempoRateReferences"] ?: @[])){NSDictionary* reference=object(rawReference);clip.tempoRateReferences.push_back({str(reference[@"markerID"]),number(reference[@"rate"])});} if(cd[@"pitchSemitones"] && cd[@"pitchSemitones"]!=NSNull.null) clip.pitchSemitones=number(cd[@"pitchSemitones"]); if(cd[@"gain"] && cd[@"gain"]!=NSNull.null) clip.gain=number(cd[@"gain"]); if(cd[@"phaseInverted"] && cd[@"phaseInverted"]!=NSNull.null) clip.phaseInverted=clipFXBypass(cd[@"phaseInverted"]); if(cd[@"pan"] && cd[@"pan"]!=NSNull.null) clip.pan=number(cd[@"pan"]); if(cd[@"fadeIn"] && cd[@"fadeIn"]!=NSNull.null) clip.fadeIn=number(cd[@"fadeIn"]); if(cd[@"fadeOut"] && cd[@"fadeOut"]!=NSNull.null) clip.fadeOut=number(cd[@"fadeOut"]); if(cd[@"fadeOutSCurve"] && cd[@"fadeOutSCurve"]!=NSNull.null) clip.fadeOutSCurve=number(cd[@"fadeOutSCurve"]); if(cd[@"fadeOutCurve"] && cd[@"fadeOutCurve"]!=NSNull.null) clip.fadeOutCurve=number(cd[@"fadeOutCurve"]); if(cd[@"fadeInSCurve"] && cd[@"fadeInSCurve"]!=NSNull.null) clip.fadeInSCurve=number(cd[@"fadeInSCurve"]); if(cd[@"fadeInCurve"] && cd[@"fadeInCurve"]!=NSNull.null) clip.fadeInCurve=number(cd[@"fadeInCurve"]); if(cd[@"normalizationGain"] && cd[@"normalizationGain"]!=NSNull.null) clip.normalizationGain=number(cd[@"normalizationGain"]); if(cd[@"channelMode"] && cd[@"channelMode"]!=NSNull.null) clip.channelMode=(int)number(cd[@"channelMode"]); if(cd[@"fxBypassed"] && cd[@"fxBypassed"]!=NSNull.null) clip.fxBypassed=clipFXBypass(cd[@"fxBypassed"]); if(cd[@"timecode"] && cd[@"timecode"]!=NSNull.null) clip.timecode=readTimecode(cd[@"timecode"]); if(cd[@"timecodeStartOffset"] && cd[@"timecodeStartOffset"]!=NSNull.null) clip.timecodeStartOffset=number(cd[@"timecodeStartOffset"]); if(cd[@"timecodeEndOffset"] && cd[@"timecodeEndOffset"]!=NSNull.null) clip.timecodeEndOffset=number(cd[@"timecodeEndOffset"]); if(cd[@"fx"] && cd[@"fx"]!=NSNull.null) clip.fxJSON=readClipFX(cd[@"fx"]); if(cd[@"automation"] && cd[@"automation"]!=NSNull.null) clip.automationJSON=str([[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:object(cd[@"automation"]) options:0 error:nil] encoding:NSUTF8StringEncoding]); for(id channel in array(cd[@"waveformChannels"] ?: @[])) { std::vector<double> values; for(id peak in array(channel)) values.push_back(number(peak)); clip.waveformChannels.push_back(std::move(values)); } if(cd[@"loopStart"] && cd[@"loopStart"]!=NSNull.null) clip.loopStart=number(cd[@"loopStart"]); if(cd[@"loopLength"] && cd[@"loopLength"]!=NSNull.null) clip.loopLength=number(cd[@"loopLength"]); if(cd[@"recordingLane"] && cd[@"recordingLane"]!=NSNull.null) clip.recordingLane=(int)number(cd[@"recordingLane"]); clip.muted=[cd[@"muted"] respondsToSelector:@selector(boolValue)] && [cd[@"muted"] boolValue]; t.clips.push_back(std::move(clip)); }
+            for (id rawClip in array(td[@"clips"])) { NSDictionary* cd=object(rawClip); AudioClip clip;
+                if(NSDictionary *v=cd[@"adjustedVideo"]; [v isKindOfClass:NSDictionary.class]) {
+                    AdjustedVideoSource visual;visual.path=str(v[@"path"]);
+                    for(NSDictionary *p in array(v[@"points"]))visual.points.push_back({number(p[@"time"]),number(p[@"source"])});
+                    if(v[@"loopStart"])visual.loopStart=number(v[@"loopStart"]);
+                    if(v[@"loopLength"])visual.loopLength=number(v[@"loopLength"]);
+                    clip.adjustedVideo=std::move(visual);
+                }
+                clip.id=str(cd[@"id"]); if(cd[@"regionOwnerID"] && cd[@"regionOwnerID"]!=NSNull.null) clip.regionOwnerID=str(cd[@"regionOwnerID"]); for(id stem in array(cd[@"separatedStemTracks"] ?: @[])) clip.separatedStemTracks.push_back(str(stem)); clip.name=str(cd[@"name"]); clip.startTime=number(cd[@"startTime"]); clip.duration=number(cd[@"duration"]); clip.sourceOffset=number(cd[@"sourceOffset"]); clip.playbackRate=cd[@"playbackRate"] && cd[@"playbackRate"]!=NSNull.null ? number(cd[@"playbackRate"]) : 1; for(id peak in array(cd[@"waveform"])) clip.waveform.push_back(number(peak)); if(cd[@"audioFile"] && cd[@"audioFile"]!=NSNull.null) { NSDictionary* f=object(cd[@"audioFile"]); AudioFile file; file.path=str(f[@"path"]); if(f[@"sha256"] && f[@"sha256"]!=NSNull.null) file.sha256=str(f[@"sha256"]); clip.audioFile=file; } if(cd[@"text"] && cd[@"text"]!=NSNull.null) clip.text=readClipText(cd[@"text"]); if(cd[@"midi"] && cd[@"midi"]!=NSNull.null) clip.midi=readMIDIItem(cd[@"midi"]); if(cd[@"frozenMIDI"] && cd[@"frozenMIDI"]!=NSNull.null) clip.frozenMIDI=clipFXBypass(cd[@"frozenMIDI"]); if(cd[@"renderedTiming"] && cd[@"renderedTiming"]!=NSNull.null) clip.renderedTiming=clipFXBypass(cd[@"renderedTiming"]); if(cd[@"clickDouble"] && cd[@"clickDouble"]!=NSNull.null) clip.clickDouble=clipFXBypass(cd[@"clickDouble"]); if(cd[@"renderedTempo"] && cd[@"renderedTempo"]!=NSNull.null) clip.renderedTempo=clipFXBypass(cd[@"renderedTempo"]); if(cd[@"tempoBasePlaybackRate"] && cd[@"tempoBasePlaybackRate"]!=NSNull.null) clip.tempoBasePlaybackRate=number(cd[@"tempoBasePlaybackRate"]); clip.elasticSourceScale=number(cd[@"elasticSourceScale"] ?: @1); for(id rawPoint in array(cd[@"elasticPoints"] ?: @[])){NSDictionary* point=object(rawPoint);clip.elasticPoints.push_back({number(point[@"position"]),number(point[@"source"]),number(point[@"slopeBefore"] ?: @0),number(point[@"slopeAfter"] ?: @0)});} for(id rawReference in array(cd[@"tempoRateReferences"] ?: @[])){NSDictionary* reference=object(rawReference);clip.tempoRateReferences.push_back({str(reference[@"markerID"]),number(reference[@"rate"])});} if(cd[@"pitchSemitones"] && cd[@"pitchSemitones"]!=NSNull.null) clip.pitchSemitones=number(cd[@"pitchSemitones"]); if(cd[@"gain"] && cd[@"gain"]!=NSNull.null) clip.gain=number(cd[@"gain"]); if(cd[@"phaseInverted"] && cd[@"phaseInverted"]!=NSNull.null) clip.phaseInverted=clipFXBypass(cd[@"phaseInverted"]); if(cd[@"pan"] && cd[@"pan"]!=NSNull.null) clip.pan=number(cd[@"pan"]); if(cd[@"fadeControlsEnabled"] && cd[@"fadeControlsEnabled"]!=NSNull.null) clip.fadeControlsEnabled=clipFXBypass(cd[@"fadeControlsEnabled"]); if(cd[@"fadeIn"] && cd[@"fadeIn"]!=NSNull.null) clip.fadeIn=number(cd[@"fadeIn"]); if(cd[@"fadeOut"] && cd[@"fadeOut"]!=NSNull.null) clip.fadeOut=number(cd[@"fadeOut"]); if(cd[@"fadeOutSCurve"] && cd[@"fadeOutSCurve"]!=NSNull.null) clip.fadeOutSCurve=number(cd[@"fadeOutSCurve"]); if(cd[@"fadeOutCurve"] && cd[@"fadeOutCurve"]!=NSNull.null) clip.fadeOutCurve=number(cd[@"fadeOutCurve"]); if(cd[@"fadeInSCurve"] && cd[@"fadeInSCurve"]!=NSNull.null) clip.fadeInSCurve=number(cd[@"fadeInSCurve"]); if(cd[@"fadeInCurve"] && cd[@"fadeInCurve"]!=NSNull.null) clip.fadeInCurve=number(cd[@"fadeInCurve"]); if(cd[@"normalizationGain"] && cd[@"normalizationGain"]!=NSNull.null) clip.normalizationGain=number(cd[@"normalizationGain"]); if(cd[@"channelMode"] && cd[@"channelMode"]!=NSNull.null) clip.channelMode=(int)number(cd[@"channelMode"]); if(cd[@"fxBypassed"] && cd[@"fxBypassed"]!=NSNull.null) clip.fxBypassed=clipFXBypass(cd[@"fxBypassed"]); if(cd[@"timecode"] && cd[@"timecode"]!=NSNull.null) clip.timecode=readTimecode(cd[@"timecode"]); if(cd[@"timecodeStartOffset"] && cd[@"timecodeStartOffset"]!=NSNull.null) clip.timecodeStartOffset=number(cd[@"timecodeStartOffset"]); if(cd[@"timecodeEndOffset"] && cd[@"timecodeEndOffset"]!=NSNull.null) clip.timecodeEndOffset=number(cd[@"timecodeEndOffset"]); if(cd[@"fx"] && cd[@"fx"]!=NSNull.null) clip.fxJSON=readClipFX(cd[@"fx"]); if(cd[@"automation"] && cd[@"automation"]!=NSNull.null) clip.automationJSON=str([[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:object(cd[@"automation"]) options:0 error:nil] encoding:NSUTF8StringEncoding]); for(id channel in array(cd[@"waveformChannels"] ?: @[])) { std::vector<double> values; for(id peak in array(channel)) values.push_back(number(peak)); clip.waveformChannels.push_back(std::move(values)); } if(cd[@"loopStart"] && cd[@"loopStart"]!=NSNull.null) clip.loopStart=number(cd[@"loopStart"]); if(cd[@"loopLength"] && cd[@"loopLength"]!=NSNull.null) clip.loopLength=number(cd[@"loopLength"]); if(cd[@"recordingLane"] && cd[@"recordingLane"]!=NSNull.null) clip.recordingLane=(int)number(cd[@"recordingLane"]); clip.muted=[cd[@"muted"] respondsToSelector:@selector(boolValue)] && [cd[@"muted"] boolValue]; t.clips.push_back(std::move(clip)); }
             t.importedTimecodeItems=[td[@"importedTimecodeItems"] boolValue];
             if(td[@"timecode"] && td[@"timecode"]!=NSNull.null) t.timecode=readTimecode(td[@"timecode"]);
             if(td[@"automation"] && td[@"automation"]!=NSNull.null) t.automationJSON=str([[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:object(td[@"automation"]) options:0 error:nil] encoding:NSUTF8StringEncoding]);
@@ -427,7 +468,7 @@ static Project readProject(NSDictionary* d) {
     if(d[@"partialImportIDs"] && d[@"partialImportIDs"] != NSNull.null) { p.partialImportIDs.emplace(); for(id value in array(d[@"partialImportIDs"])) p.partialImportIDs->push_back(str(value)); }
     if(d[@"importedTimeline"] && d[@"importedTimeline"] != NSNull.null) p.importedTimeline=number(d[@"importedTimeline"])!=0;
     if(d[@"timelineMovementLocked"] && d[@"timelineMovementLocked"] != NSNull.null) p.timelineMovementLocked=number(d[@"timelineMovementLocked"])!=0;
-    if(d[@"timelineLockOptions"] && d[@"timelineLockOptions"] != NSNull.null) p.timelineLockOptions=(int)number(d[@"timelineLockOptions"]) & 7;
+    if(d[@"timelineLockOptions"] && d[@"timelineLockOptions"] != NSNull.null) p.timelineLockOptions=jaras::TimelineLocks::normalize((int)number(d[@"timelineLockOptions"]));
     if(d[@"savedCursor"] && d[@"savedCursor"] != NSNull.null) {
         NSDictionary* cursor=object(d[@"savedCursor"]);
         p.savedCursor=SavedProjectCursor{str(cursor[@"songID"]), number(cursor[@"position"])};
@@ -456,6 +497,7 @@ static Project readProject(NSDictionary* d) {
                 if (marker[@"tempoTimebase"] && marker[@"tempoTimebase"] != NSNull.null) s.markers->back().tempoTimebase = str(marker[@"tempoTimebase"]);
                 if (marker[@"tempoReferenceBPM"] && marker[@"tempoReferenceBPM"] != NSNull.null) s.markers->back().tempoReferenceBPM = number(marker[@"tempoReferenceBPM"]); if(marker[@"tempoPlaybackRate"] && marker[@"tempoPlaybackRate"]!=NSNull.null) s.markers->back().tempoPlaybackRate=number(marker[@"tempoPlaybackRate"]);
                 if ([marker[@"regionTempoAnchor"] isKindOfClass:NSNumber.class]) s.markers->back().regionTempoAnchor = [marker[@"regionTempoAnchor"] boolValue];
+                if ([marker[@"tempoCurve"] isKindOfClass:NSString.class]) s.markers->back().tempoCurve = str(marker[@"tempoCurve"]);
                 if (marker[@"section"] && marker[@"section"] != NSNull.null) s.markers->back().section = [marker[@"section"] boolValue];
                 if (marker[@"loopSection"] && marker[@"loopSection"] != NSNull.null) s.markers->back().loopSection = [marker[@"loopSection"] boolValue];
                 if (marker[@"automaticSectionTargetID"] && marker[@"automaticSectionTargetID"] != NSNull.null) s.markers->back().automaticSectionTargetID = str(marker[@"automaticSectionTargetID"]);
@@ -498,6 +540,37 @@ static void report(NSError** error, const std::exception& e) { if (error) *error
     uint64_t _snapshotRevision;
 }
 - (instancetype)init { if ((self=[super init])) _engine=std::make_unique<Engine>(); return self; }
++ (NSData*)regionTempoPlan:(NSData*)metadata region:(NSString*)identifier target:(double)bpm clickBeats:(NSArray<NSNumber*>*)beats error:(NSError**)error {
+    NSDictionary *dict=[NSJSONSerialization JSONObjectWithData:metadata options:0 error:error];
+    if (!dict) return nil;
+    try {
+        Project project=readProject(dict);
+        if(project.songs.empty()) throw std::invalid_argument("Region not found.");
+        auto& song=project.songs.front();
+        auto region=std::find_if(song.parts.begin(),song.parts.end(),[&](const Part& p){return p.id==str(identifier);});
+        if(region==song.parts.end()) throw std::invalid_argument("Region not found.");
+        regionTempo::Plan plan(song,*region,bpm);
+        std::vector<double> onsets;
+        onsets.reserve(beats.count);
+        for (NSNumber *at in beats) onsets.push_back(at.doubleValue);
+        plan.alignToClick(std::move(onsets));
+        NSMutableArray *output=[NSMutableArray new], *source=[NSMutableArray new];
+        for(double edge:plan.edges){[source addObject:@(edge)];[output addObject:@(plan.time.position(edge))];}
+        plan.apply(project,song,*region,[]{return str(NSUUID.UUID.UUIDString);});
+        NSDictionary *mapped=[projectJSON(project, false)[@"songs"] firstObject];
+        return [NSJSONSerialization dataWithJSONObject:@{@"region":identifier,@"targetBPM":@(bpm),@"source":source,@"output":output,@"parts":mapped[@"parts"],@"markers":mapped[@"markers"]} options:0 error:error];
+    } catch(const std::exception& e){report(error,e);return nil;}
+}
++ (BOOL)renderFixedTempo:(NSURL*)input to:(NSURL*)output source:(NSArray<NSNumber*>*)source outputTimes:(NSArray<NSNumber*>*)times progress:(BOOL (^)(double))progress error:(NSError**)error {
+    try {
+        if(source.count!=times.count)throw std::invalid_argument("Invalid tempo map.");
+        std::vector<catlive::regionTempo::Anchor> anchors;
+        for(NSUInteger i=0;i<source.count;++i)anchors.push_back({source[i].doubleValue,times[i].doubleValue});
+        catlive::regionTempo::render(input.fileSystemRepresentation, output.fileSystemRepresentation, anchors,
+            [&](double value){return bool(progress(value));});
+        return YES;
+    } catch(const std::exception& e){report(error,e);return NO;}
+}
 - (BOOL)applyProjectEditData:(NSData*)data error:(NSError**)error {
     id decoded=[NSJSONSerialization JSONObjectWithData:data options:0 error:error]; if (!decoded) return NO;
     try { _engine->applyProjectEdit(readProject(object(decoded))); return YES; } catch(const std::exception& e) { report(error,e); return NO; }
@@ -632,7 +705,7 @@ static void report(NSError** error, const std::exception& e) { if (error) *error
 }
 - (double)subplayPreparationPosition { return _engine->subplayPreparationPosition(); }
 - (BOOL)executeCommand:(NSString*)command target:(NSString*)target value:(double)value error:(NSError**)error {
-    static const std::map<std::string,CommandKind> commands={{"toggleMultiLoopBypass",CommandKind::toggleMultiLoopBypass},{"queueSection",CommandKind::queueSection},{"cancelSection",CommandKind::cancelSection},{"clipFadeIn",CommandKind::clipFadeIn},{"clipFadeOut",CommandKind::clipFadeOut},{"clipFadeInCurve",CommandKind::clipFadeInCurve},{"clipFadeInSCurve",CommandKind::clipFadeInSCurve},{"clipFadeOutCurve",CommandKind::clipFadeOutCurve},{"clipFadeOutSCurve",CommandKind::clipFadeOutSCurve},{"phase",CommandKind::phase},{"loopStart",CommandKind::loopStart},{"loopEnd",CommandKind::loopEnd},{"escape",CommandKind::escape},{"masterMono",CommandKind::masterMono},{"ignoreNext",CommandKind::ignoreNext},{"tempo",CommandKind::tempo},{"beatsPerBar",CommandKind::beatsPerBar},{"beatUnit",CommandKind::beatUnit},{"selectRegion",CommandKind::selectRegion},{"queueRegion",CommandKind::queueRegion},{"clipMute",CommandKind::clipMute},{"clipGain",CommandKind::clipGain},{"clipPhase",CommandKind::clipPhase},{"clipPan",CommandKind::clipPan},{"clipChannelMode",CommandKind::clipChannelMode},{"clipNormalization",CommandKind::clipNormalization},{"clipPitch",CommandKind::clipPitch},{"pause",CommandKind::pause},{"play",CommandKind::play},{"stop",CommandKind::stop},{"next",CommandKind::next},{"previous",CommandKind::previous},{"queue",CommandKind::queue},{"select",CommandKind::select},{"toggleLoop",CommandKind::toggleLoop},{"seek",CommandKind::seek},{"editSeek",CommandKind::editSeek},{"queueBeatSeek",CommandKind::queueBeatSeek},{"cancelBeatSeek",CommandKind::cancelBeatSeek},{"subPlay",CommandKind::subPlay},{"subStop",CommandKind::subStop},{"subSeek",CommandKind::subSeek},{"stopAll",CommandKind::stopAll},{"volume",CommandKind::volume},{"pan",CommandKind::pan},{"mute",CommandKind::mute},{"solo",CommandKind::solo}};
+    static const std::map<std::string,CommandKind> commands={{"toggleMultiLoopBypass",CommandKind::toggleMultiLoopBypass},{"queueSection",CommandKind::queueSection},{"cancelSection",CommandKind::cancelSection},{"clipFadeIn",CommandKind::clipFadeIn},{"clipFadeOut",CommandKind::clipFadeOut},{"clipFadeInCurve",CommandKind::clipFadeInCurve},{"clipFadeInSCurve",CommandKind::clipFadeInSCurve},{"clipFadeOutCurve",CommandKind::clipFadeOutCurve},{"clipFadeOutSCurve",CommandKind::clipFadeOutSCurve},{"phase",CommandKind::phase},{"loopStart",CommandKind::loopStart},{"loopEnd",CommandKind::loopEnd},{"escape",CommandKind::escape},{"masterMono",CommandKind::masterMono},{"ignoreNext",CommandKind::ignoreNext},{"tempo",CommandKind::tempo},{"beatsPerBar",CommandKind::beatsPerBar},{"beatUnit",CommandKind::beatUnit},{"selectRegion",CommandKind::selectRegion},{"queueRegion",CommandKind::queueRegion},{"clipMute",CommandKind::clipMute},{"clipGain",CommandKind::clipGain},{"clipPhase",CommandKind::clipPhase},{"clipPan",CommandKind::clipPan},{"clipChannelMode",CommandKind::clipChannelMode},{"clipNormalization",CommandKind::clipNormalization},{"clipPitch",CommandKind::clipPitch},{"pause",CommandKind::pause},{"play",CommandKind::play},{"stop",CommandKind::stop},{"next",CommandKind::next},{"previous",CommandKind::previous},{"queue",CommandKind::queue},{"select",CommandKind::select},{"toggleLoop",CommandKind::toggleLoop},{"seek",CommandKind::seek},{"editSeek",CommandKind::editSeek},{"queueBeatSeek",CommandKind::queueBeatSeek},{"queueBarSeek",CommandKind::queueBarSeek},{"queueMarkerSeek",CommandKind::queueMarkerSeek},{"queuePartSeek",CommandKind::queuePartSeek},{"cancelBeatSeek",CommandKind::cancelBeatSeek},{"subPlay",CommandKind::subPlay},{"subStop",CommandKind::subStop},{"subSeek",CommandKind::subSeek},{"stopAll",CommandKind::stopAll},{"volume",CommandKind::volume},{"pan",CommandKind::pan},{"mute",CommandKind::mute},{"solo",CommandKind::solo}};
     try { auto found=commands.find(str(command)); if(found==commands.end()) throw std::invalid_argument("Unknown command"); _engine->execute({found->second,target?str(target):"",value}); return YES; } catch(const std::exception& e) { report(error,e); return NO; }
 }
 - (NSData*)snapshotWithError:(NSError**)error {
@@ -682,7 +755,7 @@ static void report(NSError** error, const std::exception& e) { if (error) *error
 }
 - (NSData*)playbackSnapshotWithError:(NSError**)error {
     const auto& t=_engine->transport();
-    NSDictionary* transport=@{@"exclusivePlaybackRegionId":optionalID(t.exclusivePlaybackRegionId),@"subExclusivePlaybackRegionId":optionalID(t.subExclusivePlaybackRegionId),@"playbackStartRegionId":optionalID(t.playbackStartRegionId),@"subPlaybackStartRegionId":optionalID(t.subPlaybackStartRegionId),@"multiLoopsBypassed":@(t.multiLoopsBypassed),@"queuedSectionMarkerId":optionalID(t.queuedSectionMarkerId),@"automaticSectionTriggerId":optionalID(t.automaticSectionTriggerId),@"sectionQueueStartedAt":@(t.sectionQueueStartedAt),@"sectionJumpSerial":@(t.sectionJumpSerial),@"beatSeek":(t.beatSeek ? (id)@{@"boundary":@(t.beatSeek->boundary),@"destination":@(t.beatSeek->destination)} : NSNull.null),@"multiLoop":multiLoopPlaybackJSON(t.multiLoop),@"ignoreNextAfter":t.ignoreNextAfter ? (id)@(*t.ignoreNextAfter) : NSNull.null,@"ignoreNextEnd":t.ignoreNextEnd ? (id)@(*t.ignoreNextEnd) : NSNull.null,@"ignoreNextRegionId":optionalID(t.ignoreNextRegionId),@"subPlayPromotion":@(t.subPlayPromotion),@"regionId":optionalID(t.regionId),@"queuedRegionId":optionalID(t.queuedRegionId),@"playlistEntryId":optionalID(t.playlistEntryId),@"queuedPlaylistEntryId":optionalID(t.queuedPlaylistEntryId),@"queueStartedAt":@(t.queueStartedAt),@"paused":@(t.paused),@"playing":@(t.playing),@"songId":optionalID(t.songId),@"position":@(t.position),@"editPosition":@(t.editPosition),@"queue":@{@"songId":optionalID(t.queue.songId)},@"loop":@{@"enabled":@(t.loop.enabled),@"start":t.loop.start ? (id)@(*t.loop.start) : NSNull.null,@"end":t.loop.end ? (id)@(*t.loop.end) : NSNull.null},@"subPlay":@{@"playing":@(t.subPlay.playing),@"position":@(t.subPlay.position)}};
+    NSDictionary* transport=@{@"exclusivePlaybackRegionId":optionalID(t.exclusivePlaybackRegionId),@"subExclusivePlaybackRegionId":optionalID(t.subExclusivePlaybackRegionId),@"playbackStartRegionId":optionalID(t.playbackStartRegionId),@"subPlaybackStartRegionId":optionalID(t.subPlaybackStartRegionId),@"multiLoopsBypassed":@(t.multiLoopsBypassed),@"queuedSectionMarkerId":optionalID(t.queuedSectionMarkerId),@"automaticSectionTriggerId":optionalID(t.automaticSectionTriggerId),@"sectionQueueStartedAt":@(t.sectionQueueStartedAt),@"sectionJumpSerial":@(t.sectionJumpSerial),@"repeatWrapSerial":@(t.repeatWrapSerial),@"beatSeek":(t.beatSeek ? (id)@{@"boundary":@(t.beatSeek->boundary),@"destination":@(t.beatSeek->destination)} : NSNull.null),@"multiLoop":multiLoopPlaybackJSON(t.multiLoop),@"ignoreNextAfter":t.ignoreNextAfter ? (id)@(*t.ignoreNextAfter) : NSNull.null,@"ignoreNextEnd":t.ignoreNextEnd ? (id)@(*t.ignoreNextEnd) : NSNull.null,@"ignoreNextRegionId":optionalID(t.ignoreNextRegionId),@"subPlayPromotion":@(t.subPlayPromotion),@"regionId":optionalID(t.regionId),@"queuedRegionId":optionalID(t.queuedRegionId),@"playlistEntryId":optionalID(t.playlistEntryId),@"queuedPlaylistEntryId":optionalID(t.queuedPlaylistEntryId),@"queueStartedAt":@(t.queueStartedAt),@"paused":@(t.paused),@"playing":@(t.playing),@"songId":optionalID(t.songId),@"position":@(t.position),@"editPosition":@(t.editPosition),@"queue":@{@"songId":optionalID(t.queue.songId)},@"loop":@{@"enabled":@(t.loop.enabled),@"start":t.loop.start ? (id)@(*t.loop.start) : NSNull.null,@"end":t.loop.end ? (id)@(*t.loop.end) : NSNull.null},@"subPlay":@{@"playing":@(t.subPlay.playing),@"position":@(t.subPlay.position)}};
     NSMutableDictionary* presentedTransport = [transport mutableCopy];
     if (t.automaticSectionNotice) presentedTransport[@"automaticSectionNotice"] = text(*t.automaticSectionNotice);
     return [NSJSONSerialization dataWithJSONObject:@{@"transport":presentedTransport,@"nextSongId":optionalID(_engine->nextSongId())} options:0 error:error];
@@ -713,6 +786,14 @@ static void report(NSError** error, const std::exception& e) { if (error) *error
 }
 - (BOOL)setClipFXBypass:(NSString *)clip bypassed:(BOOL)bypassed error:(NSError **)error {
     try { _engine->setClipFXBypass(str(clip), bypassed); return YES; } catch(const std::exception& e) { report(error,e); return NO; }
+}
+- (BOOL)setItemsMuted:(NSArray<NSString *> *)clips muted:(BOOL)muted error:(NSError **)error {
+    try {
+        std::set<ID> ids;
+        for (NSString *clip in clips) ids.insert(str(clip));
+        _engine->setItemsMuted(ids, muted);
+        return YES;
+    } catch (const std::exception& e) { report(error, e); return NO; }
 }
 - (BOOL)setClipName:(NSString *)clip name:(NSString *)value error:(NSError **)error {
     try { _engine->setClipName(str(clip), str(value)); return YES; } catch(const std::exception& e) { report(error,e); return NO; }
@@ -763,8 +844,8 @@ static void report(NSError** error, const std::exception& e) { if (error) *error
         for(id stem in array(d[@"separatedStemTracks"] ?: @[])) clip.separatedStemTracks.push_back(str(stem));
         if(d[@"text"] && d[@"text"]!=NSNull.null) clip.text=readClipText(d[@"text"]);
         if(d[@"midi"] && d[@"midi"]!=NSNull.null) clip.midi=readMIDIItem(d[@"midi"]);
-        if(d[@"frozenMIDI"] && d[@"frozenMIDI"]!=NSNull.null) clip.frozenMIDI=clipFXBypass(d[@"frozenMIDI"]); if(d[@"renderedTiming"] && d[@"renderedTiming"]!=NSNull.null) clip.renderedTiming=clipFXBypass(d[@"renderedTiming"]); if(d[@"clickDouble"] && d[@"clickDouble"]!=NSNull.null) clip.clickDouble=clipFXBypass(d[@"clickDouble"]); if(d[@"renderedTempo"] && d[@"renderedTempo"]!=NSNull.null) clip.renderedTempo=clipFXBypass(d[@"renderedTempo"]); if(d[@"tempoBasePlaybackRate"] && d[@"tempoBasePlaybackRate"]!=NSNull.null) clip.tempoBasePlaybackRate=number(d[@"tempoBasePlaybackRate"]); for(id rawReference in array(d[@"tempoRateReferences"] ?: @[])){NSDictionary* reference=object(rawReference);clip.tempoRateReferences.push_back({str(reference[@"markerID"]),number(reference[@"rate"])});} if(d[@"pitchSemitones"] && d[@"pitchSemitones"]!=NSNull.null) clip.pitchSemitones=number(d[@"pitchSemitones"]);
-        if(d[@"gain"] && d[@"gain"]!=NSNull.null) clip.gain=number(d[@"gain"]); if(d[@"fadeIn"] && d[@"fadeIn"]!=NSNull.null) clip.fadeIn=number(d[@"fadeIn"]); if(d[@"fadeOut"] && d[@"fadeOut"]!=NSNull.null) clip.fadeOut=number(d[@"fadeOut"]); if(d[@"fadeOutSCurve"] && d[@"fadeOutSCurve"]!=NSNull.null) clip.fadeOutSCurve=number(d[@"fadeOutSCurve"]); if(d[@"fadeOutCurve"] && d[@"fadeOutCurve"]!=NSNull.null) clip.fadeOutCurve=number(d[@"fadeOutCurve"]); if(d[@"fadeInSCurve"] && d[@"fadeInSCurve"]!=NSNull.null) clip.fadeInSCurve=number(d[@"fadeInSCurve"]); if(d[@"fadeInCurve"] && d[@"fadeInCurve"]!=NSNull.null) clip.fadeInCurve=number(d[@"fadeInCurve"]); if(d[@"normalizationGain"] && d[@"normalizationGain"]!=NSNull.null) clip.normalizationGain=number(d[@"normalizationGain"]); if(d[@"channelMode"] && d[@"channelMode"]!=NSNull.null) clip.channelMode=(int)number(d[@"channelMode"]);
+        if(d[@"frozenMIDI"] && d[@"frozenMIDI"]!=NSNull.null) clip.frozenMIDI=clipFXBypass(d[@"frozenMIDI"]); if(d[@"renderedTiming"] && d[@"renderedTiming"]!=NSNull.null) clip.renderedTiming=clipFXBypass(d[@"renderedTiming"]); if(d[@"clickDouble"] && d[@"clickDouble"]!=NSNull.null) clip.clickDouble=clipFXBypass(d[@"clickDouble"]); if(d[@"renderedTempo"] && d[@"renderedTempo"]!=NSNull.null) clip.renderedTempo=clipFXBypass(d[@"renderedTempo"]); if(d[@"tempoBasePlaybackRate"] && d[@"tempoBasePlaybackRate"]!=NSNull.null) clip.tempoBasePlaybackRate=number(d[@"tempoBasePlaybackRate"]); clip.elasticSourceScale=number(d[@"elasticSourceScale"] ?: @1); for(id rawPoint in array(d[@"elasticPoints"] ?: @[])){NSDictionary* point=object(rawPoint);clip.elasticPoints.push_back({number(point[@"position"]),number(point[@"source"]),number(point[@"slopeBefore"] ?: @0),number(point[@"slopeAfter"] ?: @0)});} for(id rawReference in array(d[@"tempoRateReferences"] ?: @[])){NSDictionary* reference=object(rawReference);clip.tempoRateReferences.push_back({str(reference[@"markerID"]),number(reference[@"rate"])});} if(d[@"pitchSemitones"] && d[@"pitchSemitones"]!=NSNull.null) clip.pitchSemitones=number(d[@"pitchSemitones"]);
+        if(d[@"gain"] && d[@"gain"]!=NSNull.null) clip.gain=number(d[@"gain"]); if(d[@"fadeControlsEnabled"] && d[@"fadeControlsEnabled"]!=NSNull.null) clip.fadeControlsEnabled=clipFXBypass(d[@"fadeControlsEnabled"]); if(d[@"fadeIn"] && d[@"fadeIn"]!=NSNull.null) clip.fadeIn=number(d[@"fadeIn"]); if(d[@"fadeOut"] && d[@"fadeOut"]!=NSNull.null) clip.fadeOut=number(d[@"fadeOut"]); if(d[@"fadeOutSCurve"] && d[@"fadeOutSCurve"]!=NSNull.null) clip.fadeOutSCurve=number(d[@"fadeOutSCurve"]); if(d[@"fadeOutCurve"] && d[@"fadeOutCurve"]!=NSNull.null) clip.fadeOutCurve=number(d[@"fadeOutCurve"]); if(d[@"fadeInSCurve"] && d[@"fadeInSCurve"]!=NSNull.null) clip.fadeInSCurve=number(d[@"fadeInSCurve"]); if(d[@"fadeInCurve"] && d[@"fadeInCurve"]!=NSNull.null) clip.fadeInCurve=number(d[@"fadeInCurve"]); if(d[@"normalizationGain"] && d[@"normalizationGain"]!=NSNull.null) clip.normalizationGain=number(d[@"normalizationGain"]); if(d[@"channelMode"] && d[@"channelMode"]!=NSNull.null) clip.channelMode=(int)number(d[@"channelMode"]);
         if(d[@"fxBypassed"] && d[@"fxBypassed"]!=NSNull.null) clip.fxBypassed=clipFXBypass(d[@"fxBypassed"]);
         if(d[@"timecode"] && d[@"timecode"]!=NSNull.null) clip.timecode=readTimecode(d[@"timecode"]);
         if(d[@"timecodeStartOffset"] && d[@"timecodeStartOffset"]!=NSNull.null) clip.timecodeStartOffset=number(d[@"timecodeStartOffset"]);
@@ -789,8 +870,8 @@ static void report(NSError** error, const std::exception& e) { if (error) *error
         for(id stem in array(d[@"separatedStemTracks"] ?: @[])) clip.separatedStemTracks.push_back(str(stem));
         if(d[@"text"] && d[@"text"]!=NSNull.null) clip.text=readClipText(d[@"text"]);
         if(d[@"midi"] && d[@"midi"]!=NSNull.null) clip.midi=readMIDIItem(d[@"midi"]);
-        if(d[@"frozenMIDI"] && d[@"frozenMIDI"]!=NSNull.null) clip.frozenMIDI=clipFXBypass(d[@"frozenMIDI"]); if(d[@"renderedTiming"] && d[@"renderedTiming"]!=NSNull.null) clip.renderedTiming=clipFXBypass(d[@"renderedTiming"]); if(d[@"clickDouble"] && d[@"clickDouble"]!=NSNull.null) clip.clickDouble=clipFXBypass(d[@"clickDouble"]); if(d[@"renderedTempo"] && d[@"renderedTempo"]!=NSNull.null) clip.renderedTempo=clipFXBypass(d[@"renderedTempo"]); if(d[@"tempoBasePlaybackRate"] && d[@"tempoBasePlaybackRate"]!=NSNull.null) clip.tempoBasePlaybackRate=number(d[@"tempoBasePlaybackRate"]); for(id rawReference in array(d[@"tempoRateReferences"] ?: @[])){NSDictionary* reference=object(rawReference);clip.tempoRateReferences.push_back({str(reference[@"markerID"]),number(reference[@"rate"])});} if(d[@"pitchSemitones"] && d[@"pitchSemitones"]!=NSNull.null) clip.pitchSemitones=number(d[@"pitchSemitones"]);
-        if(d[@"gain"] && d[@"gain"]!=NSNull.null) clip.gain=number(d[@"gain"]); if(d[@"fadeIn"] && d[@"fadeIn"]!=NSNull.null) clip.fadeIn=number(d[@"fadeIn"]); if(d[@"fadeOut"] && d[@"fadeOut"]!=NSNull.null) clip.fadeOut=number(d[@"fadeOut"]); if(d[@"fadeOutSCurve"] && d[@"fadeOutSCurve"]!=NSNull.null) clip.fadeOutSCurve=number(d[@"fadeOutSCurve"]); if(d[@"fadeOutCurve"] && d[@"fadeOutCurve"]!=NSNull.null) clip.fadeOutCurve=number(d[@"fadeOutCurve"]); if(d[@"fadeInSCurve"] && d[@"fadeInSCurve"]!=NSNull.null) clip.fadeInSCurve=number(d[@"fadeInSCurve"]); if(d[@"fadeInCurve"] && d[@"fadeInCurve"]!=NSNull.null) clip.fadeInCurve=number(d[@"fadeInCurve"]); if(d[@"normalizationGain"] && d[@"normalizationGain"]!=NSNull.null) clip.normalizationGain=number(d[@"normalizationGain"]); if(d[@"channelMode"] && d[@"channelMode"]!=NSNull.null) clip.channelMode=(int)number(d[@"channelMode"]);
+        if(d[@"frozenMIDI"] && d[@"frozenMIDI"]!=NSNull.null) clip.frozenMIDI=clipFXBypass(d[@"frozenMIDI"]); if(d[@"renderedTiming"] && d[@"renderedTiming"]!=NSNull.null) clip.renderedTiming=clipFXBypass(d[@"renderedTiming"]); if(d[@"clickDouble"] && d[@"clickDouble"]!=NSNull.null) clip.clickDouble=clipFXBypass(d[@"clickDouble"]); if(d[@"renderedTempo"] && d[@"renderedTempo"]!=NSNull.null) clip.renderedTempo=clipFXBypass(d[@"renderedTempo"]); if(d[@"tempoBasePlaybackRate"] && d[@"tempoBasePlaybackRate"]!=NSNull.null) clip.tempoBasePlaybackRate=number(d[@"tempoBasePlaybackRate"]); clip.elasticSourceScale=number(d[@"elasticSourceScale"] ?: @1); for(id rawPoint in array(d[@"elasticPoints"] ?: @[])){NSDictionary* point=object(rawPoint);clip.elasticPoints.push_back({number(point[@"position"]),number(point[@"source"]),number(point[@"slopeBefore"] ?: @0),number(point[@"slopeAfter"] ?: @0)});} for(id rawReference in array(d[@"tempoRateReferences"] ?: @[])){NSDictionary* reference=object(rawReference);clip.tempoRateReferences.push_back({str(reference[@"markerID"]),number(reference[@"rate"])});} if(d[@"pitchSemitones"] && d[@"pitchSemitones"]!=NSNull.null) clip.pitchSemitones=number(d[@"pitchSemitones"]);
+        if(d[@"gain"] && d[@"gain"]!=NSNull.null) clip.gain=number(d[@"gain"]); if(d[@"fadeControlsEnabled"] && d[@"fadeControlsEnabled"]!=NSNull.null) clip.fadeControlsEnabled=clipFXBypass(d[@"fadeControlsEnabled"]); if(d[@"fadeIn"] && d[@"fadeIn"]!=NSNull.null) clip.fadeIn=number(d[@"fadeIn"]); if(d[@"fadeOut"] && d[@"fadeOut"]!=NSNull.null) clip.fadeOut=number(d[@"fadeOut"]); if(d[@"fadeOutSCurve"] && d[@"fadeOutSCurve"]!=NSNull.null) clip.fadeOutSCurve=number(d[@"fadeOutSCurve"]); if(d[@"fadeOutCurve"] && d[@"fadeOutCurve"]!=NSNull.null) clip.fadeOutCurve=number(d[@"fadeOutCurve"]); if(d[@"fadeInSCurve"] && d[@"fadeInSCurve"]!=NSNull.null) clip.fadeInSCurve=number(d[@"fadeInSCurve"]); if(d[@"fadeInCurve"] && d[@"fadeInCurve"]!=NSNull.null) clip.fadeInCurve=number(d[@"fadeInCurve"]); if(d[@"normalizationGain"] && d[@"normalizationGain"]!=NSNull.null) clip.normalizationGain=number(d[@"normalizationGain"]); if(d[@"channelMode"] && d[@"channelMode"]!=NSNull.null) clip.channelMode=(int)number(d[@"channelMode"]);
         if(d[@"fxBypassed"] && d[@"fxBypassed"]!=NSNull.null) clip.fxBypassed=clipFXBypass(d[@"fxBypassed"]);
         if(d[@"timecode"] && d[@"timecode"]!=NSNull.null) clip.timecode=readTimecode(d[@"timecode"]);
         if(d[@"timecodeStartOffset"] && d[@"timecodeStartOffset"]!=NSNull.null) clip.timecodeStartOffset=number(d[@"timecodeStartOffset"]);
@@ -803,6 +884,17 @@ static void report(NSError** error, const std::exception& e) { if (error) *error
         _engine->addRecordedClip(str(track), std::move(clip), true); return YES;
     } catch(const std::exception& e) { report(error,e); return NO; }
 }
+- (NSDictionary<NSString*, NSNumber*>*)randomizeTrackColors:(NSString*)song tracks:(NSArray<NSString*>*)tracks error:(NSError**)error {
+    try {
+        std::set<ID> ids;
+        for (NSString* track in tracks) ids.insert(str(track));
+        auto colors = _engine->randomTrackColors(str(song), ids);
+        NSMutableDictionary* selected = [NSMutableDictionary dictionaryWithCapacity:colors.size()];
+        for (const auto& [track, color] : colors) selected[text(track)] = @(*color);
+        _engine->exchangeTrackColors(str(song), colors);
+        return selected;
+    } catch (const std::exception& e) { report(error, e); return nil; }
+}
 - (BOOL)setTrackMixerComponents:(NSString*)song masks:(NSDictionary<NSString*, NSNumber*>*)masks error:(NSError**)error {
     try {
         std::map<ID, int> values;
@@ -810,6 +902,22 @@ static void report(NSError** error, const std::exception& e) { if (error) *error
         _engine->setTrackMixerComponents(str(song), values);
         return YES;
     } catch (const std::exception& e) { report(error,e); return NO; }
+}
+- (BOOL)setTrackHeights:(NSString*)song scales:(NSDictionary<NSString*, NSNumber*>*)scales error:(NSError**)error {
+    try {
+        std::map<ID,double> values;
+        for (NSString* track in scales) values.emplace(str(track), scales[track].doubleValue);
+        _engine->setTrackHeights(str(song), values);
+        return YES;
+    } catch (const std::exception& e) { report(error,e); return NO; }
+}
+- (BOOL)setTrackHeight:(NSString *)song track:(NSString *)track scale:(double)scale error:(NSError **)error {
+    try { _engine->setTrackHeight(str(song), track ? std::optional<ID>(str(track)) : std::nullopt, scale); return YES; }
+    catch (const std::exception& e) { report(error, e); return NO; }
+}
+- (BOOL)setTimelineLocks:(BOOL)locked options:(int)options error:(NSError**)error {
+    try { _engine->setTimelineLocks(locked, options); return YES; }
+    catch (const std::exception& e) { report(error,e); return NO; }
 }
 - (BOOL)editMasterColor:(unsigned int)color error:(NSError**)error {
     try { _engine->editMasterColor(color); return YES; } catch(const std::exception& e) { report(error,e); return NO; }
@@ -831,6 +939,15 @@ static void report(NSError** error, const std::exception& e) { if (error) *error
 }
 - (BOOL)editRegion:(NSString*)identifier name:(NSString*)name color:(unsigned int)color uppercaseName:(BOOL)uppercaseName error:(NSError**)error {
     try { _engine->editRegion(str(identifier), str(name), color, uppercaseName); return YES; } catch(const std::exception& e) { report(error,e); return NO; }
+}
+- (BOOL)setTimelineNames:(NSString*)song regions:(NSDictionary<NSString*,NSString*>*)regions markers:(NSDictionary<NSString*,NSString*>*)markers error:(NSError**)error {
+    try {
+        std::map<jaras::ID,std::string> partNames, markerNames;
+        for (NSString *key in regions) partNames.emplace(str(key), str(regions[key]));
+        for (NSString *key in markers) markerNames.emplace(str(key), str(markers[key]));
+        _engine->exchangeTimelineNames(str(song), partNames, markerNames);
+        return YES;
+    } catch (const std::exception& e) { report(error,e); return NO; }
 }
 - (BOOL)moveClip:(NSString*)clipId start:(double)start track:(NSString*)trackId error:(NSError**)error {
     try { _engine->moveClip(str(clipId), start, str(trackId)); return YES; } catch(const std::exception& e) { report(error,e); return NO; }
@@ -864,6 +981,7 @@ static void report(NSError** error, const std::exception& e) { if (error) *error
             marker.tempoTimebase = d[@"tempoTimebase"] ? str(d[@"tempoTimebase"]) : "global";
             if (d[@"tempoReferenceBPM"] && d[@"tempoReferenceBPM"] != NSNull.null) marker.tempoReferenceBPM = number(d[@"tempoReferenceBPM"]); if(d[@"tempoPlaybackRate"] && d[@"tempoPlaybackRate"]!=NSNull.null) marker.tempoPlaybackRate=number(d[@"tempoPlaybackRate"]);
             if ([d[@"regionTempoAnchor"] isKindOfClass:NSNumber.class]) marker.regionTempoAnchor = [d[@"regionTempoAnchor"] boolValue];
+            if ([d[@"tempoCurve"] isKindOfClass:NSString.class]) marker.tempoCurve = str(d[@"tempoCurve"]);
             markers.push_back(std::move(marker));
         }
         std::vector<ID> removing;
@@ -873,6 +991,10 @@ static void report(NSError** error, const std::exception& e) { if (error) *error
 }
 - (BOOL)setTempoMarker:(NSString*)identifier position:(double)position bpm:(double)bpm beats:(int)beats unit:(int)unit timebase:(NSString*)timebase error:(NSError**)error {
     try { _engine->setMarker(str(identifier), "TEMPO", position, 0x999999, bpm, beats, unit, str(timebase)); return YES; } catch(const std::exception& e) { report(error,e); return NO; }
+}
+- (BOOL)setTempoMarker:(NSString*)identifier position:(double)position bpm:(double)bpm beats:(int)beats unit:(int)unit timebase:(NSString*)timebase curve:(NSString*)curve error:(NSError**)error {
+    try { _engine->setMarker(str(identifier), "TEMPO", position, 0x999999, bpm, beats, unit, str(timebase), {}, {}, str(curve)); return YES; }
+    catch (const std::exception& e) { report(error,e); return NO; }
 }
 - (BOOL)setSectionMarker:(NSString*)identifier name:(NSString*)name position:(double)position color:(unsigned int)color loop:(BOOL)loop error:(NSError**)error {
     try { _engine->setMarker(str(identifier),str(name),position,color,{},{},{},{},true,static_cast<bool>(loop)); return YES; } catch(const std::exception& e) { report(error,e); return NO; }

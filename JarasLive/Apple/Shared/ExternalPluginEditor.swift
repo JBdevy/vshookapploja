@@ -6,6 +6,16 @@ import AVFoundation
     static func settings(show: ShowController, track: UUID?, clip: UUID? = nil) -> NativeFXSettings {
         clip.map { show.clipFXSettings($0) } ?? show.fxSettings(track)
     }
+    static func editingChain(show: ShowController, target: UUID?) -> NativeEffectsChain? {
+        let audio = DesktopProjectTabs.shared.audio(for: show)
+        if let chain = audio.effects(for: target) { return chain }
+        guard audio.mediaDirectory != nil, !show.isPlaying else { return nil }
+        // A stopped project can receive an insert before its routing is built.
+        // Prepare that project's normal playback graph so the editor and Play
+        // use the same processor.
+        show.preparePlayback()
+        return audio.effects(for: target)
+    }
     static func capture(show: ShowController, track: UUID?, clip: UUID? = nil, identifier: String,
                         node suppliedNode: AVAudioUnitEffect? = nil, project: UUID? = nil) {
         do { try captureState(show: show, track: track, clip: clip, identifier: identifier, node: suppliedNode, project: project, saving: false) }
@@ -19,29 +29,31 @@ import AVFoundation
                                      node suppliedNode: AVAudioUnitEffect?, project: UUID?, saving: Bool) throws {
         guard project == nil || project == show.snapshot.project.id else { return }
         if let clip, FXModelLookup.clip(clip, in: show.snapshot.project) == nil { return }
+        var settings = settings(show: show, track: track, clip: clip)
+        guard let index = settings.externalPlugins?.firstIndex(where: { $0.id == identifier }) else { return }
         let node = suppliedNode ?? DesktopProjectTabs.shared.audio(for: show).effects(for: clip ?? track)?.externalNode(identifier)
         // A wrapper may exist even when its module failed to load. It has no
         // live edits to capture; keep the document's blobs for Save and Undo.
         guard let node, JarasVST3.isPluginLoaded(node, identifier: identifier) else { return }
         guard let state = JarasVST3.state(node, identifier: identifier) else {
             if saving {
-                let name = settings(show: show, track: track, clip: clip).externalPlugins?.first { $0.id == identifier }?.name ?? identifier
+                let name = settings.externalPlugins?[index].name ?? identifier
                 throw ProjectError.invalid(String(format: JarasLocalization.string("Could not capture the current state of plugin %@. The operation was cancelled to preserve its settings."), name))
             }
             return
         }
-        var settings = settings(show: show, track: track, clip: clip)
-        guard let index = settings.externalPlugins?.firstIndex(where: { $0.id == identifier }) else { return }
         let before = settings
         settings.externalPlugins?[index].componentState = state["componentState"] as? String
         settings.externalPlugins?[index].controllerState = state["controllerState"] as? String
+        if let araState = state["araState"] as? String { settings.externalPlugins?[index].araState = araState }
         guard settings != before else { return }
         // A capture acknowledges the live processor, including when its editor
         // closes. Reapplying this snapshot can recreate the instrument and send
         // controller defaults back into it; only a real preset edit needs that.
         guard try show.storeCapturedPluginState(track, clip: clip, identifier: identifier,
             componentState: settings.externalPlugins?[index].componentState,
-            controllerState: settings.externalPlugins?[index].controllerState),
+            controllerState: settings.externalPlugins?[index].controllerState,
+            araState: settings.externalPlugins?[index].araState),
             let plugin = settings.externalPlugins?[index] else { return }
         DesktopProjectTabs.shared.audio(for: show).rememberCapturedPluginState(track: track, clip: clip, plugin: plugin, source: node)
     }
@@ -105,7 +117,7 @@ struct ExternalPluginEditor: View {
     }
     static func nativeEditor(show: ShowController, track: UUID?, clip: UUID? = nil, effect: String) -> NSView? {
         guard let plugin = ExternalPluginState.settings(show: show, track: track, clip: clip).externalPlugins?.first(where: { $0.effectKey == effect }),
-              let chain = DesktopProjectTabs.shared.audio(for: show).effects(for: clip ?? track), chain.externalError == nil, let node = chain.externalNode(plugin.id),
+              let chain = ExternalPluginState.editingChain(show: show, target: clip ?? track), let node = chain.externalNode(plugin.id),
               let view = JarasVST3.editor(node, identifier: plugin.id) else { return nil }
         ExternalPluginState.bindEdits(show: show, track: track, clip: clip, plugin: plugin, node: node)
         return view
@@ -136,9 +148,12 @@ struct ExternalPluginEditor: View {
         }.background(JarasTheme.panel).foregroundStyle(JarasTheme.text)
             .onAppear {
                 guard let plugin else { failure = "Plugin settings are unavailable"; return }
-                guard let chain = DesktopProjectTabs.shared.audio(for: show).effects(for: clip ?? track) else { failure = "Audio track is not prepared"; return }
-                if let error = chain.externalError { failure = error.localizedDescription; return }
-                guard let node = chain.externalNode(plugin.id) else { failure = "Plugin is not loaded"; return }
+                guard let chain = ExternalPluginState.editingChain(show: show, target: clip ?? track) else {
+                    failure = "Audio track is not prepared"; return
+                }
+                guard let node = chain.externalNode(plugin.id) else {
+                    failure = chain.externalError?.localizedDescription ?? "Plugin is not loaded"; return
+                }
                 editingNode = node
                 ExternalPluginState.bindEdits(show: show, track: track, clip: clip, plugin: plugin, node: node)
                 parameters = JarasVST3.parameters(node, identifier: plugin.id)
@@ -160,16 +175,20 @@ struct ExternalPluginEditor: View {
 @MainActor final class ClipExternalPluginHostView: NSView {
     private static let hosts = NSHashTable<ClipExternalPluginHostView>.weakObjects()
     private weak var show: ShowController?
+    private let audio: StemAudioPlayback
     private let clip: UUID, effect: String, project: UUID
     private let scroll = NSScrollView()
     private var node: AVAudioUnitEffect?
     private var pluginIdentifier: String?
     private var observing = false
     private var usesParameterEditor = false
+    var nativeEditor: NSView? { usesParameterEditor ? nil : scroll.documentView }
     init(show: ShowController, clip: UUID, effect: String) {
         self.show = show; self.clip = clip; self.effect = effect; project = show.snapshot.project.id
+        audio = DesktopProjectTabs.shared.audio(for: show)
         super.init(frame: NSRect(x: 0, y: 0, width: 700, height: 440))
         scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true; scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
         scroll.drawsBackground = false; addSubview(scroll)
         Self.hosts.add(self); resume()
     }
@@ -189,14 +208,15 @@ struct ExternalPluginEditor: View {
             ExternalPluginState.clearEdits(node: node, identifier: pluginIdentifier)
         }
         scroll.documentView = nil; node = nil; pluginIdentifier = nil; usesParameterEditor = false
-        if observing { StemAudioPlayback.shared.observeEffect(clip, effect: effect, active: false); observing = false }
+        if observing { audio.observeEffect(clip, effect: effect, active: false); observing = false }
     }
     func resume() {
         guard !observing, let show, show.snapshot.project.id == project,
               FXModelLookup.clip(clip, in: show.snapshot.project) != nil,
               let plugin = show.clipFXSettings(clip).externalPlugins?.first(where: { $0.effectKey == effect }) else { return }
-        StemAudioPlayback.shared.observeEffect(clip, effect: effect, active: true); observing = true
-        node = StemAudioPlayback.shared.effects(for: clip)?.externalNode(plugin.id); pluginIdentifier = plugin.id
+        audio.observeEffect(clip, effect: effect, active: true); observing = true
+        node = ExternalPluginState.editingChain(show: show, target: clip)?.externalNode(plugin.id)
+        pluginIdentifier = plugin.id
         if let native = ExternalPluginEditor.nativeEditor(show: show, track: nil, clip: clip, effect: effect) {
             native.identifier = NSUserInterfaceItemIdentifier("catlive.managedPluginEditor")
             scroll.documentView = native
@@ -274,11 +294,20 @@ private final class FXChainEffectNameView: NSTextField {
     private let scroll = NSScrollView()
     private let editorArea = NSView()
     private var presetBar: FXPresetBar!
+    private let trackSelector = NSButton()
+    private let selectPluginTrack: ((PluginTrackTarget) -> Void)?
+    private var toolbarHeight: CGFloat { selectPluginTrack != nil || !presetBar.isHidden ? 36 : 0 }
+    private var nativeEditor: NSView? {
+        (editor as? NSScrollView)?.documentView ?? (editor as? ClipExternalPluginHostView)?.nativeEditor
+    }
     private let footer = NSView()
     private let addButton = NSButton()
     private let removeButton = NSButton()
     private let openLibrary: () -> Void
     private var editor: NSView?
+    var hasHostedExternalEditor: Bool {
+        (editor as? NSScrollView)?.documentView?.identifier?.rawValue == "catlive.managedPluginEditor"
+    }
     private var rows: [Row] = []
     private var selection: String?
     private var observation: AnyCancellable?
@@ -296,9 +325,12 @@ private final class FXChainEffectNameView: NSTextField {
         if let clip { return FXModelLookup.clip(clip, in: show.snapshot.project) != nil }
         return track == nil || track.flatMap { FXModelLookup.track($0, in: show.snapshot.project) } != nil
     }
-    init(show: ShowController, track: UUID?, clip: UUID? = nil, effect: String, panel: NSPanel, singlePlugin: Bool = false, openLibrary: @escaping () -> Void = {}) {
+    init(show: ShowController, track: UUID?, clip: UUID? = nil, effect: String, panel: NSPanel,
+         singlePlugin: Bool = false, openLibrary: @escaping () -> Void = {},
+         selectPluginTrack: ((PluginTrackTarget) -> Void)? = nil) {
         self.show = show; self.track = track; self.clip = clip; self.panel = panel; project = show.snapshot.project.id
         self.openLibrary = openLibrary
+        self.selectPluginTrack = selectPluginTrack
         singleEffect = singlePlugin ? effect : nil
         super.init(frame: NSRect(origin: .zero, size: preferredContentSize))
         NotificationCenter.default.addObserver(self, selector: #selector(pluginEditorSizeChanged(_:)),
@@ -332,7 +364,7 @@ private final class FXChainEffectNameView: NSTextField {
             guard let self, self.targetIsCurrent else { throw ProjectError.invalid("Effect no longer exists") }
             var value = self.settings
             if let index = value.externalPlugins?.firstIndex(where: { $0.effectKey == effect }), let plugin = value.externalPlugins?[index] {
-                guard let node = StemAudioPlayback.shared.effects(for: self.clip ?? self.track)?.externalNode(plugin.id),
+                guard let node = DesktopProjectTabs.shared.audio(for: self.show).effects(for: self.clip ?? self.track)?.externalNode(plugin.id),
                       let state = JarasVST3.state(node, identifier: plugin.id) else { throw ProjectError.invalid("Could not read the plugin state") }
                 value.externalPlugins?[index].componentState = state["componentState"] as? String
                 value.externalPlugins?[index].controllerState = state["controllerState"] as? String
@@ -349,6 +381,19 @@ private final class FXChainEffectNameView: NSTextField {
             if let window = self.window { let alert = NSAlert(); alert.messageText = message; alert.beginSheetModal(for: window) }
         })
         addSubview(presetBar)
+        if selectPluginTrack != nil {
+            trackSelector.bezelStyle = .rounded
+            trackSelector.controlSize = .small
+            trackSelector.font = .jarasSystemFont(ofSize: 11)
+            trackSelector.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
+            trackSelector.imagePosition = .imageTrailing
+            (trackSelector.cell as? NSButtonCell)?.lineBreakMode = .byTruncatingTail
+            trackSelector.target = self
+            trackSelector.action = #selector(openTrackSelector)
+            trackSelector.setAccessibilityLabel(JarasLocalization.string("Track"))
+            trackSelector.setAccessibilityIdentifier("plugin-track-selector")
+            addSubview(trackSelector)
+        }
         let initial = settings
         refresh(initial, preferred: effect)
         let empty = NativeFXSettings()
@@ -376,13 +421,60 @@ private final class FXChainEffectNameView: NSTextField {
         footer.frame = NSRect(x: 0, y: max(0, bounds.height - 40), width: sidebarWidth, height: 40)
         addButton.frame = NSRect(x: 6, y: 6, width: 84, height: 28)
         removeButton.frame = NSRect(x: 96, y: 6, width: 88, height: 28)
-        presetBar.frame = NSRect(x: sidebarWidth, y: 0, width: max(1, bounds.width - sidebarWidth), height: 36)
-        let top: CGFloat = presetBar.isHidden ? 0 : 36
+        var presetX = sidebarWidth
+        if selectPluginTrack != nil {
+            let limit = max(72, min(200, (bounds.width - sidebarWidth) / 3))
+            let width = min(limit, max(72, trackSelector.fittingSize.width))
+            trackSelector.frame = NSRect(x: sidebarWidth + 8, y: 7, width: width, height: 22)
+            presetX = trackSelector.frame.maxX + 2
+        }
+        presetBar.frame = NSRect(x: presetX, y: 0, width: max(1, bounds.width - presetX), height: 36)
+        let top = toolbarHeight
         editorArea.frame = NSRect(x: sidebarWidth, y: top, width: max(1, bounds.width - sidebarWidth), height: max(0, bounds.height - top))
         editor?.frame = editorArea.bounds
     }
+    func updateTrackSelectorTitle() {
+        guard selectPluginTrack != nil, targetIsCurrent else { return }
+        updateTrackSelectorTitle(using: settings)
+    }
+
+    private func updateTrackSelectorTitle(using chain: NativeFXSettings) {
+        guard selectPluginTrack != nil, let effect = singleEffect else { return }
+        let name = track.flatMap { FXModelLookup.track($0, in: show.snapshot.project)?.name }
+            ?? JarasLocalization.string("Main")
+        let title = PluginTrackMenuEntries.entriesOnTrack(track, name: name, chain: chain,
+            identity: FXPreset.identity(chain, effect: effect)).first { $0.id.effect == effect }?.title ?? name
+        guard trackSelector.title != title else { return }
+        trackSelector.title = title
+        trackSelector.setAccessibilityValue(title)
+        needsLayout = true
+    }
+
+    @objc private func openTrackSelector() {
+        guard let effect = singleEffect, targetIsCurrent else { return }
+        let current = PluginTrackTarget(track: track, effect: effect)
+        let entries = PluginTrackMenuEntries.matching(current, in: show.snapshot.project, chain: settings)
+        let menu = NSMenu()
+        for entry in entries {
+            let item = NSMenuItem(title: entry.title, action: #selector(pickPluginTrack(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = entry.id
+            item.state = entry.id == current ? .on : .off
+            menu.addItem(item)
+        }
+        guard !entries.isEmpty else { return }
+        let edge = trackSelector.isFlipped ? trackSelector.bounds.maxY : trackSelector.bounds.minY
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: edge), in: trackSelector)
+    }
+
+    @objc private func pickPluginTrack(_ item: NSMenuItem) {
+        guard let selection = item.representedObject as? PluginTrackTarget else { return }
+        DispatchQueue.main.async { [weak self] in self?.selectPluginTrack?(selection) }
+    }
+
     private func refresh(_ settings: NativeFXSettings, preferred: String? = nil) {
         guard targetIsCurrent else { return }
+        updateTrackSelectorTitle(using: settings)
         let allEffects = clip == nil ? settings.effectKeys : settings.clipEffectKeys
         let effectKeys = singleEffect.map { allEffects.contains($0) ? [$0] : [] } ?? allEffects
         let next = effectKeys.map { effect in
@@ -398,6 +490,7 @@ private final class FXChainEffectNameView: NSTextField {
         guard let selected else {
             removeEditor(); selection = nil
             if singleEffect != nil { panel?.performClose(nil) }
+            else { panel?.contentMinSize = NSSize(width: sidebarWidth + 1, height: 64 + toolbarHeight) }
             return
         }
         select(selected)
@@ -415,17 +508,20 @@ private final class FXChainEffectNameView: NSTextField {
         let content: NSView
         let size: NSSize
         if effect.hasPrefix("External:"), let clip {
-            content = ClipExternalPluginHostView(show: show, clip: clip, effect: effect)
-            size = NSSize(width: 740, height: 560)
-            panel?.contentMinSize = NSSize(width: sidebarWidth + 400, height: 320)
+            let host = ClipExternalPluginHostView(show: show, clip: clip, effect: effect)
+            content = host
+            size = host.nativeEditor?.frame.size ?? host.frame.size
+            panel?.contentMinSize = NSSize(width: sidebarWidth + 1, height: 64)
         } else if effect.hasPrefix("External:"), let native = ExternalPluginEditor.nativeEditor(show: show, track: track, effect: effect) {
             let viewport = NSScrollView()
+            viewport.scrollerStyle = .overlay
             viewport.hasVerticalScroller = true; viewport.hasHorizontalScroller = true
             viewport.autohidesScrollers = true; viewport.drawsBackground = false
             native.identifier = NSUserInterfaceItemIdentifier("catlive.managedPluginEditor")
             viewport.documentView = native
             content = viewport; size = native.frame.size
-            panel?.contentMinSize = NSSize(width: sidebarWidth + 400, height: 64)
+            let toolbarMinimum: CGFloat = selectPluginTrack == nil ? 1 : 180
+            panel?.contentMinSize = NSSize(width: sidebarWidth + toolbarMinimum, height: 64)
         } else {
             let language = UserDefaults.standard.string(forKey: "jaras.language") ?? "en"
             // editorArea supplies the frame; the panel below supplies the
@@ -440,10 +536,18 @@ private final class FXChainEffectNameView: NSTextField {
                 content = host
             }
             let kind = settings.kind(of: effect)
-            let compactControls = kind == "Delay" || kind == "Reverb"
+            let compactControls = kind == "Delay" || kind == "Reverb" || kind == NativeFXSettings.reverbConvolution
             if kind == "CatSynth" {
-                size = NSSize(width: 1000, height: 610)
-                panel?.contentMinSize = NSSize(width: sidebarWidth + 700, height: 490)
+                let frame = NSRect(x: 0, y: 0, width: 1047, height: 713)
+                let minimum = panel?.contentRect(forFrameRect: frame).size ?? frame.size
+                size = NSSize(width: minimum.width, height: minimum.height - toolbarHeight)
+                panel?.contentMinSize = NSSize(width: sidebarWidth + size.width, height: size.height)
+            } else if kind == NativeFXSettings.waveLFOName {
+                size = NSSize(width: 520, height: 350)
+                panel?.contentMinSize = NSSize(width: sidebarWidth + size.width, height: size.height)
+            } else if kind == "EQ - 31 Band" {
+                size = NSSize(width: 1000, height: 390)
+                panel?.contentMinSize = NSSize(width: sidebarWidth + 740, height: 350)
             } else {
                 size = NSSize(width: kind == DrummerPadKind.full.rawValue ? 1000 : 740,
                               height: compactControls ? 360 : 560)
@@ -451,33 +555,41 @@ private final class FXChainEffectNameView: NSTextField {
             }
         }
         editor = content; editorArea.addSubview(content)
-        if let panel, !presetBar.isHidden { panel.contentMinSize.height += 36 }
+        if nativeEditor == nil, let panel { panel.contentMinSize.height += toolbarHeight }
         needsLayout = true
-        fitEditor(size)
+        fitEditor(nativeEditor?.frame.size ?? size, native: nativeEditor != nil)
         if let index = rows.firstIndex(where: { $0.effect == effect }) {
             refreshing = true; list.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false); refreshing = false
         }
     }
     @objc private func pluginEditorSizeChanged(_ notification: Notification) {
-        guard let native = notification.object as? NSView, let editor,
-              native.isDescendant(of: editor) else { return }
-        fitEditor(native.frame.size)
+        guard let native = notification.object as? NSView, native === nativeEditor else { return }
+        fitEditor(native.frame.size, native: true)
     }
-    private func fitEditor(_ size: NSSize) {
-        guard size.width > 0, size.height > 0, let panel else { return }
-        preferredContentSize = NSSize(width: max(panel.contentMinSize.width, size.width + sidebarWidth),
-                                      height: max(panel.contentMinSize.height, size.height + (presetBar.isHidden ? 0 : 36)))
-        var frame = panel.frameRect(forContentRect: NSRect(origin: .zero, size: preferredContentSize))
-        frame.origin = NSPoint(x: panel.frame.minX, y: panel.frame.maxY - frame.height)
-        if let visible = (panel.screen ?? NSScreen.main)?.visibleFrame {
-            frame.size.width = min(frame.width, visible.width); frame.size.height = min(frame.height, visible.height)
-            frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
-            frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
+    private func fitEditor(_ size: NSSize, native: Bool) {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0, let panel else { return }
+        let previousFrame = panel.frame
+        let content = NSSize(width: size.width + sidebarWidth, height: size.height + toolbarHeight)
+        if native {
+            let toolbarMinimum: CGFloat = selectPluginTrack == nil ? 1 : 180
+            panel.contentMinSize = NSSize(width: max(content.width, sidebarWidth + toolbarMinimum),
+                                          height: content.height)
         }
-        // Keep the titlebar reachable. Oversized editors remain at their native
-        // dimensions inside the scroll view rather than being cropped or scaled.
-        panel.setFrame(frame, display: true)
+        let preferred = NSSize(width: max(panel.contentMinSize.width, content.width),
+                               height: max(panel.contentMinSize.height, content.height))
+        var frame = panel.frameRect(forContentRect: NSRect(origin: .zero, size: preferred))
+        frame.origin = NSPoint(x: previousFrame.minX, y: previousFrame.maxY - frame.height)
+        if let visible = (panel.screen ?? NSScreen.main)?.visibleFrame {
+            if !native {
+                frame.size.width = min(frame.width, visible.width)
+                frame.size.height = min(frame.height, visible.height)
+            }
+            frame.origin.x = min(max(frame.minX, visible.minX), max(visible.minX, visible.maxX - frame.width))
+            frame.origin.y = frame.height > visible.height ? visible.maxY - frame.height
+                : min(max(frame.minY, visible.minY), visible.maxY - frame.height)
+        }
         preferredContentSize = panel.contentRect(forFrameRect: frame).size
+        if frame != panel.frame { panel.setFrame(frame, display: true) }
         needsLayout = true
     }
     private func removeEditor() {

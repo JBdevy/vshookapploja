@@ -1,5 +1,7 @@
 #import "JarasVST3.h"
 #if TARGET_OS_OSX
+#import <CoreAudioKit/AUViewController.h>
+#import <AudioToolbox/AudioToolbox.h>
 #include "CatMIDISequenceBridge.h"
 #include "JarasRealtimeClock.hpp"
 #include "../../Core/Transport/PluginTransportClock.hpp"
@@ -19,6 +21,8 @@
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/vstspeaker.h"
 #include "pluginterfaces/gui/iplugview.h"
+#include "../../Core/ThirdParty/ARA/ARAVST3.h"
+#include "../../Core/ThirdParty/ARA/ARAAudioUnit.h"
 #include <atomic>
 #include <array>
 #include <vector>
@@ -30,6 +34,7 @@
 #include <cstring>
 #include <cmath>
 #include <stdexcept>
+#include <cstdio>
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 namespace Steinberg {
@@ -40,6 +45,10 @@ DEF_CLASS_IID(IHostApplication) DEF_CLASS_IID(IComponentHandler) DEF_CLASS_IID(I
 DEF_CLASS_IID(IMessage) DEF_CLASS_IID(IAttributeList) DEF_CLASS_IID(IParameterChanges) DEF_CLASS_IID(IParamValueQueue)
 DEF_CLASS_IID(IEventList) DEF_CLASS_IID(IMidiMapping)
 }}
+namespace ARA {
+DEF_CLASS_IID(IPlugInEntryPoint)
+DEF_CLASS_IID(IPlugInEntryPoint2)
+}
 namespace {
 template<class T> bool iidIs(const TUID id) { return FUnknownPrivate::iidEqual(id,T::iid); }
 template<> bool iidIs<FUnknown>(const TUID id) { return FUnknownPrivate::iidEqual(id,FUnknown_iid); }
@@ -152,6 +161,11 @@ struct Module {
 };
 struct ModuleSlot {
     std::weak_ptr<Module> owner;
+    // Once a processor has entered the host, Cocoa objects and callbacks
+    // created by the plugin can remain alive after the last instance dies.
+    // Keep its initialized module through process exit, without retaining
+    // the processor, controller, editor, or audio buffers.
+    std::shared_ptr<Module> instantiated;
     std::atomic<bool> loaded{false};
 };
 struct ModuleRegistry {
@@ -159,7 +173,7 @@ struct ModuleRegistry {
     std::condition_variable released;
     std::map<std::string,std::shared_ptr<ModuleSlot>> slots;
 };
-std::shared_ptr<Module> loadModule(NSString *path) {
+std::shared_ptr<Module> loadModule(NSString *path, bool forProcessing=false) {
     // The registry also belongs to each deleter, so process teardown cannot
     // destroy its mutex before the final editor/processor releases a bundle.
     static const auto registry=std::make_shared<ModuleRegistry>();
@@ -168,7 +182,10 @@ std::shared_ptr<Module> loadModule(NSString *path) {
     auto &entry=registry->slots[key];if(!entry)entry=std::make_shared<ModuleSlot>();
     const auto slot=entry;
     for(;;){
-        if(auto existing=slot->owner.lock())return existing;
+        if(auto existing=slot->owner.lock()){
+            if(forProcessing)slot->instantiated=existing;
+            return existing;
+        }
         if(!slot->loaded)break;
         // A weak_ptr expires before its destructor finishes. A new instance
         // must wait for bundleExit/unload, otherwise that old unload can tear
@@ -188,14 +205,16 @@ std::shared_ptr<Module> loadModule(NSString *path) {
         slot->loaded=false;
         lifetime->released.notify_all();
     });
-    slot->owner=loaded;slot->loaded=true;return loaded;
+    slot->owner=loaded;slot->loaded=true;
+    if(forProcessing)slot->instantiated=loaded;
+    return loaded;
 }
 // Project paths belong to the machine that saved them. Resolve an unavailable
 // path locally without changing the serialized preset or trusting a display name.
 std::shared_ptr<Module> loadPluginModule(NSDictionary *spec) {
     NSString *path=spec[@"path"];
     auto files=NSFileManager.defaultManager;
-    if([files fileExistsAtPath:path])return loadModule(path);
+    if([files fileExistsAtPath:path])return loadModule(path,true);
     FUID requested;
     if(!requested.fromString([spec[@"classID"] UTF8String]))return loadModule(path);
     NSMutableOrderedSet<NSString *> *candidates=[NSMutableOrderedSet orderedSet];
@@ -222,7 +241,7 @@ std::shared_ptr<Module> loadPluginModule(NSDictionary *spec) {
             for(int32 index=0;index<module->factory->countClasses();++index) {
                 PClassInfo info{};
                 if(module->factory->getClassInfo(index,&info)==kResultOk && FUID(info.cid)==requested &&
-                   strcmp(info.category,kVstAudioEffectClass)==0)return module;
+                   strcmp(info.category,kVstAudioEffectClass)==0)return loadModule(candidate,true);
             }
         } catch(const std::exception &) { /* Try the other local installation. */ }
     }
@@ -273,12 +292,20 @@ struct MIDIPerformance {
     std::atomic<double> controllers[16][130];
     MIDIPerformance(){for(auto &channel:controllers)for(auto &value:channel)value=-1;}
 };
+#include "JarasHostedAudioUnit.inc"
+#include "JarasARAHost.inc"
 class Instance final: public IComponentHandler, public IComponentHandler2 {
 public:
     std::shared_ptr<Module> module; Host host; IComponent *component=nullptr; IAudioProcessor *processor=nullptr; IEditController *controller=nullptr;
     IConnectionPoint *source=nullptr,*destination=nullptr; bool initialized=false,controllerInitialized=false,active=false,processing=false;
     bool instrument=false;
-    NSString *identifier; std::atomic<bool> bypass{false},hasChanges{false}; std::unique_ptr<Param[]> params; int paramCount=0; Changes changes;
+    std::unique_ptr<HostedAudioUnit> audioUnit;
+    std::unique_ptr<araHost::Document> ara;
+    NSDictionary *araTimeline = nil;
+    NSString *appliedARAState = nil;
+    NSString *retainedARAState = nil;
+    std::atomic<bool> araPlaybackAllowed{false};
+    NSString *identifier, *classID; std::atomic<bool> bypass{false},hasChanges{false}; std::unique_ptr<Param[]> params; int paramCount=0; Changes changes;
     catlive::audio::VST3GainReduction reduction;
     std::vector<std::pair<ParamID,int>> parameterIndex;
     std::vector<AudioBusBuffers> inputs,outputs; std::vector<std::vector<float>> storage; std::vector<std::vector<float *>> pointers;
@@ -324,9 +351,36 @@ public:
         notifyEdit();return kResultOk;}
     tresult PLUGIN_API restartComponent(int32) override{return kResultFalse;}
     explicit Instance(NSDictionary *spec,double sampleRate,bool offline):rate(sampleRate),processMode(offline?kOffline:kRealtime) { try {
-        identifier=spec[@"id"];instrument=[spec[@"category"] containsString:@"Instrument"]; module=loadPluginModule(spec); FUID uid;
+        identifier=spec[@"id"]; classID=spec[@"classID"];
+        instrument=[spec[@"category"] containsString:@"Instrument"];
+        araTimeline = spec[@"araTimeline"];
+        retainedARAState = appliedARAState = spec[@"araState"];
+        if ([spec[@"classID"] hasPrefix:@"AU-"]) {
+            const auto description = hostedAudioUnitDescription(spec[@"classID"]);
+            const auto component = AudioComponentFindNext(nullptr, &description);
+            if (!component) throw std::runtime_error("This Audio Unit is not installed.");
+            AVAudioUnit *node = nil;
+            @try {
+                node = instrument ? [[AVAudioUnitMIDIInstrument alloc] initWithAudioComponentDescription:description]
+                                  : [[AVAudioUnitEffect alloc] initWithAudioComponentDescription:description];
+            } @catch (NSException *error) {
+                throw std::runtime_error(error.reason.UTF8String ?: "Audio Unit is unavailable.");
+            }
+            ara = araHost::bind(node.audioUnit, araTimeline, appliedARAState);
+            if (!ara && [araTimeline[@"itemScoped"] boolValue])
+                throw std::runtime_error("This Audio Unit does not provide an ARA2 item editor.");
+            audioUnit = std::make_unique<HostedAudioUnit>(node, rate, instrument, offline, spec[@"componentState"]);
+            appliedComponent = spec[@"componentState"];
+            bypass = [spec[@"bypassed"] boolValue];
+            return;
+        }
+        module=loadPluginModule(spec);
+        FUID uid;
         if(!uid.fromString([spec[@"classID"] UTF8String])||module->factory->createInstance(uid,IComponent::iid,(void **)&component)!=kResultOk||!component)throw std::runtime_error("Could not create this VST3 processor.");
         if(component->initialize(&host)!=kResultOk)throw std::runtime_error("VST3 processor initialization failed."); initialized=true;
+        ara = araHost::bind(component, araTimeline, appliedARAState);
+        if (!ara && [araTimeline[@"itemScoped"] boolValue])
+            throw std::runtime_error("This VST3 does not provide an ARA2 item editor.");
         processor=query<IAudioProcessor>(component);if(!processor||processor->canProcessSampleSize(kSample32)!=kResultOk)throw std::runtime_error("This VST3 processor does not support 32-bit audio.");
         controller=query<IEditController>(component);
         if(!controller){TUID cid{};if(component->getControllerClassId(cid)==kResultOk&&module->factory->createInstance(cid,IEditController::iid,(void **)&controller)==kResultOk&&controller){if(controller->initialize(&host)!=kResultOk)throw std::runtime_error("VST3 controller initialization failed.");controllerInitialized=true;}}
@@ -397,19 +451,39 @@ public:
         bypass=[spec[@"bypassed"] boolValue];
     } catch (...) { close(); throw; } }
     ~Instance(){close();}
-    void close(){editCallbacksActive->store(false);if(processing)processor->setProcessing(false);if(active)component->setActive(false);if(source&&destination){source->disconnect(destination);destination->disconnect(source);}if(source)source->release();if(destination)destination->release();if(controller){controller->setComponentHandler(nullptr);if(controllerInitialized)controller->terminate();controller->release();}if(processor)processor->release();if(component){if(initialized)component->terminate();component->release();}}
+    void close(){editCallbacksActive->store(false);audioUnit.reset();if(processing)processor->setProcessing(false);if(active)component->setActive(false);if(source&&destination){source->disconnect(destination);destination->disconnect(source);}if(source)source->release();if(destination)destination->release();if(controller){controller->setComponentHandler(nullptr);if(controllerInitialized)controller->terminate();controller->release();}if(processor)processor->release();if(component){if(initialized)component->terminate();component->release();}ara.reset();}
     void enqueue(uint8 status,uint8 data1,uint8 data2){
         auto &midi=midiPerformance->midi;auto &midiRead=midiPerformance->read;auto &midiWrite=midiPerformance->write;auto &panic=midiPerformance->panic;
         int kind=status&0xf0,channel=status&15;
-        if(kind==0xb0||kind==0xe0){auto cc=kind==0xe0?129:data1;if(cc<130){const double value=kind==0xe0?double(data1|(data2<<7))/16383.:double(data2)/127.;midiPerformance->controllers[channel][cc]=value;midiPerformance->controllersChanged=true;if(midiParameters[channel][cc]!=kNoParamId)queueParameter(midiParameters[channel][cc],value);}if(kind==0xb0&&data1>=120)panic=true;return;}
-        if(kind!=0x80&&kind!=0x90)return;
+        if(!audioUnit && (kind==0xb0||kind==0xe0)){auto cc=kind==0xe0?129:data1;if(cc<130){const double value=kind==0xe0?double(data1|(data2<<7))/16383.:double(data2)/127.;midiPerformance->controllers[channel][cc]=value;midiPerformance->controllersChanged=true;if(midiParameters[channel][cc]!=kNoParamId)queueParameter(midiParameters[channel][cc],value);}if(kind==0xb0&&data1>=120)panic=true;return;}
+        if(!audioUnit && kind!=0x80&&kind!=0x90)return;
         auto write=midiWrite.load(std::memory_order_relaxed),read=midiRead.load(std::memory_order_acquire);
         if(write-read>=midi.size()){panic=true;return;}
         midi[write%midi.size()]={status,data1,data2};midiWrite.store(write+1,std::memory_order_release);
     }
     void process(AudioBufferList *buffer,unsigned count,const jaras::PluginTransport& transport,const CatMIDIEvent* sequence,unsigned sequenceCount){
         if(bypass.load()||count>frames)return;
+        if (ara && (!ara->coversTrack || !araPlaybackAllowed.load(std::memory_order_relaxed))) return;
         auto &midi=midiPerformance->midi;auto &midiRead=midiPerformance->read;auto &midiWrite=midiPerformance->write;auto &panic=midiPerformance->panic;auto &held=midiPerformance->held;
+        if (audioUnit) {
+            if (panic.exchange(false)) {
+                for (uint8 channel = 0; channel < 16; ++channel) {
+                    audioUnit->send(0, {uint8(0xb0 | channel), 64, 0});
+                    audioUnit->send(0, {uint8(0xb0 | channel), 123, 0});
+                }
+                midiRead.store(midiWrite.load(std::memory_order_acquire), std::memory_order_release);
+            }
+            auto read = midiRead.load(std::memory_order_relaxed);
+            const auto write = midiWrite.load(std::memory_order_acquire);
+            while (read != write) audioUnit->send(0, midi[read++ % midi.size()]);
+            midiRead.store(read, std::memory_order_release);
+            for (unsigned index = 0; index < sequenceCount; ++index) {
+                const auto &event = sequence[index];
+                audioUnit->send(event.offset, {event.status, event.pitch, event.velocity});
+            }
+            audioUnit->process(buffer, count, transport, ara != nullptr);
+            return;
+        }
         const bool resuming=resumeMIDI;
         if(midiPerformance->controllersChanged.exchange(false)||resuming){
             for(int channel=0;channel<16;++channel){
@@ -433,7 +507,7 @@ public:
             auto &input=inputs[index]; input.silenceFlags=0;
             for(int c=0;c<input.numChannels;++c) {
                 auto destination=input.channelBuffers32[c];
-                const float *source=(int(index)==mainIn && c<2 && c<int(buffer->mNumberBuffers))
+                const float *source=(!ara && int(index)==mainIn && c<2 && c<int(buffer->mNumberBuffers))
                     ? static_cast<const float*>(buffer->mBuffers[c].mData) : nullptr;
                 bool silent=true;
                 if(source) {
@@ -498,6 +572,8 @@ public:
     }
     NSDictionary *replacementSpec(NSDictionary *spec){
         NSString *c=spec[@"componentState"],*v=spec[@"controllerState"];
+        NSString *archive = spec[@"araState"];
+        if (archive != appliedARAState && ![archive isEqualToString:appliedARAState]) return spec;
         if((c==appliedComponent||[c isEqualToString:appliedComponent])&&(v==appliedController||[v isEqualToString:appliedController]))return nil;
         auto current=state();
         if((!c||[c isEqualToString:current[@"componentState"]])&&(!v||[v isEqualToString:current[@"controllerState"]])){
@@ -511,12 +587,22 @@ public:
         return replacement;
     }
     NSDictionary *state(){
-        Stream componentData,controllerData;
-        // Never replace a recoverable preset with an empty blob when a plugin
-        // fails to serialize (for example while a library is still loading).
-        if(component->getState(&componentData)!=kResultOk)return nil;
-        if(controller)controller->getState(&controllerData);
-        return @{@"componentState":componentData.base64(),@"controllerState":controllerData.base64()};
+        NSMutableDictionary *state;
+        if (audioUnit) {
+            state = [audioUnit->state() mutableCopy];
+            if (!state) return nil;
+        } else {
+            Stream componentData,controllerData;
+            if(component->getState(&componentData)!=kResultOk)return nil;
+            if(controller)controller->getState(&controllerData);
+            state = [@{@"componentState":componentData.base64(),@"controllerState":controllerData.base64()} mutableCopy];
+        }
+        if (ara) {
+            auto archive = ara->state();
+            if (!archive) return nil;
+            if (archive.length) state[@"araState"] = archive;
+        } else if (retainedARAState.length) state[@"araState"] = retainedARAState;
+        return state;
     }
 };
 struct Chain {std::vector<std::shared_ptr<Instance>> instances;};
@@ -543,7 +629,7 @@ struct Kernel {
         // the render reader lease, and keep querying the processor so a
         // parameter-dependent latency is never frozen at initial setup.
         readers.fetch_add(1);auto chain=published.load();double seconds=0;
-        if(chain)for(auto &i:chain->instances)if(!i->bypass.load())seconds+=i->processor->getLatencySamples()/i->rate;
+        if(chain)for(auto &i:chain->instances)if(!i->bypass.load())seconds+=i->audioUnit ? i->audioUnit->unit.latency : i->processor->getLatencySamples()/i->rate;
         readers.fetch_sub(1);return seconds;
     }
     void replace(std::unique_ptr<Chain> next){
@@ -593,7 +679,15 @@ NSError *failure(const std::exception &e){return [NSError errorWithDomain:@"Jara
 - (NSTimeInterval)latency {return kernel.latency();}
 - (AUInternalRenderBlock)internalRenderBlock {Kernel *state=&kernel;return ^AUAudioUnitStatus(AudioUnitRenderActionFlags *flags,const AudioTimeStamp *t,AVAudioFrameCount n,NSInteger bus,AudioBufferList *out,const AURenderEvent *events,AURenderPullInputBlock pull){if(!pull)return kAudioUnitErr_NoConnection;auto result=pull(flags,t,n,0,out);if(result==noErr)state->process(out,n,t);if(state->published.load())*flags&=~kAudioUnitRenderAction_OutputIsSilence;return result;};}
 @end
-@interface JarasVSTEditorView: NSView { @public std::shared_ptr<Instance> instance; IPlugView *plugView; std::unique_ptr<Frame> frame; BOOL attached; }
+@interface JarasVSTEditorView: NSView {
+@public
+    std::shared_ptr<Instance> instance;
+    IPlugView *plugView;
+    std::unique_ptr<Frame> frame;
+    BOOL attached;
+@private
+    NSTimer *araUpdates;
+}
 - (void)replaceInstance:(std::shared_ptr<Instance>)replacement;
 @end
 static NSHashTable<JarasVSTEditorView *> *nativeEditors(){
@@ -604,6 +698,7 @@ static NSHashTable<JarasVSTEditorView *> *nativeEditors(){
 }
 @implementation JarasVSTEditorView
 - (void)replaceInstance:(std::shared_ptr<Instance>)replacement {
+    [araUpdates invalidate]; araUpdates = nil;
     auto next=replacement->controller?replacement->controller->createView(ViewType::kEditor):nullptr;
     if(next&&next->isPlatformTypeSupported(kPlatformTypeNSView)!=kResultOk){next->release();next=nullptr;}
     // Remove the old editor while its controller is still retained. The NSView
@@ -616,7 +711,10 @@ static NSHashTable<JarasVSTEditorView *> *nativeEditors(){
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
     if(!plugView) return;
-    if(!self.window) { const BOOL wasAttached=attached; attached=NO; if(wasAttached) plugView->removed(); return; }
+    if(!self.window) {
+        [araUpdates invalidate]; araUpdates = nil;
+        const BOOL wasAttached=attached; attached=NO; if(wasAttached) plugView->removed(); return;
+    }
     if(attached) return;
     // Attach after the panel is ordered on screen; GPU-backed Cocoa editors
     // cannot initialize their surface while the parent window is still hidden.
@@ -624,9 +722,19 @@ static NSHashTable<JarasVSTEditorView *> *nativeEditors(){
 }
 - (void)attachEditor {
     if(!plugView || attached || !self.window || !self.window.visible) return;
+    if (instance->ara) instance->ara->selectTrack();
     attached=YES; // Resize callbacks issued by attached() must reach onSize().
     attached=plugView->attached((__bridge void *)self,kPlatformTypeNSView)==kResultOk;
     if(!attached) return;
+    if (instance->ara) {
+        __weak JarasVSTEditorView *weakView = self;
+        araUpdates = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *) {
+            JarasVSTEditorView *view = weakView;
+            if (!view) return;
+            auto current = view->instance;
+            if (current->ara && current->ara->poll() && current->edited) current->edited();
+        }];
+    }
     ViewRect rect;
     if(plugView->getSize(&rect)==kResultOk && rect.getWidth()>0 && rect.getHeight()>0) frame->resizeView(plugView,&rect);
     self.needsDisplay=YES;
@@ -638,11 +746,117 @@ static NSHashTable<JarasVSTEditorView *> *nativeEditors(){
     [super setFrameSize:NSMakeSize(rect.getWidth(),rect.getHeight())];
     if(plugView && attached)plugView->onSize(&rect);
 }
-- (void)dealloc {if(plugView){if(attached)plugView->removed();plugView->setFrame(nullptr);plugView->release();}}
+- (void)dealloc {
+    [araUpdates invalidate];
+    if(plugView){if(attached)plugView->removed();plugView->setFrame(nullptr);plugView->release();}
+}
 @end
+@interface JarasAudioUnitEditorController : NSViewController
+@property(nonatomic, copy) void (^resizeEditor)(NSSize);
+@end
+@implementation JarasAudioUnitEditorController
+- (void)preferredContentSizeDidChangeForViewController:(NSViewController *)child {
+    [super preferredContentSizeDidChangeForViewController:child];
+    if (self.resizeEditor) self.resizeEditor(child.preferredContentSize);
+}
+@end
+
+@interface JarasAudioUnitEditorView : NSView {
+@public
+    std::shared_ptr<Instance> instance;
+}
+- (void)bindInstance:(std::shared_ptr<Instance>)replacement;
+@end
+static NSHashTable<JarasAudioUnitEditorView *> *audioUnitEditors() {
+    static NSHashTable<JarasAudioUnitEditorView *> *views = [NSHashTable weakObjectsHashTable];
+    return views;
+}
+@implementation JarasAudioUnitEditorView {
+    NSViewController *_editor;
+    JarasAudioUnitEditorController *_container;
+    AUParameterObserverToken _observer;
+    NSTimer *_editTimer;
+}
+- (void)resizeEditor:(NSSize)size {
+    if (!std::isfinite(size.width) || !std::isfinite(size.height)
+        || size.width <= 0 || size.height <= 0 || NSEqualSizes(size, self.frame.size)) return;
+    self.frameSize = size;
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"CatLivePluginEditorSizeChanged" object:self];
+}
+- (void)childFrameChanged:(NSNotification *)notification {
+    NSView *child = notification.object;
+    if (child == _editor.view) [self resizeEditor:child.frame.size];
+}
+- (void)stopObserving {
+    if (_editor) {
+        [[NSNotificationCenter defaultCenter] removeObserver:self
+            name:NSViewFrameDidChangeNotification object:_editor.view];
+    }
+    [_editTimer invalidate];
+    _editTimer = nil;
+    if (_observer) {
+        [instance->audioUnit->tree removeParameterObserver:_observer];
+        _observer = nullptr;
+    }
+}
+- (void)bindInstance:(std::shared_ptr<Instance>)replacement {
+    [self stopObserving];
+    [_editor.view removeFromSuperview];
+    [_editor removeFromParentViewController];
+    [_container.view removeFromSuperview];
+    _editor = nil;
+    _container = nil;
+    instance = replacement;
+    if (instance->ara) instance->ara->selectTrack();
+    __weak JarasAudioUnitEditorView *weakView = self;
+    [replacement->audioUnit->unit requestViewControllerWithCompletionHandler:^(NSViewController *editor) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            JarasAudioUnitEditorView *view = weakView;
+            if (!view || view->instance != replacement || !editor) return;
+            NSSize size = editor.preferredContentSize;
+            if (size.width <= 0 || size.height <= 0) size = editor.view.frame.size;
+            view->_editor = editor;
+            view->_container = [JarasAudioUnitEditorController new];
+            view->_container.view = [[NSView alloc] initWithFrame:view.bounds];
+            view->_container.view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+            [view->_container addChildViewController:editor];
+            editor.view.frame = view->_container.view.bounds;
+            editor.view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+            [view->_container.view addSubview:editor.view];
+            [view addSubview:view->_container.view];
+            [view resizeEditor:size];
+            view->_container.resizeEditor = ^(NSSize newSize) { [weakView resizeEditor:newSize]; };
+            editor.view.postsFrameChangedNotifications = YES;
+            [[NSNotificationCenter defaultCenter] addObserver:view selector:@selector(childFrameChanged:)
+                name:NSViewFrameDidChangeNotification object:editor.view];
+        });
+    }];
+    auto edited = std::make_shared<std::atomic<bool>>(false);
+    _observer = [replacement->audioUnit->tree tokenByAddingParameterObserver:^(AUParameterAddress address, AUValue value) {
+        edited->store(true, std::memory_order_relaxed);
+    }];
+    _editTimer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
+        auto view = weakView;
+        if (view) {
+            const bool araEdited = view->instance->ara && view->instance->ara->poll();
+            if (edited->exchange(false) || araEdited) view->instance->notifyEdit();
+        }
+        if (!view) [timer invalidate];
+    }];
+}
+- (void)dealloc { [self stopObserving]; }
+@end
+
 static void replaceNativeEditors(std::shared_ptr<Instance> previous,std::shared_ptr<Instance> replacement){
     if(!previous->hasNativeEditor.load())return;
     auto rebind=^{
+        if (previous->audioUnit && replacement->audioUnit) {
+            for (JarasAudioUnitEditorView *view in audioUnitEditors().allObjects) if (view->instance == previous) {
+                replacement->hasNativeEditor = true;
+                [view bindInstance:replacement];
+            }
+            return;
+        }
         for(JarasVSTEditorView *view in nativeEditors().allObjects)if(view->instance==previous){
             replacement->hasNativeEditor=true;[view replaceInstance:replacement];
         }
@@ -651,6 +865,25 @@ static void replaceNativeEditors(std::shared_ptr<Instance> previous,std::shared_
 }
 
 @implementation JarasVST3
++ (NSArray<NSDictionary *> *)installedAudioUnits {
+    NSMutableArray *plugins = [NSMutableArray array];
+    AVAudioUnitComponentManager *manager = AVAudioUnitComponentManager.sharedAudioUnitComponentManager;
+    for (OSType type : {kAudioUnitType_Effect, kAudioUnitType_MusicEffect, kAudioUnitType_MusicDevice}) {
+        const AudioComponentDescription query{type, 0, 0, 0, 0};
+        for (AVAudioUnitComponent *unit in [manager componentsMatchingDescription:query]) {
+            const auto d = unit.audioComponentDescription;
+            if (d.componentManufacturer == 'Jara') continue;
+            // The synchronous graph builder can prepare ordinary AUv2 units.
+            if (d.componentFlags & kAudioComponentFlag_RequiresAsyncInstantiation) continue;
+            NSString *identity = [NSString stringWithFormat:@"AU-%08X-%08X-%08X",
+                                  d.componentType, d.componentSubType, d.componentManufacturer];
+            NSString *category = type == kAudioUnitType_MusicDevice ? @"Instrument|Audio Units" : @"Fx|Audio Units";
+            [plugins addObject:@{@"classID":identity, @"name":unit.name, @"path": [@"au://" stringByAppendingString:identity],
+                                 @"vendor":unit.manufacturerName, @"category":category}];
+        }
+    }
+    return plugins;
+}
 + (NSArray<NSDictionary *> *)scan:(NSString *)path error:(NSError **)error {
     try {
         // A rescan can run while a live/offline instance still owns this
@@ -661,8 +894,15 @@ static void replaceNativeEditors(std::shared_ptr<Instance> previous,std::shared_
         auto f3 = query<IPluginFactory3>(module->factory);
         PFactoryInfo factoryInfo{};
         module->factory->getFactoryInfo(&factoryInfo);
+        std::unordered_set<std::string> araNames;
+        const auto count = module->factory->countClasses();
+        for (int index = 0; index < count; ++index) {
+            PClassInfo info{};
+            if (module->factory->getClassInfo(index, &info) == kResultOk &&
+                strcmp(info.category, kARAMainFactoryClass) == 0) araNames.emplace(info.name);
+        }
         NSMutableArray *result = [NSMutableArray array];
-        for (int index = 0; index < module->factory->countClasses(); ++index) {
+        for (int index = 0; index < count; ++index) {
             PClassInfo info{};
             if (module->factory->getClassInfo(index, &info) != kResultOk ||
                 strcmp(info.category, kVstAudioEffectClass)) continue;
@@ -684,7 +924,8 @@ static void replaceNativeEditors(std::shared_ptr<Instance> previous,std::shared_
             char uid[33]{};
             FUID(info.cid).toString(uid);
             [result addObject:@{@"classID": @(uid), @"name": name, @"path": path,
-                                @"vendor": vendor, @"category": category}];
+                                @"vendor": vendor, @"category": category,
+                                @"supportsARA": @(araNames.count(info.name) != 0)}];
         }
         if (f2) f2->release();
         if (f3) f3->release();
@@ -708,14 +949,28 @@ static void replaceNativeEditors(std::shared_ptr<Instance> previous,std::shared_
         for(NSDictionary *spec in plugins){
             auto previous=k.find(spec[@"id"]),i=previous;
             NSDictionary *replacement=nil;
+            NSDictionary *timeline = spec[@"araTimeline"];
+            const bool changedARATimeline = i && (i->ara || !i->araTimeline) &&
+                timeline != i->araTimeline && ![timeline isEqualToDictionary:i->araTimeline];
             // State restoration is arbitrary plugin code. Never run setState
             // on the processor concurrently serving the render callback.
-            if(!i||fabs(i->rate-rate)>0.01||i->processMode!=processMode)replacement=spec;
+            if(!i||![i->classID isEqualToString:spec[@"classID"]]||fabs(i->rate-rate)>0.01||i->processMode!=processMode||changedARATimeline)replacement=spec;
             else replacement=i->replacementSpec(spec);
             if(replacement){
+                if (previous && previous->ara && [previous->classID isEqualToString:spec[@"classID"]] &&
+                    (spec[@"araState"] == previous->appliedARAState || [spec[@"araState"] isEqualToString:previous->appliedARAState])) {
+                    NSString *liveArchive = previous->ara->state();
+                    if (!liveArchive) throw std::runtime_error("Could not preserve the current ARA edits.");
+                    if (liveArchive.length) {
+                        NSMutableDictionary *updated = [replacement mutableCopy];
+                        updated[@"araState"] = liveArchive;
+                        replacement = updated;
+                    }
+                }
                 i=std::make_shared<Instance>(replacement,rate,offline);
                 i->appliedComponent=spec[@"componentState"];i->appliedController=spec[@"controllerState"];
-                if(previous){
+                i->appliedARAState=spec[@"araState"];
+                if(previous && [previous->classID isEqualToString:i->classID]){
                     i->edited=previous->edited;i->parameterEdited=previous->parameterEdited;
                     i->hasNativeEditor=previous->hasNativeEditor.load();
                     i->midiPerformance=previous->midiPerformance;i->resumeMIDI=true;
@@ -739,6 +994,11 @@ static void replaceNativeEditors(std::shared_ptr<Instance> previous,std::shared_
 + (void)sequenceClock:(AVAudioUnitEffect *)node head:(int)head position:(double)position clock:(double)clock running:(BOOL)running loopStart:(double)start loopEnd:(double)end { ((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel.sequence.configure(head,position,clock,running,start,end); }
 + (void)sendMIDI:(AVAudioUnitEffect *)node status:(unsigned char)status data1:(unsigned char)data1 data2:(unsigned char)data2 {auto &k=((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel;if(k.current)for(auto &i:k.current->instances)if(!i->instrument||k.instrumentMIDIInput.load()||(status&0xf0)!=0x90||data2==0)i->enqueue(status,data1,data2);}
 + (void)instrumentMIDIInput:(AVAudioUnitEffect *)node enabled:(BOOL)enabled {auto &k=((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel;k.instrumentMIDIInput.store(enabled);}
++ (void)araPlayback:(AVAudioUnitEffect *)node allowed:(BOOL)allowed {
+    auto &kernel = ((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel;
+    if (kernel.current) for (auto &instance : kernel.current->instances)
+        instance->araPlaybackAllowed.store(allowed, std::memory_order_relaxed);
+}
 + (void)silence:(AVAudioUnitEffect *)node {auto &k=((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel;if(k.current)for(auto &i:k.current->instances)i->midiPerformance->panic=true;}
 + (void)transport:(AVAudioUnitEffect *)node position:(double)position tempo:(double)tempo beats:(int)beats unit:(int)unit playing:(BOOL)playing {
     auto &k=((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel;
@@ -750,7 +1010,7 @@ static void replaceNativeEditors(std::shared_ptr<Instance> previous,std::shared_
 + (void)setTempoMap:(AVAudioUnitEffect *)node points:(NSArray<NSDictionary *> *)points {
     auto &k=((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel;
     std::vector<jaras::PluginTempoMap::Point> values;values.reserve(points.count);
-    for(NSDictionary *p in points)values.push_back({[p[@"seconds"] doubleValue],[p[@"bpm"] doubleValue],[p[@"beats"] intValue],[p[@"unit"] intValue]});
+    for(NSDictionary *p in points)values.push_back({[p[@"seconds"] doubleValue],[p[@"bpm"] doubleValue],[p[@"beats"] intValue],[p[@"unit"] intValue],[p[@"bpmSlope"] doubleValue]});
     auto next=std::make_unique<jaras::PluginTempoMap>(std::move(values));
     if(k.tempoMap)k.retiredTempos.emplace_back();
     if(k.tempoMap)k.retiredTempos.back()=std::move(k.tempoMap);
@@ -760,11 +1020,11 @@ static void replaceNativeEditors(std::shared_ptr<Instance> previous,std::shared_
 + (void)onEdit:(AVAudioUnitEffect *)node identifier:(NSString *)id action:(void (^)(void))action {auto i=((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel.find(id);if(i)i->edited=[action copy];}
 + (BOOL)isPluginLoaded:(AVAudioUnitEffect *)node identifier:(NSString *)id {return ((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel.find(id)!=nullptr;}
 + (NSDictionary *)state:(AVAudioUnitEffect *)node identifier:(NSString *)id {auto i=((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel.find(id);return i?i->state():nil;}
-+ (void)rememberCapturedState:(AVAudioUnitEffect *)node identifier:(NSString *)id component:(NSString *)component controller:(NSString *)controller {
++ (void)rememberCapturedState:(AVAudioUnitEffect *)node identifier:(NSString *)id component:(NSString *)component controller:(NSString *)controller ara:(NSString *)ara {
     auto i=((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel.find(id);
     // Called on the control thread only after the owner persists this live
     // snapshot. Do not call setState, reread transient state, or touch DSP.
-    if(i){i->appliedComponent=component;i->appliedController=controller;}
+    if(i){i->appliedComponent=component;i->appliedController=controller;i->appliedARAState=ara;i->retainedARAState=ara;}
 }
 + (void)onParameterEdit:(AVAudioUnitEffect *)node identifier:(NSString *)id action:(void (^)(unsigned int,double,BOOL))action {auto i=((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel.find(id);if(i)i->parameterEdited=[action copy];}
 + (float)gainReduction:(AVAudioUnitEffect *)node identifier:(NSString *)id {
@@ -772,10 +1032,40 @@ static void replaceNativeEditors(std::shared_ptr<Instance> previous,std::shared_
     if (!instance || !instance->reduction.supported()) return -1.f;
     return instance->bypass.load() ? 0.f : instance->reduction.read();
 }
-+ (NSArray<NSDictionary *> *)parameters:(AVAudioUnitEffect *)node identifier:(NSString *)id {auto i=((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel.find(id);NSMutableArray *result=[NSMutableArray array];if(i&&i->controller)for(int n=0;n<i->paramCount;n++){ParameterInfo p{};i->controller->getParameterInfo(n,p);if(p.flags&ParameterInfo::kIsReadOnly)continue;[result addObject:@{@"id":@(p.id),@"name":text(p.title),@"value":@(i->controller->getParamNormalized(p.id))}];}return result;}
-+ (void)setParameter:(AVAudioUnitEffect *)node identifier:(NSString *)id parameter:(unsigned int)param value:(double)value {auto i=((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel.find(id);if(i&&i->controller){value=std::clamp(value,0.,1.);i->controller->setParamNormalized(param,value);i->queueParameter(param,value);}}
++ (NSArray<NSDictionary *> *)parameters:(AVAudioUnitEffect *)node identifier:(NSString *)id {
+    auto unit = ((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel.find(id);
+    if (unit && unit->audioUnit) {
+        NSMutableArray *result = [NSMutableArray array];
+        const auto &parameters = unit->audioUnit->parameters;
+        for (unsigned index = 0; index < parameters.size(); ++index) {
+            AUParameter *p = parameters[index];
+            [result addObject:@{@"id":@(index), @"name":p.displayName,
+                                @"value":@(HostedAudioUnit::normalized(p, p.value))}];
+        }
+        return result;
+    }
+    auto i=((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel.find(id);NSMutableArray *result=[NSMutableArray array];if(i&&i->controller)for(int n=0;n<i->paramCount;n++){ParameterInfo p{};i->controller->getParameterInfo(n,p);if(p.flags&ParameterInfo::kIsReadOnly)continue;[result addObject:@{@"id":@(p.id),@"name":text(p.title),@"value":@(i->controller->getParamNormalized(p.id))}];}return result;}
++ (void)setParameter:(AVAudioUnitEffect *)node identifier:(NSString *)id parameter:(unsigned int)param value:(double)value {
+    auto unit = ((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel.find(id);
+    if (unit && unit->audioUnit) {
+        const auto &parameters = unit->audioUnit->parameters;
+        if (param < parameters.size()) {
+            AUParameter *p = parameters[param];
+            p.value = p.minValue + std::clamp(value, 0., 1.) * (p.maxValue - p.minValue);
+        }
+        return;
+    }
+    auto i=((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel.find(id);if(i&&i->controller){value=std::clamp(value,0.,1.);i->controller->setParamNormalized(param,value);i->queueParameter(param,value);}}
 + (NSView *)editor:(AVAudioUnitEffect *)node identifier:(NSString *)identifier {
     auto instance = ((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel.find(identifier);
+    if (instance && instance->audioUnit) {
+        if (!instance->audioUnit->unit.providesUserInterface) return nil;
+        auto view = [[JarasAudioUnitEditorView alloc] initWithFrame:NSMakeRect(0, 0, 720, 520)];
+        [view bindInstance:instance];
+        instance->hasNativeEditor = true;
+        [audioUnitEditors() addObject:view];
+        return view;
+    }
     if (!instance || !instance->controller) return nil;
     auto plugin = instance->controller->createView(ViewType::kEditor);
     if (!plugin) return nil;

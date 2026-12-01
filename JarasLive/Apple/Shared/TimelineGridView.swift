@@ -4,9 +4,16 @@ import Combine
 import CoreText
 #if os(iOS)
 import GameController
+
+enum NativeFaderTouchPreference {
+    static let key = "jaras.ipad.fader.secondaryTouch"
+}
 #endif
 struct TimelineLockOptionsView: View {
     @ObservedObject var show: ShowController
+    #if os(iOS)
+    @AppStorage(NativeFaderTouchPreference.key) private var secondaryFaderTouch = true
+    #endif
     private func option(_ title: LocalizedStringKey, mask: Int) -> some View {
         Toggle(title, isOn: Binding(get: { show.timelineLockOptions & mask == mask }, set: { enabled in
             show.setTimelineLockOptions(enabled ? show.timelineLockOptions | mask : show.timelineLockOptions & ~mask)
@@ -18,21 +25,39 @@ struct TimelineLockOptionsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Bloqueios da grade").font(.headline)
-            option("Bloquear tudo", mask: 7)
+            Toggle("Lock", isOn: Binding(get: { show.timelineMovementLocked }, set: show.setTimelineMovementLocked))
+            #if os(macOS)
+            .toggleStyle(.checkbox)
+            #endif
             Divider()
-            option("Regiões e marcadores", mask: 1)
-            option("Itens", mask: 2)
-            option("Volume e pan dos itens", mask: 4)
+            option("Bloquear tudo", mask: TimelineLocks.all)
+            Divider()
+            option("Regiões e marcadores", mask: TimelineLocks.regions)
+            option("Posição dos itens", mask: TimelineLocks.itemPosition)
+            option("Volume dos itens", mask: TimelineLocks.itemVolume)
+            option("Pan dos itens", mask: TimelineLocks.itemPan)
+            option("Mute dos itens", mask: TimelineLocks.itemMute)
+            #if os(iOS)
+            Divider()
+            Button {
+                secondaryFaderTouch.toggle()
+            } label: {
+                Label("Fader with secondary touch",
+                      systemImage: secondaryFaderTouch ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(JarasTheme.text)
+            }.buttonStyle(.plain)
+                .accessibilityAddTraits(secondaryFaderTouch ? .isSelected : [])
+            #endif
         }.padding(16).frame(width: 300)
     }
 }
 enum TimelineZoomLimits {
     static let maximumVisibleDuration = 45.0 * 60 * 60
-    // Persistence has no window size. Input uses the current drawable width
-    // so the farthest overview is 45 hours on any display or mixer width.
-    static let minimum = 1 / (10 * maximumVisibleDuration)
+    // One zoom unit draws ten points per second. Apply the chosen grid scale
+    // when restoring navigation, before either the ruler or items are drawn.
+    static let minimum = 0.03651216238088901
     static func minimumZoom(viewportWidth: CGFloat) -> Double {
-        max(1, Double(viewportWidth)) / (10 * maximumVisibleDuration)
+        max(minimum, Double(viewportWidth) / (10 * maximumVisibleDuration))
     }
     static let maximum = 8192.0
     static let preciseSensitivity = 0.0084
@@ -40,8 +65,13 @@ enum TimelineZoomLimits {
     static let wheelSensitivity = 0.10
 }
 enum TimelineTrackHeightLimits {
-    static let minimum: CGFloat = CGFloat(TrackHeightGeometry.minimumLaneHeight)
-    static let defaultHeight = TimelineTrackHeightLimits.minimum
+    #if os(macOS)
+    static let desktop = true
+    #else
+    static let desktop = false
+    #endif
+    static let minimum: CGFloat = CGFloat(desktop ? TrackHeightGeometry.desktopMinimumLaneHeight : TrackHeightGeometry.minimumLaneHeight)
+    static let defaultHeight = CGFloat(TrackHeightGeometry.minimumLaneHeight)
     static let maximum: CGFloat = 240
     static let preciseSensitivity = 0.016
     static let wheelSensitivity = 0.12
@@ -54,9 +84,10 @@ enum TimelineTrackHeightLimits {
 enum TimelineViewportPreferences {
     static let zoomKey = "jaras.timelineZoom"
     static let storage = UserDefaults(suiteName: "com.hookdeveloper.catlive.viewport")!
-    static var zoom: Double {
+    static var zoom: Double { restoredZoom(from: storage, legacy: .standard) }
+    static func restoredZoom(from storage: UserDefaults, legacy: UserDefaults) -> Double {
         let saved = (storage.object(forKey: zoomKey) as? NSNumber)?.doubleValue
-            ?? (UserDefaults.standard.object(forKey: zoomKey) as? NSNumber)?.doubleValue
+            ?? (legacy.object(forKey: zoomKey) as? NSNumber)?.doubleValue
             ?? 1.0
         return saved.isFinite ? min(TimelineZoomLimits.maximum, max(TimelineZoomLimits.minimum, saved)) : 1.0
     }
@@ -85,44 +116,6 @@ struct TimelineMagnetIcon: Shape {
     }
 }
 #if os(macOS)
-private struct TimelineBandsButton: NSViewRepresentable {
-    @Binding var regions: Bool
-    @Binding var tempo: Bool
-
-    final class Button: NSButton {
-        var settings: TimelineBandsButton?
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-        @objc func openMenu() {
-            guard let settings else { return }
-            let menu = NSMenu()
-            for (name, on, action) in [("Region", settings.regions, #selector(toggleRegions)),
-                                       ("Tempo", settings.tempo, #selector(toggleTempo))] {
-                let item = menu.addItem(withTitle: name, action: action, keyEquivalent: "")
-                item.target = self
-                item.state = on ? .on : .off
-            }
-            menu.popUp(positioning: nil, at: NSPoint(x: bounds.minX, y: isFlipped ? bounds.maxY : bounds.minY), in: self)
-        }
-        @objc func toggleRegions() { settings?.regions.toggle() }
-        @objc func toggleTempo() { settings?.tempo.toggle() }
-    }
-
-    func makeNSView(context: Context) -> Button {
-        let button = Button()
-        button.title = ""
-        button.isBordered = false
-        button.isTransparent = true
-        button.target = button
-        button.action = #selector(Button.openMenu)
-        button.setAccessibilityLabel("Timeline lanes")
-        button.setAccessibilityIdentifier("timeline-lanes")
-        button.toolTip = "Hide/View - Region/Markers"
-        return button
-    }
-    func updateNSView(_ view: Button, context: Context) { view.settings = self }
-}
-
 /// Only the blank tail below the mixer rows owns this surface. Clear on mouse
 /// down so Delete cannot act on the old selection while a double-click waits.
 private struct TimelineEmptyMixerInput: NSViewRepresentable {
@@ -149,7 +142,6 @@ private final class TimelineEmptyMixerView: NSView {
 }
 #endif
 private let markerLaneHeight: CGFloat = 16
-private let tempoLaneHeight = markerLaneHeight
 private let rulerNumberLaneHeight = markerLaneHeight
 private let rulerTickLaneHeight = rulerNumberLaneHeight
 private let barLaneHeight = rulerNumberLaneHeight + rulerTickLaneHeight
@@ -172,25 +164,43 @@ enum TimelineNeedleHead {
 }
 
 struct TimelineHeaderBands: Equatable {
+    static let regionRowHeight = markerLaneHeight * 1.5
+    static let nameFontSize: CGFloat = 12
+    static let regionCornerRadius: CGFloat = 2.5
+    static let thinMarkerHeight = markerLaneHeight
+
     let regionRows: Int
     var showRegions = true
     var showTempo = true
+    var tempoEnvelopeHeight: CGFloat = 0
 
     private var visibleRegionRows: Int { showRegions ? regionRows : 0 }
-    var regionHeight: CGFloat { showRegions ? CGFloat(visibleRegionRows + 1) * markerLaneHeight : 0 }
+    var regionLaneHeight: CGFloat { CGFloat(visibleRegionRows) * Self.regionRowHeight }
+    var partsTop: CGFloat { regionLaneHeight }
+    var normalMarkerTop: CGFloat { partsTop + (showRegions ? Self.regionRowHeight : 0) }
+    var regionHeight: CGFloat { normalMarkerTop + (showRegions ? Self.thinMarkerHeight : 0) }
     var tempoTop: CGFloat { regionHeight }
-    var numberTop: CGFloat { tempoTop + (showTempo ? tempoLaneHeight : 0) }
+    var numberTop: CGFloat { tempoTop }
     var numberHeight: CGFloat { rulerNumberLaneHeight }
     var tickHeight: CGFloat { rulerTickLaneHeight }
     var rulerHeight: CGFloat { numberHeight + tickHeight }
-    var height: CGFloat { numberTop + rulerHeight }
+    var rulerBottom: CGFloat { numberTop + rulerHeight }
+    var height: CGFloat { rulerBottom + tempoEnvelopeHeight }
 
     func showsMarker(tempo: Bool) -> Bool { tempo ? showTempo : showRegions }
-    func markerTop(tempo: Bool) -> CGFloat { tempo ? tempoTop : tempoTop - markerLaneHeight }
+    func markerTop(tempo: Bool, parts: Bool = false) -> CGFloat { tempo ? tempoTop : parts ? partsTop : normalMarkerTop }
+    static func markerHeight(tempo: Bool, parts: Bool = false) -> CGFloat { tempo ? rulerNumberLaneHeight : parts ? regionRowHeight : thinMarkerHeight }
+    static func markerFontSize(tempo: Bool, parts: Bool = false) -> CGFloat { tempo || !parts ? 9 : nameFontSize }
 
     var separators: [CGFloat] {
-        let lanes = Int(height / markerLaneHeight)
-        return [0.5] + (1...lanes).map { CGFloat($0) * markerLaneHeight - 0.5 }
+        let lanes = showRegions ? visibleRegionRows + 1 : 0
+        var lines: [CGFloat] = [0.5]
+        for lane in 0..<lanes { lines.append(CGFloat(lane + 1) * Self.regionRowHeight - 0.5) }
+        if showRegions { lines.append(tempoTop - 0.5) }
+        lines.append(numberTop + numberHeight - 0.5)
+        lines.append(rulerBottom - 0.5)
+        if tempoEnvelopeHeight > 0 { lines.append(height - 0.5) }
+        return lines
     }
 }
 
@@ -217,23 +227,45 @@ extension EnvironmentValues {
     }
 }
 
+// Editor callbacks can be rebound as the transport changes. Keep the latest
+// handlers available to clicks without rebuilding the grid and mixer rows.
+private final class TimelineItemEditors {
+    var openFX: (UUID) -> Void = { _ in }
+    var editText: (UUID) -> Void = { _ in }
+    func update(openFX: @escaping (UUID) -> Void, editText: @escaping (UUID) -> Void) {
+        self.openFX = openFX
+        self.editText = editText
+    }
+}
+
 struct TimelineGridView: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.show === rhs.show && lhs.documents === rhs.documents && lhs.remotePresentation == rhs.remotePresentation
+        lhs.show === rhs.show && lhs.documents === rhs.documents &&
+        lhs.remotePresentation == rhs.remotePresentation
     }
     let show: ShowController
     @StateObject private var updates: ShowTimelinePresentationObserver
+    @Environment(\.openClipFXChain) private var openItemFX
+    @Environment(\.editTextItem) private var editItemText
+    @State private var itemEditors = TimelineItemEditors()
     @ObservedObject private var trackVisibility = TrackVisibilityPreferences.shared
-    let documents: ProjectDocuments
+    @ObservedObject var documents: ProjectDocuments
     var remotePresentation = false
+    let isSetlistVisible: () -> Bool
     var toggleMixer: () -> Void = {}
-    init(show: ShowController, documents: ProjectDocuments, remotePresentation: Bool = false, toggleMixer: @escaping () -> Void = {}) {
+    init(show: ShowController, documents: ProjectDocuments, remotePresentation: Bool = false, isSetlistVisible: @escaping () -> Bool = { false }, toggleMixer: @escaping () -> Void = {}) {
         self.show = show; self.documents = documents
-        self.remotePresentation = remotePresentation; self.toggleMixer = toggleMixer
+        self.remotePresentation = remotePresentation; self.isSetlistVisible = isSetlistVisible; self.toggleMixer = toggleMixer
+        #if os(macOS)
+        _updates = StateObject(wrappedValue: ShowTimelinePresentationObserver(show: show,
+            nativeTransportOverlay: !remotePresentation, nativeTrackSelection: !remotePresentation))
+        #else
         _updates = StateObject(wrappedValue: ShowTimelinePresentationObserver(show: show))
+        #endif
     }
     var body: some View {
-        TimelineGridContent(show: show, documents: documents, presentation: updates.state, revision: show.projectRevision, mixerRevision: show.mixerPlaybackRevision, songID: show.current?.id, focusRequest: show.regionFocusRequest, selectedRegion: show.selectedTimelineRegion, editPosition: show.snapshot.transport.editPosition ?? show.snapshot.transport.position, remotePresentation: remotePresentation, toggleMixer: toggleMixer, visibility: remotePresentation ? TrackVisibilityState() : trackVisibility.state(for: show.snapshot.project.id)).equatable()
+        let _ = itemEditors.update(openFX: openItemFX, editText: editItemText)
+        TimelineGridContent(show: show, documents: documents, itemEditors: itemEditors, presentation: updates.state, revision: show.timelineContentRevision, mixerRevision: show.mixerPlaybackRevision, songID: show.current?.id, focusRequest: show.regionFocusRequest, selectedRegion: show.selectedTimelineRegion, remotePresentation: remotePresentation, toggleMixer: toggleMixer, isSetlistVisible: isSetlistVisible, visibility: remotePresentation ? TrackVisibilityState() : trackVisibility.state(for: show.snapshot.project.id)).equatable()
     }
 }
 /// A project notification reaches every warm row, but only changed control
@@ -275,6 +307,21 @@ private final class TimelineMixerRowSource {
     let read: () -> Track?
     init(publisher: ObservableObjectPublisher, read: @escaping () -> Track?) { self.publisher = publisher; self.read = read }
 }
+#if os(macOS)
+private struct TimelineMixerSelection<Content: View>: View {
+    let show: ShowController
+    @ViewBuilder let content: (Set<UUID>) -> Content
+    @State private var selection: Set<UUID>?
+
+    var body: some View {
+        content(selection ?? show.mixerTrackSelection)
+            .onReceive(show.mixerTrackSelectionChanges.removeDuplicates()) { next in
+                // The row versions already identify which hosts changed.
+                if selection != next { selection = next }
+            }
+    }
+}
+#endif
 private struct TimelineMixerRowScope: Hashable {
     let controller: ObjectIdentifier
     let project: UUID
@@ -306,10 +353,30 @@ private struct TimelineLiveMixerRow<Content: View>: View {
     }
 }
 
+private final class TimelineRowHeight: ObservableObject {
+    @Published private(set) var value = TimelineTrackHeightLimits.defaultHeight
+    @Published private(set) var preview: [UUID: Double] = [:]
+    func preview(_ track: UUID, scale: Double) {
+        if preview[track] != scale { preview = [track: scale] }
+    }
+    func clearPreview() {
+        if !preview.isEmpty { preview.removeAll() }
+    }
+    func set(_ height: CGFloat) {
+        if height != value { value = height }
+    }
+}
+private struct TimelineRowHeightLayer<Content: View>: View {
+    @ObservedObject var height: TimelineRowHeight
+    @ViewBuilder var content: (CGFloat, [UUID: Double]) -> Content
+    var body: some View { content(height.value, height.preview) }
+}
 private struct TimelineGridContent: View, Equatable {
     @Environment(\.minimumTimelineBodyWidth) private var minimumTimelineBodyWidth
     let show: ShowController
     let documents: ProjectDocuments
+    let mediaDirectory: URL?
+    let missingAudioPaths: Set<String>
     let presentation: ShowTimelinePresentationState
     let revision: UInt64
     let mixerRevision: UInt64
@@ -317,42 +384,49 @@ private struct TimelineGridContent: View, Equatable {
     let focusRequest: UUID
     let selectedRegion: UUID?
     private var selectedRegionIDs: Set<UUID> { presentation.selectedRegions }
-    let editPosition: Double
     let toggleMixer: () -> Void
     let remotePresentation: Bool
+    let isSetlistVisible: () -> Bool
     let visibility: TrackVisibilityState
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.remotePresentation == rhs.remotePresentation && lhs.show === rhs.show && lhs.presentation == rhs.presentation && lhs.visibility == rhs.visibility
+        #if os(macOS)
+        let sameGrid = lhs.remotePresentation ? lhs.presentation == rhs.presentation
+            : lhs.presentation.hasSameGridLayout(as: rhs.presentation, includesTrackSelection: false)
+        #else
+        let sameGrid = lhs.presentation == rhs.presentation
+        #endif
+        return lhs.remotePresentation == rhs.remotePresentation && lhs.show === rhs.show && sameGrid &&
+            lhs.mediaDirectory == rhs.mediaDirectory && lhs.missingAudioPaths == rhs.missingAudioPaths &&
+            lhs.visibility == rhs.visibility
     }
-    @AppStorage(JarasInterfaceTheme.preferenceKey) private var interfaceTheme = JarasInterfaceTheme.defaultTheme
-    @AppStorage(TimelineSnapPreference.key) private var snapEnabled = true
-    @AppStorage("jaras.timeline.showRegionLanes") private var showRegionLanes = true
-    @AppStorage("jaras.timeline.showTempoLane") private var showTempoLane = true
-    @AppStorage("jaras.timeline.invertWaveformColors") private var invertWaveformColors = false
+    @WorkspacePreference(JarasInterfaceTheme.preferenceKey) private var interfaceTheme = JarasInterfaceTheme.defaultTheme
+    #if !os(macOS)
+    @WorkspacePreference(TimelineSnapPreference.key) private var snapEnabled = true
+    #endif
+    @WorkspacePreference(TimelineAppearanceDefaults.invertWaveformColorsKey) private var invertWaveformColors = TimelineAppearanceDefaults.invertWaveformColors
     @ObservedObject private var recordingLayout = RecordingLaneLayout.shared
     @Environment(\.locale) private var locale
-    @Environment(\.openClipFXChain) private var openClipFXChain
-    @Environment(\.editTextItem) private var editTextItem
+    private let itemEditors: TimelineItemEditors
     @Environment(\.gridInteractionBlocked) private var gridInteractionBlocked
     @State private var cutGridItems: Set<UUID> = []
-    @State private var showingTimelineLocks = false
     @State private var zoomState = TimelineZoomState()
     @State private var hostedItemsGate = TimelineHostedItemsGate()
     @State private var rowLayoutCache = TrackLayoutCache()
     @State private var mixerContentRevision = TimelineMixerContentRevision()
     @State private var renderMetadataCache = TimelineRenderMetadataCache()
     @State private var selectionLayoutCache = TimelineSelectionLayoutCache()
+    @State private var itemSourceCache = TimelineItemSourceCache()
     #if os(macOS)
     @Environment(\.desktopTimelineToolbar) private var desktopTimelineToolbar
-    @State private var itemSourceCache = TimelineItemSourceCache()
     // StateObject evaluates the native controller factory only for the mounted
     // timeline. A State initializer creates throwaway Metal/AppKit view trees
     // whenever its parent is reevaluated, including a Setlist width change.
     @StateObject private var nativeBase = NativeTimelineBaseController()
     @State private var nativeBodyCache = NativeTimelineAudioBodyCache()
-    @ObservedObject private var metalRenderer = MetalWaveformRenderer.shared
     @State private var trackHeightMotion = TimelineTrackHeightMotion()
+    @State private var selectedHeightMotion = TimelineSelectedHeightMotion()
     #endif
+    @ObservedObject private var metalRenderer = MetalWaveformRenderer.shared
     @State private var overlapCache = RegionOverlapCache()
     @State private var horizontalScroll = TimelineScrollPosition()
     @State private var verticalScroll = TimelineVerticalScroll()
@@ -374,6 +448,9 @@ private struct TimelineGridContent: View, Equatable {
     #endif
     @State private var unifyingRegion: UUID?
     @State private var editingMarker: TimelineMarker?
+    #if os(macOS)
+    @State private var markerToDelete: (project: UUID, song: UUID, id: UUID)?
+    #endif
     @State private var editingTempoMarker: TimelineMarker?
     @State private var regionToDelete: (project: UUID, song: UUID, region: UUID)?
     @State private var confirmingRegionDelete = false
@@ -408,14 +485,13 @@ private struct TimelineGridContent: View, Equatable {
     @State private var midiExportName = "Item"
     @State private var exportingMIDI = false
     @State private var regionExport: RegionAudioExportRequest?
-    @State private var normalizingItems = Set<UUID>()
+    @State private var normalization: ItemNormalizationRequest?
     @State private var rateResetItems: Set<UUID> = []
     @State private var showingRateReset = false
     @State private var configuringRate = false
     @State private var configuringRateItems: Set<UUID> = []
     @State private var durationResetRequest: (project: UUID, song: UUID, items: Set<UUID>)?
     @State private var showingDurationReset = false
-    @State private var showingNormalize = false
     @State private var itemsToSplit = Set<UUID>()
     @State private var splitPosition = 0.0
     @State private var confirmingSplit = false
@@ -441,23 +517,33 @@ private struct TimelineGridContent: View, Equatable {
     @State private var showingTrackVisibility = false
     @State private var draggingMain = false
     @State private var draggingSub = false
-    @AppStorage("jaras.trackColumnWidth", store: WorkspaceLayoutPreferences.storage) private var savedLabelWidth = Double(SidebarWidthLimits.trackMixerDefault)
-    @AppStorage("jaras.trackColumnRestoreWidth", store: WorkspaceLayoutPreferences.storage) private var restoreLabelWidth = 248.0
+    @WorkspacePreference("jaras.trackColumnWidth", store: WorkspaceLayoutPreferences.storage) private var savedLabelWidth = Double(SidebarWidthLimits.trackMixerDefault)
+    @WorkspacePreference("jaras.trackColumnRestoreWidth", store: WorkspaceLayoutPreferences.storage) private var restoreLabelWidth = 248.0
+    #if os(macOS)
+    @WorkspacePreference("jaras.tempoEnvelope.visible", store: WorkspaceLayoutPreferences.storage) private var tempoEnvelopeVisible = false
+    @WorkspacePreference("jaras.tempoEnvelope.heightScale", store: WorkspaceLayoutPreferences.storage) private var tempoEnvelopeHeightScale = 1.0
+    @State private var tempoEnvelopeResizeOrigin: CGFloat?
+    @State private var tempoEnvelopeResizePreview: CGFloat?
+    #endif
     @State private var resizeStart: CGFloat?
     @State private var mixerResizeState = SidebarResizeState()
-    @State private var trackHeight: CGFloat = TimelineTrackHeightLimits.defaultHeight
-    @State private var trackHeightPreview: [UUID: Double] = [:]
+    @WorkspacePreference(TrackMixerVU.preferenceKey) private var showsTrackVU = false
+    @State private var rowHeightState = TimelineRowHeight()
     #if os(macOS)
     #endif
-    init(show: ShowController, documents: ProjectDocuments, presentation: ShowTimelinePresentationState, revision: UInt64, mixerRevision: UInt64, songID: UUID?, focusRequest: UUID, selectedRegion: UUID?, editPosition: Double, remotePresentation: Bool, toggleMixer: @escaping () -> Void, visibility: TrackVisibilityState) {
+    init(show: ShowController, documents: ProjectDocuments, itemEditors: TimelineItemEditors, presentation: ShowTimelinePresentationState, revision: UInt64, mixerRevision: UInt64, songID: UUID?, focusRequest: UUID, selectedRegion: UUID?, remotePresentation: Bool, toggleMixer: @escaping () -> Void, isSetlistVisible: @escaping () -> Bool, visibility: TrackVisibilityState) {
         self.visibility = visibility
         self.presentation = presentation
+        self.itemEditors = itemEditors
+        mediaDirectory = documents.currentURL?.deletingLastPathComponent()
+        missingAudioPaths = documents.missingAudioPaths
         self.show = show; self.documents = documents; self.revision = revision; self.mixerRevision = mixerRevision; self.songID = songID
-        self.focusRequest = focusRequest; self.selectedRegion = selectedRegion; self.editPosition = editPosition
+        self.focusRequest = focusRequest; self.selectedRegion = selectedRegion
         self.remotePresentation = remotePresentation; self.toggleMixer = toggleMixer
+        self.isSetlistVisible = isSetlistVisible
         let prefix = remotePresentation ? "jaras.remote." : "jaras."
-        _savedLabelWidth = AppStorage(wrappedValue: remotePresentation ? 280 : Double(SidebarWidthLimits.trackMixerDefault), prefix + "trackColumnWidth", store: WorkspaceLayoutPreferences.storage)
-        _restoreLabelWidth = AppStorage(wrappedValue: remotePresentation ? 280 : 248, prefix + "trackColumnRestoreWidth", store: WorkspaceLayoutPreferences.storage)
+        _savedLabelWidth = WorkspacePreference(wrappedValue: remotePresentation ? 280 : Double(SidebarWidthLimits.trackMixerDefault), prefix + "trackColumnWidth", store: WorkspaceLayoutPreferences.storage)
+        _restoreLabelWidth = WorkspacePreference(wrappedValue: remotePresentation ? 280 : 248, prefix + "trackColumnRestoreWidth", store: WorkspaceLayoutPreferences.storage)
     }
     private var visibleSong: Song? {
         guard var song = show.current else { return nil }
@@ -471,8 +557,15 @@ private struct TimelineGridContent: View, Equatable {
         4
         #endif
     }
+    private func previewSong(_ original: Song, key: TimelineRenderKey) -> Song {
+        let regions = previewRegionResize(previewRegionMove(original))
+        guard movingClip != nil || resizingItem != nil else { return regions }
+        let locations = itemSourceCache.locations(song: original, key: key)
+        return previewItemEdit(previewClipMove(regions, locations: locations), locations: locations)
+    }
+
     private func itemDragLayoutTracks(originalSong: Song, previewSong: Song) -> [Track] {
-        guard movingClip != nil else { return previewSong.tracks }
+        guard movingClip != nil || resizingItem != nil else { return previewSong.tracks }
         var tracks = originalSong.tracks
         if let provisionalTrack, !tracks.contains(where: { $0.id == provisionalTrack.id }) {
             tracks.append(provisionalTrack)
@@ -481,7 +574,10 @@ private struct TimelineGridContent: View, Equatable {
     }
     var body: some View {
         VStack(spacing: 0) {
-            TimelineGeometryReader { geometry in
+            // Above this width even the widest mixer fits beside the grid. Docks
+            // can crop existing drawing coverage without rebuilding its hosting root.
+            TimelineGeometryReader(minimumRetainedWidth: 486.5 + minimumTimelineBodyWidth + TimelineVerticalBar.width + dividerWidth,
+                                   documentHeight: { rowLayoutCache.trackContentHeight }) { geometry in
                 if let originalSong = visibleSong {
                     #if os(macOS)
                     let gridViewportWidth = max(0, geometry.size.width - TimelineVerticalBar.width)
@@ -491,19 +587,15 @@ private struct TimelineGridContent: View, Equatable {
                     let projectID = show.snapshot.project.id
                     let extent = scrollEndCache.end(for: show.current ?? originalSong, project: projectID, revision: revision)
                     let renderKey = TimelineRenderKey(revision: revision, songID: songID, movingClip: movingClip, movingStart: movingStart, movingTrack: movingTrack, movingRegion: movingRegion, regionDelta: regionDelta, resizingRegion: resizingRegion, resizedStart: resizedStart, resizedEnd: resizedEnd, recordingRevision: recordingLayout.revision, resizingItem: resizingItem, itemStart: resizedItemStart, itemEnd: resizedItemEnd, projectID: projectID, hiddenTracks: visibility.trackMixer, sharedResizeRight: sharedBoundaryPreview?.right.id)
-                    let song = previewTrackHeights(previewItemEdit(previewClipMove(previewRegionResize(previewRegionMove(originalSong)))))
-                    let controlsRevision = mixerContentRevision.update(tracks: song.tracks, project: projectID,
-                        song: song.id, directory: documents.currentURL?.deletingLastPathComponent())
+                    let song = previewSong(originalSong, key: renderKey)
+                    let layoutTracks = itemDragLayoutTracks(originalSong: originalSong, previewSong: song)
+                    let controlsRevision = mixerContentRevision.update(tracks: layoutTracks, project: projectID,
+                        song: song.id, directory: mediaDirectory)
                     let renderMetadata = renderMetadataCache.metadata(song: song, key: renderKey,
                         audibilityTracks: show.current?.tracks)
                     let regionLanes = rowLayoutCache.regionLanes(song.parts, key: renderKey)
-                    #if os(macOS)
-                    let headerBands = TimelineHeaderBands(regionRows: regionLanes.count, showRegions: showRegionLanes, showTempo: showTempoLane)
-                    #else
-                    let headerBands = TimelineHeaderBands(regionRows: regionLanes.count)
-                    #endif
-                    let rulerHeight = headerBands.height
-                    let maximumLabelWidth = max(161, min(486.5, gridViewportWidth - minimumTimelineBodyWidth))
+                    let vuWidth = showsTrackVU && !remotePresentation ? TrackMixerVU.columnWidth : 0
+                    let maximumLabelWidth = max(161, min(486.5 - vuWidth, gridViewportWidth - minimumTimelineBodyWidth - vuWidth))
                     let groupDepths = song.trackGroupDepths
                     let groupColors = Dictionary(uniqueKeysWithValues: song.tracks.map {
                         ($0.id, $0.color ?? JarasTheme.roleHex($0.role))
@@ -511,64 +603,86 @@ private struct TimelineGridContent: View, Equatable {
                     // Item positions change on every drag sample, but row/lane
                     // geometry should stay anchored until the item is dropped.
                     // Re-laning the whole project here made long sessions hitch.
-                    let layoutTracks = itemDragLayoutTracks(originalSong: originalSong, previewSong: song)
-                    let rows = rowLayoutCache.layout(layoutTracks, height: trackHeight, key: renderKey)
+                    TimelineRowHeightLayer(height: rowHeightState) { trackHeight, preview in
+                    #if os(macOS)
+                    let envelopeHeight = tempoEnvelopeVisible
+                        ? tempoEnvelopeResizePreview ?? DesktopTempoEnvelope.height(trackHeight * CGFloat(tempoEnvelopeHeightScale)) : 0
+                    #else
+                    let envelopeHeight: CGFloat = 0
+                    #endif
+                    let headerBands = TimelineHeaderBands(regionRows: regionLanes.count, tempoEnvelopeHeight: envelopeHeight)
+                    let rulerHeight = headerBands.height
+                    let rows = rowLayoutCache.layout(layoutTracks, height: trackHeight, key: renderKey, preview: preview)
                     let row = rows.baseHeight
                     let contentHeight = max(geometry.size.height, rulerHeight + rows.totalHeight + row * 2)
+                    #if os(macOS)
+                    let mixerViewportHeight = mixerRowPool.reserveViewport(geometry.size.height)
+                    #else
+                    let mixerViewportHeight = ceil(geometry.size.height / 512) * 512
+                    #endif
                     SidebarResizeLayer(state: mixerResizeState) { liveLabelWidth in
                     let requestedLabelWidth = liveLabelWidth ?? CGFloat(savedLabelWidth)
                     // The saved/divider width describes the controls. Icons extend
                     // the sidebar to the right without taking space from those controls.
-                    let mixerColumns = TrackMixerColumnGeometry(requestedWidth: requestedLabelWidth, maximum: maximumLabelWidth, showsIcons: false)
+                    let mixerColumns = TrackMixerColumnGeometry(requestedWidth: requestedLabelWidth, maximum: maximumLabelWidth, showsIcons: false, extraWidth: vuWidth)
                     let labelWidth = mixerColumns.totalWidth
                     let documentViewportWidth = max(0, gridViewportWidth - labelWidth - dividerWidth)
-                    #if os(macOS)
-                    let toolbarLimits = DesktopTimelineToolbar.Limits(
-                        zoom: TimelineZoomLimits.minimumZoom(viewportWidth: documentViewportWidth)...TimelineZoomLimits.maximum,
-                        tracks: Double(rows.globalLimits.lowerBound)...Double(rows.globalLimits.upperBound))
-                    #endif
-                    let mountedLabelWidth = labelWidth > 0 ? labelWidth : TrackMixerColumnGeometry(requestedWidth: CGFloat(restoreLabelWidth), maximum: maximumLabelWidth, showsIcons: false).totalWidth
+                    let mountedLabelWidth = labelWidth > 0 ? labelWidth : TrackMixerColumnGeometry(requestedWidth: CGFloat(restoreLabelWidth), maximum: maximumLabelWidth, showsIcons: false, extraWidth: vuWidth).totalWidth
                     let resizeViewport = mixerResizeState.limitsWidthToVisibleRows
                         ? CGRect(x: 0, y: verticalScroll.offset, width: 0, height: geometry.size.height) : nil
+                    let usesMetalWaveforms = metalRenderer.isAvailable
                     #if os(macOS)
                     let nativeAudioBody = nativeBodyCache.configuration(song: song, renderKey: renderKey, rows: rows,
                         metadata: renderMetadata, rulerHeight: rulerHeight, selectedClips: selectedClips,
-                        mediaDirectory: documents.currentURL?.deletingLastPathComponent(),
-                        missingAudioPaths: documents.missingAudioPaths, language: locale.identifier, preview: itemWaveformPreview, invertWaveformColors: invertWaveformColors)
+                        mediaDirectory: mediaDirectory, isSupported: usesMetalWaveforms,
+                        missingAudioPaths: missingAudioPaths, language: locale.identifier, preview: itemWaveformPreview, invertWaveformColors: invertWaveformColors)
                     let hostedItems = renderMetadata.hasItems && (nativeAudioBody?.hasFallbackItems ?? true)
                     let hostedItemCoverage = nativeAudioBody.map { TimelineHostedItemCoverage(items: $0.fallbackItems, identity: $0.fallbackIdentity) }
                     let nativeAudioItems = nativeAudioBody?.itemIDs ?? []
-                    let hostedMetalRequired = nativeAudioBody?.hasFallbackWaveforms ?? true
+                    let hostedMetalRequired = nativeAudioBody == nil
+                    let hostedTrackSelection: Set<UUID> = []
+                    let rowReveal: GridRowReveal? = nil
                     #else
                     let hostedItems = renderMetadata.hasItems
                     let nativeAudioItems: Set<UUID> = []
                     let hostedMetalRequired = true
                     let hostedItemCoverage: TimelineHostedItemCoverage? = nil
+                    let hostedTrackSelection = selectedTracks
+                    let rowReveal = show.trackSelectionRequest.flatMap { request in
+                        song.tracks.firstIndex { $0.id == request.track }.map { index in
+                            GridRowReveal(id: request.id, offset: rows.offsets[index],
+                                          height: rows.heights[index], headerHeight: rulerHeight)
+                        }
+                    }
                     #endif
                         GridScrollView(axis: .vertical, contentWidth: geometry.size.width, contentHeight: contentHeight,
                             trackHeight: rows.baseHeight, timelineVerticalBarTop: rulerHeight, rowHeights: rows.heights,
                             selectedRow: song.tracks.firstIndex { $0.id == selectedTrack && selectedTracks.contains($0.id) },
-                            rowReveal: show.trackSelectionRequest.flatMap { request in
-                                song.tracks.firstIndex { $0.id == request.track }.map { index in
-                                    GridRowReveal(id: request.id, offset: rows.offsets[index],
-                                                  height: rows.heights[index], headerHeight: rulerHeight)
-                                }
-                            }) {
+                            rowReveal: rowReveal) {
                             TimelineColumnsContainer(mixerWidth: labelWidth, viewportWidth: gridViewportWidth, height: contentHeight, dividerWidth: dividerWidth,
                                 project: show.snapshot.project.id,
                                 mixerIdentity: TimelineMixerIdentity(revision: controlsRevision, mixerRevision: mixerRevision, song: songID, width: mountedLabelWidth,
-                                    viewportHeight: ceil(geometry.size.height / 512) * 512, heights: rows.heights, selection: selectedTracks,
-                                    documentHeight: contentHeight, rulerHeight: rulerHeight, widthViewport: resizeViewport, hiddenTracks: visibility.trackMixer), resizeState: mixerResizeState) {
+                                    viewportHeight: mixerViewportHeight, heights: rows.heights, selection: hostedTrackSelection,
+                                    documentHeight: contentHeight, rulerHeight: rulerHeight, widthViewport: resizeViewport, hiddenTracks: visibility.trackMixer, showsVU: vuWidth > 0), resizeState: mixerResizeState) {
                                 #if os(macOS)
                                 let trackIDs = song.tracks.map(\.id)
+                                // The native clip already moves and reveals retained rows.
+                                // A mixer with every row mounted has no pool to advance.
+                                let keepsAllRows = mixerRowPool.retainsAllRows(contentHeight: rows.totalHeight,
+                                    viewportHeight: mixerViewportHeight)
+                                let mixerPosition = keepsAllRows ? verticalScroll.stationaryMixerTiles : verticalScroll.tiles
+                                #else
+                                let mixerPosition = verticalScroll.tiles
                                 #endif
-                                TimelineMixerLayer(position: verticalScroll.tiles, identity: TimelineMixerIdentity(revision: controlsRevision, mixerRevision: mixerRevision, song: songID, width: mountedLabelWidth, viewportHeight: ceil(geometry.size.height / 512) * 512, heights: rows.heights, selection: selectedTracks, documentHeight: contentHeight, rulerHeight: rulerHeight, widthViewport: resizeViewport, hiddenTracks: visibility.trackMixer)) { visibleY in
+                                TimelineMixerLayer(position: mixerPosition, identity: TimelineMixerIdentity(revision: controlsRevision, mixerRevision: mixerRevision, song: songID, width: mountedLabelWidth, viewportHeight: mixerViewportHeight, heights: rows.heights, selection: hostedTrackSelection, documentHeight: contentHeight, rulerHeight: rulerHeight, widthViewport: resizeViewport, hiddenTracks: visibility.trackMixer, showsVU: vuWidth > 0)) { visibleY in
                                 Group {
                                 #if os(macOS)
+                                TimelineMixerSelection(show: show) { selectedTracks in
                                 let slots = mixerRowPool.slots(ids: trackIDs, offsets: rows.offsets, heights: rows.heights,
                                                                top: rulerHeight, visibleY: visibleY,
-                                                               viewportHeight: ceil(geometry.size.height / 512) * 512,
-                                                               width: mountedLabelWidth, widthViewport: resizeViewport, pinned: TrackSelectionRouter.shared.pinnedTracks)
+                                                               viewportHeight: mixerViewportHeight,
+                                                               width: mountedLabelWidth, widthViewport: resizeViewport,
+                                                               pinned: TrackSelectionRouter.shared.pinnedTracks, keepsAllRows: keepsAllRows)
                                 NativeTimelineMixerRows(size: CGSize(width: mountedLabelWidth, height: contentHeight), rows: slots.map { slot in
                                     let track = song.tracks[slot.index]
                                     return NativeTimelineMixerRowSpec(id: slot.id,
@@ -578,14 +692,14 @@ private struct TimelineGridContent: View, Equatable {
                                             metadata: mixerMetadata(track), index: slot.index,
                                             showsFader: (slot.width ?? mountedLabelWidth) >= 180, height: slot.height,
                                             audioHeight: rows.audioHeights[slot.index] * slot.height / max(1, rows.heights[slot.index]),
-                                            envelopeHeight: rows.envelopeHeights[slot.index] * slot.height / max(1, rows.heights[slot.index]),
+                                            envelopeHeight: rows.visibleEnvelopeHeight(at: slot.index) * slot.height / max(1, rows.heights[slot.index]),
                                             selection: selectedTracks.contains(track.id) ? selectedTracks : [],
                                             silenced: renderMetadata.isSilenced(track), showsIcons: false,
                                             nextTrack: slot.index + 1 < song.tracks.count ? song.tracks[slot.index + 1].id : nil,
                                             groupDepth: groupDepths[track.id] ?? 0,
                                             groupColor: track.parentTrackID.flatMap { groupColors[$0] },
                                             lastChild: slot.index + 1 == song.tracks.count || song.tracks[slot.index + 1].parentTrackID != track.parentTrackID,
-                                            directory: documents.currentURL?.deletingLastPathComponent()),
+                                            directory: mediaDirectory, showsVU: vuWidth > 0),
                                         retained: TrackSelectionRouter.shared.pinnedTracks.contains(track.id),
                                         libraryDrop: track.kind == .standard ? NativeLibraryTrackDrop(show: show, track: track.id) : nil)
                                 }, followsContainerWidth: true, limitsWidthToViewport: resizeViewport != nil,
@@ -598,10 +712,13 @@ private struct TimelineGridContent: View, Equatable {
                                         // complete row proportions in a retained slot.
                                         let heightRatio = slot.height / max(1, rows.heights[index])
                                         let audioHeight = rows.audioHeights[index] * heightRatio
-                                        let envelopeHeight = rows.envelopeHeights[index] * heightRatio
+                                        let envelopeHeight = rows.visibleEnvelopeHeight(at: index) * heightRatio
                                             let silenced = renderMetadata.isSilenced(track)
                                             let controls = TimelineLiveMixerRow(show: show, track: track, index: index) { liveTrack in
-                                            TrackMixerRow(show: show, projectID: show.snapshot.project.id, track: mixerMetadata(liveTrack), trackSelection: selectedTracks, nextTrack: index + 1 < song.tracks.count ? song.tracks[index + 1].id : nil, number: index + 1, selected: selectedTracks.contains(track.id), silenced: silenced, showsMeterScale: true, showsFader: (slot.width ?? mountedLabelWidth) >= 180, compactHeight: audioHeight < 64, minimalHeight: audioHeight < 56, isFolder: index + 1 < song.tracks.count && song.tracks[index + 1].parentTrackID == track.id, groupDepth: groupDepths[track.id] ?? 0, groupColor: track.parentTrackID.flatMap { groupColors[$0] }, lastChild: index + 1 == song.tracks.count || song.tracks[index + 1].parentTrackID != track.parentTrackID, groupSelection: selectedTracks.contains(track.id) && selectedTracks.count > 1 ? { show.groupTracks(selectedTracks) } : nil, select: { selectTrack(track.id, in: song) }, importVideo: { documents.chooseVideo(track: track.id) }, projectDirectory: documents.currentURL?.deletingLastPathComponent(), deleteTracks: { requestTrackDeletion($0) }).equatable()
+                                                TrackMixerVURow(meter: vuWidth > 0 ? StemAudioPlayback.shared.meter(for: track.id) : nil,
+                                                               visible: vuWidth > 0, showsMeter: liveTrack.showsMixerComponent(.vuMeter)) {
+                                            TrackMixerRow(show: show, projectID: show.snapshot.project.id, track: mixerMetadata(liveTrack), trackSelection: selectedTracks, nextTrack: index + 1 < song.tracks.count ? song.tracks[index + 1].id : nil, number: index + 1, selected: selectedTracks.contains(track.id), silenced: silenced, showsMeterScale: true, showsFader: (slot.width ?? mountedLabelWidth) >= 180, compactHeight: audioHeight < 64, minimalHeight: audioHeight < 56, isFolder: index + 1 < song.tracks.count && song.tracks[index + 1].parentTrackID == track.id, groupDepth: groupDepths[track.id] ?? 0, groupColor: track.parentTrackID.flatMap { groupColors[$0] }, lastChild: index + 1 == song.tracks.count || song.tracks[index + 1].parentTrackID != track.parentTrackID, groupSelection: selectedTracks.contains(track.id) && selectedTracks.count > 1 ? { show.groupTracks(selectedTracks) } : nil, select: { selectTrack(track.id, in: song) }, importVideo: { documents.chooseVideo(track: track.id) }, projectDirectory: mediaDirectory, deleteTracks: { requestTrackDeletion($0) }).equatable()
+                                            }
                                             }
                                             if envelopeHeight > 0 {
                                                 VStack(spacing: 0) {
@@ -615,6 +732,7 @@ private struct TimelineGridContent: View, Equatable {
                                                 controls.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
                                             }
                                 }
+                                }
                                 #else
                                 TimelineTrackRowsContainer(width: mountedLabelWidth, height: contentHeight,
                                                         top: rulerHeight, offsets: rows.offsets, rowHeights: rows.heights) {
@@ -623,7 +741,7 @@ private struct TimelineGridContent: View, Equatable {
                                             let silenced = renderMetadata.isSilenced(track)
                                             VStack(spacing: 0) {
                                             TimelineLiveMixerRow(show: show, track: track, index: index) { liveTrack in
-                                            TrackMixerRow(show: show, projectID: show.snapshot.project.id, track: mixerMetadata(liveTrack), trackSelection: selectedTracks, nextTrack: index + 1 < song.tracks.count ? song.tracks[index + 1].id : nil, number: index + 1, selected: selectedTracks.contains(track.id), silenced: silenced, showsMeterScale: true, showsFader: mountedLabelWidth >= 180, compactHeight: rows.audioHeights[index] < 64, minimalHeight: rows.audioHeights[index] < 56, isFolder: index + 1 < song.tracks.count && song.tracks[index + 1].parentTrackID == track.id, groupDepth: groupDepths[track.id] ?? 0, groupColor: track.parentTrackID.flatMap { groupColors[$0] }, lastChild: index + 1 == song.tracks.count || song.tracks[index + 1].parentTrackID != track.parentTrackID, groupSelection: selectedTracks.contains(track.id) && selectedTracks.count > 1 ? { show.groupTracks(selectedTracks) } : nil, select: { selectTrack(track.id, in: song) }, importVideo: { documents.chooseVideo(track: track.id) }, projectDirectory: documents.currentURL?.deletingLastPathComponent(), deleteTracks: { requestTrackDeletion($0) }).equatable()
+                                            TrackMixerRow(show: show, projectID: show.snapshot.project.id, track: mixerMetadata(liveTrack), trackSelection: selectedTracks, nextTrack: index + 1 < song.tracks.count ? song.tracks[index + 1].id : nil, number: index + 1, selected: selectedTracks.contains(track.id), silenced: silenced, showsMeterScale: true, showsFader: mountedLabelWidth >= 180, compactHeight: rows.audioHeights[index] < 64, minimalHeight: rows.audioHeights[index] < 56, isFolder: index + 1 < song.tracks.count && song.tracks[index + 1].parentTrackID == track.id, groupDepth: groupDepths[track.id] ?? 0, groupColor: track.parentTrackID.flatMap { groupColors[$0] }, lastChild: index + 1 == song.tracks.count || song.tracks[index + 1].parentTrackID != track.parentTrackID, groupSelection: selectedTracks.contains(track.id) && selectedTracks.count > 1 ? { show.groupTracks(selectedTracks) } : nil, select: { selectTrack(track.id, in: song) }, importVideo: { documents.chooseVideo(track: track.id) }, projectDirectory: mediaDirectory, deleteTracks: { requestTrackDeletion($0) }).equatable()
                                             }.frame(height: rows.audioHeights[index]).clipped()
                                             TrackAutomationLaneHeaders(show: show, track: track, height: rows.envelopeHeights[index])
                                             }.frame(height: rows.heights[index]).clipped()
@@ -656,19 +774,22 @@ private struct TimelineGridContent: View, Equatable {
                                 }.equatable()
                                 #if os(macOS)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                .clipped()
                                 #else
                                 .frame(width: labelWidth, alignment: .leading)
-                                #endif
                                 .clipped().allowsHitTesting(labelWidth > 0)
+                                #endif
                                     #if os(macOS)
                                     .background(EditorSelectionArea(scope: .tracks) {
                                         let tracks = song.tracks.filter { $0.kind == .standard }
                                         show.setMixerTrackSelection(Set(tracks.map(\.id)), anchor: tracks.first?.id)
                                         return !tracks.isEmpty
                                     })
-                                    .background(TimelineMixerHeightWheelInput { factor, smoothWheel in
+                                    .background(TimelineMixerHeightWheelInput(change: { factor, smoothWheel in
                                         changeTrackHeight(factor, smoothWheel: smoothWheel, rows: rows)
-                                    })
+                                    }, changeSelected: { factor in
+                                        changeSelectedHeight(factor, song: song, rows: rows)
+                                    }))
                                     #endif
                             } divider: {
                                 Color.clear.frame(width: dividerWidth)
@@ -692,6 +813,17 @@ private struct TimelineGridContent: View, Equatable {
                     // retain metadata so scrolling can reveal items without a
                     // SwiftUI rebuild of the waveform document.
                     let importDrop: ([NSItemProvider], CGPoint) -> Bool = { providers, location in
+                        if let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(FooterEffectTransfer.libraryType.identifier) }) {
+                            let session = show.projectSessionID
+                            _ = provider.loadDataRepresentation(forTypeIdentifier: FooterEffectTransfer.libraryType.identifier) { data, _ in
+                                guard let data, let effect = try? JSONDecoder().decode(FooterEffectTransfer.self, from: data) else { return }
+                                Task { @MainActor in
+                                    guard session == show.projectSessionID else { return }
+                                    _ = gridLibraryEffect(effect, at: location, perform: true, song: originalSong, rows: rows, rulerHeight: rulerHeight)
+                                }
+                            }
+                            return true
+                        }
                         guard location.y >= verticalScroll.offset + rulerHeight else { return false }
                         let pixelsPerSecond = 10 * zoomState.value
                         let y = location.y - rulerHeight
@@ -699,7 +831,7 @@ private struct TimelineGridContent: View, Equatable {
                         if let index, originalSong.tracks[index].kind == .programChange { return false }
                         let track = index.map { originalSong.tracks[$0].id }
                         let start = itemPosition(location.x / pixelsPerSecond, song: song, pixelsPerSecond: pixelsPerSecond)
-                        return documents.importAudio(providers, start: start, track: track, song: originalSong.id)
+                        return documents.dropAtGrid(providers, start: start, track: track, song: originalSong.id)
                     }
                                 GridScrollView(axis: .horizontal, contentWidth: initialDocumentWidth, contentHeight: contentHeight, fileDrop: { urls, point in
                                     importDrop(urls.map { NSItemProvider(item: $0 as NSURL, typeIdentifier: UTType.fileURL.identifier) }, point)
@@ -710,12 +842,19 @@ private struct TimelineGridContent: View, Equatable {
                                     insertionPreview.update(itemPosition(point.x / pixelsPerSecond, song: song, pixelsPerSecond: pixelsPerSecond))
                                     let y = point.y - rulerHeight
                                     let index = rows.offsets.indices.first { y >= rows.offsets[$0] && y < rows.offsets[$0] + rows.heights[$0] }
-                                    let track = index.map { song.tracks[$0] }
                                     let endY = rulerHeight + rows.totalHeight
-                                    insertionPreview.targetExternal(.init(y: index.map { rulerHeight + rows.offsets[$0] } ?? endY,
-                                        height: index.map { rows.laneHeights[$0] } ?? row,
-                                        color: track?.color ?? Track.defaultStandardColor,
-                                        newTracksY: track == nil ? endY + row : endY, newTrackHeight: row))
+                                    let positions = index.map {
+                                        StemProjectImporter.gridDropRows(in: originalSong.tracks, startingAt: $0, limit: urls.count)
+                                    } ?? []
+                                    let tracks = positions.map { index in
+                                        GridInsertionPreview.ExternalRow(y: rulerHeight + rows.offsets[index],
+                                            height: rows.laneHeights[index],
+                                            color: originalSong.tracks[index].color ?? Track.defaultStandardColor)
+                                    }
+                                    insertionPreview.targetExternal(.init(rows: tracks, newTracksY: endY, newTrackHeight: row))
+                                }, libraryEffectDrop: { data, point, perform in
+                                    guard let effect = try? JSONDecoder().decode(FooterEffectTransfer.self, from: data) else { return false }
+                                    return gridLibraryEffect(effect, at: point, perform: perform, song: originalSong, rows: rows, rulerHeight: rulerHeight)
                                 }) {
                                 TimelineCoordinatePlaneLayer(state: zoomState, extent: extent) { layoutWidth in
                                     ZStack(alignment: .topLeading) {
@@ -726,12 +865,13 @@ private struct TimelineGridContent: View, Equatable {
                                             let viewport = CGRect(x: horizontalOffset, y: visibleY, width: viewportWidth, height: geometry.size.height)
                                             makeTimelineDrawing(viewport: viewport, song: song, rows: rows, renderKey: renderKey,
                                                 rulerHeight: rulerHeight, extent: extent, documentWidth: width, metadata: renderMetadata,
-                                                nativeAudioItems: nativeAudioItems, hostedMetalRequired: hostedMetalRequired).equatable()
+                                                nativeAudioItems: nativeAudioItems, hostedMetalRequired: hostedMetalRequired,
+                                                usesMetalWaveforms: usesMetalWaveforms).equatable()
                                         }
                                         }.frame(width: layoutWidth, height: contentHeight)
                                         TimelineWaveformPreviewScaleLayer(state: zoomState, extent: extent, preview: itemWaveformPreview) { _, width, pixelsPerSecond in
                                         TimelineViewportLayer(horizontal: horizontalScroll, vertical: verticalScroll.tiles) { horizontalOffset, visibleY in
-                                            ItemWaveformPreviewOverlay(preview: itemWaveformPreview, visibleRect: CGRect(x: horizontalOffset, y: visibleY, width: gridViewportWidth, height: geometry.size.height), song: song, rows: rows, selectionLayout: selectionLayout, renderKey: renderKey, rulerHeight: rulerHeight, extent: extent, selectedClips: selectedClips, mediaDirectory: documents.currentURL?.deletingLastPathComponent(), documentWidth: width, renderMetadata: renderMetadata)
+                                            ItemWaveformPreviewOverlay(preview: itemWaveformPreview, visibleRect: CGRect(x: horizontalOffset, y: visibleY, width: gridViewportWidth, height: geometry.size.height), song: song, rows: rows, selectionLayout: selectionLayout, renderKey: renderKey, rulerHeight: rulerHeight, extent: extent, selectedClips: selectedClips, mediaDirectory: mediaDirectory, documentWidth: width, renderMetadata: renderMetadata, nativeGainItems: nativeAudioItems)
                                         }
                                         }.frame(width: layoutWidth, height: contentHeight).allowsHitTesting(false)
                                         TimelineScaleLayer(state: zoomState, extent: extent) { _, width, pixelsPerSecond in
@@ -750,7 +890,7 @@ private struct TimelineGridContent: View, Equatable {
                                         }.frame(width: layoutWidth, height: contentHeight, alignment: .topLeading)
                                         TimelineRecordingScaleLayer(state: zoomState, extent: extent) { _, width, pixelsPerSecond in
                                         TimelineViewportLayer(horizontal: horizontalScroll, vertical: verticalScroll.tiles) { horizontalOffset, visibleY in
-                                            RecordingGridOverlay(visibleRect: CGRect(x: horizontalOffset,y: visibleY,width: gridViewportWidth,height: geometry.size.height),tracks: song.tracks, offsets: rows.offsets, heights: rows.audioHeights, rulerHeight: rulerHeight, scale: pixelsPerSecond)
+                                            RecordingGridOverlay(visibleRect: CGRect(x: horizontalOffset,y: visibleY,width: gridViewportWidth,height: geometry.size.height),tracks: song.tracks, offsets: rows.offsets, heights: rows.audioHeights, rulerHeight: rulerHeight, scale: pixelsPerSecond, laneLayouts: rows.lanes)
                                         }
                                         }.frame(width: layoutWidth,height: contentHeight,alignment: .topLeading)
                                         #if !os(macOS)
@@ -790,9 +930,9 @@ private struct TimelineGridContent: View, Equatable {
                                         #if !os(macOS)
                                         TimelineHeader(visibleRect: CGRect(x: headerViewport.minX, y: 0, width: headerViewport.width, height: rulerHeight), song: song, renderKey: renderKey, extent: extent, documentWidth: width, cachedLanes: regionLanes, cachedParentIDs: renderMetadata.regionParentIDs, cachedTempoSections: renderMetadata.sections(until: extent)).equatable()
                                             .frame(width: layoutWidth, height: rulerHeight).offset(y: verticalOffset)
-                                        TimelineMarkerLane(visibleRect: CGRect(x: headerViewport.minX, y: 0, width: headerViewport.width, height: markerLaneHeight), song: song, renderKey: renderKey, extent: extent, documentWidth: width)
-                                            .frame(width: layoutWidth, height: markerLaneHeight).clipped()
-                                            .offset(y: verticalOffset + CGFloat(regionLanes.count) * 16)
+                                        TimelineMarkerLane(visibleRect: CGRect(x: headerViewport.minX, y: 0, width: headerViewport.width, height: TimelineHeaderBands.regionRowHeight), song: song, renderKey: renderKey, extent: extent, documentWidth: width)
+                                            .frame(width: layoutWidth, height: TimelineHeaderBands.regionRowHeight).clipped()
+                                            .offset(y: verticalOffset + headerBands.regionLaneHeight)
                                         #endif
                                         #if os(macOS)
                                         ForEach(Array(song.parts.enumerated()).filter { headerBands.showRegions && $0.element.parentRegionID == nil && $0.element.id == unifyingRegion }, id: \.element.id) { index, part in
@@ -805,7 +945,7 @@ private struct TimelineGridContent: View, Equatable {
                                             let edgePadding: CGFloat = renderMetadata.regionParentIDs.contains(part.id) ? 0 : 10
                                             let regionWidth: CGFloat = max(1, CGFloat(part.endTime - part.startTime) * pixelsPerSecond) + edgePadding * 2
                                             regionHitArea(part, song: originalSong, pixelsPerSecond: pixelsPerSecond, canUnify: overlapCache.regions(song: originalSong, revision: revision).contains(part.id))
-                                                .frame(width: regionWidth, height: edgePadding > 0 ? 24 : 16)
+                                                .frame(width: regionWidth, height: TimelineHeaderBands.regionRowHeight + (edgePadding > 0 ? 8 : 0))
                                                 .overlay(alignment: .center) {
                                                     if selectedRegionIDs.contains(part.id) {
                                                         Rectangle().strokeBorder(Color.white, lineWidth: 1.5)
@@ -817,7 +957,7 @@ private struct TimelineGridContent: View, Equatable {
                                                 .background { regionEditorAnchors(part, index: index) }
                                                 .alignmentGuide(.leading) { _ in 0 }
                                                 .alignmentGuide(.top) { _ in 0 }
-                                                .offset(x: part.startTime * pixelsPerSecond - edgePadding, y: verticalOffset + CGFloat(regionLanes.lanes[part.id] ?? 0) * 16 - (edgePadding > 0 ? 4 : 0))
+                                                .offset(x: part.startTime * pixelsPerSecond - edgePadding, y: verticalOffset + CGFloat(regionLanes.lanes[part.id] ?? 0) * TimelineHeaderBands.regionRowHeight - (edgePadding > 0 ? 4 : 0))
                                         }
                                         #endif
                                         #if !os(macOS)
@@ -900,7 +1040,7 @@ private struct TimelineGridContent: View, Equatable {
                                     .frame(width: layoutWidth, height: contentHeight, alignment: .topLeading)
                                     .contentShape(Rectangle())
                                     #if !os(macOS)
-                                    .onDrop(of: [UTType.fileURL, .catLiveLyrics, LibrarySamplerTransfer.type], isTargeted: nil, perform: importDrop)
+                                    .onDrop(of: [UTType.fileURL, .catLiveLyrics, LibrarySamplerTransfer.type, FooterEffectTransfer.libraryType], isTargeted: nil, perform: importDrop)
                                     #endif
                                 }
                                 }
@@ -937,7 +1077,7 @@ private struct TimelineGridContent: View, Equatable {
                             #endif
                         }
                         #if os(macOS)
-                        .frame(maxWidth: .infinity).frame(height: geometry.size.height)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         #else
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         #endif
@@ -947,8 +1087,16 @@ private struct TimelineGridContent: View, Equatable {
                                     #if os(macOS)
                                     let controlHeight = barLaneHeight
                                     let titleInset: CGFloat = 5
-                                    if headerBands.showRegions { mixerBandTitle("Regions - Markers", height: headerBands.regionHeight) }
-                                    if headerBands.showTempo { mixerBandTitle("Tempo", height: tempoLaneHeight) }
+                                    if headerBands.showRegions {
+                                        mixerBandTitle("Regions", height: TimelineHeaderBands.regionRowHeight)
+                                        Color.clear.frame(height: max(0, headerBands.regionLaneHeight - TimelineHeaderBands.regionRowHeight))
+                                        mixerBandTitle("Parts", height: TimelineHeaderBands.regionRowHeight)
+                                            .overlay(alignment: .trailing) {
+                                                Button("Arrangement") { beginMarker(section: true) }
+                                                    .controlSize(.small).padding(.trailing, 5)
+                                            }
+                                        Color.clear.frame(height: TimelineHeaderBands.thinMarkerHeight)
+                                    }
                                     #else
                                     let controlHeight = rulerHeight
                                     let titleInset: CGFloat = 0
@@ -972,6 +1120,8 @@ private struct TimelineGridContent: View, Equatable {
                                                 .jarasHelp(snapEnabled ? "Snap on — Shift temporarily disables snapping" : "Snap off — free positioning")
                                             #endif
 
+                                            TrackMixerVUButton()
+                                            TrackMixerComponentsPresetButton()
                                             Button { showingTrackVisibility = true } label: {
                                                 ControlIcon(name: "eye", active: showingTrackVisibility)
                                                     .frame(width: 24, height: 24).contentShape(Rectangle())
@@ -995,28 +1145,21 @@ private struct TimelineGridContent: View, Equatable {
                                                 .disabled(movingRegion != nil)
                                         }
                                         #endif
-                                        Button { show.setTimelineMovementLocked(!show.timelineMovementLocked) } label: {
-                                            ControlIcon(name: show.timelineMovementLocked ? "lock" : "unlock", active: show.timelineMovementLocked)
-                                        }
-                                        .buttonStyle(TimelineMovementLockButtonStyle(locked: show.timelineMovementLocked))
-                                        .accessibilityLabel("Lock timeline movement")
-                                        .accessibilityIdentifier("timeline-movement-lock")
-                                        #if os(macOS)
-                                        .immediateRightClick { showingTimelineLocks = true }
-                                        #endif
-                                        .popover(isPresented: $showingTimelineLocks, arrowEdge: .top) {
-                                            TimelineLockOptionsView(show: show)
-                                        }
-                                        .accessibilityValue(show.timelineMovementLocked ? "Locked" : "Unlocked")
-                                        .help(Text(verbatim: "Lock- Timeline"))
                                         Button { addingTrack = true } label: {
-                                            ControlIcon(name: "addTrack", active: addingTrack, size: 14)
+                                            Text(verbatim: "Add").font(.jarasSystem(size: 10, weight: .semibold))
                                                 .foregroundStyle(JarasTheme.accent).frame(width: 32, height: 24)
                                                 .background(JarasTheme.accent.opacity(0.09)).clipShape(RoundedRectangle(cornerRadius: 4))
                                                 .contentShape(Rectangle()).fixedSize(horizontal: true, vertical: false)
                                         }.buttonStyle(.plain).accessibilityLabel("Add Track").jarasHelp("Criar pista")
                                         #if os(macOS)
-                                        if !remotePresentation { timelineBandsMenu }
+                                        Button { tempoEnvelopeVisible.toggle() } label: {
+                                            Image(systemName: tempoEnvelopeVisible ? "chevron.up" : "chevron.down")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(tempoEnvelopeVisible ? Color.cyan : JarasTheme.secondary)
+                                                .frame(width: 22, height: 24).contentShape(Rectangle())
+                                        }.buttonStyle(.plain).accessibilityLabel("Tempo envelope")
+                                            .accessibilityValue(tempoEnvelopeVisible ? "On" : "Off")
+                                            .accessibilityIdentifier("tempo-envelope-toggle").jarasHelp("Tempo envelope")
                                         #endif
                                     }
                                     .font(.jarasSystem(size: 9, weight: .bold, design: .monospaced))
@@ -1024,6 +1167,11 @@ private struct TimelineGridContent: View, Equatable {
                                     .padding(.leading, titleInset)
                                     .padding(.trailing, mixerColumns.iconExtension + 5)
                                     .frame(height: controlHeight)
+                                    #if os(macOS)
+                                    if envelopeHeight > 0 {
+                                        tempoEnvelopeMixerHeader(height: envelopeHeight, baseHeight: trackHeight)
+                                    }
+                                    #endif
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .clipped().background(TimelineMixerBackground())
@@ -1040,15 +1188,16 @@ private struct TimelineGridContent: View, Equatable {
                                 top: rulerHeight, verticalOffset: verticalScroll.offset,
                                 scrollView: { mixerScrollController.scrollView },
                                 mixerWidth: labelWidth, interactionBlocked: gridInteractionBlocked,
+                                controlExclusions: { TrackSelectionRouter.shared.heightResizeExclusions(in: $0) },
                                 change: { id, scale, ended in
                                     if ended {
                                         show.setTrackHeightScale(id, scale: scale, project: projectID, song: song.id)
-                                        trackHeightPreview.removeAll()
+                                        rowHeightState.clearPreview()
                                     } else {
-                                        if trackHeightPreview.isEmpty { trackHeightMotion.cancel(); trackHeight = row }
-                                        trackHeightPreview[id] = scale
+                                        if rowHeightState.preview.isEmpty { trackHeightMotion.cancel(); rowHeightState.set(row) }
+                                        rowHeightState.preview(id, scale: scale)
                                     }
-                                }, cancel: { trackHeightPreview.removeAll() })
+                                }, cancel: { rowHeightState.clearPreview() })
                             #endif
                         }
                         #if !os(macOS)
@@ -1059,13 +1208,20 @@ private struct TimelineGridContent: View, Equatable {
                         }
                         #endif
                         #if os(macOS)
-                        .onAppear {
-                            desktopTimelineToolbar?.limits = toolbarLimits
-                            desktopTimelineToolbar?.trackHeight = Double(row)
+                        .background {
+                            GeometryReader { viewport in
+                                let width = max(0, viewport.size.width - TimelineVerticalBar.width - labelWidth - dividerWidth)
+                                let limits = DesktopTimelineToolbar.Limits(
+                                    zoom: TimelineZoomLimits.minimumZoom(viewportWidth: width)...TimelineZoomLimits.maximum,
+                                    tracks: Double(rows.uniformLimits.lowerBound)...Double(rows.uniformLimits.upperBound))
+                                Color.clear.onAppear { updateToolbarLimits(limits) }
+                                    .onChange(of: limits) { updateToolbarLimits($0) }
+                            }.allowsHitTesting(false).accessibilityHidden(true)
                         }
-                        .onChange(of: toolbarLimits) { desktopTimelineToolbar?.limits = $0 }
+                        .onAppear { desktopTimelineToolbar?.trackHeight = Double(row) }
                         .onChange(of: row) { desktopTimelineToolbar?.trackHeight = Double($0) }
                         #endif
+                    }
                     }
                 }
             }
@@ -1074,12 +1230,14 @@ private struct TimelineGridContent: View, Equatable {
         .onAppear {
             guard let toolbar = desktopTimelineToolbar else { return }
             toolbar.changeZoom = { [weak nativeBase] in nativeBase?.setToolbarZoom($0) }
-            let trackHeight = $trackHeight
+            let heightState = rowHeightState
             let motion = trackHeightMotion
             toolbar.changeTrackHeight = { [weak toolbar] height in
-                guard let limits = toolbar?.limits.tracks else { return }
+                guard height.isFinite, let limits = toolbar?.limits.tracks, let song = show.current else { return }
+                selectedHeightMotion.flush()
+                show.resetTrackHeightScales(project: show.snapshot.project.id, song: song.id)
                 motion.cancel()
-                trackHeight.wrappedValue = CGFloat(min(limits.upperBound, max(limits.lowerBound, height)))
+                heightState.set(CGFloat(min(limits.upperBound, max(limits.lowerBound, height))))
             }
         }
         .onReceive(zoomState.$value.removeDuplicates()) { desktopTimelineToolbar?.zoom = $0 }
@@ -1091,18 +1249,13 @@ private struct TimelineGridContent: View, Equatable {
         }
         .background(EditorSelectionArea(scope: .grid, moveCursor: moveEditingCursor) { selectAllItems() })
         .background(RegionShortcut(show: show, hasDeletionSelection: { show.selectedProgramChange != nil || deleteTarget != .none }, scrollTimeline: { mixerScrollController.scrollTimelineByArrow($0) }, moveTrack: { direction in
-            guard savedLabelWidth > 0,
-                  WorkspaceLayoutPreferences.storage.object(forKey: "jaras.layout.setlist.visible") as? Bool == false,
-                  let song = show.current else { return false }
+            guard savedLabelWidth > 0, !isSetlistVisible(), let song = show.current else { return false }
             let tracks = visibility.visibleTracks(in: song.tracks, area: .trackMixer)
             guard !tracks.isEmpty else { return false }
             _ = show.stepMixerTrack(direction, visible: tracks.map(\.id))
             return true
-        }, delete: { deleteSelection() }, undo: { show.undo() }, redo: { show.redo() }, create: {
-            if let range = TimelineAreaSelection.shared.range, range.song == show.current?.id {
-                show.regionFromTimeSelection(song: range.song, start: range.start, end: range.end)
-            } else { show.regionsFromSelection(selectedClips) }
-        }, selectAll: { selectAllItems() }, copy: { copyGridItems() }, move: { copyGridItems(moving: true) }, duplicate: {
+        }, delete: { deleteSelection() }, undo: { show.undo() }, redo: { show.redo() }, create: createSelectedRegions,
+        selectAll: { selectAllItems() }, copy: { copyGridItems() }, move: { copyGridItems(moving: true) }, duplicate: {
             if EditorSelectionRouter.shared.activeScope(in: NSApp.keyWindow) == .tracks {
                 show.duplicateTracks(selectedTracks); return
             }
@@ -1140,14 +1293,14 @@ private struct TimelineGridContent: View, Equatable {
                 selectedTrack = nil; selectedTracks.removeAll()
             }
         }))
-        .onDisappear { trackHeightMotion.cancel(); trackHeightPreview.removeAll(); itemWaveformPreview.clear(); resizedItemFrames.removeAll(); cancelRegionDrag() }
+        .onDisappear { selectedHeightMotion.flush(); trackHeightMotion.cancel(); rowHeightState.clearPreview(); itemWaveformPreview.clear(); resizedItemFrames.removeAll(); cancelRegionDrag() }
         .onChange(of: presentation.projectSession) { session in
             selectionTempoRequest = nil
             trackHeightMotion.useProjectSession(session)
-            trackHeightPreview.removeAll()
+            rowHeightState.clearPreview()
         }
         .onChange(of: gridInteractionBlocked) { blocked in
-            if blocked { trackHeightMotion.cancel(); trackHeightPreview.removeAll(); resizedItemFrames.removeAll(); cancelRegionDrag() }
+            if blocked { trackHeightMotion.cancel(); rowHeightState.clearPreview(); resizedItemFrames.removeAll(); cancelRegionDrag() }
         }
         #endif
         .sheet(isPresented: $showingTrackVisibility) {
@@ -1159,7 +1312,7 @@ private struct TimelineGridContent: View, Equatable {
                 .environment(\.locale, locale)
         }
         .onChange(of: visibility.trackMixer) { _ in
-            clearClipDrag(); resizingItem = nil; trackHeightPreview.removeAll()
+            clearClipDrag(); resizingItem = nil; rowHeightState.clearPreview()
             let tracks = visibleSong?.tracks ?? []
             selectedTracks.formIntersection(tracks.map(\.id))
             if let id = selectedTrack, selectedTracks.contains(id) {} else { selectedTrack = selectedTracks.first }
@@ -1226,7 +1379,7 @@ private struct TimelineGridContent: View, Equatable {
                     .environment(\.locale, locale)
             }
         }
-        .sheet(isPresented: $showingNormalize) { ItemNormalizationEditor(show: show, documents: documents, items: normalizingItems) }
+        .sheet(item: $normalization) { ItemNormalizationEditor(show: show, documents: documents, items: $0.items) }
         #if !os(macOS)
         .alert(Text(verbatim: JarasLocalization.string(pendingTimebase?.relative == true ? "Enable relative timebase?" : "Disable relative timebase?")), isPresented: $confirmingTimebase) {
             Button("Cancel", role: .cancel) { pendingTimebase = nil }
@@ -1267,17 +1420,30 @@ private struct TimelineGridContent: View, Equatable {
                 regionToDelete = nil
             }
         }
+        #if os(macOS)
+        .alert("Delete marker?", isPresented: Binding(get: { markerToDelete != nil },
+            set: { if !$0 { markerToDelete = nil } }), presenting: markerToDelete) { target in
+            Button("Cancel", role: .cancel) { markerToDelete = nil }
+            Button("Delete", role: .destructive) {
+                guard target.project == show.snapshot.project.id, target.song == show.current?.id else { return }
+                show.deleteManualMarker(target.id)
+            }
+        }
+        #endif
         .sheet(item: $editingMarker) { marker in
             if let source = marker.sourceRegionID, let part = show.current?.parts.first(where: { $0.id == source }) {
                 RegionEditor(region: part, initialColor: part.color ?? marker.color) { name, color, uppercase in
                     show.editRegion(part.id, name: name, color: color, uppercaseName: uppercase)
                 }.environment(\.locale, locale)
             } else {
-            NameColorEditor(title: marker.isSection ? "Section marker" : "Editar marcador", initialName: marker.markerEditorName, initialColor: marker.color, save: { name, color in
-                var edited = marker; edited.name = name; edited.color = color
-                edited.section = false; edited.loopSection = false
-                show.setMarker(edited)
-            }, maximumNameLength: marker.unifiedRegionID == nil ? (marker.isSection ? TimelineMarker.maximumSectionNameLength : TimelineMarker.maximumNameLength) : nil).environment(\.locale, locale)
+                if marker.isSection {
+                    ArrangementMarkerEditor(marker: marker, save: { show.setMarker($0) }).environment(\.locale, locale)
+                } else {
+                    NameColorEditor(title: "Editar marcador", initialName: marker.name, initialColor: marker.color, save: { name, color in
+                        var edited = marker; edited.name = name; edited.color = color; show.setMarker(edited)
+                    }, maximumNameLength: marker.unifiedRegionID == nil ? TimelineMarker.maximumNameLength : nil)
+                        .environment(\.locale, locale)
+                }
             }
         }
         .onReceive(show.$cutGridItems.removeDuplicates()) { cutGridItems = $0 }
@@ -1304,14 +1470,22 @@ private struct TimelineGridContent: View, Equatable {
             Button("Detect BPM") { detectBPM() }
         }
         .onReceive(show.$tempoMarkerRequest.dropFirst()) { request in if request > 0 { beginTempoMarker() } }
+        .onReceive(NotificationCenter.default.publisher(for: .timelineInsertAction, object: show)) { notification in
+            guard !gridInteractionBlocked, let action = notification.userInfo?["action"] as? TimelineInsertAction else { return }
+            switch action {
+            case .marker: beginMarker()
+            case .tempo: beginTempoMarker()
+            case .parts: beginMarker(section: true)
+            case .region: createSelectedRegions()
+            case .midi: show.insertMIDIItem(selectedTrack: selectedTrack, selectedItems: selectedClips)
+            }
+        }
         .sheet(item: $editingTempoMarker) { marker in TempoMarkerEditor(marker: marker, save: { show.setMarker($0) }).environment(\.locale, locale) }
         .onReceive(show.$normalizeItemsRequest.dropFirst()) { request in if request > 0 { beginNormalize(selectedClips) } }
         .onReceive(show.$itemProcessingRequest.dropFirst()) { request in
             guard let request else { return }
             if request.action == .createRegionsFromItems {
-                if let range = TimelineAreaSelection.shared.range, range.song == show.current?.id {
-                    show.regionFromTimeSelection(song: range.song, start: range.start, end: range.end)
-                } else { show.regionsFromSelection(selectedClips) }
+                createSelectedRegions()
                 return
             }
             guard !selectedClips.isEmpty else { return }
@@ -1324,13 +1498,19 @@ private struct TimelineGridContent: View, Equatable {
         }
         .onChange(of: show.addTrackRequest) { request in if request > 0 { addingTrack = true } }
         .onChange(of: show.timelineActiveLockOptions) { options in
-            guard options != 0 else { return }
-            if options & 4 != 0 { itemWaveformPreview.clear() }
-            clearClipDrag(); resizingItem = nil
-            movingRegion = nil; regionDelta = 0; regionMarkerRepulsion = nil
-            resizingRegion = nil; regionSnapPoints = []
+            switch itemWaveformPreview.state?.adjustment {
+            case .gain where options & TimelineLocks.itemVolume != 0,
+                 .pan where options & TimelineLocks.itemPan != 0:
+                itemWaveformPreview.clear()
+            default: break
+            }
+            if options & TimelineLocks.itemPosition != 0 { clearClipDrag(); resizingItem = nil }
+            if options & TimelineLocks.regions != 0 {
+                movingRegion = nil; regionDelta = 0; regionMarkerRepulsion = nil
+                resizingRegion = nil; regionSnapPoints = []
+            }
         }
-        .onChange(of: selectedTracks) {
+        .onReceive(show.mixerTrackSelectionChanges.removeDuplicates()) {
             AudioExportSelection.shared.setTracks($0, song: show.current?.id)
         }
         .onChange(of: show.selectedProgramChangeID) { id in
@@ -1346,7 +1526,7 @@ private struct TimelineGridContent: View, Equatable {
             if !$0.isEmpty { show.selectProgramChange(nil) }
             AudioExportSelection.shared.setClips($0, song: show.current?.id)
         }
-        .onChange(of: show.current?.id) { _ in trackHeightPreview.removeAll(); itemWaveformPreview.clear(); insertionPreview.update(nil); selectedClip = nil; selectedClips.removeAll(); selectedTrack = nil; selectedTracks.removeAll(); cancelRegionDrag() }
+        .onChange(of: show.current?.id) { _ in rowHeightState.clearPreview(); itemWaveformPreview.clear(); insertionPreview.update(nil); selectedClip = nil; selectedClips.removeAll(); selectedTrack = nil; selectedTracks.removeAll(); cancelRegionDrag() }
         .onChange(of: regionTouchDragging) { if !$0 { cancelRegionDrag() } }
         .background(interfaceTheme.background).sheet(isPresented: $addingTrack) {
             CreateTrackEditor(show: show, afterTrack: selectedTrack, close: { addingTrack = false }, created: { ids in
@@ -1360,26 +1540,36 @@ private struct TimelineGridContent: View, Equatable {
     }
     private func muteSelectedItems(_ id: UUID) {
         guard let song = show.current,
-              let clip = song.tracks.filter({ $0.kind == .standard }).flatMap(\.clips).first(where: { $0.id == id }) else { return }
+              let clip = song.tracks.lazy.filter({ $0.kind == .standard }).flatMap(\.clips).first(where: { $0.id == id }) else { return }
         show.setItemsMix(itemMixTargets(id), muted: clip.muted != true)
     }
 
     private func makeSelectionLayout(song: Song, rows: TrackRowLayout, renderKey: TimelineRenderKey,
                                      renderMetadata: TimelineRenderMetadata, rulerHeight: CGFloat) -> GridSelectionLayout {
         let row = rows.baseHeight
+        let invertedWaveforms = invertWaveformColors
+        let itemsLocked = show.timelineItemsLocked
         return selectionLayoutCache.layout(key: renderKey, content: renderMetadata, rowHeight: row, rulerHeight: rulerHeight,
-            rowOffsets: rows.offsets, laneHeights: rows.laneHeights, inverted: invertWaveformColors) {
+            rowOffsets: rows.offsets, laneHeights: rows.laneHeights, inverted: invertedWaveforms, itemsLocked: itemsLocked) {
             song.tracks.enumerated().flatMap { index, track -> [GridSelectionItem] in
                 let y = rulerHeight + rows.offsets[index]
+                let kind = track.kind
+                let stacked = track.usesStackedStems
                 let trackColor = track.color ?? JarasTheme.roleHex(track.role)
                 let trackSilenced = renderMetadata.isSilenced(track)
                 let blackTitle = TimelineItemWaveformColors.usesBlackTitle(trackColor: trackColor, silenced: false, inverted: false)
                 let selectedBlackTitle = TimelineItemWaveformColors.usesBlackTitle(trackColor: trackColor, selected: true, silenced: false, inverted: false)
                 return track.clips.enumerated().map { clipIndex, clip in
-                    var item = GridSelectionItem(id: clip.id, rect: CGRect(x: clip.startTime, y: y + rows.itemLaneOffset(clip.id, track: index) + GridSelectionItem.verticalInset, width: clip.duration, height: rows.itemLaneHeight(clip.id, track: index) - 2 * GridSelectionItem.verticalInset), gain: clip.gain ?? 1, phaseInverted: clip.phaseInverted == true, pan: clip.pan ?? 0, editable: track.kind == .standard || clip.isProjectionMedia, resizable: !show.timelineItemsLocked, movable: !show.timelineItemsLocked && ((track.kind != .timecode && track.kind != .click) || clip.isProjectionMedia), contextActions: track.kind == .standard || track.kind == .click || clip.isProjectionMedia, audioExportable: track.kind == .standard && clip.midi == nil && (clip.audioFile ?? track.audioFile) != nil, rateEditable: clip.supportsRate(on: track), midiEditable: clip.midi != nil, textEditable: track.kind.isText && !clip.isProjectionMedia, teleprompterText: track.kind.isTeleprompter && clip.text != nil && !clip.isProjectionMedia, clickDouble: track.kind == .click && clip.audioFile == nil ? clip.clickDouble == true : nil, name: renderMetadata.itemTitle(for: clip, track: track), muted: clip.muted == true, hasFX: !(clip.fx?.inserted.isEmpty ?? true), fxBypassed: clip.fxBypassed == true, duration: clip.duration, fadeIn: clip.fadeIn ?? 0, fadeOut: clip.fadeOut ?? 0, fadeInCurve: clip.fadeInCurve ?? 0, fadeInSCurve: clip.fadeInSCurve ?? 1, fadeOutCurve: clip.fadeOutCurve ?? 0, fadeOutSCurve: clip.fadeOutSCurve ?? 1, trackIndex: index, clipIndex: clipIndex, laneIndex: rows.lanes[index].localLane(for: clip.id), laneHeightRatio: rows.itemLaneRatio(clip.id, track: index))
+                    let projection = clip.isProjectionMedia
+                    var item = GridSelectionItem(id: clip.id, rect: CGRect(x: clip.startTime, y: y + rows.itemLaneOffset(clip.id, track: index) + GridSelectionItem.verticalInset, width: clip.duration, height: rows.itemLaneHeight(clip.id, track: index) - 2 * GridSelectionItem.verticalInset), gain: clip.gain ?? 1, phaseInverted: clip.phaseInverted == true, pan: clip.pan ?? 0, editable: kind == .standard || projection, resizable: !itemsLocked, movable: !itemsLocked && ((kind != .timecode && kind != .click) || projection), contextActions: kind == .standard || kind == .click || projection, audioExportable: clip.audioMedia(on: track) != nil, rateEditable: clip.supportsRate(on: track), midiEditable: clip.midi != nil, textEditable: kind.isText && !projection, teleprompterText: kind.isTeleprompter && clip.text != nil && !projection, clickDouble: kind == .click && clip.audioFile == nil ? clip.clickDouble == true : nil, name: renderMetadata.itemTitle(for: clip, track: track), muted: clip.muted == true, hasFX: !(clip.fx?.inserted.isEmpty ?? true), fxBypassed: clip.fxBypassed == true, duration: clip.duration, fadeIn: clip.fadeIn ?? 0, fadeOut: clip.fadeOut ?? 0, fadeEligible: clip.supportsFades(on: track), fadeControlsEnabled: clip.showsFadeHandles, fadeInCurve: clip.fadeInCurve ?? 0, fadeInSCurve: clip.fadeInSCurve ?? 1, fadeOutCurve: clip.fadeOutCurve ?? 0, fadeOutSCurve: clip.fadeOutSCurve ?? 1, trackIndex: index, clipIndex: clipIndex, laneIndex: rows.lanes[index].localLane(for: clip.id), laneHeightRatio: rows.itemLaneRatio(clip.id, track: index))
                     let silenced = trackSilenced || clip.muted == true
-                    let inverted = invertWaveformColors && TimelineItemWaveformColors.hasWaveform(clip, track: track)
+                    let inverted = invertedWaveforms && TimelineItemWaveformColors.hasWaveform(clip, track: track)
+                    item.headerMode = .titleOnly
                     item.hasSelectableMediaHeader = clip.hasSelectableMediaHeader(on: track)
+                    item.stacked = stacked
+                    item.stackedOverlap = rows.lanes[index].hasStackedOverlap(clip.id)
+                    item.elasticPoints = clip.elasticPoints ?? []
+                    if !item.elasticPoints.isEmpty { item.elasticReferenceRate = song.elasticReferenceRate(clip) }
                     item.blackTitle = silenced || (!inverted && blackTitle)
                     item.selectedBlackTitle = silenced || (!inverted && selectedBlackTitle)
                     return item
@@ -1400,14 +1590,36 @@ private struct TimelineGridContent: View, Equatable {
             }
     }
 
-    private var timelineBandsMenu: some View {
-        TimelineBandsButton(regions: $showRegionLanes, tempo: $showTempoLane)
-            .frame(width: 32, height: 24)
-            .background(JarasTheme.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
-            .overlay {
-                ControlIcon(name: "timelineLanes", active: showRegionLanes || showTempoLane, size: 18)
-                    .allowsHitTesting(false)
+    private func tempoEnvelopeMixerHeader(height: CGFloat, baseHeight: CGFloat) -> some View {
+        HStack(spacing: 6) {
+            Text(verbatim: "Tempo").font(.jarasSystem(size: 11, weight: .semibold))
+            Spacer()
+            if height >= 32 {
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(verbatim: "300")
+                    Spacer(minLength: 0)
+                    Text(verbatim: "60")
+                }.font(.jarasSystem(size: 9)).monospacedDigit().padding(.vertical, 5)
             }
+        }.padding(.horizontal, 5).frame(height: height)
+            .foregroundStyle(JarasTheme.secondary)
+            .overlay(alignment: .bottom) {
+                Color.clear.frame(height: 6).contentShape(Rectangle())
+                    .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { value in
+                            if tempoEnvelopeResizeOrigin == nil { tempoEnvelopeResizeOrigin = height }
+                            tempoEnvelopeResizePreview = DesktopTempoEnvelope.height((tempoEnvelopeResizeOrigin ?? height) + value.translation.height)
+                        }.onEnded { _ in
+                            if let next = tempoEnvelopeResizePreview { tempoEnvelopeHeightScale = Double(next / max(1, baseHeight)) }
+                            tempoEnvelopeResizeOrigin = nil
+                            tempoEnvelopeResizePreview = nil
+                        })
+            }
+    }
+
+    private func updateToolbarLimits(_ limits: DesktopTimelineToolbar.Limits) {
+        guard let toolbar = desktopTimelineToolbar, toolbar.limits != limits else { return }
+        toolbar.limits = limits
     }
 
     private func makeNativeBaseConfiguration(song: Song, originalSong: Song, rows: TrackRowLayout,
@@ -1417,11 +1629,6 @@ private struct TimelineGridContent: View, Equatable {
                                              viewportSize: CGSize, audioBody: NativeTimelineAudioBodyConfiguration?) -> NativeTimelineBaseConfiguration {
         let controller = nativeBase
         let rulerHeight = headerBands.height
-        let bands = song.tracks.enumerated().compactMap { index, track -> TimelineNativeGridBand? in
-            guard selectedTracks.contains(track.id) else { return nil }
-            return TimelineNativeGridBand(rect: CGRect(x: 0, y: rulerHeight + rows.offsets[index], width: 0, height: rows.heights[index]),
-                color: NSColor(JarasTheme.panel).cgColor)
-        }
         let originalParts = Dictionary(uniqueKeysWithValues: originalSong.parts.map { ($0.id, $0) })
         let unifiable = overlapCache.regions(song: originalSong, revision: revision)
         let regionTargets = song.parts.compactMap { part -> NativeTimelineRegionTarget? in
@@ -1435,11 +1642,18 @@ private struct TimelineGridContent: View, Equatable {
         }
         return NativeTimelineBaseConfiguration(show: show, extent: extent, contentHeight: contentHeight,
             layoutWidth: layoutWidth, viewportSize: viewportSize, rulerHeight: rulerHeight,
+            headerBands: headerBands, tempoEnvelopeSong: headerBands.tempoEnvelopeHeight > 0 ? originalSong : nil,
             header: NativeTimelineHeaderConfiguration(song: song, lanes: regionLanes,
                 rulerSections: snapRulerSections(for: originalSong),
                 parentIDs: metadata.regionParentIDs, regionTargets: regionTargets,
                 edit: { marker in if marker.isTempo { editingTempoMarker = marker } else { editingMarker = marker } },
-                delete: { show.deleteManualMarker($0) }, convert: { show.modalNotice = show.convertMarkersToRegions(markerID: $0) }, seek: {
+                rename: { id, name, region in
+                    guard show.current?.id == originalSong.id else { return }
+                    show.renameTimelineLabel(id, name: name, region: region, includesParts: true)
+                },
+                delete: { show.deleteManualMarker($0) }, confirmDelete: {
+                    markerToDelete = (show.snapshot.project.id, originalSong.id, $0)
+                }, convert: { show.modalNotice = show.convertMarkersToRegions(markerID: $0) }, seek: {
                     show.send(.editSeek, value: $0.position)
                 }, move: {
                     guard !show.timelineRegionsLocked else { return }
@@ -1448,14 +1662,16 @@ private struct TimelineGridContent: View, Equatable {
                 editCursor: { show.snapshot.transport.editPosition ?? show.snapshot.transport.position },
                 showRegions: headerBands.showRegions, showTempo: headerBands.showTempo),
             rows: rows, sections: metadata.sections(until: extent),
-            divisions: song.projectTime.divisions, bands: bands, audioBody: audioBody, input: selectionInput,
+            divisions: song.projectTime.divisions, selectionColor: NSColor(JarasTheme.panel).cgColor,
+            audioBody: audioBody, input: selectionInput,
             hostedItemsGate: hostedItemsGate,
             hostedItemCoverage: audioBody.map { TimelineHostedItemCoverage(items: $0.fallbackItems, identity: $0.fallbackIdentity) },
             hasHostedItems: metadata.hasItems && (audioBody?.hasFallbackItems ?? true),
             hasHostedProjection: {
                 editingRegion != nil || unifyingRegion != nil ||
                 itemWaveformPreview.state != nil || !LiveRecordingPreview.shared.takes.isEmpty ||
-                insertionPreview.time != nil || TimelineAreaSelection.shared.range?.song == song.id
+                insertionPreview.time != nil || !cutGridItems.isEmpty ||
+                TimelineAreaSelection.shared.range?.song == song.id
             },
             itemGuide: { scale in
                 if resizingItem != nil {
@@ -1465,9 +1681,7 @@ private struct TimelineGridContent: View, Equatable {
                     return CGRect(x: movingStart * scale + 1, y: 0, width: max(0, item.duration * scale - 2), height: 0)
                 }
                 return nil
-            }, editPosition: editPosition, focusRequest: show.regionFocusRequest,
-            focusTime: show.navigationFocusPosition ?? (show.snapshot.transport.subPlay.playing ? nil :
-                (show.restoredCursorPosition ?? song.parts.first(where: { $0.id == show.focusedRegion.map(show.playlistRegionSourceID) })?.startTime)),
+            },
             interactionBlocked: gridInteractionBlocked,
             horizontalOffsetChanged: { if horizontalScroll.offset != $0 { horizontalScroll.offset = $0 } },
             verticalOffsetChanged: { offset in
@@ -1478,6 +1692,8 @@ private struct TimelineGridContent: View, Equatable {
                 }
             }, changeTrackHeight: { factor, smoothWheel in
                 changeTrackHeight(factor, smoothWheel: smoothWheel, rows: rows)
+            }, changeSelectedHeight: { factor in
+                changeSelectedHeight(factor, song: song, rows: rows)
             }, livePosition: { show.timelineZoomPosition / extent },
             selectTime: { first, last in
                 let scale = controller.pixelsPerSecond
@@ -1500,8 +1716,7 @@ private struct TimelineGridContent: View, Equatable {
                       let current = show.current, selected.song == song.id else { return }
                 selectionTempoRequest = SelectionTempoRequest(selection: selected, song: current, documents: documents)
             }, rulerSeek: { fraction, free in
-                let editMode = TimelineEditPreferences.enabled(TimelineEditPreferences.desktop)
-                show.send(editMode ? .queueBeatSeek : .editSeek,
+                show.send(TimelineEditPreferences.seekCommand(TimelineEditPreferences.desktop),
                     value: gridPosition(fraction * extent, song: song, pixelsPerSecond: controller.pixelsPerSecond, freePositioning: free))
             }, needleSeek: { position, secondary in
                 guard let current = show.current else { return }
@@ -1527,24 +1742,20 @@ private struct TimelineGridContent: View, Equatable {
         }
         var input = GridSelectionInput(origin: .zero, headerHeight: rulerHeight, items: [], selected: selectedClips, selectionChanged: { next in
             show.selectProgramChange(nil)
+            guard selectedClips != next else { return }
             selectedClips = next
-            selectedClip = selectionLayout.items.first { next.contains($0.id) }?.id
+            selectedClip = next.isEmpty ? nil : selectionLayout.items.first { next.contains($0.id) }?.id
         }, mute: { id in muteSelectedItems(id) }, move: { id, translation, pointerY, ended in
             guard !show.timelineItemsLocked else { clearClipDrag(); return }
             let pixelsPerSecond = projection.pixelsPerSecond
 
             guard movingClip == nil || movingClip == id else { return }
             guard let source = sourceItem(id), source.track.kind != .timecode, source.track.kind != .click || source.clip.isProjectionMedia else { clearClipDrag(); return }
-            movingClip = id
-            movingStart = abs(translation.width) < 3 ? source.clip.startTime : itemPosition(source.clip.startTime + translation.width / pixelsPerSecond,
+            guard pointerY.isFinite, pixelsPerSecond > 0 else { clearClipDrag(); return }
+            let start = abs(translation.width) < 3 ? source.clip.startTime : itemPosition(source.clip.startTime + translation.width / pixelsPerSecond,
                 song: originalSong, pixelsPerSecond: pixelsPerSecond, excludingItems: selectedClips.union([id]))
-            let targetY = pointerY - rulerHeight
-            if !pointerY.isFinite { clearClipDrag(); return }
-            movingTrack = dragDestination(y: targetY, source: source.track, moving: source.clip, song: originalSong, rows: rows)
-            if movingTrack == source.track.id {
-                movingStart = source.track.constrainedItemStart(movingStart, item: source.clip)
-            }
-            insertionPreview.update(movingStart)
+            updateClipDrag(source.clip, source: source.track, start: start, y: pointerY - rulerHeight,
+                           song: originalSong, rows: rows, pixelsPerSecond: pixelsPerSecond)
             if ended {
                 commitClipDrag(id)
                 clearClipDrag()
@@ -1552,10 +1763,11 @@ private struct TimelineGridContent: View, Equatable {
         }, seek: { x, freePositioning in
             guard acceptsItemEdits else { return }
             let pixelsPerSecond = projection.pixelsPerSecond
-            show.send(.editSeek, value: gridPosition(x / pixelsPerSecond, song: song, pixelsPerSecond: pixelsPerSecond, freePositioning: freePositioning)) }, createRegion: { show.regionsFromSelection(selectedClips.contains($0) ? selectedClips : [$0]) }, indexedLayout: selectionLayout, pixelsPerSecond: 1, projection: projection, interactionBlocked: gridInteractionBlocked, itemMixLocked: show.timelineItemMixLocked, resize: { id, left, delta, ended in
+            show.send(.editSeek, value: gridPosition(x / pixelsPerSecond, song: song, pixelsPerSecond: pixelsPerSecond, freePositioning: freePositioning)) }, createRegion: { show.regionsFromSelection(selectedClips.contains($0) ? selectedClips : [$0]) }, indexedLayout: selectionLayout, pixelsPerSecond: 1, projection: projection, interactionBlocked: gridInteractionBlocked, itemMixLocks: TimelineItemControlLocks(volume: show.timelineItemVolumeLocked, pan: show.timelineItemPanLocked, mute: show.timelineItemMuteLocked), resize: { id, left, delta, ended in
             sharedBoundaryPreview = nil
             resizeSelectedItems(id, left: left, delta: delta, ended: ended,
-                                song: originalSong, pixelsPerSecond: projection.pixelsPerSecond)
+                                song: originalSong, pixelsPerSecond: projection.pixelsPerSecond,
+                                locations: sourceLocations)
         }, resizeShared: { left, right, delta, ended in
             guard !show.timelineItemsLocked, projection.pixelsPerSecond > 0,
                   let source = sourceItem(left), let other = sourceItem(right), source.track.id == other.track.id else {
@@ -1603,7 +1815,7 @@ private struct TimelineGridContent: View, Equatable {
                 }
             }
         }, gain: { id, value, ended in
-            guard !show.timelineItemMixLocked else { itemWaveformPreview.clear(); return }
+            guard !show.timelineItemVolumeLocked else { itemWaveformPreview.clear(); return }
             let targets = itemMixTargets(id)
             for target in targets { show.previewItemGain(target, gain: value) }
             let original = sourceItem(id)?.clip
@@ -1615,7 +1827,7 @@ private struct TimelineGridContent: View, Equatable {
                 else { itemWaveformPreview.finish(committed: show.current?.tracks.lazy.flatMap(\.clips).first { $0.id == id }) }
             }
         }, phase: { show.toggleItemPhase($0) }, pan: { id, value, ended in
-            guard !show.timelineItemMixLocked else { itemWaveformPreview.clear(); return }
+            guard !show.timelineItemPanLocked else { itemWaveformPreview.clear(); return }
             let targets = itemMixTargets(id)
             let original = sourceItem(id)?.clip
             itemWaveformPreview.updatePan(id: id, pan: value, targets: targets)
@@ -1629,7 +1841,7 @@ private struct TimelineGridContent: View, Equatable {
             show.reportItemSelection(selectedClips)
             if remove { show.removeAllClipFX(id) }
             else if (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(.shift) { show.toggleClipFXAllBypass(id) }
-            else { openClipFXChain(id) }
+            else { itemEditors.openFX(id) }
         }, editMIDI: { MIDIEditorWindows.shared.open(show: show, item: $0) }, createMIDI: { point, length in
             let pixelsPerSecond = projection.pixelsPerSecond
 
@@ -1639,7 +1851,7 @@ private struct TimelineGridContent: View, Equatable {
             let start = length == nil && range?.song == song.id ? range!.start : itemPosition(point.x / pixelsPerSecond, song: song, pixelsPerSecond: pixelsPerSecond)
             let duration: Double? = length.map { max(0.01, itemPosition((point.x + $0) / pixelsPerSecond, song: song, pixelsPerSecond: pixelsPerSecond) - start) } ?? (range?.song == song.id ? range!.end - range!.start : nil)
             show.addMIDIItem(track: song.tracks[index].id, start: start, duration: duration)
-        }, editText: { editTextItem($0) }, reRender: { reRenderItems($0) }, convert: { ids, mode in show.convertItems(ids, mode: mode) }, freezeMIDI: { ids, channels in reRenderItems(ids, midiChannels: channels) }, glue: { glueItems($0) }, tuner: { tuningItems = $0; showingItemTuner = true }, normalize: { ids in
+        }, editText: { itemEditors.editText($0) }, reRender: { reRenderItems($0) }, convert: { ids, mode in show.convertItems(ids, mode: mode) }, freezeMIDI: { ids, channels in reRenderItems(ids, midiChannels: channels) }, glue: { glueItems($0) }, tuner: { if show.tunerInputAllowed { tuningItems = $0; showingItemTuner = true } }, canTune: { show.tunerInputAllowed }, normalize: { ids in
             beginNormalize(ids)
         }, export: { ids in
             if let current = show.current {
@@ -1651,14 +1863,33 @@ private struct TimelineGridContent: View, Equatable {
                 y >= rows.offsets[$0] && y < rows.offsets[$0] + rows.heights[$0]
             }), song.tracks.indices.contains(index) else { return }
             let id = song.tracks[index].id
-            selectedTrack = id
-            selectedTracks = [id]
+            show.setMixerTrackSelection([id], anchor: id)
         }, pointerDown: { event in
             // Native body input already owns this click. Older hosting layouts
             // can give the passive selection-area probe an empty visible rect.
-            EditorSelectionRouter.shared.handlePointer(event)
             if let window = event.window { EditorSelectionRouter.shared.activate(.grid, in: window) }
         })
+        input.previewElastic = { id, points, ratio, rate in
+            guard !show.timelineItemsLocked, let source = sourceItem(id)?.clip,
+                  let edited = originalSong.applyingElasticEdit(to: source, points: points,
+                                                               durationRatio: ratio, referenceRate: rate) else { return }
+            itemWaveformPreview.updateElastic(edited)
+        }
+        input.clearElasticPreview = { itemWaveformPreview.clearElastic() }
+        input.removeElasticPoint = { id, index, original in show.removeElasticPoint(id, index: index, original: original) }
+        input.cycleStack = { track, time in show.cycleStackedStem(on: song.tracks[track].id, at: time) }
+        input.moveElasticPoint = { id, index, progress, points in
+            show.moveElasticPoint(id, index: index, position: progress, original: points)
+        }
+        input.snapElastic = { id, progress in
+            guard let original = sourceItem(id)?.clip, original.duration > 0 else { return progress }
+            let time = itemPosition(original.startTime + original.duration * progress, song: originalSong,
+                pixelsPerSecond: projection.pixelsPerSecond, excludingItems: [id])
+            return (time - original.startTime) / original.duration
+        }
+        input.adjustElasticRate = { id, index, right, down, shift, reset, points in
+            show.adjustElasticRate(id, index: index, right: right, down: down, preservePositions: shift, reset: reset, original: points)
+        }
         input.resetRate = { ids in rateResetItems = ids; showingRateReset = true }
         input.configureRate = { ids in configuringRateItems = ids; configuringRate = true }
         input.resetDuration = { ids in
@@ -1671,8 +1902,8 @@ private struct TimelineGridContent: View, Equatable {
             do { midiDocument = try MIDIItemDocument(clip: clip); midiExportName = clip.name; exportingMIDI = true }
             catch { show.message = error.localizedDescription }
         }
-        input.marqueeBegan = { show.pauseTimelineFollow(resumingAfter: 5) }
-        input.itemMoveBegan = { show.pauseTimelineFollow(resumingAfter: 5) }
+        input.itemPressed = { show.pauseTimelineFollow(resumingAfter: 3) }
+        input.seekOnPress = { !show.isPlaying }
         input.proTools = acceptsItemEdits && !remotePresentation
         input.applyProTool = { tool, id, x in
             guard let source = sourceItem(id) else { return }
@@ -1717,8 +1948,36 @@ private struct TimelineGridContent: View, Equatable {
             guard let directory = documents.currentURL?.deletingLastPathComponent(),
                   let source = sourceItem(id), source.clip.midi == nil,
                   let file = source.clip.audioFile ?? source.track.audioFile else { return nil }
-            return file.path.hasPrefix("/") ? URL(fileURLWithPath: file.path) : directory.appendingPathComponent(file.path)
+            return file.path.hasPrefix("/") ? URL(fileURLWithPath: file.path) : directory.projectMedia(file.path)
         }
+        input.addWave = { id in
+            if !show.clipFXSettings(id).inserted.contains(NativeFXSettings.waveLFOName) {
+                guard show.insertClipFX(id, effect: NativeFXSettings.waveLFOName) != nil else { return }
+            }
+            itemEditors.openFX(id)
+        }
+        input.araChoices = { id in
+            guard let source = sourceItem(id), source.track.kind == .standard,
+                  source.clip.midi == nil, !source.clip.isProjectionMedia, !source.clip.isImage,
+                  (source.clip.audioFile ?? source.track.audioFile) != nil else { return [] }
+            return PluginCatalog.shared.plugins.filter(\.isARA).map { plugin in
+                let format = plugin.classID.hasPrefix("AU-") ? "AU" : "VST3"
+                return (plugin.id, plugin.name + " (" + format + ")")
+            }
+        }
+        input.insertARA = { id, identity in
+            let project = show.snapshot.project.id
+            DispatchQueue.main.async {
+                guard show.snapshot.project.id == project,
+                      let plugin = PluginCatalog.shared.plugins.first(where: { $0.id == identity }),
+                      LibraryEffectInsertion.insertARA(plugin, on: id, show: show) else { return }
+                itemEditors.openFX(id)
+            }
+        }
+        input.editWave = { id, envelope, ended in
+            show.editWaveLFO(id, envelope: envelope, finished: ended)
+        }
+        input.setFadeControls = { ids, enabled in show.setItemFadeControls(ids, enabled: enabled) }
         return input
     }
     #endif
@@ -1726,14 +1985,17 @@ private struct TimelineGridContent: View, Equatable {
                                      renderKey: TimelineRenderKey, rulerHeight: CGFloat,
                                      extent: Double, documentWidth: CGFloat,
                                      metadata: TimelineRenderMetadata, nativeAudioItems: Set<UUID> = [],
-                                     hostedMetalRequired: Bool = true) -> TimelineDrawing {
+                                     hostedMetalRequired: Bool, usesMetalWaveforms: Bool) -> TimelineDrawing {
         var drawing = TimelineDrawing(visibleRect: viewport, song: song, renderKey: renderKey,
             rowHeight: rows.baseHeight, rulerHeight: rulerHeight, extent: extent,
             selectedClips: selectedClips, movingClip: movingClip, movingStart: movingStart)
-        drawing.mediaDirectory = documents.currentURL?.deletingLastPathComponent()
-        drawing.missingAudioPaths = documents.missingAudioPaths
+        drawing.mediaDirectory = mediaDirectory
+        drawing.missingAudioPaths = missingAudioPaths
+        drawing.usesMetalWaveforms = usesMetalWaveforms
         drawing.documentWidth = documentWidth
+        #if !os(macOS)
         drawing.selectedTracks = selectedTracks
+        #endif
         drawing.trackHeightScales = rows.scales
         drawing.cachedRows = rows
         drawing.itemPreview = itemWaveformPreview
@@ -1743,12 +2005,38 @@ private struct TimelineGridContent: View, Equatable {
         return drawing
     }
     #if os(macOS)
+    private func changeSelectedHeight(_ factor: Double, song: Song, rows: TrackRowLayout) -> Bool {
+        let ids = show.mixerTrackSelection
+        guard !ids.isEmpty, factor.isFinite, factor > 0, rowHeightState.preview.isEmpty,
+              show.current?.id == song.id, rows.lanes.count == song.tracks.count else { return false }
+        trackHeightMotion.cancel()
+        let session = show.projectSessionID, project = show.snapshot.project.id
+        let points = log(factor) * Double(TimelineTrackHeightLimits.defaultHeight)
+        selectedHeightMotion.change(points: points, selection: ids, session: session) { distance in
+            guard show.projectSessionID == session, let live = show.current, live.id == song.id else { return }
+            let liveScales = Dictionary(uniqueKeysWithValues: live.tracks.compactMap { track in
+                ids.contains(track.id) ? (track.id, track.heightScale ?? 1) : nil
+            })
+            var scales: [UUID: Double] = [:]
+            for (index, track) in song.tracks.enumerated() where ids.contains(track.id) {
+                guard let currentScale = liveScales[track.id] else { continue }
+                let lanes = rows.lanes[index].count
+                let base = Double(rows.baseHeight) * (lanes > 1 ? 0.7 : 1)
+                let range = TrackHeightGeometry.laneLimits(count: lanes, allowsCompactHeight: track.allowsCompactMixerHeight, desktop: true)
+                let effective = min(range.upperBound, max(range.lowerBound, base * currentScale))
+                scales[track.id] = min(10, max(0.1, min(range.upperBound, max(range.lowerBound, effective + distance)) / base))
+            }
+            show.setTrackHeightScales(scales, project: project, song: song.id)
+        }
+        return true
+    }
     private func changeTrackHeight(_ factor: Double, smoothWheel: Bool, rows: TrackRowLayout) {
+        selectedHeightMotion.flush()
         let session = show.projectSessionID
         trackHeightMotion.useProjectSession(session)
         let currentRows: TrackRowLayout
         if session == presentation.projectSession {
-            guard trackHeightPreview.isEmpty else { return }
+            guard rowHeightState.preview.isEmpty else { return }
             currentRows = rows
         } else {
             // A native input monitor can run before the hosted view's next
@@ -1756,29 +2044,23 @@ private struct TimelineGridContent: View, Equatable {
             guard var song = show.current else { return }
             let visibility = TrackVisibilityPreferences.shared.state(for: show.snapshot.project.id)
             if !remotePresentation { song.tracks = visibility.visibleTracks(in: song.tracks, area: .trackMixer) }
-            currentRows = TrackRowLayout(tracks: song.tracks, baseHeight: trackHeight)
+            currentRows = TrackRowLayout(tracks: song.tracks, baseHeight: rowHeightState.value)
         }
+        guard factor.isFinite, factor > 0, factor != 1, let song = show.current else { return }
+        show.resetTrackHeightScales(project: show.snapshot.project.id, song: song.id)
         trackHeightMotion.change(factor: factor, current: currentRows.baseHeight, smoothWheel: smoothWheel,
-                                limits: currentRows.globalLimits) {
-            if show.projectSessionID == session { trackHeight = $0 }
+                                limits: currentRows.uniformLimits) {
+            if show.projectSessionID == session { rowHeightState.set($0) }
         }
     }
     #endif
-    private func previewTrackHeights(_ source: Song) -> Song {
-        guard !trackHeightPreview.isEmpty else { return source }
-        var song = source
-        for index in song.tracks.indices {
-            if let value = trackHeightPreview[song.tracks[index].id] { song.tracks[index].heightScale = value }
-        }
-        return song
-    }
     private func regionPopupAnchor(_ part: Part, index: Int, pixelsPerSecond: CGFloat,
                                    verticalOffset: CGFloat, lane: Int, isParent: Bool) -> some View {
         let padding: CGFloat = isParent ? 0 : 10
         let width = max(1, CGFloat(part.endTime - part.startTime) * pixelsPerSecond) + padding * 2
         let x = CGFloat(part.startTime) * pixelsPerSecond - padding
-        let y = verticalOffset + CGFloat(lane) * 16 - (padding > 0 ? 4 : 0)
-        return Color.clear.frame(width: width, height: padding > 0 ? 24 : 16)
+        let y = verticalOffset + CGFloat(lane) * TimelineHeaderBands.regionRowHeight - (padding > 0 ? 4 : 0)
+        return Color.clear.frame(width: width, height: TimelineHeaderBands.regionRowHeight + (padding > 0 ? 8 : 0))
             .background { regionEditorAnchors(part, index: index) }
             .alignmentGuide(.leading) { _ in 0 }.alignmentGuide(.top) { _ in 0 }
             .offset(x: x, y: y)
@@ -1805,7 +2087,7 @@ private struct TimelineGridContent: View, Equatable {
                 width: max(2, clip.duration * pixelsPerSecond - 2), height: rows.itemLaneHeight(clip.id, track: index) - 2 * GridSelectionItem.verticalInset),
             editable: track.kind == .standard || clip.isProjectionMedia, resizable: !show.timelineItemsLocked, movable: !show.timelineItemsLocked && ((track.kind != .timecode && track.kind != .click) || clip.isProjectionMedia),
             muted: clip.muted == true, duration: clip.duration,
-            fadeIn: clip.fadeIn ?? 0, fadeOut: clip.fadeOut ?? 0, fadeInCurve: clip.fadeInCurve ?? 0, fadeInSCurve: clip.fadeInSCurve ?? 1, fadeOutCurve: clip.fadeOutCurve ?? 0, fadeOutSCurve: clip.fadeOutSCurve ?? 1), originY: itemY, click: { point in
+            fadeIn: clip.fadeIn ?? 0, fadeOut: clip.fadeOut ?? 0, fadeEligible: clip.supportsFades(on: track), fadeControlsEnabled: clip.showsFadeHandles, fadeInCurve: clip.fadeInCurve ?? 0, fadeInSCurve: clip.fadeInSCurve ?? 1, fadeOutCurve: clip.fadeOutCurve ?? 0, fadeOutSCurve: clip.fadeOutSCurve ?? 1), originY: itemY, click: { point in
             show.send(.editSeek, value: gridPosition(point.x / pixelsPerSecond, song: song, pixelsPerSecond: pixelsPerSecond))
         }, select: { additive in
             if additive {
@@ -1819,7 +2101,7 @@ private struct TimelineGridContent: View, Equatable {
         }, resize: { left, delta, ended in
             sharedBoundaryPreview = nil
             resizeSelectedItems(clip.id, left: left, delta: delta, ended: ended,
-                                song: song, pixelsPerSecond: pixelsPerSecond)
+                                song: originalSong, pixelsPerSecond: pixelsPerSecond)
         }, fade: { left, seconds, ended in
             if ended { show.setItemFade(clip.id, fadeIn: left, seconds: seconds); itemWaveformPreview.clear() }
             else { show.previewItemFade(clip.id, fadeIn: left, seconds: seconds); itemWaveformPreview.updateFade(clip, fadeIn: left, seconds: seconds) }
@@ -1827,14 +2109,11 @@ private struct TimelineGridContent: View, Equatable {
            cancel: { clearClipDrag(); resizingItem = nil; resizedItemFrames.removeAll() }) { translation, pointerY, ended in
             // A gesture belongs to the item pressed until mouse-up.
             guard !show.timelineItemsLocked, track.kind != .timecode, track.kind != .click || clip.isProjectionMedia, movingClip == nil || movingClip == clip.id else { clearClipDrag(); return }
-            movingClip = clip.id
             let originalStart = clip.startTime
-            movingStart = abs(translation.width) < 3 ? originalStart : itemPosition(originalStart + translation.width / pixelsPerSecond,
+            let start = abs(translation.width) < 3 ? originalStart : itemPosition(originalStart + translation.width / pixelsPerSecond,
                 song: originalSong, pixelsPerSecond: pixelsPerSecond, excludingItems: selectedClips.union([clip.id]))
-            let targetY = pointerY - rulerHeight
-            movingTrack = dragDestination(y: targetY, source: track, moving: clip, song: originalSong, rows: rows)
-            if movingTrack == track.id { movingStart = track.constrainedItemStart(movingStart, item: clip) }
-            insertionPreview.update(movingStart)
+            updateClipDrag(clip, source: track, start: start, y: pointerY - rulerHeight,
+                           song: originalSong, rows: rows, pixelsPerSecond: pixelsPerSecond)
             if ended {
                 if abs(translation.width) >= 3 || abs(translation.height) >= 3 {
                     commitClipDrag(clip.id)
@@ -1845,11 +2124,26 @@ private struct TimelineGridContent: View, Equatable {
         .frame(width: max(2, clip.duration * pixelsPerSecond), height: rows.itemLaneHeight(clip.id, track: index) - 2 * GridSelectionItem.verticalInset)
         .offset(x: clip.startTime * pixelsPerSecond, y: itemY)
             .contextMenu {
-                if track.kind.isText && !clip.isProjectionMedia { Button("Edit") { editTextItem(clip.id) } }
+                let targets: Set<UUID> = selectedClips.contains(clip.id) ? selectedClips : [clip.id]
+                if track.kind == .standard, clip.midi == nil, (clip.audioFile ?? track.audioFile) != nil {
+                    Button(NativeFXSettings.waveLFOName) {
+                        if clip.fx?.inserted.contains(NativeFXSettings.waveLFOName) != true { _ = show.insertClipFX(clip.id, effect: NativeFXSettings.waveLFOName) }
+                        itemEditors.openFX(clip.id)
+                    }
+                }
+                if song.tracks.contains(where: { track in
+                    track.clips.contains { targets.contains($0.id) && $0.supportsFades(on: track) }
+                }) {
+                    Menu("Fadeout") {
+                        Button("On") { show.setItemFadeControls(targets, enabled: true) }
+                        Button("Off") { show.setItemFadeControls(targets, enabled: false) }
+                    }
+                }
+                if track.kind.isText && !clip.isProjectionMedia { Button("Edit") { itemEditors.editText(clip.id) } }
                 else if track.kind != .timecode { Button("Criar região do item") { show.regionsFromSelection(selectedClips.contains(clip.id) ? selectedClips : [clip.id]) } }
             }
         if track.kind.isText && !clip.isProjectionMedia && clip.duration * pixelsPerSecond >= 34 {
-            Button("Edit") { editTextItem(clip.id) }
+            Button("Edit") { itemEditors.editText(clip.id) }
                 .font(.jarasSystem(size: 8 * GridSelectionItem.headerScale, weight: .bold)).foregroundStyle(.white)
                 .frame(width: 30 * GridSelectionItem.headerScale, height: GridSelectionItem.headerHeight).background(Color.black.opacity(0.28))
                 .buttonStyle(.plain).offset(x: clip.startTime * pixelsPerSecond + 1, y: itemY)
@@ -1861,13 +2155,51 @@ private struct TimelineGridContent: View, Equatable {
         selectedTrack = id
         selectedTracks = [id]
     }
-    private func dragDestination(y: CGFloat, source: Track, moving: AudioClip, song: Song, rows: TrackRowLayout) -> UUID {
+    private func gridLibraryEffect(_ transfer: FooterEffectTransfer, at point: CGPoint, perform: Bool,
+                                   song: Song, rows: TrackRowLayout, rulerHeight: CGFloat) -> Bool {
+        guard transfer.library, transfer.effect == "native:" + NativeFXSettings.waveLFOName,
+              transfer.project == show.snapshot.project.id, show.current?.id == song.id,
+              point.y >= verticalScroll.offset + rulerHeight, !ProjectSyncControl.following else { return false }
+        let y = point.y - rulerHeight
+        guard let index = rows.offsets.indices.first(where: { y >= rows.offsets[$0] && y < rows.offsets[$0] + rows.audioHeights[$0] }),
+              song.tracks.indices.contains(index), song.tracks[index].kind == .standard else { return false }
+        let track = song.tracks[index]
+        let scale = 10 * zoomState.value
+        let hit = track.clips.reversed().first { clip in
+            let top = rows.offsets[index] + rows.itemLaneOffset(clip.id, track: index) + GridSelectionItem.verticalInset
+            let rect = CGRect(x: clip.startTime * scale, y: top, width: max(2, clip.duration * scale - 2),
+                              height: rows.itemLaneHeight(clip.id, track: index) - 2 * GridSelectionItem.verticalInset)
+            return rect.contains(CGPoint(x: point.x, y: y))
+        }
+        if let hit, hit.isImage || hit.midi != nil || (hit.audioFile ?? track.audioFile) == nil { return false }
+        guard perform else { return true }
+        return LibraryEffectInsertion.apply(identity: transfer.effect, presetID: transfer.presetID, to: track.id,
+                                            clip: hit?.id, show: show) != nil
+    }
+
+    private func updateClipDrag(_ clip: AudioClip, source: Track, start: Double, y: CGFloat,
+                                song: Song, rows: TrackRowLayout, pixelsPerSecond: CGFloat) {
+        let destination = dragDestination(y: y, source: source, moving: clip, start: start, song: song, rows: rows)
+        let position = destination == source.id ? source.constrainedItemStart(start, item: clip) : start
+        #if os(macOS)
+        let previousStart = movingClip == clip.id ? movingStart : clip.startTime
+        let previousTrack = movingTrack ?? source.id
+        if previousTrack != destination || (previousStart * pixelsPerSecond).rounded() != (position * pixelsPerSecond).rounded() {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+        #endif
+        if movingClip != clip.id { movingClip = clip.id }
+        if movingTrack != destination { movingTrack = destination }
+        if movingStart != position { movingStart = position }
+        insertionPreview.update(position)
+    }
+    private func dragDestination(y: CGFloat, source: Track, moving: AudioClip, start: Double, song: Song, rows: TrackRowLayout) -> UUID {
         let media = moving.isProjectionMedia
         guard source.kind == .standard || media else { provisionalTrack = nil; return source.id }
         if let index = song.tracks.indices.first(where: { y >= rows.offsets[$0] && y < rows.offsets[$0] + rows.heights[$0] }) {
             provisionalTrack = nil
             let target = song.tracks[index]
-            if media, target.id == source.id || target.canPlaceItem(start: movingStart, duration: moving.duration, media: true) { return target.id }
+            if media, target.id == source.id || target.canPlaceItem(start: start, duration: moving.duration, media: true) { return target.id }
             if source.kind == .standard { return target.kind == .standard ? target.id : source.id }
             return source.id
         }
@@ -1910,7 +2242,6 @@ private struct TimelineGridContent: View, Equatable {
         let transport = show.snapshot.transport
         let current = transport.editPosition ?? transport.position
         let step = Double(direction) / max(0.01, Double(zoomState.value))
-        show.pauseTimelineFollow()
         show.send(.editSeek, value: max(0, current + step))
         return true
     }
@@ -2048,7 +2379,7 @@ private struct TimelineGridContent: View, Equatable {
                 do {
                     let detection = try await Task.detached(priority: .utility) {
                         try ClickTempoDetector.markersWithMeter(song: song, region: region) { file in
-                            try TimelineAudioWaveform.clickTransients(directory.appendingPathComponent(file.path)).map {
+                            try TimelineAudioWaveform.clickTransients(directory.projectMedia(file.path)).map {
                                 ClickTempoDetector.Transient(position: $0.position, peak: $0.peak, shape: $0.shape)
                             }
                         }
@@ -2064,13 +2395,18 @@ private struct TimelineGridContent: View, Equatable {
             show.message = failures.joined(separator: " · ")
         }
     }
+    private func createSelectedRegions() {
+        if let range = TimelineAreaSelection.shared.range, range.song == show.current?.id {
+            show.regionFromTimeSelection(song: range.song, start: range.start, end: range.end)
+        } else { show.regionsFromSelection(selectedClips) }
+    }
     private func beginTempoMarker() {
         guard !gridInteractionBlocked, let song = show.current else { return }
         let position = show.snapshot.transport.editPosition ?? show.snapshot.transport.position
         guard show.canCreateMarker(at: position, tempo: true) else { return }
         let settings = song.tempoSection(at: position)
         editingTempoMarker = TimelineMarker(id: UUID(), name: "TEMPO", position: position, color: 0x999999,
-            tempoBPM: settings.bpm, tempoBeats: settings.beats, tempoUnit: settings.unit, tempoTimebase: .global)
+            tempoBPM: settings.bpm(at: position), tempoBeats: settings.beats, tempoUnit: settings.unit, tempoTimebase: .global)
     }
     private func beginMarker(section: Bool = false) {
         guard !gridInteractionBlocked, show.current != nil else { return }
@@ -2082,26 +2418,29 @@ private struct TimelineGridContent: View, Equatable {
     }
 
     private func beginNormalize(_ ids: Set<UUID>) {
-        guard !gridInteractionBlocked, !showingNormalize, let song = show.current else { return }
-        let eligible = Set(song.tracks.filter { $0.kind == .standard }.flatMap(\.clips)
-            .filter { ids.contains($0.id) && $0.audioFile != nil }.map(\.id))
+        guard !gridInteractionBlocked, normalization == nil, let song = show.current else { return }
+        let eligible = Set(song.tracks.lazy.filter { $0.kind == .standard }.flatMap { track in
+            track.clips.lazy.filter { ids.contains($0.id) && $0.audioMedia(on: track) != nil }.map(\.id)
+        })
         guard !eligible.isEmpty else { return }
-        normalizingItems = eligible
-        showingNormalize = true
+        normalization = ItemNormalizationRequest(items: eligible)
     }
 
     private func resizeSelectedItems(_ id: UUID, left: Bool, delta: CGFloat, ended: Bool,
-                                     song: Song, pixelsPerSecond: CGFloat) {
-        guard !show.timelineItemsLocked, pixelsPerSecond > 0,
-              let anchor = song.tracks.flatMap(\.clips).first(where: { $0.id == id }) else {
+                                     song: Song, pixelsPerSecond: CGFloat,
+                                     locations: [UUID: TimelineItemSourceCache.Location]? = nil) {
+        let sources = locations ?? itemSourceCache.locations(song: song, key: TimelineContentKey(revision: revision,
+            songID: song.id, projectID: show.snapshot.project.id, hiddenTracks: visibility.trackMixer))
+        guard !show.timelineItemsLocked, pixelsPerSecond > 0, let location = sources[id] else {
             resizingItem = nil; resizedItemFrames.removeAll(); return
         }
+        let track = song.tracks[location.track], anchor = track.clips[location.clip]
+        let targets = selectedClips.contains(id) ? selectedClips : [id]
         let originalEdge = left ? anchor.startTime : anchor.startTime + anchor.duration
         let position = itemPosition(originalEdge + delta / pixelsPerSecond, song: song,
-                                    pixelsPerSecond: pixelsPerSecond, snappingRegionEnds: true)
+                                    pixelsPerSecond: pixelsPerSecond, excludingItems: targets)
         let adjustment = position - originalEdge
-        let targets = selectedClips.contains(id) ? selectedClips : [id]
-        if let track = song.tracks.first(where: { $0.clips.contains(where: { $0.id == id }) }), track.kind.isTeleprompter {
+        if track.kind.isTeleprompter {
             let ordered = track.clips.sorted { $0.startTime < $1.startTime }
             if let index = ordered.firstIndex(where: { $0.id == id }) {
                 let a = left ? index - 1 : index, b = left ? index : index + 1
@@ -2120,53 +2459,61 @@ private struct TimelineGridContent: View, Equatable {
             }
         }
         var frames: [UUID: (start: Double, end: Double)] = [:]
-        for track in song.tracks {
-            for clip in track.clips where targets.contains(clip.id) {
-                let minimum = min(clip.duration, max(0.01, 16 / pixelsPerSecond))
-                let start = left ? min(max(0, clip.startTime + adjustment), clip.startTime + clip.duration - minimum) : clip.startTime
-                let end = left ? clip.startTime + clip.duration : max(clip.startTime + minimum, clip.startTime + clip.duration + adjustment)
-                var edges = track.constrainedItemEdges(start: start, end: end, item: clip)
-                if track.kind == .click, !clip.isProjectionMedia {
-                    guard let resized = song.resizedClick(clip, start: edges.0, end: edges.1) else { continue }
-                    edges = (resized.startTime, resized.startTime + resized.duration)
-                }
-                frames[clip.id] = (edges.0, edges.1)
+        for id in targets {
+            guard let location = sources[id] else { continue }
+            let track = song.tracks[location.track], clip = track.clips[location.clip]
+            let minimum = min(clip.duration, max(0.01, 16 / Double(pixelsPerSecond)))
+            let originalEnd = clip.startTime + clip.duration
+            let start = left ? min(max(0, clip.startTime + adjustment), originalEnd - minimum) : clip.startTime
+            let end = left ? originalEnd : max(clip.startTime + minimum, originalEnd + adjustment)
+            var edges = track.constrainedItemEdges(start: start, end: end, item: clip)
+            if track.kind == .click, !clip.isProjectionMedia {
+                guard let resized = song.resizedClick(clip, start: edges.0, end: edges.1) else { continue }
+                edges = (resized.startTime, resized.startTime + resized.duration)
             }
+            frames[clip.id] = (edges.0, edges.1)
         }
         guard let anchorFrame = frames[id] else { resizingItem = nil; resizedItemFrames.removeAll(); return }
-        resizingItem = id; resizedItemFrames = frames
-        resizedItemStart = anchorFrame.start; resizedItemEnd = anchorFrame.end
         if ended {
             show.resizeItems(frames)
             resizingItem = nil; resizedItemFrames.removeAll()
+        } else if resizingItem != id || frames.count != resizedItemFrames.count ||
+                    frames.contains(where: { key, value in
+                        resizedItemFrames[key]?.start != value.start || resizedItemFrames[key]?.end != value.end
+                    }) {
+            resizingItem = id; resizedItemFrames = frames
+            resizedItemStart = anchorFrame.start; resizedItemEnd = anchorFrame.end
         }
     }
 
-    private func previewItemEdit(_ song: Song) -> Song {
+    private func previewItemEdit(_ song: Song, locations: [UUID: TimelineItemSourceCache.Location]) -> Song {
         guard resizingItem != nil else { return song }
         var result = song
-        for track in result.tracks.indices {
-            for clip in result.tracks[track].clips.indices {
-                if let shared = sharedBoundaryPreview {
-                    let id = result.tracks[track].clips[clip].id
-                    if id == shared.left.id { result.tracks[track].clips[clip] = shared.left }
-                    else if id == shared.right.id { result.tracks[track].clips[clip] = shared.right }
-                    continue
-                }
-                if let frame = resizedItemFrames[result.tracks[track].clips[clip].id] {
-                    if result.tracks[track].kind == .standard || result.tracks[track].kind.isText || result.tracks[track].clips[clip].isProjectionMedia {
-                        let source = result.tracks[track].clips[clip]
-                        result.tracks[track].clips[clip] = source.resized(start: frame.start, end: frame.end,
-                            sourceDuration: show.sourceDuration(for: source, on: result.tracks[track]))
-                    } else {
-                        result.tracks[track].clips[clip].startTime = frame.start
-                        result.tracks[track].clips[clip].duration = frame.end - frame.start
-                    }
+        if let shared = sharedBoundaryPreview {
+            for item in [shared.left, shared.right] {
+                if let location = locations[item.id], result.tracks[location.track].clips.indices.contains(location.clip),
+                   result.tracks[location.track].clips[location.clip].id == item.id {
+                    result.tracks[location.track].clips[location.clip] = item
                 }
             }
+            return result
+        }
+        for (id, frame) in resizedItemFrames {
+            guard let location = locations[id] else { continue }
+            let track = result.tracks[location.track]
+            guard track.clips.indices.contains(location.clip), track.clips[location.clip].id == id else { continue }
+            var item = track.clips[location.clip]
+            if track.kind == .standard || track.kind.isText || item.isProjectionMedia {
+                item = item.resized(start: frame.start, end: frame.end, sourceDuration: show.sourceDuration(for: item, on: track))
+            } else {
+                item.startTime = frame.start
+                item.duration = frame.end - frame.start
+            }
+            result.tracks[location.track].clips[location.clip] = item
         }
         return result
     }
+
     private func splitSelectedItems(_ ids: Set<UUID>) {
         let position = show.snapshot.transport.editPosition ?? show.snapshot.transport.position
         let eligible = show.current?.tracks.filter { $0.kind != .timecode }.flatMap(\.clips).filter { (ids.isEmpty || ids.contains($0.id)) && position > $0.startTime && position < $0.startTime + $0.duration } ?? []
@@ -2256,14 +2603,14 @@ private struct TimelineGridContent: View, Equatable {
             return
         }
         #endif
-        selectedTrack = id; selectedTracks = [id]
+        show.setMixerTrackSelection([id], anchor: id)
     }
     #if os(macOS)
     /// Commands are retained across scale changes; geometry still updates every
     /// display frame and drag math reads the current native projection.
     private func nativeRegionInput(_ part: Part, song: Song, canUnify: Bool, hasChildren: Bool? = nil) -> RegionRightClick {
         let unified = hasChildren ?? song.parts.contains(where: { $0.parentRegionID == part.id })
-        return RegionRightClick(edit: { DispatchQueue.main.async { editingRegion = part.id } }, unify: canUnify ? { requestUnification(part.id) } : nil, detectBPM: { show.detectBPMRegion = part.id }, disunify: unified ? { show.disunifyRegion(part.id) } : nil, delete: {
+        return RegionRightClick(edit: { DispatchQueue.main.async { editingRegion = part.id } }, unify: canUnify ? { requestUnification(part.id) } : nil, detectBPM: { show.detectBPMRegion = part.id }, adjustBPM: { show.adjustBPMRegion = part.id }, disunify: unified ? { show.disunifyRegion(part.id) } : nil, delete: {
             regionToDelete = (show.snapshot.project.id, song.id, part.id)
             confirmingRegionDelete = true
         }, exportMultitrack: part.parentRegionID == nil ? {
@@ -2275,7 +2622,9 @@ private struct TimelineGridContent: View, Equatable {
                   current.parts.contains(where: { $0.id == part.id }) else { return }
             regionExport = RegionAudioExportRequest(project: show.snapshot.project, song: current,
                 regions: [part.id], mediaDirectory: documents.currentURL?.deletingLastPathComponent())
-        }, resizable: !unified && !show.timelineRegionsLocked, select: { flags in
+        }, resizable: !unified && !show.timelineRegionsLocked, duration: {
+            resizingRegion == part.id ? resizedEnd - resizedStart : part.endTime - part.startTime
+        }, select: { flags in
             show.selectTimelineRegion(part.id, extending: flags.contains(.shift), toggling: flags.contains(.command))
         }, cancelDrag: {
             cancelRegionDrag(); resizingRegion = nil; regionSnapPoints = []
@@ -2368,23 +2717,19 @@ private struct TimelineGridContent: View, Equatable {
         result.duration = max(result.duration, resizedEnd)
         return RegionLanes(parts: result.parts).count <= 2 ? result : song
     }
-    private func previewClipMove(_ song: Song) -> Song {
+    private func previewClipMove(_ song: Song, locations: [UUID: TimelineItemSourceCache.Location]) -> Song {
         guard let movingClip else { return song }
         if selectedClips.contains(movingClip), selectedClips.count > 1 {
             return song.movingItems(selectedClips, anchor: movingClip, start: movingStart, track: movingTrack) ?? song
         }
         var result = song
         if let provisionalTrack, movingTrack == provisionalTrack.id { result.tracks.append(provisionalTrack) }
-        for track in result.tracks.indices {
-            if let index = result.tracks[track].clips.firstIndex(where: { $0.id == movingClip }) {
-                var clip = result.tracks[track].clips.remove(at: index)
-                clip.startTime = movingStart
-                let destination = result.tracks.firstIndex(where: { $0.id == movingTrack }) ?? track
-                result.tracks[destination].clips.append(clip)
-                result.duration = max(result.duration, movingStart + clip.duration)
-                return result
-            }
-        }
+        guard let location = locations[movingClip] else { return song }
+        var clip = result.tracks[location.track].clips.remove(at: location.clip)
+        clip.startTime = movingStart
+        let destination = result.tracks.firstIndex(where: { $0.id == movingTrack }) ?? location.track
+        result.tracks[destination].clips.append(clip)
+        result.duration = max(result.duration, movingStart + clip.duration)
         return result
     }
     private func previewRegionMove(_ song: Song) -> Song {
@@ -2399,12 +2744,15 @@ private struct TimelineGridContent: View, Equatable {
         #endif
         guard TimelineSnapPreference.enabled else { return max(0, time) }
         let transport = show.snapshot.transport
+        let excluded = excludingItems ?? movingClip.map { selectedClips.union([$0]) } ?? resizingItem.map { Set([$0]) } ?? []
+        let key = TimelineContentKey(revision: revision, songID: song.id, projectID: show.snapshot.project.id, hiddenTracks: visibility.trackMixer)
+        let edges = itemSourceCache.nearestEdges(to: max(0, time), excluding: excluded, song: song, key: key)
         return TimelineTempo.snap(time, song: song, pixelsPerSecond: pixelsPerSecond, regionEnds: snappingRegionEnds,
                                   cursor: transport.editPosition ?? transport.position,
                                   otherCursors: [transport.position] + (transport.subPlay.playing ? [transport.subPlay.position] : []),
                                   excludingRegion: excludingRegion, includeItemEdges: true,
-                                  excludingItems: excludingItems ?? movingClip.map { selectedClips.union([$0]) } ?? resizingItem.map { Set([$0]) } ?? [],
-                                  maximumDistancePixels: 8, rulerSections: snapRulerSections(for: song))
+                                  maximumDistancePixels: 8, rulerSections: snapRulerSections(for: song),
+                                  nearbyItemEdges: edges)
     }
     private func gridPosition(_ time: Double, song: Song, pixelsPerSecond: Double, freePositioning: Bool? = nil) -> Double {
         #if os(macOS)
@@ -2542,32 +2890,51 @@ private struct TimelineGridContent: View, Equatable {
     let palettes: [Palette]
     let decorations: [UUID: NativeTimelineItemBodyInkView.Content]
     let hasFallbackItems: Bool
-    let hasFallbackWaveforms: Bool
-    let fallbackItems: [CGRect]
-    let fallbackIdentity: Int
+    private struct FallbackItem {
+        let id: UUID
+        let row: Int
+        let start: Double
+        let duration: Double
+        @MainActor func rect(rows: TrackRowLayout, rulerHeight: CGFloat) -> CGRect {
+            CGRect(x: start,
+                y: rulerHeight + rows.offsets[row] + rows.itemLaneOffset(id, track: row) + GridSelectionItem.verticalInset,
+                width: duration, height: rows.itemLaneHeight(id, track: row) - 2 * GridSelectionItem.verticalInset)
+        }
+    }
+    private let fallbackEntries: [FallbackItem]
+    private(set) var fallbackItems: [CGRect]
+    private(set) var fallbackIdentity: Int
+    mutating func updateRowGeometry(_ rows: TrackRowLayout, identity: Int) {
+        self.rows = rows
+        guard !fallbackEntries.isEmpty else { return }
+        fallbackItems = fallbackEntries.map { $0.rect(rows: rows, rulerHeight: rulerHeight) }
+        fallbackIdentity = identity
+    }
     var movementRows: Set<Int>
 
     static func make(song: Song, key: TimelineRenderKey, rows: TrackRowLayout, metadata: TimelineRenderMetadata,
                      rulerHeight: CGFloat, selectedClips: Set<UUID>, mediaDirectory: URL?,
+                     isSupported: Bool = MetalWaveformRenderer.isSupported,
                      missingAudioPaths: Set<String>, identity: Int = 0, language: String = "", invertWaveformColors: Bool = false) -> Self? {
-        guard MetalWaveformRenderer.isSupported, let mediaDirectory else { return nil }
-        var ids = Set<UUID>(), hasFallbackItems = false, hasFallbackWaveforms = false
-        var fallbackItems: [CGRect] = []
+        guard isSupported, let mediaDirectory else { return nil }
+        var ids = Set<UUID>(), hasFallbackItems = false
+        var fallback: [FallbackItem] = []
         var decorations: [UUID: NativeTimelineItemBodyInkView.Content] = [:]
         for (index, track) in song.tracks.enumerated() {
             for clip in track.clips {
-                let hasAudio = (clip.audioFile ?? track.audioFile).map { !missingAudioPaths.contains($0.path) } ?? false
-                let waveform = track.kind == .standard && clip.midi == nil && hasAudio
-                let decoration = NativeTimelineItemBodyInkView.content(clip: clip, track: track,
-                    missing: (clip.audioFile ?? track.audioFile).map { missingAudioPaths.contains($0.path) } ?? false)
-                if waveform && !clip.isProjectionMedia { ids.insert(clip.id) }
-                else if let decoration {
+                let file = clip.audioFile ?? track.audioFile
+                let missing = file.map { missingAudioPaths.contains($0.path) } ?? false
+                let waveform = !missing && clip.audioMedia(on: track) != nil
+                if waveform {
+                    ids.insert(clip.id)
+                    if track.kind != .standard {
+                        decorations[clip.id] = NativeTimelineItemBodyInkView.movieLabel
+                    }
+                } else if let decoration = NativeTimelineItemBodyInkView.content(clip: clip, track: track, missing: missing, song: song) {
                     ids.insert(clip.id); decorations[clip.id] = decoration
                 } else {
-                    hasFallbackItems = true; hasFallbackWaveforms = hasFallbackWaveforms || waveform
-                    fallbackItems.append(CGRect(x: clip.startTime,
-                        y: rulerHeight + rows.offsets[index] + rows.itemLaneOffset(clip.id, track: index) + GridSelectionItem.verticalInset,
-                        width: clip.duration, height: rows.itemLaneHeight(clip.id, track: index) - 2 * GridSelectionItem.verticalInset))
+                    hasFallbackItems = true
+                    fallback.append(FallbackItem(id: clip.id, row: index, start: clip.startTime, duration: clip.duration))
                 }
             }
         }
@@ -2585,7 +2952,8 @@ private struct TimelineGridContent: View, Equatable {
         let movementRows = metadata.movementRows(items: movingItems, destination: key.movingTrack, tracks: song.tracks)
         return Self(presentationKey: key, contentKey: contentKey, song: song, rows: rows, metadata: metadata, rulerHeight: rulerHeight,
             selectedClips: selectedClips, mediaDirectory: mediaDirectory, itemIDs: ids, palettes: palettes, decorations: decorations,
-            hasFallbackItems: hasFallbackItems, hasFallbackWaveforms: hasFallbackWaveforms, fallbackItems: fallbackItems,
+            hasFallbackItems: hasFallbackItems, fallbackEntries: fallback,
+            fallbackItems: fallback.map { $0.rect(rows: rows, rulerHeight: rulerHeight) },
             fallbackIdentity: identity, movementRows: movementRows)
     }
 }
@@ -2600,13 +2968,19 @@ private struct TimelineGridContent: View, Equatable {
     private var identity = 0
     func configuration(song: Song, renderKey: TimelineRenderKey, rows: TrackRowLayout, metadata: TimelineRenderMetadata,
                        rulerHeight: CGFloat, selectedClips: Set<UUID>, mediaDirectory: URL?,
-                       missingAudioPaths: Set<String>, language: String = "", preview: ItemWaveformPreview? = nil, invertWaveformColors: Bool = false) -> NativeTimelineAudioBodyConfiguration? {
+                       isSupported: Bool = MetalWaveformRenderer.isSupported, missingAudioPaths: Set<String>,
+                       language: String = "", preview: ItemWaveformPreview? = nil, invertWaveformColors: Bool = false) -> NativeTimelineAudioBodyConfiguration? {
         let next = NativeTimelineAudioBodyConfiguration.ContentKey(document: TimelineContentKey(renderKey), metadataIdentity: ObjectIdentifier(metadata), rulerHeight: rulerHeight,
             selectedClips: selectedClips, mediaDirectory: mediaDirectory, missingAudioPaths: missingAudioPaths, language: language, invertWaveformColors: invertWaveformColors)
-        let isSupported = MetalWaveformRenderer.isSupported
-        if self.key == next, supported == isSupported, self.rows == rows, value?.metadata.soloAudibleTracks == metadata.soloAudibleTracks {
+        if self.key == next, supported == isSupported, value?.metadata.soloAudibleTracks == metadata.soloAudibleTracks {
+            if self.rows != rows {
+                // Height gestures only reproject the existing item content.
+                // Keep labels, clip classification and colors across samples.
+                self.rows = rows; identity &+= 1
+                value?.updateRowGeometry(rows, identity: identity)
+            }
             value?.presentationKey = renderKey
-            value?.song = song; value?.rows = rows; value?.metadata = metadata
+            value?.song = song; value?.metadata = metadata
             value?.selectedClips = selectedClips; value?.preview = preview
             let movingItems: Set<UUID> = renderKey.movingClip.map { selectedClips.contains($0) ? selectedClips : [$0] } ?? []
             value?.movementRows = metadata.movementRows(items: movingItems, destination: renderKey.movingTrack, tracks: song.tracks)
@@ -2614,7 +2988,7 @@ private struct TimelineGridContent: View, Equatable {
         }
         self.key = next; self.rows = rows; supported = isSupported; identity &+= 1
         value = NativeTimelineAudioBodyConfiguration.make(song: song, key: renderKey, rows: rows, metadata: metadata,
-            rulerHeight: rulerHeight, selectedClips: selectedClips, mediaDirectory: mediaDirectory,
+            rulerHeight: rulerHeight, selectedClips: selectedClips, mediaDirectory: mediaDirectory, isSupported: isSupported,
             missingAudioPaths: missingAudioPaths, identity: identity, language: language, invertWaveformColors: invertWaveformColors)
         value?.preview = preview
         return value
@@ -2628,13 +3002,14 @@ private struct TimelineGridContent: View, Equatable {
     enum Content {
         case text(NSAttributedString, topInset: CGFloat)
         case label(NSAttributedString)
+        case movie(NSAttributedString)
         case emptyWaveform(channels: Int)
 
         func isVisible(in rect: CGRect) -> Bool {
             guard rect.height > 26 else { return false }
             switch self {
             case .text(let text, _): return rect.width > 16 && text.length > 0
-            case .label: return rect.width >= 18 && rect.height - GridSelectionItem.headerHeight >= 12
+            case .label, .movie: return rect.width >= 18 && rect.height - GridSelectionItem.headerHeight >= 12
             case .emptyWaveform: return true
             }
         }
@@ -2646,6 +3021,7 @@ private struct TimelineGridContent: View, Equatable {
         let rgb: SIMD4<Float>
         var inverted = false
         var seams: [CGFloat] = []
+        var soundtrack: URL?
 
         func clippingPath(visible: CGRect) -> CGPath {
             let path = CGMutablePath()
@@ -2664,28 +3040,32 @@ private struct TimelineGridContent: View, Equatable {
         }
     }
     private var items: [Item] = []
+    private var hasMovieLabels = false
+    func waveformSourcesDidChange() {
+        if hasMovieLabels { needsDisplay = true }
+    }
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    static func content(clip: AudioClip, track: Track, missing: Bool) -> Content? {
-        // Keep MIDI and generated click visualization on their dedicated path.
+    private static func labelText(_ name: String) -> NSAttributedString {
+        let style = NSMutableParagraphStyle(); style.alignment = .center
+        style.lineBreakMode = .byTruncatingTail
+        return NSAttributedString(string: name, attributes: [
+            .font: NSFont.jarasSystemFont(ofSize: 9, weight: .medium),
+            .foregroundColor: NSColor.white, .paragraphStyle: style])
+    }
+    static let movieLabel = Content.movie(labelText("VIDEO"))
+    static func content(clip: AudioClip, track: Track, missing: Bool, song: Song? = nil) -> Content? {
         guard clip.midi == nil else { return nil }
-        func label(_ name: String) -> Content {
-            let style = NSMutableParagraphStyle(); style.alignment = .center
-            style.lineBreakMode = .byTruncatingTail
-            return .label(NSAttributedString(string: name, attributes: [
-                .font: NSFont.jarasSystemFont(ofSize: 9, weight: .medium),
-                .foregroundColor: NSColor.white, .paragraphStyle: style]))
-        }
+        func label(_ name: String) -> Content { .label(labelText(name)) }
         if missing { return label(JarasLocalization.string("Not found")) }
         if track.kind == .timecode && !clip.isProjectionMedia { return label("TIMECODE") }
         if track.kind.isText && !clip.isProjectionMedia {
-            return .text(ItemTextColors.attributed(clip.text ?? "", font: NSFont.jarasSystemFont(ofSize: 12, weight: .semibold), fallback: NSColor.black),
+            let preview = TeleprompterChordNotation.gridPreview(clip.text ?? "", at: clip.startTime, in: song)
+            return .text(ItemTextColors.attributed(preview, font: NSFont.jarasSystemFont(ofSize: 12, weight: .semibold), fallback: NSColor.black),
                          topInset: clip.isTeleprompterLyric(on: track) ? 2 : GridSelectionItem.headerHeight)
         }
-        // Standard-track video can also have a waveform. Leave that combined
-        // path untouched here; text/video tracks only show a media decoration.
         if track.kind == .video {
             let ext = URL(fileURLWithPath: clip.audioFile?.path ?? "").pathExtension
             let image = UTType(filenameExtension: ext)?.conforms(to: .image) == true
@@ -2703,6 +3083,7 @@ private struct TimelineGridContent: View, Equatable {
     func update(_ items: [Item]) {
         let hadItems = !self.items.isEmpty
         self.items = items
+        hasMovieLabels = items.contains { $0.soundtrack != nil }
         if hadItems || !items.isEmpty { needsDisplay = true }
     }
     override func draw(_ dirtyRect: NSRect) {
@@ -2718,7 +3099,8 @@ private struct TimelineGridContent: View, Equatable {
                     context.clip(to: area)
                     text.draw(with: area, options: [.usesLineFragmentOrigin, .usesFontLeading])
                 }
-            case .label(let text):
+            case .label(let text), .movie(let text):
+                if let url = item.soundtrack, TimelineAudioWaveform.shared.header(url) != nil { break }
                 let area = CGRect(x: rect.minX + 4, y: rect.minY + GridSelectionItem.headerHeight,
                     width: rect.width - 8, height: rect.height - GridSelectionItem.headerHeight)
                 if area.width >= 10, area.height >= 12 {
@@ -2773,7 +3155,11 @@ private struct TimelineGridContent: View, Equatable {
     }
     private var waveformReadinessRevision: UInt64?
     private var verticalViewportHeight: CGFloat?
+    private var reprojectingRowHeights = false
     private var visibleWaveforms: [TimelineWaveformItem] = []
+    private weak var observedPreview: ItemWaveformPreview?
+    private var gainObservation: AnyCancellable?
+    private var gainPreview: ItemWaveformPreview.State?
     private struct PreparedItem {
         let fragments: [AudioClip]
         var waveform: TimelineWaveformItem?
@@ -2784,6 +3170,8 @@ private struct TimelineGridContent: View, Equatable {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        fills.deferOpeningUntilVisible()
+        waveforms.deferOpeningUntilVisible()
         addSubview(fills); addSubview(waveforms); addSubview(bodyInk)
         waveforms.didPresent = { [weak self] frame in
             guard let self, let configuration = self.configuration,
@@ -2795,11 +3183,13 @@ private struct TimelineGridContent: View, Equatable {
 
     @discardableResult func configure(_ value: NativeTimelineAudioBodyConfiguration?) -> Bool {
         if let previous = configuration, let value, previous.contentKey == value.contentKey, previous.metadata.soloAudibleTracks == value.metadata.soloAudibleTracks {
-            let changedItems = previous.presentationKey != value.presentationKey || previous.preview?.state != value.preview?.state
+            let changedItems = previous.presentationKey != value.presentationKey
             let changedRows = previous.rows != value.rows
             configuration = value
+            observeGainPreview(value.preview)
             guard changedItems || changedRows else { return false }
             if changedItems { preparedItems.removeAll(keepingCapacity: true) }
+            reprojectingRowHeights = changedRows && !changedItems
             contentRevision &+= 1
             projection = nil
             waveformProjection = nil
@@ -2821,6 +3211,8 @@ private struct TimelineGridContent: View, Equatable {
         waveformProjection = nil
         waveformReadinessRevision = nil
         verticalViewportHeight = nil
+        reprojectingRowHeights = false
+        observeGainPreview(value?.preview)
         if value == nil {
             readiness = nil
             visibleWaveforms.removeAll()
@@ -2862,23 +3254,23 @@ private struct TimelineGridContent: View, Equatable {
             tile.origin.y = retained.minY
             tile.size.height = retained.height
         } else {
-            let first = max(0, floor((top - 256) / 64) * 64)
-            let last = min(documentSize.height, ceil((bottom + 256) / 64) * 64)
+            // A height change replaces all vertical pixels anyway. Limit
+            // offscreen Metal work while successive height frames arrive.
+            // The usual scroll reserve is rebuilt when its edge is approached.
+            let reserve = reprojectingRowHeights ? TimelineWaveformCoverage.guardBand : 256
+            let first = max(0, floor((top - reserve) / 64) * 64)
+            let last = min(documentSize.height, ceil((bottom + reserve) / 64) * 64)
             tile.origin.y = first
             tile.size.height = max(0, last - first)
         }
         verticalViewportHeight = viewport.height
+        reprojectingRowHeights = false
         let next = Projection(viewport: tile, scale: scale, revision: contentRevision)
         guard projection != next else { return }
         // Build the replacement in the same coordinate space as the fills.
         // The renderer invalidates obsolete drawable content on submission,
         // retaining immutable source buffers across zoom and pan.
         projection = next
-        if frame != tile { frame = tile }
-        let local = CGRect(origin: .zero, size: tile.size)
-        if fills.frame != local { fills.frame = local }
-        if waveforms.frame != local { waveforms.frame = local }
-        if bodyInk.frame != local { bodyInk.frame = local }
         var ink: [NativeTimelineItemBodyInkView.Item] = []
         var items: [MetalTimelineItem] = []
         visibleWaveforms.removeAll(keepingCapacity: true)
@@ -2938,22 +3330,29 @@ private struct TimelineGridContent: View, Equatable {
                     }
                 } else { items.append(item) }
                 if let decoration = value.decorations[clip.id] {
+                    let soundtrack: URL?
+                    if case .movie = decoration, let file = clip.audioFile ?? track.audioFile {
+                        soundtrack = mediaURLs.resolveClipSource(clip.id, path: file.path)?.url
+                    } else { soundtrack = nil }
                     if decoration.isVisible(in: item.rect) {
                         ink.append(.init(content: decoration, rect: item.rect, silenced: silenced, rgb: rgb, inverted: inverted,
-                            seams: seamPositions.map { CGFloat($0 * scale - tile.minX) }))
+                            seams: seamPositions.map { CGFloat($0 * scale - tile.minX) }, soundtrack: soundtrack))
                     }
-                } else if rect.height > 26, let file = clip.audioFile ?? track.audioFile {
-                    let luminance = 0.2126 * rgb.x + 0.7152 * rgb.y + 0.0722 * rgb.z
+                    if soundtrack == nil { continue }
+                }
+                if rect.height > 26, let file = clip.audioFile ?? track.audioFile {
                     let gray = TimelineItemWaveformColors.normalGray
                     if prepared.waveform == nil {
                         guard let mediaSource = mediaURLs.resolveClipSource(clip.id, path: file.path) else { continue }
                         prepared.waveform = TimelineWaveformItem(clip: clip, fragments: fragments,
-                            url: mediaSource.url, rect: rect, gray: gray, sourcePath: mediaSource.path, mediaSource: mediaSource,
-                            tint: inverted ? TimelineItemWaveformColors.ink(rgb: rgb, silenced: silenced) : nil)
+                            url: mediaSource.url, rect: rect, gray: gray, sourcePath: mediaSource.path, mediaSource: mediaSource)
                         preparedItems[clip.id] = prepared
                     }
                     if var waveform = prepared.waveform {
                         waveform.rect = rect
+                        waveform.tint = TimelineItemWaveformColors.stackedInk(rgb: rgb,
+                            inverted: value.contentKey.invertWaveformColors, silenced: silenced,
+                            depth: value.rows.lanes[index].stackDepth(for: clip.id))
                         visibleWaveforms.append(waveform)
                     }
                 }
@@ -2961,6 +3360,21 @@ private struct TimelineGridContent: View, Equatable {
         }
         let coordinates = MetalWaveformCoordinateSpace(documentOrigin: tile.origin, pixelsPerSecond: scale, contentRevision: contentRevision)
         let waveformFrame = prepareWaveformFrame()
+        // Place the fills, waveform and ink in the same display transaction.
+        // A root commit from wheel preflight can flush the window before the
+        // clip moves, laying out both the old and the new viewport.
+        let disabled = CATransaction.disableActions()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.setDisableActions(disabled) }
+        fills.placeForProjection {
+            waveforms.placeForProjection {
+                if frame != tile { frame = tile }
+                let local = CGRect(origin: .zero, size: tile.size)
+                if fills.frame != local { fills.frame = local }
+                if waveforms.frame != local { waveforms.frame = local }
+                if bodyInk.frame != local { bodyInk.frame = local }
+            }
+        }
         fills.submit(MetalWaveformFrame(size: tile.size, strokes: [], coordinateSpace: coordinates, items: items))
         if let waveformFrame { waveforms.submit(waveformFrame) }
         bodyInk.update(ink)
@@ -2974,10 +3388,26 @@ private struct TimelineGridContent: View, Equatable {
             guard let self else { return }
             self.readinessPending = false
             self.submitWaveforms()
+            self.bodyInk.waveformSourcesDidChange()
         }
     }
     private func submitWaveforms() {
         if let frame = prepareWaveformFrame() { waveforms.submit(frame) }
+    }
+    private func observeGainPreview(_ preview: ItemWaveformPreview?) {
+        guard observedPreview !== preview else { return }
+        observedPreview = preview
+        gainObservation = preview?.$state.sink { [weak self] state in
+            self?.updateGainPreview(state)
+        }
+        if preview == nil { updateGainPreview(nil) }
+    }
+    private func updateGainPreview(_ state: ItemWaveformPreview.State?) {
+        let next = state.flatMap { $0.gain == nil ? nil : $0 }
+        guard gainPreview != next else { return }
+        gainPreview = next
+        waveformProjection = nil
+        submitWaveforms()
     }
     private func prepareWaveformFrame() -> MetalWaveformFrame? {
         #if CATLIVE_RENDER_DIAGNOSTICS
@@ -2991,7 +3421,16 @@ private struct TimelineGridContent: View, Equatable {
         guard waveformProjection != projection || waveformReadinessRevision != revision else { return nil }
         waveformProjection = projection
         waveformReadinessRevision = revision
-        return TimelineMetalWaveformFrameBuilder.make(items: visibleWaveforms,
+        // Keep overlapping items in the same surface throughout the drag.
+        // The gain affects only their waveform transforms, never track fills.
+        var items = visibleWaveforms
+        if let gainPreview, let gain = gainPreview.gain {
+            let ids = gainPreview.ids
+            for index in items.indices where ids.contains(items[index].clip.id) {
+                items[index].gainPreview = gain
+            }
+        }
+        return TimelineMetalWaveformFrameBuilder.make(items: items,
             viewport: projection.viewport, scale: projection.scale, cache: .shared,
             owner: sourceOwner, contentRevision: projection.revision, pixelDensity: Double(window?.backingScaleFactor ?? 1))
     }
@@ -3006,12 +3445,13 @@ private struct TimelineGridContent: View, Equatable {
     let layoutWidth: CGFloat
     let viewportSize: CGSize
     let rulerHeight: CGFloat
+    let headerBands: TimelineHeaderBands
+    let tempoEnvelopeSong: Song?
     let header: NativeTimelineHeaderConfiguration
-    var headerBands: TimelineHeaderBands { header.bands }
     let rows: TrackRowLayout
     let sections: [TimelineTempoSection]
     let divisions: Int
-    let bands: [TimelineNativeGridBand]
+    let selectionColor: CGColor
     let audioBody: NativeTimelineAudioBodyConfiguration?
     let input: GridSelectionInput
     let hostedItemsGate: TimelineHostedItemsGate
@@ -3019,13 +3459,11 @@ private struct TimelineGridContent: View, Equatable {
     let hasHostedItems: Bool
     let hasHostedProjection: () -> Bool
     let itemGuide: (CGFloat) -> CGRect?
-    let editPosition: Double
-    let focusRequest: UUID
-    let focusTime: Double?
     let interactionBlocked: Bool
     let horizontalOffsetChanged: (CGFloat) -> Void
     let verticalOffsetChanged: (CGFloat) -> Void
     let changeTrackHeight: (Double, Bool) -> Void
+    let changeSelectedHeight: (Double) -> Bool
     let livePosition: () -> Double
     let selectTime: (Double, Double) -> Void
     let selectedTime: () -> (Double, Double)?
@@ -3038,6 +3476,60 @@ private struct TimelineGridContent: View, Equatable {
 
 /// The closed header owns no SwiftUI zoom graph. Text is rasterized only when
 /// its displayed string/backing scale changes; projection never stretches it.
+@MainActor private final class TimelineHeaderNameField: NSTextField, NSTextFieldDelegate {
+    private var save: ((String) -> Void)?
+    private var clicks: Any?
+
+    init(name: String, save: @escaping (String) -> Void) {
+        self.save = save
+        super.init(frame: .zero)
+        stringValue = name
+        isEditable = true
+        isSelectable = true
+        isBezeled = true
+        drawsBackground = true
+        backgroundColor = NSColor(JarasTheme.display)
+        textColor = NSColor(JarasTheme.text)
+        font = NSFont.jarasSystemFont(ofSize: 11, weight: .semibold)
+        delegate = self
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func begin(in window: NSWindow) {
+        window.makeFirstResponder(self)
+        selectText(nil)
+        clicks = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            if let self, event.window !== self.window || !self.bounds.contains(self.convert(event.locationInWindow, from: nil)) {
+                self.finish(commit: true)
+            }
+            return event
+        }
+    }
+
+    func finish(commit: Bool) {
+        guard let save else { return }
+        self.save = nil
+        let value = (currentEditor() as? NSTextView)?.string ?? stringValue
+        if let clicks { NSEvent.removeMonitor(clicks); self.clicks = nil }
+        window?.endEditing(for: self)
+        removeFromSuperview()
+        if commit { save(value) }
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) { finish(commit: true) }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(NSResponder.cancelOperation(_:)) { finish(commit: false); return true }
+        if selector == #selector(NSResponder.insertNewline(_:)) { finish(commit: true); return true }
+        return false
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil, let clicks { NSEvent.removeMonitor(clicks); self.clicks = nil }
+        super.viewWillMove(toWindow: newWindow)
+    }
+}
+
 @MainActor private struct NativeTimelineHeaderConfiguration {
     let song: Song
     let lanes: RegionLanes
@@ -3045,7 +3537,9 @@ private struct TimelineGridContent: View, Equatable {
     let parentIDs: Set<UUID>
     let regionTargets: [NativeTimelineRegionTarget]
     let edit: (TimelineMarker) -> Void
+    let rename: (UUID, String, Bool) -> Void
     let delete: (UUID) -> Void
+    let confirmDelete: (UUID) -> Void
     var convert: ((UUID) -> Void)? = nil
     let seek: (TimelineMarker) -> Void
     let move: (TimelineMarker) -> Void
@@ -3094,9 +3588,9 @@ private final class NativeTimelineHeaderText: NSObject {
     let size: CGSize
     let width: CGFloat
     let rasterScale: CGFloat
-    private init?(text: String, color: UInt32, scale: CGFloat) {
+    private init?(text: String, color: UInt32, scale: CGFloat, fontSize: CGFloat) {
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
-            .font: NSFont.jarasSystemFont(ofSize: 9, weight: .medium),
+            .font: NSFont.jarasSystemFont(ofSize: fontSize, weight: .medium),
             .foregroundColor: NSColor(Color(hex: color))
         ]))
         var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
@@ -3114,11 +3608,11 @@ private final class NativeTimelineHeaderText: NSObject {
         guard let image = bitmap.makeImage() else { return nil }
         self.image = image; rasterScale = scale
     }
-    static func label(_ text: String, color: UInt32, scale: CGFloat) -> NativeTimelineHeaderText? {
+    static func label(_ text: String, color: UInt32, scale: CGFloat, fontSize: CGFloat = 9) -> NativeTimelineHeaderText? {
         let scale = TimelineStaticText.rasterScale(for: scale)
-        let key = "\(color)|\(scale)|\(text)" as NSString
+        let key = "\(color)|\(scale)|\(fontSize)|\(text)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
-        guard let value = NativeTimelineHeaderText(text: text, color: color, scale: scale) else { return nil }
+        guard let value = NativeTimelineHeaderText(text: text, color: color, scale: scale, fontSize: fontSize) else { return nil }
         cache.setObject(value, forKey: key, cost: value.image.bytesPerRow * value.image.height)
         return value
     }
@@ -3150,6 +3644,7 @@ private final class NativeTimelineHeaderText: NSObject {
         let colors: [UUID: MarkerColors]
         let top: CGFloat
         let tempo: Bool
+        let parts: Bool
     }
     private struct ProjectedMarker {
         let marker: TimelineMarker
@@ -3158,6 +3653,7 @@ private final class NativeTimelineHeaderText: NSObject {
         let rect: CGRect
         let top: CGFloat
         let tempo: Bool
+        let parts: Bool
     }
     /// Only text owns pixels, at its original point size. Masks are at most the
     /// label's size; no backing surface follows the full document or viewport.
@@ -3258,13 +3754,6 @@ private final class NativeTimelineHeaderText: NSObject {
             if flagRect != local || flagKind != kind {
                 let path: CGPath
                 switch kind {
-                case 1:
-                    let section = CGMutablePath()
-                    section.move(to: CGPoint(x: local.minX, y: local.midY))
-                    section.addLine(to: CGPoint(x: local.minX + min(7, local.width / 2), y: local.minY))
-                    section.addLine(to: CGPoint(x: local.maxX, y: local.minY)); section.addLine(to: CGPoint(x: local.maxX, y: local.maxY))
-                    section.addLine(to: CGPoint(x: local.minX + min(7, local.width / 2), y: local.maxY)); section.closeSubpath()
-                    path = section
                 case 2: path = CGPath(roundedRect: local.insetBy(dx: 0.6, dy: 0.6), cornerWidth: 3, cornerHeight: 3, transform: nil)
                 case 3: path = CGPath(roundedRect: local.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 4, cornerHeight: 4, transform: nil)
                 default: path = CGPath(rect: local, transform: nil)
@@ -3309,6 +3798,11 @@ private final class NativeTimelineHeaderText: NSObject {
     private let drawingLayer = CALayer()
     private let regionLayer = CALayer()
     private let markerLayer = CALayer()
+    private let sectionSpanLayer = CALayer()
+    private let sectionEndLayer = CALayer()
+    private var sectionSpans: [(start: Double, end: Double, color: UInt32)] = []
+    private var sectionEndPositions: [UUID: Double] = [:]
+    private var sectionSpanIndex = TimelineVisibleClipIndex(intervals: [])
     private let collapsedTempoLayer = CAShapeLayer()
     private var collapsedTempoPoints: [CGPoint] = []
     private var collapsedTempoHeight: CGFloat = 0
@@ -3320,6 +3814,10 @@ private final class NativeTimelineHeaderText: NSObject {
     private var markerLayerOrder: [UUID] = []
     private var boundaryLayerOrder: [UUID] = []
     private let regionsInput = NativeTimelineRegionTargetsView()
+    private weak var nameField: TimelineHeaderNameField?
+    func regionTargetContains(windowPoint: NSPoint) -> Bool {
+        regionsInput.containsRegionTarget(windowPoint: windowPoint)
+    }
     private var displayColor = NSColor(JarasTheme.display).cgColor
     private var lineColor = NSColor(JarasTheme.line).cgColor
     private let linkedOutlineColor = NSColor(JarasTheme.yellow).cgColor
@@ -3329,6 +3827,7 @@ private final class NativeTimelineHeaderText: NSObject {
     private var regionIndex = TimelineVisibleClipIndex(intervals: [])
     private var lanes: [MarkerLane] = []
     private var projectedMarkers: [ProjectedMarker] = []
+    var tempoHeadsChanged: (([CGRect]) -> Void)?
     private var markerInputs: [UUID: MarkerEditClickView] = [:]
     private var markerCommandRevisions: [UUID: UInt64] = [:]
     private var inputOrder: [UUID] = []
@@ -3369,7 +3868,7 @@ private final class NativeTimelineHeaderText: NSObject {
         collapsedTempoLayer.fillColor = nil
         collapsedTempoLayer.strokeColor = NativeTimelineHeaderColors.color(0x999999, alpha: 0.45)
         collapsedTempoLayer.lineWidth = 1; collapsedTempoLayer.lineDashPattern = [2, 3]
-        for group in [regionLayer, markerLayer, collapsedTempoLayer, boundaryLayer] { drawingLayer.addSublayer(group) }
+        for group in [regionLayer, sectionSpanLayer, markerLayer, collapsedTempoLayer, boundaryLayer, sectionEndLayer] { drawingLayer.addSublayer(group) }
         addSubview(regionsInput)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -3377,9 +3876,26 @@ private final class NativeTimelineHeaderText: NSObject {
         let hit = super.hitTest(point)
         return hit === self ? nil : hit
     }
+    private var nameClickMonitor: Any?
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil { NativeTimelineInputGate.shared.add(self) }
+        if let nameClickMonitor { NSEvent.removeMonitor(nameClickMonitor); self.nameClickMonitor = nil }
+        guard window != nil else { return }
+        NativeTimelineInputGate.shared.add(self)
+        nameClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, event.clickCount == 2, event.window === self.window,
+                  event.modifierFlags.intersection([.option, .control, .shift, .command]).isEmpty,
+                  !NativeTimelineInputGate.shared.isBlocked(self.window), self.window?.attachedSheet == nil,
+                  !self.isHiddenOrHasHiddenAncestor else { return event }
+            let point = self.convert(event.locationInWindow, from: nil)
+            guard self.visibleRect.contains(point), self.nameField?.frame.contains(point) != true else { return event }
+            if let id = self.inputOrder.reversed().first(where: { self.markerInputs[$0]?.clickBounds.contains(point) == true }),
+               let rename = self.markerInputs[id]?.rename {
+                DispatchQueue.main.async(execute: rename)
+                return nil
+            }
+            return event
+        }
     }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -3393,12 +3909,14 @@ private final class NativeTimelineHeaderText: NSObject {
     }
     private var markerCursorBand: CGRect {
         guard let bands = configuration?.bands else { return .zero }
-        let top = bands.showRegions ? bands.markerTop(tempo: false) : bands.tempoTop
-        return CGRect(x: 0, y: top, width: bounds.width, height: bands.numberTop - top)
+        let top = bands.showRegions ? bands.partsTop : bands.tempoTop
+        return CGRect(x: 0, y: top, width: bounds.width, height: bands.numberTop + (bands.showTempo ? bands.numberHeight : 0) - top)
     }
     override func resetCursorRects() {
-        guard !NativeTimelineInputGate.shared.isBlocked(window), window?.attachedSheet == nil else { return }
-        let visible = markerCursorBand.intersection(bounds).intersection(visibleRect)
+        guard !NativeTimelineInputGate.shared.isBlocked(window), window?.attachedSheet == nil,
+              let bands = configuration?.bands, bands.showRegions else { return }
+        let normalMarkers = CGRect(x: 0, y: bands.partsTop, width: bounds.width, height: bands.tempoTop - bands.partsTop)
+        let visible = normalMarkers.intersection(bounds).intersection(visibleRect)
         if !visible.isEmpty { addCursorRect(visible, cursor: .arrow) }
     }
     private func clearMarkerPointer() {
@@ -3451,6 +3969,7 @@ private final class NativeTimelineHeaderText: NSObject {
             return false
         }
         configuredLanguage = language
+        if configuration?.song.id != value?.song.id { nameField?.finish(commit: false) }
         if value?.movementLocked == true || configuration?.song.id != value?.song.id || !(value?.song.markers ?? []).contains(where: { $0.id == preview?.id }) {
             preview = nil
         }
@@ -3482,6 +4001,7 @@ private final class NativeTimelineHeaderText: NSObject {
             for view in markerInputs.values { view.removeFromSuperview() }
             clearMarkerPointer()
             markerInputs.removeAll(); markerLastUsed.removeAll(); markerCommandRevisions.removeAll(); inputOrder.removeAll(); projectedMarkers.removeAll()
+            tempoHeadsChanged?([])
             updateTrackingAreas()
             updateDrawingLayers()
         }
@@ -3491,32 +4011,41 @@ private final class NativeTimelineHeaderText: NSObject {
         // Structural configuration, local drag previews and cancellation all
         // invalidate the retained drawing, even if its geometry stays fixed.
         contentRevision &+= 1
-        guard let value = configuration else { lanes.removeAll(); return }
-        let visibleLanes = [false, true].filter { value.bands.showsMarker(tempo: $0) }
-        let ordered = visibleLanes.flatMap { tempo in (value.song.markers ?? []).filter { $0.isTempo == tempo } }
+        guard let value = configuration else { lanes.removeAll(); sectionSpans.removeAll(); return }
+        let ordered = (value.song.markers ?? []).map { marker in preview?.id == marker.id ? preview! : marker }
+        var displayedSong = value.song
+        displayedSong.markers = ordered
+        let ends = value.showRegions ? displayedSong.sectionMarkerEnds : [:]
+        sectionEndPositions = ends
+        sectionSpans = ordered.compactMap { marker in ends[marker.id].map { (marker.position, $0, marker.color) } }
+        sectionSpanIndex = TimelineVisibleClipIndex(intervals: sectionSpans.map { ($0.start, $0.end) })
         markerInputRanks = Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($0.element.id, $0.offset) })
         markerOrderIsDirty = true
-        lanes = visibleLanes.map { tempo in
-            let markers = (value.song.markers ?? []).filter { $0.isTempo == tempo }.map { marker in
-                preview?.id == marker.id ? preview! : marker
+        let regionEnds = displayedSong.markerRegionEnds
+        lanes = [(false, true), (false, false), (true, false)].compactMap { tempo, parts in
+            guard value.bands.showsMarker(tempo: tempo) else { return nil }
+            let markers = ordered.filter { marker in
+                marker.isTempo == tempo && marker.isArrangementMarker == parts
             }
-            var displayedSong = value.song; displayedSong.markers = markers
             let labels = Dictionary(uniqueKeysWithValues: markers.map { ($0.id, value.song.markerLabel($0)) })
             let widths = Dictionary(uniqueKeysWithValues: markers.map { marker in
-                (marker.id, Double(ceil(NativeTimelineHeaderText.label(labels[marker.id] ?? "", color: 0xffffff, scale: displayScale)?.width ?? 0)))
+                (marker.id, Double(ceil(NativeTimelineHeaderText.label(labels[marker.id] ?? "",
+                    color: tempo ? 0xffffff : 0, scale: displayScale,
+                    fontSize: TimelineHeaderBands.markerFontSize(tempo: tempo, parts: parts))?.width ?? 0)))
             })
             let colors = Dictionary(uniqueKeysWithValues: markers.map { marker in
                 (marker.id, MarkerColors(fill: NativeTimelineHeaderColors.color(marker.color),
                     stem: NativeTimelineHeaderColors.color(tempo ? 0x999999 : marker.color,
                         alpha: marker.unifiedRegionID != nil || marker.sourceRegionID != nil ? 1 : 0.45)))
             })
-            let ends = tempo ? [:] : displayedSong.markerRegionEnds
+            let ends = tempo ? [:] : parts ? regionEnds.merging(ends, uniquingKeysWith: { _, end in end }) : regionEnds
+            let inputLabels = tempo ? MarkerTargetLabelWidths.tempo : .shared
             let inputWidths = Dictionary(uniqueKeysWithValues: markers.map {
-                ($0.id, MarkerTargetLabelWidths.shared.width(labels[$0.id] ?? ""))
+                ($0.id, inputLabels.width(labels[$0.id] ?? ""))
             })
             return MarkerLane(labels: labels, geometry: NativeTimelineMarkerLayout(markers, drawingWidths: widths,
                     inputWidths: inputWidths, regionEnds: ends),
-                colors: colors, top: value.bands.markerTop(tempo: tempo), tempo: tempo)
+                colors: colors, top: value.bands.markerTop(tempo: tempo, parts: parts), tempo: tempo, parts: parts)
         }
     }
     private func reproject() {
@@ -3527,6 +4056,7 @@ private final class NativeTimelineHeaderText: NSObject {
         if TimelineRenderDiagnosticBypass.contains("markers") { return }
         #endif
         guard scale.isFinite, scale > 0 else { return }
+        let viewportMoved = self.viewport.minX != viewport.minX
         self.scale = scale; self.viewport = viewport; self.layoutWidth = layoutWidth
         if self.displayScale != displayScale { self.displayScale = displayScale; prepareMarkers() }
         // The trailing reserve covers every unpublished position in this
@@ -3537,7 +4067,10 @@ private final class NativeTimelineHeaderText: NSObject {
             displayScale: displayScale, contentRevision: contentRevision)
         // Keep the live viewport above for a later preview/cancel rerender, but
         // reuse pixels and input commands during continuous in-bucket scrolling.
-        guard lastProjection != projection else { return }
+        guard lastProjection != projection else {
+            if viewportMoved { updatePinnedRegionNames() }
+            return
+        }
         lastProjection = projection
         tile = nextTile
         // Keep the AppKit container in document coordinates. Moving an ancestor
@@ -3557,11 +4090,11 @@ private final class NativeTimelineHeaderText: NSObject {
             var collapsedInputs: [Int: (MarkerTargetGeometry, CGFloat)] = [:]
             var laneInputs: [(MarkerTargetGeometry, CGFloat)] = []
             let visit: (TimelineMarker, Double, Double, MarkerTargetGeometry?) -> Void = { [self] marker, x, width, target in
-                let rect = CGRect(x: x, y: lane.top + 1, width: width, height: markerLaneHeight - 2)
+                let rect = CGRect(x: x, y: lane.top + 1, width: width, height: TimelineHeaderBands.markerHeight(tempo: lane.tempo, parts: lane.parts) - 2)
                 if rect.intersects(tile) || (x >= tile.minX - 1 && x <= tile.maxX + 1) {
                     if let colors = lane.colors[marker.id] {
                         projectedMarkers.append(ProjectedMarker(marker: marker, label: lane.labels[marker.id] ?? "",
-                            colors: colors, rect: rect, top: lane.top, tempo: lane.tempo))
+                            colors: colors, rect: rect, top: lane.top, tempo: lane.tempo, parts: lane.parts))
                     }
                 }
                 #if CATLIVE_RENDER_DIAGNOSTICS
@@ -3589,6 +4122,7 @@ private final class NativeTimelineHeaderText: NSObject {
             laneInputs.append(contentsOf: collapsedInputs.values)
             visibleInputs.append(contentsOf: laneInputs)
         }
+        tempoHeadsChanged?(projectedMarkers.compactMap { $0.tempo && $0.rect.width > 0 ? $0.rect : nil })
         let visibleIDs = visibleInputs.map { $0.0.id }, keep = Set(visibleIDs)
         inputGeneration &+= 1
         var inactive: [UUID] = []
@@ -3617,7 +4151,7 @@ private final class NativeTimelineHeaderText: NSObject {
                 markerInputs[target.id] = view; addSubview(view)
                 markerOrderIsDirty = true
             }
-            let rect = CGRect(x: target.left, y: top, width: target.width, height: markerLaneHeight)
+            let rect = CGRect(x: target.left, y: top, width: target.width, height: TimelineHeaderBands.markerHeight(tempo: target.marker.isTempo, parts: target.marker.isArrangementMarker))
             view.projectInput(rect, stableSize: inputFrame.size)
             view.projectedPixelsPerSecond = scale
             markerLastUsed[target.id] = inputGeneration
@@ -3644,6 +4178,7 @@ private final class NativeTimelineHeaderText: NSObject {
                 markerInputs[id].map { (ObjectIdentifier($0), index + 1) }
             })
             order[ObjectIdentifier(regionsInput)] = 0
+            if let nameField { order[ObjectIdentifier(nameField)] = ids.count + 1 }
             withUnsafeMutablePointer(to: &order) { pointer in
                 sortSubviews({ left, right, context in
                     let order = context!.assumingMemoryBound(to: [ObjectIdentifier: Int].self).pointee
@@ -3662,14 +4197,22 @@ private final class NativeTimelineHeaderText: NSObject {
         // Region membership only matters when opening the menu. Checking every
         // region for every visible marker during zoom makes large shows quadratic.
         view.action = { [weak view] in
-            if let convert = value.convert, MarkerRegionConversion.outsideRegions(marker, in: value.song) {
-                view?.showMarkerMenu(edit: { value.edit(marker) }, convert: { convert(marker.id) })
-            } else { value.edit(marker) }
+            let convert: (() -> Void)? = MarkerRegionConversion.outsideRegions(marker, in: value.song)
+                ? value.convert.map { action in { action(marker.id) } } : nil
+            let delete: (() -> Void)? = marker.unifiedRegionID == nil && marker.sourceRegionID == nil
+                ? { value.confirmDelete(marker.id) } : nil
+            view?.showMarkerMenu(edit: { value.edit(marker) }, delete: delete, convert: convert)
         }
         view.optionClick = {
             if marker.unifiedRegionID == nil, marker.sourceRegionID == nil { value.delete(marker.id) }
         }
         view.normalCursor = !marker.isTempo && marker.sourceRegionID == nil && marker.unifiedRegionID == nil
+        if view.normalCursor {
+            view.rename = { [weak self, weak view] in
+                guard let self, let view else { return }
+                self.beginRename(marker.id, name: marker.name, region: false, at: view.convert(view.clickBounds, to: self))
+            }
+        } else { view.rename = nil }
         view.seek = { value.seek(marker) }
         view.drag = !value.movementLocked && value.song.canDragMarker(marker) ? { [weak self, weak view] delta, ended in
             guard let self, self.configuration?.movementLocked != true else { return }
@@ -3684,6 +4227,19 @@ private final class NativeTimelineHeaderText: NSObject {
             self.prepareMarkers(); self.reproject()
         } : nil
     }
+    private func beginRename(_ id: UUID, name: String, region: Bool, at frame: CGRect) {
+        guard let configuration, let window else { return }
+        nameField?.finish(commit: true)
+        let visible = visibleRect.intersection(bounds)
+        guard !visible.isEmpty else { return }
+        let width = min(visible.width, max(128, min(360, frame.width)))
+        let left = min(max(visible.minX, frame.minX), visible.maxX - width)
+        let field = TimelineHeaderNameField(name: name) { value in configuration.rename(id, value, region) }
+        field.frame = CGRect(x: left, y: frame.midY - 10, width: width, height: 20)
+        addSubview(field, positioned: .above, relativeTo: nil)
+        nameField = field
+        field.begin(in: window)
+    }
     private func updateDrawingLayers() {
         // Join the existing frame transaction, just like the native ruler.
         // No synchronous commit, display-list recording or viewport bitmap.
@@ -3692,7 +4248,7 @@ private final class NativeTimelineHeaderText: NSObject {
         defer { CATransaction.setDisableActions(disabled) }
         let visible = CGRect(origin: .zero, size: tile.size)
         if drawingLayer.frame != tile { drawingLayer.frame = tile }
-        for group in [regionLayer, markerLayer, collapsedTempoLayer, boundaryLayer] {
+        for group in [regionLayer, sectionSpanLayer, markerLayer, collapsedTempoLayer, boundaryLayer, sectionEndLayer] {
             if group.frame != visible { group.frame = visible }
         }
         var regionOrder: [UUID] = [], markerOrder: [UUID] = [], boundaryOrder: [UUID] = []
@@ -3701,8 +4257,8 @@ private final class NativeTimelineHeaderText: NSObject {
             through: (tile.maxX + 6) / scale).map { regions[$0] }
         for region in visibleRegions {
             let part = region.part
-            let rect = CGRect(x: part.startTime * scale, y: CGFloat(region.lane) * markerLaneHeight,
-                width: max(1, (part.endTime - part.startTime) * scale), height: markerLaneHeight).offsetBy(dx: -tile.minX, dy: 0)
+            let rect = CGRect(x: part.startTime * scale, y: CGFloat(region.lane) * TimelineHeaderBands.regionRowHeight,
+                width: max(1, (part.endTime - part.startTime) * scale), height: TimelineHeaderBands.regionRowHeight).offsetBy(dx: -tile.minX, dy: 0)
             guard rect.intersects(visible) else { continue }
             let node = regionLayers[part.id] ?? RegionLayers()
             regionLayers[part.id] = node; regionOrder.append(part.id)
@@ -3713,47 +4269,81 @@ private final class NativeTimelineHeaderText: NSObject {
             if clipped.minX == fillRect.minX { corners.formUnion([.layerMinXMinYCorner, .layerMinXMaxYCorner]) }
             if clipped.maxX == fillRect.maxX { corners.formUnion([.layerMaxXMinYCorner, .layerMaxXMaxYCorner]) }
             if node.fill.frame != clipped { node.fill.frame = clipped }
-            let radius = fillRect.width >= 5 ? CGFloat(2.5) : 0
+            let radius = fillRect.width >= 5 ? TimelineHeaderBands.regionCornerRadius : 0
             if node.fill.cornerRadius != radius { node.fill.cornerRadius = radius }
             if node.fill.maskedCorners != corners { node.fill.maskedCorners = corners }
             if node.fill.backgroundColor !== region.fill { node.fill.backgroundColor = region.fill }
-            // The identifier contains several characters. Below 18 points it
-            // cannot fit; do not shape/rasterize invisible text at distant zoom.
-            if rect.width >= 18, let identifier = node.label(region.identifier, scale: displayScale), rect.width >= identifier.width + 8 {
-                let point = CGPoint(x: rect.maxX - 4 - identifier.width - 1, y: rect.minY + 2)
-                if CGRect(origin: point, size: identifier.size).intersects(visible) {
-                    node.identifier.update(image: identifier.image, size: identifier.size,
-                        point: point, clip: rect, radius: 0, scale: identifier.rasterScale)
-                } else { node.identifier.hide() }
-                projectName(region.name, rect: CGRect(x: rect.minX, y: rect.minY,
-                    width: max(0, rect.width - identifier.width - 8), height: rect.height),
-                    color: 0, centered: false, into: node.name)
-            } else { node.identifier.hide(); node.name.hide() }
+            projectPinnedRegionLabels(region.name, identifier: region.identifier, rect: rect, node: node)
         }
         for item in projectedMarkers {
             let x = TimelineVerticalInk.center(item.marker.position * scale, at: displayScale) - tile.minX
             if item.tempo, item.rect.width <= 0,
                item.marker.unifiedRegionID == nil, item.marker.sourceRegionID == nil {
                 if x >= -1, x <= visible.maxX + 1 {
-                    collapsedTempoPoints.append(CGPoint(x: x, y: item.top + markerLaneHeight))
+                    collapsedTempoPoints.append(CGPoint(x: x, y: item.top + rulerNumberLaneHeight))
                 }
                 continue
             }
             let node = markerLayers[item.marker.id] ?? MarkerLayers()
             markerLayers[item.marker.id] = node; markerOrder.append(item.marker.id)
             if x >= -1, x <= visible.maxX + 1 {
-                let top = item.top + markerLaneHeight
+                let top = item.top + TimelineHeaderBands.markerHeight(tempo: item.tempo, parts: item.parts)
                 node.updateStem(frame: CGRect(x: x - 0.5, y: top, width: 1, height: max(0, tile.height - top)),
                     tempo: item.tempo, color: item.colors.stem, scale: displayScale)
             } else { node.hideStem() }
             let rect = item.rect.offsetBy(dx: -tile.minX, dy: 0)
             guard rect.intersects(visible) else { node.hideFlag(); node.name.hide(); continue }
             let linked = item.marker.sourceRegionID != nil || item.marker.unifiedRegionID != nil
-            let kind = item.tempo ? 3 : (item.marker.isSection ? 1 : (linked ? 2 : 0))
-            node.updateFlag(rect: rect, visible: visible, kind: kind,
-                fill: item.tempo ? displayColor : item.colors.fill,
-                stroke: item.tempo ? lineColor : (kind == 2 ? linkedOutlineColor : nil), scale: displayScale)
-            projectName(item.label, rect: rect, color: item.tempo ? 0xffffff : 0, centered: item.tempo, into: node.name)
+            let kind = item.tempo ? 3 : (linked ? 2 : 0)
+            if item.parts && sectionEndPositions[item.marker.id] != nil {
+                node.hideFlag()
+            } else {
+                node.updateFlag(rect: rect, visible: visible, kind: kind,
+                    fill: item.tempo ? displayColor : item.colors.fill,
+                    stroke: item.tempo ? lineColor : (kind == 2 ? linkedOutlineColor : nil), scale: displayScale)
+            }
+            projectName(item.label, rect: rect, color: item.tempo ? 0xffffff : 0, centered: item.tempo,
+                fontSize: TimelineHeaderBands.markerFontSize(tempo: item.tempo, parts: item.parts), into: node.name)
+        }
+        var spans: [UInt32: CGMutablePath] = [:]
+        var ends: [UInt32: CGMutablePath] = [:]
+        if let bands = configuration?.bands, tile.height > bands.partsTop, !sectionSpans.isEmpty {
+            let top = bands.partsTop + 1
+            for index in sectionSpanIndex.indices(from: tile.minX / scale, through: tile.maxX / scale) {
+                let span = sectionSpans[index]
+                let left = max(tile.minX, span.start * scale) - tile.minX
+                let right = min(tile.maxX, span.end * scale) - tile.minX
+                guard right > left else { continue }
+                let fill = spans[span.color] ?? CGMutablePath()
+                let radius = TimelineHeaderBands.regionCornerRadius
+                let fillLeft = span.start * scale < tile.minX ? left - radius : left
+                let fillRight = span.end * scale > tile.maxX ? right + radius : right
+                let rect = CGRect(x: fillLeft, y: top, width: fillRight - fillLeft, height: bands.normalMarkerTop - top - 1)
+                if rect.width >= 2 * radius { fill.addRoundedRect(in: rect, cornerWidth: radius, cornerHeight: radius) }
+                else { fill.addRect(rect) }
+                spans[span.color] = fill
+                if span.end * scale <= tile.maxX {
+                    // Keep the dash visible beside a coincident solid start or region edge.
+                    let x = max(left, TimelineVerticalInk.center(span.end * scale, at: displayScale) - tile.minX - 1 / displayScale)
+                    let stroke = ends[span.color] ?? CGMutablePath()
+                    stroke.move(to: CGPoint(x: x, y: top + radius)); stroke.addLine(to: CGPoint(x: x, y: tile.height))
+                    ends[span.color] = stroke
+                }
+            }
+        }
+        sectionSpanLayer.sublayers = spans.map { color, path in
+            let layer = CAShapeLayer()
+            layer.frame = visible; layer.path = path
+            layer.fillColor = NativeTimelineHeaderColors.color(color)
+            return layer
+        }
+        sectionEndLayer.sublayers = ends.map { color, path in
+            let layer = CAShapeLayer()
+            layer.frame = visible; layer.path = path
+            layer.fillColor = nil; layer.strokeColor = NativeTimelineHeaderColors.color(color, alpha: 0.85)
+            layer.lineWidth = TimelineVerticalInk.width(at: displayScale); layer.lineDashPattern = [2, 3]
+            layer.contentsScale = displayScale
+            return layer
         }
         if self.collapsedTempoPoints != collapsedTempoPoints || collapsedTempoHeight != tile.height {
             let path = CGMutablePath()
@@ -3771,7 +4361,7 @@ private final class NativeTimelineHeaderText: NSObject {
                 TimelineVerticalInk.center(CGFloat($0) * scale, at: displayScale) - tile.minX
             }.filter { $0 >= 0 && $0 <= visible.maxX }
             guard !edges.isEmpty else { continue }
-            let top = CGFloat(region.lane + 1) * markerLaneHeight
+            let top = CGFloat(region.lane + 1) * TimelineHeaderBands.regionRowHeight
             let frame = CGRect(x: 0, y: top, width: visible.width, height: max(0, tile.height - top))
             let node = boundaryLayers[region.part.id] ?? BoundaryLayers()
             boundaryLayers[region.part.id] = node; boundaryOrder.append(region.part.id)
@@ -3791,16 +4381,48 @@ private final class NativeTimelineHeaderText: NSObject {
             boundaryLayer.sublayers = boundaryOrder.compactMap { boundaryLayers[$0]?.root }; boundaryLayerOrder = boundaryOrder
         }
     }
-    private func projectName(_ name: String, rect: CGRect, color: UInt32, centered: Bool, into node: LabelLayer) {
+    private func updatePinnedRegionNames() {
+        let actionsDisabled = CATransaction.disableActions()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.setDisableActions(actionsDisabled) }
+        for index in regionIndex.indices(from: viewport.minX / scale, through: viewport.maxX / scale) {
+            let region = regions[index]
+            guard let node = regionLayers[region.part.id] else { continue }
+            let rect = CGRect(x: region.part.startTime * scale - tile.minX,
+                y: CGFloat(region.lane) * TimelineHeaderBands.regionRowHeight,
+                width: max(1, (region.part.endTime - region.part.startTime) * scale),
+                height: TimelineHeaderBands.regionRowHeight)
+            projectPinnedRegionLabels(region.name, identifier: region.identifier, rect: rect, node: node)
+        }
+    }
+
+    private func projectPinnedRegionLabels(_ name: String, identifier text: String, rect: CGRect, node: RegionLayers) {
+        let left = max(rect.minX, viewport.minX - tile.minX)
+        let end = min(rect.maxX, viewport.maxX - tile.minX)
+        var right = end
+        if rect.maxX <= viewport.maxX - tile.minX, end - left >= 26,
+           let identifier = node.label(text, scale: displayScale), end - left >= identifier.width + 26 {
+            let y = ((rect.midY - identifier.size.height / 2) * identifier.rasterScale).rounded() / identifier.rasterScale
+            node.identifier.update(image: identifier.image, size: identifier.size,
+                point: CGPoint(x: rect.maxX - 5 - identifier.width, y: y),
+                clip: rect, radius: 0, scale: identifier.rasterScale)
+            right -= identifier.width + 8
+        } else { node.identifier.hide() }
+        projectName(name, rect: CGRect(x: left, y: rect.minY, width: max(0, right - left), height: rect.height),
+            color: 0, centered: false, fontSize: TimelineHeaderBands.nameFontSize, into: node.name)
+    }
+
+    private func projectName(_ name: String, rect: CGRect, color: UInt32, centered: Bool, fontSize: CGFloat, into node: LabelLayer) {
         let available = rect.width - 8
         guard available >= 10, rect.intersects(CGRect(origin: .zero, size: tile.size)) else { node.hide(); return }
-        let measure: (String) -> CGFloat = { NativeTimelineHeaderText.label($0, color: color, scale: self.displayScale)?.width ?? 0 }
-        let metrics = TimelineNameMetrics.metrics(name, measure: measure)
+        let measure: (String) -> CGFloat = { NativeTimelineHeaderText.label($0, color: color, scale: self.displayScale, fontSize: fontSize)?.width ?? 0 }
+        let metrics = TimelineNameMetrics.metrics(name, fontSize: fontSize, measure: measure)
         guard centered || rect.minX + 4 + min(available, metrics.fullWidth) >= 0,
               let displayed = metrics.fitting(name, width: available, measure: measure),
-              let label = NativeTimelineHeaderText.label(displayed, color: color, scale: displayScale) else { node.hide(); return }
-        let point = centered ? CGPoint(x: rect.midX - label.width / 2 - 1, y: rect.midY - label.size.height / 2)
-            : CGPoint(x: rect.minX + 3, y: rect.minY + 2)
+              let label = NativeTimelineHeaderText.label(displayed, color: color, scale: displayScale, fontSize: fontSize) else { node.hide(); return }
+        let y = rect.midY - label.size.height / 2
+        let point = CGPoint(x: centered ? rect.midX - label.width / 2 - 1 : rect.minX + 3,
+                            y: centered ? y : (y * label.rasterScale).rounded() / label.rasterScale)
         node.update(image: label.image, size: label.size, point: point, clip: rect, radius: 3, scale: label.rasterScale)
     }
 }
@@ -3819,9 +4441,9 @@ private final class NativeTimelineHeaderText: NSObject {
 
     func frame(scale: CGFloat) -> CGRect {
         CGRect(x: start * scale - edgePadding,
-            y: CGFloat(lane) * markerLaneHeight - (edgePadding > 0 ? 4 : 0),
+            y: CGFloat(lane) * TimelineHeaderBands.regionRowHeight - (edgePadding > 0 ? 4 : 0),
             width: max(1, (end - start) * scale) + edgePadding * 2,
-            height: markerLaneHeight + (edgePadding > 0 ? 8 : 0))
+            height: TimelineHeaderBands.regionRowHeight + (edgePadding > 0 ? 8 : 0))
     }
 }
 
@@ -3900,9 +4522,15 @@ private final class NativeTimelineHeaderText: NSObject {
             return
         }
         guard !mounted.values.contains(where: { $0.view.hasActiveProjectedGesture }) else { return }
-        let id = mountedOrder.reversed().first { mounted[$0]?.view.projectedInputBounds.contains(point) == true }
+        let id = mountedOrder.reversed().first { mounted[$0]?.view.regionBandBounds.contains(point) == true }
+            ?? mountedOrder.reversed().first { mounted[$0]?.view.projectedInputBounds.contains(point) == true }
         if id != hoveredID { clearProjectedPointer(); hoveredID = id }
         if let id { mounted[id]?.view.updateProjectedPointer(at: point) }
+    }
+    func containsRegionTarget(windowPoint: NSPoint) -> Bool {
+        let point = convert(windowPoint, from: nil)
+        guard cursorBand.intersection(bounds).intersection(visibleRect).contains(point) else { return false }
+        return mountedOrder.contains { mounted[$0]?.view.projectedInputBounds.contains(point) == true }
     }
     override func mouseMoved(with event: NSEvent) { refreshProjectedPointer(event) }
     override func mouseEntered(with event: NSEvent) { refreshProjectedPointer(event) }
@@ -3957,7 +4585,9 @@ private final class NativeTimelineHeaderText: NSObject {
     }
     private func configure(_ view: RegionRightClickView, for target: NativeTimelineRegionTarget) {
         let input = target.input
-        view.edit = input.edit; view.detectBPM = input.detectBPM
+        view.duration = input.duration
+        view.bandPadding = target.edgePadding
+        view.edit = input.edit; view.detectBPM = input.detectBPM; view.adjustBPM = input.adjustBPM
         view.unify = input.unify; view.disunify = input.disunify
         view.delete = input.delete; view.exportAudio = input.exportAudio; view.exportMultitrack = input.exportMultitrack; view.seek = input.seek; view.select = input.select; view.cancelDrag = input.cancelDrag; view.resizable = input.resizable
         view.projectedInteractionEnded = { [weak self] in
@@ -4028,7 +4658,7 @@ private final class NativeTimelineHeaderText: NSObject {
                 let input = entry.view.projectedInputBounds
                 let rect = CGRect(x: frame.minX - input.minX + target.edgePadding,
                     y: target.edgePadding > 0 ? 4 : 0,
-                    width: max(1, frame.width - target.edgePadding * 2), height: markerLaneHeight).insetBy(dx: 0.75, dy: 0.75)
+                    width: max(1, frame.width - target.edgePadding * 2), height: TimelineHeaderBands.regionRowHeight).insetBy(dx: 0.75, dy: 0.75)
                 if entry.selection.frame != input { entry.selection.frame = input }
                 entry.selection.masksToBounds = true
                 entry.selection.path = CGPath(rect: rect, transform: nil)
@@ -4075,6 +4705,158 @@ private struct TimelineGridSurfaceBackground: View {
     }
 }
 
+private struct DesktopTempoEnvelope {
+    let song: Song
+    let sections: [TimelineTempoSection]
+    let scale: Double
+    let offset: CGFloat
+    let extent: Double
+    let movementLocked: Bool
+    let inputBlocked: Bool
+    let insert: (Double) -> Void
+    let edit: (TimelineMarker) -> Void
+
+    static func height(_ height: CGFloat) -> CGFloat {
+        min(CGFloat(TempoEnvelopeGeometry.maximumHeight), max(CGFloat(TrackHeightGeometry.desktopCompactMinimumLaneHeight), height))
+    }
+}
+
+private final class TempoEnvelopeView: NSView {
+    private var configuration: DesktopTempoEnvelope?
+    private var points: [TimelineMarker] = []
+    private var drag: (marker: TimelineMarker, origin: CGPoint)?
+    private var preview: TimelineMarker?
+    private var menuTime: Double = 0
+    private var menuPoint: UUID?
+
+    override var isFlipped: Bool { true }
+    override var fittingSize: NSSize { .zero }
+
+    func update(_ value: DesktopTempoEnvelope) {
+        if configuration?.song.id != value.song.id || value.inputBlocked { drag = nil; preview = nil }
+        if configuration?.song.markers != value.song.markers {
+            points = (value.song.markers ?? []).filter(\.isTempo)
+        }
+        configuration = value
+        needsDisplay = true
+    }
+
+    private func x(_ position: Double, _ value: DesktopTempoEnvelope) -> CGFloat {
+        CGFloat(position * value.scale) - value.offset
+    }
+    private func y(_ bpm: Double) -> CGFloat {
+        CGFloat(TempoEnvelopeGeometry.y(bpm: bpm, height: Double(bounds.height)))
+    }
+    private func position(_ x: CGFloat, _ value: DesktopTempoEnvelope) -> Double {
+        min(value.extent, max(0, Double(x + value.offset) / value.scale))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let value = configuration, value.scale > 0 else { return }
+        NSColor(JarasTheme.panel).setFill()
+        NSBezierPath(rect: dirtyRect.intersection(bounds)).fill()
+        let first = position(0, value), last = position(bounds.width, value)
+        guard last > first else { return }
+        let sections: [TimelineTempoSection]
+        if let preview {
+            var updated = value.song
+            if let index = updated.markers?.firstIndex(where: { $0.id == preview.id }) { updated.markers?[index] = preview }
+            sections = updated.tempoSections(until: min(value.extent, max(last, updated.duration)))
+        } else { sections = value.sections }
+        let grid = NSBezierPath()
+        for tick in TimelineTimeRuler.ticks(in: sections, from: first, to: last,
+            pixelsPerSecond: value.scale, divisions: value.song.projectTime.divisions, labels: false,
+            musical: TimelineTimeRuler.MusicalLabels(sections: sections)) where tick.drawsInGrid {
+            let column = x(tick.time, value)
+            grid.move(to: CGPoint(x: column, y: 0))
+            grid.line(to: CGPoint(x: column, y: bounds.height))
+        }
+        NSColor(JarasTheme.timelineHeaderLine).setStroke()
+        grid.lineWidth = 0.5
+        grid.stroke()
+
+        let line = NSBezierPath()
+        for section in sections where section.end > first && section.start < last {
+            for time in TempoEnvelopeGeometry.times(for: section, from: first, to: last) {
+                let point = CGPoint(x: x(time, value), y: y(section.bpm(at: time)))
+                if line.isEmpty { line.move(to: point) } else { line.line(to: point) }
+            }
+        }
+        NSColor.systemCyan.setStroke()
+        line.lineWidth = 1.6
+        line.stroke()
+        NSColor.systemCyan.setFill()
+        for original in points {
+            let point = preview.flatMap { $0.id == original.id ? $0 : nil } ?? original
+            guard let bpm = point.tempoBPM else { continue }
+            let column = x(point.position, value)
+            guard column >= -5, column <= bounds.width + 5 else { continue }
+            NSBezierPath(ovalIn: CGRect(x: column - 3.5, y: y(bpm) - 3.5, width: 7, height: 7)).fill()
+        }
+        NSColor(JarasTheme.timelineHeaderLine).setFill()
+        NSBezierPath(rect: CGRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)).fill()
+    }
+
+    private func point(at location: CGPoint, value: DesktopTempoEnvelope) -> TimelineMarker? {
+        points.last { marker in
+            guard let bpm = marker.tempoBPM else { return false }
+            return abs(location.x - x(marker.position, value)) <= 7 && abs(location.y - y(bpm)) <= 7
+        }
+    }
+    private var canEdit: Bool {
+        configuration?.inputBlocked == false && !NativeTimelineInputGate.shared.isBlocked(window)
+    }
+    override func mouseDown(with event: NSEvent) {
+        guard canEdit, let configuration else { return }
+        if event.modifierFlags.contains(.control) { rightMouseDown(with: event); return }
+        let origin = convert(event.locationInWindow, from: nil)
+        if let marker = point(at: origin, value: configuration) { drag = (marker, origin) }
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard canEdit, let value = configuration, let drag, let bpm = drag.marker.tempoBPM else { return }
+        let location = convert(event.locationInWindow, from: nil)
+        let next = TempoEnvelopeGeometry.bpm(from: bpm, deltaY: Double(location.y - drag.origin.y),
+                                             height: Double(bounds.height))
+        let target = min(value.extent, max(0, drag.marker.position + Double(location.x - drag.origin.x) / value.scale))
+        preview = value.song.tempoEnvelopeMarker(drag.marker, position: target, bpm: next,
+            allowMovement: !value.movementLocked)
+        needsDisplay = true
+    }
+    override func mouseUp(with event: NSEvent) {
+        defer { drag = nil; preview = nil; needsDisplay = true }
+        guard canEdit, let preview, preview != drag?.marker else { return }
+        configuration?.edit(preview)
+    }
+    override func rightMouseDown(with event: NSEvent) {
+        guard canEdit, let value = configuration else { return }
+        let location = convert(event.locationInWindow, from: nil)
+        menuTime = position(location.x, value)
+        let marker = point(at: location, value: value)
+        menuPoint = marker?.id
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Insert Point", action: #selector(insertPoint), keyEquivalent: "").target = self
+        if let marker {
+            let curve = NSMenu()
+            for option in TempoAutomationCurve.allCases {
+                let item = curve.addItem(withTitle: option == .linear ? "Linear" : "Square",
+                    action: #selector(setCurve(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = option.rawValue
+                item.state = (marker.tempoCurve ?? .square) == option ? .on : .off
+            }
+            menu.addItem(withTitle: "Curve Automation", action: nil, keyEquivalent: "").submenu = curve
+        }
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+    @objc private func insertPoint() { if canEdit { configuration?.insert(menuTime) } }
+    @objc private func setCurve(_ item: NSMenuItem) {
+        guard canEdit, let raw = item.representedObject as? String, let next = TempoAutomationCurve(rawValue: raw),
+              var marker = points.first(where: { $0.id == menuPoint }), (marker.tempoCurve ?? .square) != next else { return }
+        marker.tempoCurve = next
+        configuration?.edit(marker)
+    }
+}
+
 private struct NativeTimelineBaseBackground: View {
     let controller: NativeTimelineBaseController
     let state: TimelineZoomState
@@ -4118,6 +4900,7 @@ private final class NativeTimelineBaseMountView: NSView {
     weak var controller: NativeTimelineBaseController?
     var headerInteractionHeight: CGFloat = 0
     var headerInteraction: (() -> Void)? { didSet { updateHeaderClickMonitor() } }
+    var regionSelectionInteraction: ((NSPoint) -> Void)?
     private var headerClickMonitor: Any?
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
@@ -4142,7 +4925,7 @@ private final class NativeTimelineBaseMountView: NSView {
             return
         }
         guard headerClickMonitor == nil else { return }
-        // Observe the click before its region/marker/ruler target handles it.
+        // Observe region-band clicks before the target handles them.
         // The event still reaches that target, preserving editing and dragging.
         headerClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             self?.handleHeaderMouseDown(event)
@@ -4153,6 +4936,7 @@ private final class NativeTimelineBaseMountView: NSView {
         guard event.type == .leftMouseDown, let window, event.window === window,
               window.attachedSheet == nil, !isHiddenOrHasHiddenAncestor,
               !NativeTimelineInputGate.shared.isBlocked(window) else { return }
+        regionSelectionInteraction?(event.locationInWindow)
         let point = convert(event.locationInWindow, from: nil)
         guard point.y >= bounds.minY, point.y < bounds.minY + headerInteractionHeight,
               visibleRect.contains(point) else { return }
@@ -4167,6 +4951,7 @@ private final class NativeTimelineBaseMountView: NSView {
     private let ruler = TimelineNativeRulerView()
     private let rulerInput = TimelineRulerView()
     private let header = NativeTimelineHeaderView()
+    private let tempoEnvelope = TempoEnvelopeView()
     private let needles = NativeTimelineNeedlesView()
     private let selection = GridSelectionView()
     private let automationLanes = AutomationLaneView()
@@ -4183,6 +4968,10 @@ private final class NativeTimelineBaseMountView: NSView {
     private weak var zoomState: TimelineZoomState?
     private var zoomSubscription: AnyCancellable?
     private var recordingSubscription: AnyCancellable?
+    private var trackSelectionSubscription: AnyCancellable?
+    private var rowRevealSubscription: AnyCancellable?
+    private var focusSubscription: AnyCancellable?
+    private var highlightedTracks: Set<UUID> = []
     private var configuration: NativeTimelineBaseConfiguration?
     private var style: NativeTimelineBaseStyle?
     private var zoom = TimelineViewportPreferences.zoom
@@ -4199,11 +4988,18 @@ private final class NativeTimelineBaseMountView: NSView {
     private var lastProjection: Projection?
     private var lastBackdropProjection: Projection?
     private var lastRulerProjection: Projection?
+    private var lastEnvelopeProjection: Projection?
     private(set) var pixelsPerSecond: CGFloat = 10 * TimelineViewportPreferences.zoom
 
     init() {
         backdrop.moveInkToForeground()
+        tempoEnvelope.isHidden = true
+        header.tempoHeadsChanged = { [weak self] heads in self?.ruler.setTempoHeads(heads) }
         selectionPin.pinHorizontally = true; selectionPin.hostHandlesInput = true
+        // Between tile boundaries AppKit scrolls the retained titles with their clips.
+        selectionPin.horizontalTileStep = 128
+        selection.headerDocument = selectionPin
+        selectionPin.hostOriginChanged = { [weak selection] in selection?.headerTileMoved() }
         selectionPin.host = selection; selectionPin.addSubview(selection)
         needlePin.hostHandlesInput = true
         needlePin.host = needles; needlePin.addSubview(needles)
@@ -4222,9 +5018,9 @@ private final class NativeTimelineBaseMountView: NSView {
         selection.recordingHeaders = takes.compactMap { id, take in
             guard let reservation = RecordingLaneLayout.shared.items[id],
                   let index = tracks.firstIndex(where: { $0.id == reservation.track }) else { return nil }
-            let count = RecordingLaneLayout.shared.count(for: reservation.track, existing: TrackLanes(track: tracks[index]).count)
+            let count = RecordingLaneLayout.shared.count(for: reservation.track, existing: value.rows.lanes[index].count)
             let laneHeight = value.rows.audioHeights[index] / CGFloat(count)
-            let duration = min(take.duration, position.map { max(0, $0 - take.start) } ?? take.duration)
+            let duration = take.displayDuration(at: position)
             guard duration > 0 else { return nil }
             let rect = CGRect(x: take.start * pixelsPerSecond,
                 y: value.rulerHeight + value.rows.offsets[index] + CGFloat(reservation.clip.recordingLane ?? 0) * laneHeight + 3,
@@ -4242,7 +5038,7 @@ private final class NativeTimelineBaseMountView: NSView {
             mount.addSubview(backdrop); mount.addSubview(backdrop.foregroundInk); mount.addSubview(audioBody); mount.addSubview(wheel); mount.addSubview(documentSize)
         case .ruler:
             rulerMount = mount
-            mount.addSubview(ruler); mount.addSubview(header); mount.addSubview(rulerInput)
+            mount.addSubview(ruler); mount.addSubview(rulerInput); mount.addSubview(header); mount.addSubview(tempoEnvelope)
             updateHeaderInteraction()
         case .foreground:
             foregroundMount = mount
@@ -4259,10 +5055,28 @@ private final class NativeTimelineBaseMountView: NSView {
         let drawingChanged = previous.map {
             $0.extent != value.extent || $0.contentHeight != value.contentHeight || $0.layoutWidth != value.layoutWidth ||
             $0.rulerHeight != value.rulerHeight || $0.headerBands != value.headerBands || $0.rows != value.rows ||
-            $0.sections != value.sections || $0.divisions != value.divisions || $0.bands != value.bands
+            $0.sections != value.sections || $0.divisions != value.divisions || $0.selectionColor != value.selectionColor
         } ?? true
-        if drawingChanged || bodyChanged || headerChanged || self.style != style { revision &+= 1 }
+        let envelopeChanged = value.tempoEnvelopeSong != nil &&
+            (previous?.tempoEnvelopeSong?.markers != value.tempoEnvelopeSong?.markers ||
+             previous?.interactionBlocked != value.interactionBlocked)
+        if drawingChanged || bodyChanged || headerChanged || self.style != style || envelopeChanged { revision &+= 1 }
         configuration = value; self.style = style
+        if previous?.show !== value.show || trackSelectionSubscription == nil {
+            trackSelectionSubscription = value.show.mixerTrackSelectionChanges.removeDuplicates().sink { [weak self] ids in
+                guard let self else { return }
+                self.highlightedTracks = ids
+                if let tile = self.lastBackdropProjection?.viewport {
+                    self.backdrop.updateBands(self.selectionBands(in: tile), tile: tile)
+                }
+            }
+            rowRevealSubscription = value.show.trackRevealChanges.dropFirst().sink { [weak self] request in
+                self?.revealTrack(request)
+            }
+            focusSubscription = value.show.$regionFocusRequest.dropFirst().sink { [weak self] request in
+                self?.revealTimelineFocus(request)
+            }
+        }
         updateHeaderInteraction()
         documentSize.hostedProjectionDidLayout = { [weak self] in self?.commitHostedProjection() ?? true }
         let automationChanged = previous.map {
@@ -4287,10 +5101,10 @@ private final class NativeTimelineBaseMountView: NSView {
         wheel.interactionBlocked = value.interactionBlocked
         // Cursor navigation updates input/needles without rebuilding static
         // grid tiles, ticks and item geometry while arming/cancelling a section.
-        wheel.position = value.editPosition / value.extent
-        wheel.cursorX = value.editPosition * pixelsPerSecond
+        wheel.position = value.livePosition()
         wheel.livePosition = value.livePosition
         wheel.modelUnitWidth = value.extent * 10
+        wheel.changeSelectedHeight = { [weak self] factor in self?.configuration?.changeSelectedHeight(factor) ?? false }
         wheel.changeTrackHeight = { [weak self] factor, smooth in
             var transaction = Transaction(animation: nil); transaction.disablesAnimations = true
             withTransaction(transaction) { self?.configuration?.changeTrackHeight(factor, smooth) }
@@ -4307,6 +5121,10 @@ private final class NativeTimelineBaseMountView: NSView {
             withTransaction(transaction) {
                 self.configuration?.horizontalOffsetChanged(floor(offset / 512) * 512)
                 state.value = next
+                // A hosted item or expanding plane can leave the native
+                // anchor waiting. Finish that layout before exposing the
+                // new Metal scale at the preceding scroll position.
+                (self.horizontal?.superview as? GridNativeScrollView)?.finishZoomLayoutIfNeeded()
             }
         }
         rulerInput.markerCursor = { MarkerEditClickView.cursor(for: $0) }
@@ -4320,8 +5138,9 @@ private final class NativeTimelineBaseMountView: NSView {
             withExtendedLifetime(action) { _ = menu.popUp(positioning: nil, at: point, in: view) }
         }
         rulerInput.seek = value.rulerSeek
+        rulerInput.seekOnPress = { [weak show = value.show] in show?.isPlaying == false }
         needles.configure(show: value.show, size: CGSize(width: value.extent * pixelsPerSecond, height: value.contentHeight),
-            rulerHeight: value.rulerHeight, verticalOffset: 0, extent: value.extent,
+            rulerHeight: value.headerBands.rulerBottom, verticalOffset: 0, extent: value.extent,
             seek: value.needleSeek, marker: value.marker)
         if zoomState !== state {
             zoomSubscription = nil; zoomState = state
@@ -4331,12 +5150,42 @@ private final class NativeTimelineBaseMountView: NSView {
             }
         } else { project(zoom: state.value) }
         observeScroll()
-        wheel.focus(request: value.focusRequest, x: value.focusTime.map { $0 * pixelsPerSecond })
+        revealTrack(value.show.trackSelectionRequest)
+        revealTimelineFocus(value.show.regionFocusRequest)
+    }
+    private func revealTimelineFocus(_ request: UUID) {
+        guard let value = configuration, let song = value.show.current, song.id == value.header.song.id else { return }
+        let show = value.show
+        let cursor = show.navigationFocusPosition ?? (show.snapshot.transport.subPlay.playing ? nil :
+            (show.restoredCursorPosition ?? show.focusedRegion.flatMap { show.playlistRegion($0)?.startTime }))
+        wheel.focus(request: request, x: cursor.map { $0 * pixelsPerSecond })
+    }
+    private func revealTrack(_ request: ShowController.TrackSelectionRequest?) {
+        guard let scroll = vertical?.superview as? GridNativeScrollView else { return }
+        guard let request else { scroll.revealRow(nil); return }
+        guard let value = configuration,
+              let index = value.header.song.tracks.firstIndex(where: { $0.id == request.track }) else { return }
+        scroll.revealRow(GridRowReveal(id: request.id, offset: value.rows.offsets[index],
+            height: value.rows.heights[index], headerHeight: value.rulerHeight))
+    }
+    private func selectionBands(in tile: CGRect) -> [TimelineNativeGridBand] {
+        guard let value = configuration, !highlightedTracks.isEmpty else { return [] }
+        return value.header.song.tracks.enumerated().compactMap { index, track in
+            guard highlightedTracks.contains(track.id) else { return nil }
+            let rect = CGRect(x: tile.minX, y: value.rulerHeight + value.rows.offsets[index],
+                width: tile.width, height: value.rows.heights[index])
+            return rect.intersects(tile) ? TimelineNativeGridBand(rect: rect, color: value.selectionColor) : nil
+        }
     }
     private func updateHeaderInteraction() {
         guard let configuration, let rulerMount else { return }
-        rulerMount.headerInteractionHeight = configuration.rulerHeight
+        rulerMount.headerInteractionHeight = configuration.headerBands.regionLaneHeight
         rulerMount.headerInteraction = { [weak show = configuration.show] in show?.pauseTimelineFollow() }
+        rulerMount.regionSelectionInteraction = { [weak self, weak show = configuration.show] point in
+            guard let self, let show, !show.selectedTimelineRegions.isEmpty,
+                  !self.header.regionTargetContains(windowPoint: point) else { return }
+            show.clearTimelineRegionSelection()
+        }
     }
     func setToolbarZoom(_ zoom: Double) {
         guard let configuration, let clip = horizontal, let grid = clip.superview as? GridNativeScrollView,
@@ -4399,6 +5248,10 @@ private final class NativeTimelineBaseMountView: NSView {
         (horizontal?.superview as? GridNativeScrollView)?.prepareHostedHorizontalScroll = { [weak self] x in
             self?.prepareHostedViewport(x: x) ?? false
         }
+        (horizontal?.superview as? GridNativeScrollView)?.requiresHostedHorizontalLayout = { [weak self] in
+            guard let self, let value = self.configuration else { return true }
+            return self.requiresHostedProjection(width: value.extent * self.pixelsPerSecond)
+        }
         (vertical?.superview as? GridNativeScrollView)?.prepareHostedVerticalScroll = { [weak self] y in
             self?.prepareHostedViewport(y: y) ?? false
         }
@@ -4409,9 +5262,12 @@ private final class NativeTimelineBaseMountView: NSView {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.backgroundMount?.window == nil, self.rulerMount?.window == nil, self.foregroundMount?.window == nil else { return }
             self.zoomSubscription = nil; self.zoomState = nil
+            self.trackSelectionSubscription = nil; self.rowRevealSubscription = nil; self.focusSubscription = nil
+            self.highlightedTracks = []
             self.configuration = nil; self.style = nil
             self.selection.recordingHeaders = []
             self.rulerMount?.headerInteraction = nil
+            self.rulerMount?.regionSelectionInteraction = nil
             self.documentSize.hostedProjectionDidLayout = nil
             (self.horizontal?.superview as? GridNativeScrollView)?.prepareHostedHorizontalScroll = nil
             (self.vertical?.superview as? GridNativeScrollView)?.prepareHostedVerticalScroll = nil
@@ -4419,7 +5275,7 @@ private final class NativeTimelineBaseMountView: NSView {
             self.audioBody.configure(nil)
             self.header.configure(nil)
             self.wheel.horizontalOffsetChanged = nil; self.wheel.verticalOffsetChanged = nil
-            self.wheel.extend = nil; self.wheel.livePosition = nil; self.wheel.changeTrackHeight = nil; self.wheel.changeZoom = nil
+            self.wheel.extend = nil; self.wheel.livePosition = nil; self.wheel.changeTrackHeight = nil; self.wheel.changeSelectedHeight = nil; self.wheel.changeZoom = nil
             self.rulerInput.extend = nil; self.rulerInput.seek = nil; self.rulerInput.selectTime = nil
             self.rulerInput.selectedTime = nil; self.rulerInput.resizeTime = nil
             self.rulerInput.openSelectionMenu = nil
@@ -4439,7 +5295,7 @@ private final class NativeTimelineBaseMountView: NSView {
         if let x { preparedHorizontalOffset = x; value.horizontalOffsetChanged(floor(max(0, x) / 512) * 512) }
         if let y { preparedVerticalOffset = y; value.verticalOffsetChanged(y) }
         let viewport = CGRect(x: preparedHorizontalOffset ?? oldX, y: preparedVerticalOffset ?? oldY,
-            width: horizontal?.bounds.width ?? value.viewportSize.width, height: value.viewportSize.height)
+            width: horizontal?.bounds.width ?? value.viewportSize.width, height: vertical?.bounds.height ?? value.viewportSize.height)
         automationLanes.project(viewport: viewport, scale: pixelsPerSecond)
         let changed = updateHostedItems(viewport: viewport, width: value.extent * pixelsPerSecond)
         if y != nil {
@@ -4449,8 +5305,7 @@ private final class NativeTimelineBaseMountView: NSView {
                 documentSize: CGSize(width: value.extent * pixelsPerSecond, height: value.contentHeight),
                 scale: pixelsPerSecond)
         }
-        let bucketChanged = x.map { floor(max(0, $0) / 512) != floor(max(0, oldX) / 512) } ??
-            y.map { floor(max(0, $0) / 512) != floor(max(0, oldY) / 512) } ?? false
+        let bucketChanged = x.map { floor(max(0, $0) / 512) != floor(max(0, oldX) / 512) } ?? false
         return changed || bucketChanged
     }
     @discardableResult private func updateHostedItems(viewport: CGRect, width: CGFloat) -> Bool {
@@ -4489,7 +5344,7 @@ private final class NativeTimelineBaseMountView: NSView {
         let verticalScroll = vertical?.superview as? GridNativeScrollView
         let heightAnchor = verticalScroll?.trackHeightAnchor(for: value.rows.baseHeight, documentHeight: value.contentHeight)
         let viewport = CGRect(x: left, y: max(0, heightAnchor ?? preparedVerticalOffset ?? vertical?.bounds.minY ?? 0),
-            width: max(0, nativeBounds.width), height: value.viewportSize.height)
+            width: max(0, nativeBounds.width), height: vertical?.bounds.height ?? value.viewportSize.height)
         updateHostedItems(viewport: viewport, width: width)
         let projection = Projection(revision: revision, zoom: zoom, viewport: viewport)
         let previous = lastProjection
@@ -4508,18 +5363,17 @@ private final class NativeTimelineBaseMountView: NSView {
             if needlePin.frame != fullFrame { needlePin.frame = fullFrame }
             // Native sidebar resizing changes the clip before SwiftUI publishes
             // its saved width. Keep the input surface aligned with those live pixels.
-            let selectionSize = CGSize(width: nativeBounds.width, height: value.viewportSize.height)
+            let selectionSize = CGSize(width: nativeBounds.width + selectionPin.horizontalTileStep, height: vertical?.bounds.height ?? value.viewportSize.height)
             if selection.frame.size != selectionSize { selection.setFrameSize(selectionSize) }
             value.input.applyProjection(to: selection, pixelsPerSecond: pixelsPerSecond, itemGuide: value.itemGuide(pixelsPerSecond))
             let needleSize = CGSize(width: width, height: value.contentHeight)
             if needles.frame.size != fullFrame.size { needles.setFrameSize(fullFrame.size) }
-            needles.updateProjection(size: needleSize, rulerHeight: value.rulerHeight, extent: value.extent)
+            needles.updateProjection(size: needleSize, rulerHeight: value.headerBands.rulerBottom, extent: value.extent)
             rulerInput.documentWidth = width
             let rulerFrame = CGRect(x: 0, y: value.headerBands.numberTop, width: fullFrame.width, height: barLaneHeight)
             if rulerInput.frame != rulerFrame { rulerInput.frame = rulerFrame }
             documentSize.documentSize = CGSize(width: width, height: value.contentHeight)
             documentSize.hostingWidth = max(width, value.layoutWidth)
-            wheel.cursorX = value.editPosition * pixelsPerSecond
             wheel.acceptRenderedZoom(zoom)
         }
         let waitsForHostedProjection = requiresHostedProjection(width: width)
@@ -4527,7 +5381,15 @@ private final class NativeTimelineBaseMountView: NSView {
             documentSize.waitsForHostedProjection = waitsForHostedProjection
             documentSize.applyDocumentSize()
         }
-        let tile = TimelineCanvasCoverage.preparedRect(visibleRect: viewport, documentSize: CGSize(width: width, height: value.contentHeight))
+        let documentSize = CGSize(width: width, height: value.contentHeight)
+        var tile = TimelineCanvasCoverage.preparedRect(visibleRect: viewport, documentSize: documentSize)
+        if let prepared = lastBackdropProjection, prepared.revision == revision, prepared.zoom == zoom,
+           !geometryChanged, prepared.viewport.minX == tile.minX, prepared.viewport.width == tile.width,
+           TimelineCanvasCoverage.containsVerticalViewport(prepared.viewport, viewport: viewport, documentHeight: documentSize.height) {
+            // AppKit translates the prepared layers during scroll. Keep their
+            // vector paths and backing stores until the visible band needs them.
+            tile = prepared.viewport
+        }
         let backdropProjection = Projection(revision: revision, zoom: zoom, viewport: tile)
         // Native scrolling translates the prepared tile. Rebuild its grid only
         // when coverage, scale or structural/style content actually changes.
@@ -4544,13 +5406,9 @@ private final class NativeTimelineBaseMountView: NSView {
             let marks = style.gridlines ? TimelineTimeRuler.ticks(in: value.sections,
                 from: max(0, Double(tile.minX / pixelsPerSecond)), to: Double(tile.maxX / pixelsPerSecond),
                 pixelsPerSecond: pixelsPerSecond, divisions: value.divisions, labels: false, musical: musical) : []
-            let bands = value.bands.compactMap { band -> TimelineNativeGridBand? in
-                let rect = CGRect(x: tile.minX, y: band.rect.minY, width: tile.width, height: band.rect.height)
-                return rect.intersects(tile) ? TimelineNativeGridBand(rect: rect, color: band.color) : nil
-            }
             backdrop.update(TimelineNativeGridBackdrop(viewport: tile, rulerHeight: value.rulerHeight, displayScale: style.displayScale,
                 primary: marks.filter(\.drawsInGrid).map { $0.time * pixelsPerSecond },
-                bands: bands, background: style.background, primaryColor: style.primary,
+                bands: selectionBands(in: tile), background: style.background, primaryColor: style.primary,
                 horizontal: timelineTrackSeparators(in: tile.minY...tile.maxY, offsets: value.rows.offsets,
                     heights: value.rows.heights, top: value.rulerHeight), rowColor: style.row))
         }
@@ -4559,7 +5417,7 @@ private final class NativeTimelineBaseMountView: NSView {
         backdrop.foregroundInk.clipBelowRuler(documentY: viewport.minY + value.rulerHeight)
         let headerViewport = TimelineHeaderViewport.covering(offset: left, width: nativeBounds.width, height: value.rulerHeight)
         header.project(scale: pixelsPerSecond,
-            viewport: CGRect(x: left, y: 0, width: nativeBounds.width, height: value.viewportSize.height),
+            viewport: CGRect(x: left, y: 0, width: nativeBounds.width, height: vertical?.bounds.height ?? value.viewportSize.height),
             layoutWidth: value.layoutWidth, displayScale: style.displayScale)
         let headerTile = TimelineCanvasCoverage.preparedRect(visibleRect: headerViewport, documentSize: CGSize(width: width, height: value.rulerHeight))
         let rulerProjection = Projection(revision: revision, zoom: zoom, viewport: headerTile)
@@ -4581,6 +5439,31 @@ private final class NativeTimelineBaseMountView: NSView {
                 rows: value.headerBands.separators,
                 background: style.panel, lineColor: style.headerLine,
                 gridColor: style.primary, showsGrid: style.gridlines && value.divisions != 0))
+        }
+        if let song = value.tempoEnvelopeSong, value.headerBands.tempoEnvelopeHeight > 0 {
+            let envelopeTile = CGRect(x: headerViewport.minX, y: value.headerBands.rulerBottom,
+                width: min(headerViewport.width, max(0, width - headerViewport.minX)),
+                height: value.headerBands.tempoEnvelopeHeight)
+            let envelopeProjection = Projection(revision: revision, zoom: zoom, viewport: envelopeTile)
+            if lastEnvelopeProjection != envelopeProjection {
+                lastEnvelopeProjection = envelopeProjection
+                tempoEnvelope.frame = envelopeTile
+                let session = value.show.projectSessionID
+                tempoEnvelope.update(DesktopTempoEnvelope(song: song, sections: value.sections,
+                    scale: pixelsPerSecond, offset: envelopeTile.minX, extent: value.extent,
+                    movementLocked: value.header.movementLocked, inputBlocked: value.interactionBlocked,
+                    insert: { [weak show = value.show] position in
+                        guard let show, show.projectSessionID == session, show.current?.id == song.id else { return }
+                        show.insertTempoEnvelopePoint(at: position)
+                    }, edit: { [weak show = value.show] marker in
+                        guard let show, show.projectSessionID == session, show.current?.id == song.id else { return }
+                        show.setMarker(marker)
+                    }))
+            }
+            tempoEnvelope.isHidden = envelopeTile.isEmpty
+        } else if lastEnvelopeProjection != nil {
+            lastEnvelopeProjection = nil
+            tempoEnvelope.isHidden = true
         }
         audioBody.project(viewport: viewport, documentSize: CGSize(width: width, height: value.contentHeight), scale: pixelsPerSecond)
         automationLanes.project(viewport: viewport, scale: pixelsPerSecond)
@@ -4669,6 +5552,13 @@ private final class NativeTimelineNeedlesView: NSView {
             subscriptions.removeAll(); self.show = show
             subscriptions.append(show.$snapshot.sink { [weak self, weak show] snapshot in
                 guard let self else { return }
+                // An explicit edit move already has its final time. Position its
+                // retained layer during the click, before the deferred UI and audio work.
+                if let previous = self.transport, previous.songId == snapshot.transport.songId,
+                   let position = snapshot.transport.editPosition, previous.editPosition != position, self.size.width > 0 {
+                    self.editX = self.x(position)
+                    self.edit.root.position.x = self.editX
+                }
                 // @Published calls this while the controller's tick flag is
                 // still set. Commands and engine state transitions keep their
                 // immediate presentation; routine samples join the 60 Hz clock.
@@ -4746,7 +5636,7 @@ private final class NativeTimelineNeedlesView: NSView {
         if !active { timer?.invalidate(); timer = nil; return }
         guard timer == nil else { return }
         let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.paint() }
+            MainActor.assumeIsolated { self?.paint(onDisplayTick: true) }
         }
         self.timer = timer; RunLoop.main.add(timer, forMode: .common)
     }
@@ -4763,13 +5653,16 @@ private final class NativeTimelineNeedlesView: NSView {
             blue: CGFloat(value & 255) / 255, alpha: 1)
     }
     private func x(_ position: Double) -> CGFloat { min(max(0, size.width - 1), max(0, size.width * position / max(1, extent))) }
-    private func paint() {
+    private func paint(onDisplayTick: Bool = false) {
         guard let transport, size.width > 0, size.height > 0 else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let playback = TimelinePlaybackPresentation(transport: transport, elapsed: max(0, now - sampledAt),
             songDuration: duration, mainBoundary: boundary,
             audibleMainPosition: transport.playing ? show?.audioPresentationPosition(0, now) : nil,
             audibleSubPosition: transport.subPlay.playing ? show?.audioPresentationPosition(1, now) : nil)
+        follow.update(position: show?.timelineFollowPaused == true || !UserDefaults.standard.bool(forKey: "jaras.timeline.continuousScroll") ? nil : playback.followPosition,
+            pixelsPerSecond: size.width / max(1, extent), contentWidth: size.width,
+            source: "\(songID?.uuidString ?? "")-\(playback.followSource == .sub ? "sub" : "main")", onDisplayTick: onDisplayTick)
         editX = x(transport.editPosition ?? transport.position)
         subX = x(transport.subPlay.playing ? playback.subPosition : queuedStart ?? playback.subPosition)
         let merged = subVisible && abs(editX - subX) < 0.5
@@ -4783,8 +5676,6 @@ private final class NativeTimelineNeedlesView: NSView {
             draw(sub, x: subX, color: colors[2], playback: false, glowing: transport.subPlay.playing || dragging == true)
             sub.root.opacity = now.truncatingRemainder(dividingBy: 0.9) < 0.45 ? 1 : 0.3
         }
-        follow.update(position: show?.timelineFollowPaused == true || !UserDefaults.standard.bool(forKey: "jaras.timeline.continuousScroll") ? nil : playback.followPosition, pixelsPerSecond: size.width / max(1, extent), contentWidth: size.width,
-            source: "\(songID?.uuidString ?? "")-\(playback.followSource == .sub ? "sub" : "main")")
     }
     private func draw(_ needle: Needle, x: CGFloat, color value: Int, playback: Bool, glowing: Bool, merged: Bool = false) {
         let tip = rulerHeight + verticalOffset
@@ -4932,6 +5823,11 @@ private final class TimelineScrollPosition: ObservableObject {
 private final class TimelineVerticalScroll {
     let pinned = TimelineScrollPosition()
     let tiles = TimelineScrollPosition()
+    #if os(macOS)
+    // Switching the data source keeps the NSViewRepresentable at the same
+    // position in the view tree when a height change starts recycling rows.
+    let stationaryMixerTiles = TimelineScrollPosition()
+    #endif
     private(set) var offset: CGFloat = 0
     func update(_ offset: CGFloat) {
         self.offset = max(0, offset)
@@ -5066,6 +5962,7 @@ private struct TimelineMixerIdentity: Equatable {
     var rulerHeight: CGFloat = 0
     var widthViewport: CGRect? = nil
     var hiddenTracks: Set<UUID> = []
+    var showsVU = false
     var nativeSizingIdentity: Self {
         var value = self
         // Native sibling frames and row proposals own pixel widths. The
@@ -5083,7 +5980,7 @@ private struct TimelineMixerBackground: View {
 private struct TimelineMixerLayer<Content: View>: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         guard let identity = lhs.identity else { return false }
-        return identity == rhs.identity
+        return identity == rhs.identity && lhs.position === rhs.position
     }
     let position: TimelineScrollPosition
     var identity: TimelineMixerIdentity? = nil
@@ -5121,14 +6018,11 @@ private struct TimelineMixerRowVersion<Metadata: Equatable>: Equatable {
     var groupColor: UInt32? = nil
     let lastChild: Bool
     let directory: URL?
+    var showsVU = false
     private func hasSameHeightLayout(as other: Self) -> Bool {
-        // Rows with envelopes still need their explicit audio/envelope split.
-        // Plain rows fill their native frame and only change content when the
-        // compact/minimal control arrangement crosses a real boundary.
-        if envelopeHeight == 0 && other.envelopeHeight == 0 {
-            return (audioHeight < 56) == (other.audioHeight < 56) &&
-                   (audioHeight < 64) == (other.audioHeight < 64)
-        }
+        // The native panel changes its own control arrangement from its
+        // bounds. Only envelope rows require a new SwiftUI height proposal.
+        if envelopeHeight == 0 && other.envelopeHeight == 0 { return true }
         return height == other.height && audioHeight == other.audioHeight && envelopeHeight == other.envelopeHeight
     }
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -5136,7 +6030,7 @@ private struct TimelineMixerRowVersion<Metadata: Equatable>: Equatable {
         lhs.metadata == rhs.metadata && lhs.index == rhs.index && lhs.showsFader == rhs.showsFader &&
         lhs.hasSameHeightLayout(as: rhs) && lhs.selection == rhs.selection && lhs.silenced == rhs.silenced &&
         lhs.showsIcons == rhs.showsIcons && lhs.nextTrack == rhs.nextTrack && lhs.groupDepth == rhs.groupDepth &&
-        lhs.groupColor == rhs.groupColor && lhs.lastChild == rhs.lastChild && lhs.directory == rhs.directory
+        lhs.groupColor == rhs.groupColor && lhs.lastChild == rhs.lastChild && lhs.directory == rhs.directory && lhs.showsVU == rhs.showsVU
     }
 }
 #endif
@@ -5154,9 +6048,24 @@ private final class TimelineMixerRowPool<Key: Hashable> {
     private var indexByID: [Key: Int] = [:]
     private var indexedHeights: [CGFloat] = []
     private var minimumHeight: CGFloat = 1
+    private var viewportReserve: CGFloat = 0
+
+    func reserveViewport(_ visibleHeight: CGFloat) -> CGFloat {
+        // A dock can shorten the clip without changing any track geometry.
+        // Retain the warm row reserve so reopening the same dock only clips it.
+        viewportReserve = max(viewportReserve, ceil(max(0, visibleHeight) / 512) * 512)
+        return viewportReserve
+    }
+
+    private func reserveHeight(viewportHeight: CGFloat) -> CGFloat { max(0, viewportHeight) + 1536 }
+
+    func retainsAllRows(contentHeight: CGFloat, viewportHeight: CGFloat) -> Bool {
+        contentHeight <= reserveHeight(viewportHeight: viewportHeight)
+    }
 
     func slots(ids: [Key], offsets: [CGFloat], heights: [CGFloat], top: CGFloat,
-               visibleY: CGFloat, viewportHeight: CGFloat, width: CGFloat? = nil, widthViewport: CGRect? = nil, pinned: Set<Key> = []) -> [TimelineMixerSlot] {
+               visibleY: CGFloat, viewportHeight: CGFloat, width: CGFloat? = nil, widthViewport: CGRect? = nil,
+               pinned: Set<Key> = [], keepsAllRows: Bool = false) -> [TimelineMixerSlot] {
         guard !ids.isEmpty, ids.count == offsets.count, ids.count == heights.count else {
             indexedIDs.removeAll()
             indexByID.removeAll()
@@ -5180,7 +6089,7 @@ private final class TimelineMixerRowPool<Key: Hashable> {
         // Fully bind the reserve at the first viewport, including the rows below
         // it. A distant first drag can then reuse controls instead of creating
         // the lower overscan in the middle of that gesture.
-        let reserve = min(ids.count, Int(ceil((max(0, viewportHeight) + 1536) / minimumHeight)) + 2)
+        let reserve = keepsAllRows ? ids.count : min(ids.count, Int(ceil(reserveHeight(viewportHeight: viewportHeight) / minimumHeight)) + 2)
         let requiredSet = Set(required).union(pinnedIndices)
         let capacity = min(ids.count, max(bindings.count, reserve, requiredSet.count))
         let first = min(max(0, (required.first ?? 0) - 1), ids.count - capacity)
@@ -5222,7 +6131,7 @@ private final class TimelineMixerRowPool<Key: Hashable> {
             let oldHeight = renderedHeights[key] ?? heights[index]
             let heightIsVisible = top + offsets[index] + max(oldHeight, heights[index]) >= visibleY &&
                 top + offsets[index] <= visibleY + viewportHeight + 512
-            let rowHeight = heightIsVisible || pinned.contains(key) ? heights[index] : oldHeight
+            let rowHeight = keepsAllRows || heightIsVisible || pinned.contains(key) ? heights[index] : oldHeight
             currentHeights[key] = rowHeight
             return TimelineMixerSlot(id: slot, index: index, width: rowWidth, height: rowHeight)
         }
@@ -5491,9 +6400,9 @@ private struct TimelineViewportLayer<Content: View>: View {
 
 struct TimelineDrawing: View, Equatable {
     @Environment(\.displayScale) private var displayScale
-    @AppStorage("jaras.timeline.invertWaveformColors") private var invertWaveformColors = false
+    @AppStorage(TimelineAppearanceDefaults.invertWaveformColorsKey) private var invertWaveformColors = TimelineAppearanceDefaults.invertWaveformColors
     static func == (lhs: Self, rhs: Self) -> Bool {
-        guard lhs.nativeAudioItems == rhs.nativeAudioItems, lhs.hostedMetalRequired == rhs.hostedMetalRequired, lhs.invertWaveformColors == rhs.invertWaveformColors else { return false }
+        guard lhs.usesMetalWaveforms == rhs.usesMetalWaveforms, lhs.nativeAudioItems == rhs.nativeAudioItems, lhs.hostedMetalRequired == rhs.hostedMetalRequired, lhs.invertWaveformColors == rhs.invertWaveformColors else { return false }
         return lhs.trackHeightScales == rhs.trackHeightScales && lhs.selectedTracks == rhs.selectedTracks && lhs.documentWidth == rhs.documentWidth && lhs.visibleRect == rhs.visibleRect && lhs.renderKey == rhs.renderKey && lhs.rowHeight == rhs.rowHeight && lhs.rulerHeight == rhs.rulerHeight && lhs.extent == rhs.extent && lhs.selectedClips == rhs.selectedClips && lhs.movingClip == rhs.movingClip && lhs.movingStart == rhs.movingStart && lhs.colorScheme == rhs.colorScheme && lhs.mediaDirectory == rhs.mediaDirectory && lhs.missingAudioPaths == rhs.missingAudioPaths
     }
     @Environment(\.colorScheme) private var colorScheme
@@ -5509,13 +6418,13 @@ struct TimelineDrawing: View, Equatable {
     var missingAudioPaths: Set<String> = []
     var nativeAudioItems: Set<UUID> = []
     var hostedMetalRequired = true
+    var usesMetalWaveforms = MetalWaveformRenderer.isSupported
     var documentWidth: CGFloat? = nil
     var selectedTracks: Set<UUID> = []
     var trackHeightScales: [Double] = []
     fileprivate var cachedRows: TrackRowLayout? = nil
     var itemPreview: ItemWaveformPreview? = nil
     fileprivate var renderMetadata: TimelineRenderMetadata? = nil
-    @ObservedObject private var metalRenderer = MetalWaveformRenderer.shared
     @State private var rowLayoutCache = TrackLayoutCache()
     @State private var metadataCache = TimelineRenderMetadataCache()
     var body: some View {
@@ -5530,19 +6439,26 @@ struct TimelineDrawing: View, Equatable {
         #endif
         ZStack(alignment: .topLeading) {
         if needsItems {
-        TimelineWaveformReadinessLayer(observesWaveforms: !MetalWaveformRenderer.isSupported) { waveformRevision in
-        ViewportTimelineCanvas(visibleRect: visibleRect, synchronized: true, documentWidth: documentWidth, batchesViewport: MetalWaveformRenderer.isSupported, diagnosticName: "items", identity: TimelineTileIdentity(renderKey: renderKey, extent: extent, light: colorScheme == .light, rowHeight: rowHeight, trackHeights: rows.heights, rulerHeight: rulerHeight, selectedClips: selectedClips, waveformRevision: waveformRevision, missingAudioPaths: missingAudioPaths, mediaDirectory: mediaDirectory, gridStyle: [invertWaveformColors ? 1 : 0]), tileIdentity: { tile, size in
-            var identity = TimelineTileIdentity(renderKey: renderKey, extent: extent, light: colorScheme == .light, rowHeight: rowHeight, trackHeights: rows.heights, rulerHeight: rulerHeight, selectedClips: selectedClips, missingAudioPaths: missingAudioPaths, mediaDirectory: mediaDirectory, gridStyle: [invertWaveformColors ? 1 : 0])
-            if MetalWaveformRenderer.isSupported { return identity }
+        TimelineWaveformReadinessLayer(observesWaveforms: !usesMetalWaveforms) { waveformRevision in
+        // The retained Canvas sits above native item bodies. A change of owner
+        // must retire its opaque fills even when viewport and zoom stay fixed.
+        let itemIdentity = TimelineTileIdentity(renderKey: renderKey, extent: extent, light: colorScheme == .light,
+            rowHeight: rowHeight, trackHeights: rows.heights, rulerHeight: rulerHeight, selectedClips: selectedClips,
+            nativeAudioItems: nativeAudioItems, waveformRevision: waveformRevision, missingAudioPaths: missingAudioPaths,
+            mediaDirectory: mediaDirectory, gridStyle: [invertWaveformColors ? 1 : 0])
+        ViewportTimelineCanvas(visibleRect: visibleRect, synchronized: true, documentWidth: documentWidth,
+            batchesViewport: usesMetalWaveforms, diagnosticName: "items", identity: itemIdentity, tileIdentity: { tile, size in
+            var identity = itemIdentity
+            if usesMetalWaveforms { return identity }
             let scale = size.width / extent
             var fingerprint = Hasher()
-            if let mediaDirectory, !MetalWaveformRenderer.isSupported {
+            if let mediaDirectory {
                 var visitedFiles = Set<String>()
                 for (index, track) in song.tracks.enumerated() where rulerHeight + rows.offsets[index] <= tile.maxY && rulerHeight + rows.offsets[index] + rows.heights[index] >= tile.minY {
                     for clip in track.clips where clip.startTime * scale <= tile.maxX && (clip.startTime + clip.duration) * scale >= tile.minX {
                         if let file = clip.audioFile ?? track.audioFile, visitedFiles.insert(file.path).inserted {
                             fingerprint.combine(file.path)
-                            fingerprint.combine(TimelineAudioWaveform.shared.version(mediaDirectory.appendingPathComponent(file.path, isDirectory: false)))
+                            fingerprint.combine(TimelineAudioWaveform.shared.version(mediaDirectory.projectMedia(file.path)))
                         }
                     }
                 }
@@ -5551,6 +6467,7 @@ struct TimelineDrawing: View, Equatable {
             return identity
         }) { context, size, tile, waveformOwner in
             let scale = size.width / extent
+            var hostedAudioBodies = 0
             // Empty space keeps the same grid spacing without creating or stretching tracks.
             let clickTiming = metadata.hasClickTrack ? metadata.sections(until: song.duration) : []
             #if !os(macOS)
@@ -5588,7 +6505,10 @@ struct TimelineDrawing: View, Equatable {
                     let selected = selectedClips.contains(clip.id)
                     let rect = CGRect(x: clip.startTime * scale + 1, y: y + rows.itemLaneOffset(clip.id, track: index) + GridSelectionItem.verticalInset, width: max(2, clip.duration * scale - 2), height: rows.itemLaneHeight(clip.id, track: index) - 2 * GridSelectionItem.verticalInset)
                     guard rect.intersects(tile.insetBy(dx: -6, dy: -6)) else { continue }
-                    drawTimelineItem(clip, track: track, title: metadata.itemTitle(for: clip, track: track), rect: rect, selected: selected, silenced: silenced, scale: scale, tile: tile, context: &context, mediaDirectory: mediaDirectory, tempoSegments: metadata.affectsAudio && (!MetalWaveformRenderer.isSupported || clip.loopLength != nil) ? metadata.fragments(for: clip) : nil, missingAudio: (clip.audioFile ?? track.audioFile).map { missingAudioPaths.contains($0.path) } ?? false, waveformOwner: waveformOwner, drawWaveform: !MetalWaveformRenderer.isSupported, clickTiming: track.kind == .click ? clickTiming : [], invertWaveformColors: invertWaveformColors)
+                    if TimelineRenderDiagnostics.enabled, track.kind == .standard, (clip.audioFile ?? track.audioFile) != nil {
+                        hostedAudioBodies += 1
+                    }
+                    drawTimelineItem(clip, track: track, title: metadata.itemTitle(for: clip, track: track), rect: rect, selected: selected, silenced: silenced, scale: scale, tile: tile, context: &context, mediaDirectory: mediaDirectory, tempoSegments: (metadata.affectsAudio || clip.elasticPoints?.isEmpty == false) && (!usesMetalWaveforms || clip.loopLength != nil) ? metadata.fragments(for: clip) : nil, missingAudio: (clip.audioFile ?? track.audioFile).map { missingAudioPaths.contains($0.path) } ?? false, waveformOwner: waveformOwner, drawWaveform: !usesMetalWaveforms, clickTiming: track.kind == .click ? clickTiming : [], invertWaveformColors: invertWaveformColors, stackedOverlap: rows.lanes[index].hasStackedOverlap(clip.id), song: song)
                 }
             }
             // On macOS, marker flags and lines use a separate drag layer.
@@ -5604,9 +6524,13 @@ struct TimelineDrawing: View, Equatable {
                 line.addLine(to: CGPoint(x: x, y: size.height))
                 context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: TimelineVerticalInk.width(at: displayScale), dash: marker.isTempo ? [2, 3] : []))
             }
-            if !MetalWaveformRenderer.isSupported { itemPreview?.didPresent(song) }
+            if TimelineRenderDiagnostics.enabled {
+                NSLog("CatLive items Canvas song=%@ scale=%.6f metal=%d nativeItems=%ld hostedAudioBodies=%ld",
+                    song.id.uuidString, Double(scale), usesMetalWaveforms ? 1 : 0, nativeAudioItems.count, hostedAudioBodies)
+            }
+            if !usesMetalWaveforms { itemPreview?.didPresent(song) }
         }.overlay(alignment: .topLeading) {
-            if MetalWaveformRenderer.isSupported, hostedMetalRequired, let mediaDirectory {
+            if usesMetalWaveforms, hostedMetalRequired, let mediaDirectory {
                 TimelineMetalWaveformLayer(visibleRect: visibleRect, song: song, rows: rows, renderKey: renderKey,
                     rulerHeight: rulerHeight, extent: extent, selectedClips: selectedClips,
                     mediaDirectory: mediaDirectory, missingAudioPaths: missingAudioPaths, documentWidth: documentWidth,
@@ -5648,7 +6572,7 @@ private struct TimelineObservedWaveformReadinessLayer<Content: View>: View {
 /// One GPU surface batches all visible audio, including a bounded overscan for
 /// native scrolling. It never allocates a texture as large as the whole project.
 private struct TimelineMetalWaveformLayer: View {
-    @AppStorage("jaras.timeline.invertWaveformColors") private var invertWaveformColors = false
+    @AppStorage(TimelineAppearanceDefaults.invertWaveformColorsKey) private var invertWaveformColors = TimelineAppearanceDefaults.invertWaveformColors
     @Environment(\.displayScale) private var waveformPixelDensity
 
     @State private var mediaURLs = TimelineMediaURLCache()
@@ -5702,7 +6626,7 @@ private struct TimelineMetalWaveformLayer: View {
     }
     private func visibleItems(viewport: CGRect, scale: Double) -> [TimelineWaveformItem] {
         var items: [TimelineWaveformItem] = []
-        for (index, track) in song.tracks.enumerated() where track.kind == .standard {
+        for (index, track) in song.tracks.enumerated() {
             let y = rulerHeight + rows.offsets[index]
             guard y <= viewport.maxY, y + rows.heights[index] >= viewport.minY else { continue }
             let visibleIndices: [Int]
@@ -5723,17 +6647,18 @@ private struct TimelineMetalWaveformLayer: View {
                 let rect = CGRect(x: clip.startTime * scale + 1,
                     y: y + rows.itemLaneOffset(clip.id, track: index) + GridSelectionItem.verticalInset,
                     width: max(2, clip.duration * scale - 2), height: rows.itemLaneHeight(clip.id, track: index) - 2 * GridSelectionItem.verticalInset)
-                guard clip.midi == nil, rect.height > 26, rect.intersects(viewport), let file = clip.audioFile ?? track.audioFile,
+                guard rect.height > 26, rect.intersects(viewport), let file = clip.audioMedia(on: track),
                       !missingAudioPaths.contains(file.path) else { continue }
                 let silenced = metadata.isSilenced(track) || clip.muted == true
                 let rgb = TrackNameContrast.components(track.color ?? JarasTheme.roleHex(track.role), emphasized: selectedClips.contains(clip.id))
-                let luminance = 0.2126 * rgb.red + 0.7152 * rgb.green + 0.0722 * rgb.blue
                 let gray = TimelineItemWaveformColors.normalGray
                 let mediaSource = mediaURLs.resolveSource(file.path, directory: mediaDirectory)
-                items.append(TimelineWaveformItem(clip: clip,
+                let waveform = TimelineWaveformItem(clip: clip,
                     fragments: metadata.fragments(for: clip, preview: preview != nil),
                     url: mediaSource.url, rect: rect, gray: gray, sourcePath: mediaSource.path, mediaSource: mediaSource,
-                    tint: invertWaveformColors ? TimelineItemWaveformColors.ink(rgb: SIMD4(Float(rgb.red), Float(rgb.green), Float(rgb.blue), 1), silenced: silenced) : nil))
+                    tint: TimelineItemWaveformColors.stackedInk(rgb: SIMD4(Float(rgb.red), Float(rgb.green), Float(rgb.blue), 1),
+                        inverted: invertWaveformColors, silenced: silenced, depth: rows.lanes[index].stackDepth(for: clip.id)))
+                items.append(waveform)
             }
         }
         return items
@@ -5894,6 +6819,22 @@ private final class TimelineNativeGridView: NSView {
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    func updateBands(_ bands: [TimelineNativeGridBand], tile: CGRect) {
+        let disabled = CATransaction.disableActions()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.setDisableActions(disabled) }
+        selections.frame = CGRect(origin: .zero, size: tile.size)
+        while (selections.sublayers?.count ?? 0) > bands.count {
+            selections.sublayers?.last?.removeFromSuperlayer()
+        }
+        while (selections.sublayers?.count ?? 0) < bands.count {
+            selections.addSublayer(CALayer())
+        }
+        for (layer, band) in zip(selections.sublayers ?? [], bands) {
+            layer.frame = band.rect.offsetBy(dx: -tile.minX, dy: -tile.minY)
+            layer.backgroundColor = band.color
+        }
+    }
     func update(_ content: TimelineNativeGridBackdrop) {
         // Join the frame's implicit transaction; a root commit here would
         // flush layout/cursor tracking before the other timeline layers update.
@@ -5905,21 +6846,7 @@ private final class TimelineNativeGridView: NSView {
         let pixel = 1 / scale
         layer?.backgroundColor = content.background
         let local = CGRect(origin: .zero, size: tile.size)
-        selections.frame = local
-        // Keep selection layers through zoom; only changing selected tracks
-        // changes their count. Empty grids allocate no selection layers.
-        while (selections.sublayers?.count ?? 0) > content.bands.count {
-            selections.sublayers?.last?.removeFromSuperlayer()
-        }
-        while (selections.sublayers?.count ?? 0) < content.bands.count {
-            selections.addSublayer(CALayer())
-        }
-        for (index, band) in content.bands.enumerated() {
-            let rect = band.rect.offsetBy(dx: -tile.minX, dy: -tile.minY)
-            let layers = selections.sublayers!
-            layers[index].frame = rect
-            layers[index].backgroundColor = band.color
-        }
+        updateBands(content.bands, tile: tile)
         let path = primaryInk.path(positions: content.primary, origin: tile.minX,
             top: max(0, content.rulerHeight - tile.minY), bottom: tile.height, inset: pixel / 2)
         primary.frame = local
@@ -5961,7 +6888,7 @@ private final class TimelineRenderMetadata {
     let hasItems: Bool
     let regionParentIDs: Set<UUID>
     private let visibleClips: [TimelineVisibleClipIndex]
-    private let clipTrackIDs: [UUID: UUID]
+    private let clipIDsByTrack: [Set<UUID>]
     private let lock = NSLock()
     private var timing: [Double: [TimelineTempoSection]] = [:]
     private struct FragmentEntry {
@@ -5977,7 +6904,7 @@ private final class TimelineRenderMetadata {
     }
     private var itemTitles: [UUID: TitleEntry] = [:]
     private var tempoPrograms: AudioTempoPrograms
-    init(song: Song, audibilityTracks: [Track]? = nil) {
+    init(song: Song, audibilityTracks: [Track]? = nil, previous: TimelineRenderMetadata? = nil) {
         self.song = song
         tempoPrograms = AudioTempoPrograms(song: song)
         affectsAudio = song.tempoMarkersAffectAudio
@@ -5986,14 +6913,20 @@ private final class TimelineRenderMetadata {
         self.hasSolo = soloAudibleTracks != nil
         hasItems = song.tracks.contains { !$0.clips.isEmpty }
         regionParentIDs = Set(song.parts.compactMap(\.parentRegionID))
-        var clipTrackIDs: [UUID: UUID] = [:]
-        for track in song.tracks {
-            for clip in track.clips { clipTrackIDs[clip.id] = track.id }
+        var clipIDs: [Set<UUID>] = []
+        var intervals: [TimelineVisibleClipIndex] = []
+        for (index, track) in song.tracks.enumerated() {
+            if let previous, previous.song.tracks.indices.contains(index),
+               previous.song.tracks[index].id == track.id, previous.song.tracks[index].clips == track.clips {
+                clipIDs.append(previous.clipIDsByTrack[index])
+                intervals.append(previous.visibleClips[index])
+            } else {
+                clipIDs.append(Set(track.clips.map(\.id)))
+                intervals.append(TimelineVisibleClipIndex(intervals: track.clips.map { ($0.startTime, $0.startTime + $0.duration) }))
+            }
         }
-        self.clipTrackIDs = clipTrackIDs
-        visibleClips = song.tracks.map { track in
-            TimelineVisibleClipIndex(intervals: track.clips.map { ($0.startTime, $0.startTime + $0.duration) })
-        }
+        clipIDsByTrack = clipIDs
+        visibleClips = intervals
     }
     /// A published song may arrive before its captured render revision. Positional
     /// indices can only be reused with the same ordered track/clip contents.
@@ -6007,19 +6940,20 @@ private final class TimelineRenderMetadata {
               song.parts == source.parts, song.markers == source.markers else { return false }
         if song.tracks == source.tracks { return true }
         return song.tracks.count == source.tracks.count && zip(song.tracks, source.tracks).allSatisfy {
-            $0.id == $1.id && $0.kind == $1.kind && $0.solo == $1.solo && $0.parentTrackID == $1.parentTrackID && $0.clips == $1.clips &&
+            $0.id == $1.id && $0.kind == $1.kind && $0.solo == $1.solo && $0.parentTrackID == $1.parentTrackID && $0.stackedStems == $1.stackedStems && $0.clips == $1.clips &&
             $0.audioFile == $1.audioFile && $0.timecode?.mode == $1.timecode?.mode
         }
     }
     func clipIndices(inTrack index: Int, from start: Double, through end: Double) -> [Int] {
         guard visibleClips.indices.contains(index) else { return [] }
-        return visibleClips[index].indices(from: start, through: end)
+        let hits = visibleClips[index].indices(from: start, through: end)
+        return song.tracks[index].usesStackedStems ? hits.sorted() : hits
     }
     func movementRows(items: Set<UUID>, destination: UUID?, tracks: [Track]) -> Set<Int> {
         guard !items.isEmpty else { return [] }
-        var affected = Set(items.compactMap { clipTrackIDs[$0] })
-        if let destination { affected.insert(destination) }
-        return Set(tracks.indices.filter { affected.contains(tracks[$0].id) })
+        return Set(tracks.indices.filter { index in
+            tracks[index].id == destination || (clipIDsByTrack.indices.contains(index) && !clipIDsByTrack[index].isDisjoint(with: items))
+        })
     }
     func visibleClipIndices(in track: Track, from start: Double, through end: Double) -> [Int] {
         track.clips.indices.filter {
@@ -6041,7 +6975,7 @@ private final class TimelineRenderMetadata {
         return value
     }
     func fragments(for clip: AudioClip, preview: Bool = false) -> [AudioClip] {
-        guard affectsAudio else { return [clip] }
+        guard affectsAudio || clip.elasticPoints?.isEmpty == false else { return [clip] }
         lock.lock(); defer { lock.unlock() }
         let cached = preview ? waveformPreview : audio[clip.id]
         // Preview gain is deliberately outside the document render key. Check
@@ -6070,6 +7004,7 @@ private final class TimelineRenderMetadata {
         return title
     }
     private func itemPlaybackRates(for clip: AudioClip) -> [Double] {
+        if clip.elasticPoints?.isEmpty == false { return fragments(for: clip).map(\.audioRate) }
         guard affectsAudio, clip.frozenMIDI != true, clip.renderedTiming != true, clip.renderedTempo != true else { return [clip.audioRate] }
         lock.lock(); defer { lock.unlock() }
         let end = clip.startTime + clip.duration
@@ -6088,6 +7023,9 @@ private struct TimelineContentKey: Hashable {
     let songID: UUID?
     let projectID: UUID?
     let hiddenTracks: Set<UUID>
+    init(revision: UInt64, songID: UUID?, projectID: UUID?, hiddenTracks: Set<UUID>) {
+        self.revision = revision; self.songID = songID; self.projectID = projectID; self.hiddenTracks = hiddenTracks
+    }
     init(_ key: TimelineRenderKey) {
         revision = key.revision; songID = key.songID
         projectID = key.projectID; hiddenTracks = key.hiddenTracks
@@ -6132,8 +7070,11 @@ private struct TimelineContentKey: Hashable {
     private var key: TimelineContentKey?
     private var tracks: [Track] = []
     private var value: [UUID: Location] = [:]
+    private var itemEdges: [(time: Double, id: UUID)]?
     func locations(song: Song, key: TimelineRenderKey) -> [UUID: Location] {
-        let next = TimelineContentKey(key)
+        locations(song: song, key: TimelineContentKey(key))
+    }
+    func locations(song: Song, key next: TimelineContentKey) -> [UUID: Location] {
         if self.key == next, tracks.count == song.tracks.count,
            zip(tracks, song.tracks).allSatisfy({ $0.id == $1.id && $0.clips == $1.clips }) { return value }
         var locations: [UUID: Location] = [:]
@@ -6142,8 +7083,30 @@ private struct TimelineContentKey: Hashable {
                 locations[item.id] = Location(track: track, clip: clip)
             }
         }
-        self.key = next; tracks = song.tracks; value = locations
+        self.key = next; tracks = song.tracks; value = locations; itemEdges = nil
         return locations
+    }
+    func nearestEdges(to time: Double, excluding: Set<UUID>, song: Song, key: TimelineContentKey) -> [Double] {
+        _ = locations(song: song, key: key)
+        if itemEdges == nil {
+            itemEdges = song.tracks.flatMap { track in
+                track.clips.flatMap { [($0.startTime, $0.id), ($0.startTime + $0.duration, $0.id)] }
+            }.sorted { $0.0 < $1.0 }
+        }
+        guard let itemEdges else { return [] }
+        var lower = 0, upper = itemEdges.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if itemEdges[middle].time < time { lower = middle + 1 } else { upper = middle }
+        }
+        var neighbors: [Double] = []
+        if let before = itemEdges[..<lower].reversed().first(where: { !excluding.contains($0.id) }) {
+            neighbors.append(before.time)
+        }
+        if let after = itemEdges[lower...].first(where: { !excluding.contains($0.id) }) {
+            neighbors.append(after.time)
+        }
+        return neighbors
     }
 }
 
@@ -6154,7 +7117,8 @@ private struct TimelineContentKey: Hashable {
         let audible = TrackHierarchy.soloAudibleTracks(audibilityTracks ?? song.tracks)
         let contentKey = TimelineContentKey(key)
         if self.key == contentKey, let value, value.matches(song), value.soloAudibleTracks == audible { return value }
-        let value = TimelineRenderMetadata(song: song, audibilityTracks: audibilityTracks)
+        let previous = self.key == contentKey ? self.value : nil
+        let value = TimelineRenderMetadata(song: song, audibilityTracks: audibilityTracks, previous: previous)
         self.key = contentKey; self.value = value
         return value
     }
@@ -6163,7 +7127,7 @@ private struct TimelineContentKey: Hashable {
 /// During a gain or fade gesture only this bounded surface is invalidated. The base grid,
 /// headers, mixer and lane geometry keep their existing render and layout.
 private struct ItemWaveformPreviewOverlay: View {
-    @AppStorage("jaras.timeline.invertWaveformColors") private var invertWaveformColors = false
+    @AppStorage(TimelineAppearanceDefaults.invertWaveformColorsKey) private var invertWaveformColors = TimelineAppearanceDefaults.invertWaveformColors
     @TimelineColor(.background) private var backgroundColor
     @ObservedObject var preview: ItemWaveformPreview
     @ObservedObject private var metalRenderer = MetalWaveformRenderer.shared
@@ -6178,10 +7142,12 @@ private struct ItemWaveformPreviewOverlay: View {
     let mediaDirectory: URL?
     var documentWidth: CGFloat? = nil
     let renderMetadata: TimelineRenderMetadata
+    var nativeGainItems: Set<UUID> = []
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         if let state = preview.state {
-            ForEach(Array(state.ids).sorted { $0.uuidString < $1.uuidString }, id: \.self) { previewID in
+            let ids = state.gain == nil ? state.ids : state.ids.subtracting(nativeGainItems)
+            ForEach(ids.sorted { $0.uuidString < $1.uuidString }, id: \.self) { previewID in
                 previewItem(state, id: previewID)
             }
         }
@@ -6199,14 +7165,15 @@ private struct ItemWaveformPreviewOverlay: View {
             TimelineWaveformReadinessLayer(observesWaveforms: !MetalWaveformRenderer.isSupported) { waveformRevision in
             ViewportTimelineCanvas(visibleRect: visibleRect, synchronized: true, documentWidth: documentWidth, diagnosticName: "waveform-preview", identity: TimelineTileIdentity(renderKey: renderKey, extent: extent, light: colorScheme == .light, trackHeights: rows.heights, waveformPreview: state, waveformRevision: waveformRevision, mediaDirectory: mediaDirectory, gridStyle: [backgroundColor, invertWaveformColors ? 1 : 0])) { context, size, tile, waveformOwner in
                 let scale = size.width / extent
-                let rect = CGRect(x: source.startTime * scale + 1, y: y, width: max(2, source.duration * scale - 2), height: height)
-                guard rect.intersects(tile) else { return }
+                let rect = CGRect(x: clip.startTime * scale + 1, y: y, width: max(2, clip.duration * scale - 2), height: height)
+                let originalRect = CGRect(x: source.startTime * scale + 1, y: y, width: max(2, source.duration * scale - 2), height: height)
+                guard rect.union(originalRect).intersects(tile) else { return }
                 // Restore the opaque backing under this one item before repainting
                 // its translucent fill, so the original waveform never shows through.
-                let path = Path(roundedRect: rect, cornerRadius: 3)
+                let path = Path(roundedRect: originalRect, cornerRadius: 3)
                 context.fill(path, with: .color(Color(hex: UInt32(backgroundColor))))
                 let clickTiming = track.kind == .click ? renderMetadata.sections(until: song.duration) : []
-                drawTimelineItem(clip, track: track, title: renderMetadata.itemTitle(for: clip, track: track), rect: rect, selected: selectedClips.contains(source.id), silenced: silenced, scale: scale, tile: tile, context: &context, mediaDirectory: mediaDirectory, tempoSegments: renderMetadata.affectsAudio && (!MetalWaveformRenderer.isSupported || clip.loopLength != nil) ? renderMetadata.fragments(for: clip, preview: true) : nil, waveformOwner: waveformOwner, drawWaveform: !MetalWaveformRenderer.isSupported, clickTiming: clickTiming, invertWaveformColors: invertWaveformColors)
+                drawTimelineItem(clip, track: track, title: renderMetadata.itemTitle(for: clip, track: track), rect: rect, selected: selectedClips.contains(source.id), silenced: silenced, scale: scale, tile: tile, context: &context, mediaDirectory: mediaDirectory, tempoSegments: (renderMetadata.affectsAudio || clip.elasticPoints?.isEmpty == false) && (!MetalWaveformRenderer.isSupported || clip.loopLength != nil) ? renderMetadata.fragments(for: clip, preview: true) : nil, waveformOwner: waveformOwner, drawWaveform: !MetalWaveformRenderer.isSupported, clickTiming: clickTiming, invertWaveformColors: invertWaveformColors, stackedOverlap: rows.lanes[index].hasStackedOverlap(source.id), song: song)
             }.overlay(alignment: .topLeading) {
                 if MetalWaveformRenderer.isSupported, let mediaDirectory {
                     TimelineMetalWaveformLayer(visibleRect: visibleRect, song: song, rows: rows, renderKey: renderKey,
@@ -6397,7 +7364,7 @@ private enum TimelineItemGlyphs {
         return glyph
     }()
 }
-private func drawTimelineItem(_ clip: AudioClip, track: Track, title: String, rect: CGRect, selected: Bool, silenced: Bool, scale: Double, tile: CGRect, context: inout GraphicsContext, mediaDirectory: URL? = nil, tempoSegments: [AudioClip]? = nil, missingAudio: Bool = false, waveformOwner: TimelineAudioWaveform.PresentationStore? = nil, drawWaveform: Bool = true, clickTiming: [TimelineTempoSection] = [], invertWaveformColors: Bool = false) {
+private func drawTimelineItem(_ clip: AudioClip, track: Track, title: String, rect: CGRect, selected: Bool, silenced: Bool, scale: Double, tile: CGRect, context: inout GraphicsContext, mediaDirectory: URL? = nil, tempoSegments: [AudioClip]? = nil, missingAudio: Bool = false, waveformOwner: TimelineAudioWaveform.PresentationStore? = nil, drawWaveform: Bool = true, clickTiming: [TimelineTempoSection] = [], invertWaveformColors: Bool = false, stackedOverlap: Bool = false, song: Song? = nil) {
     let color = silenced ? Color(white: selected ? 0.7 : 0.55) : JarasTheme.track(track, emphasized: selected)
     let compact = rect.width < 20
     var path = compact ? Path(rect) : Path(roundedRect: rect, cornerRadius: 3)
@@ -6441,68 +7408,19 @@ private func drawTimelineItem(_ clip: AudioClip, track: Track, title: String, re
     if !compact {
     titleContext.clip(to: path)
     #if !os(macOS)
-    let controls = GridSelectionItem(id: clip.id, rect: rect, gain: clip.gain ?? 1, phaseInverted: clip.phaseInverted == true, pan: clip.pan ?? 0, editable: track.kind == .standard || clip.isProjectionMedia, textEditable: track.kind.isText && !clip.isProjectionMedia)
-    #if os(macOS)
-    if let editRect = controls.editRect, editRect.intersects(tile) {
-        titleContext.fill(Path(editRect), with: .color(.black.opacity(0.28)))
-        let label = Text("Edit").font(.jarasSystem(size: 8, weight: .bold)).foregroundColor(.white)
-        titleContext.draw(label, at: CGPoint(x: editRect.midX, y: editRect.midY), anchor: .center)
+    if stackedOverlap {
+        let band = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: min(GridSelectionItem.headerHeight, rect.height))
+        let headerColor = selected ? Color(white: GridSelectionItem.selectedHeaderWhite) : Color(hex: GridSelectionItem.stackedHeaderColor)
+        titleContext.fill(Path(band), with: .color(headerColor))
     }
-    if let muteRect = controls.muteRect {
-        if muteRect.intersects(tile) {
-            titleContext.fill(Path(muteRect), with: .color(clip.muted == true ? .red : .white.opacity(0.10)))
-            // A fixed M glyph needs no text shaping during zoom.
-            let x = muteRect.midX - 3.5, y = muteRect.midY - 3.5
-            titleContext.stroke(TimelineItemGlyphs.mute.applying(CGAffineTransform(translationX: x, y: y)), with: .color(.white), style: StrokeStyle(lineWidth: 1.4, lineJoin: .round))
-        }
-    }
-    if let fxRect = controls.fxRect, fxRect.intersects(tile) {
-        let inserted = !(clip.fx?.inserted.isEmpty ?? true)
-        titleContext.fill(Path(fxRect), with: .color(clip.fxBypassed == true ? .red : .white.opacity(0.10)))
-        let x = fxRect.midX - 6, y = fxRect.midY - 3.5
-        titleContext.stroke(TimelineItemGlyphs.fx.applying(CGAffineTransform(translationX: x, y: y)), with: .color(clip.fxBypassed == true ? .white : inserted ? JarasTheme.green : .white), style: StrokeStyle(lineWidth: 1.2, lineJoin: .round))
-    }
-    if let knob = controls.gainKnobRect, knob.intersects(tile) {
-        let center = CGPoint(x: knob.midX, y: knob.midY)
-        let radius: CGFloat = 4.5, angle = 135 + controls.gainPosition * 270
-        titleContext.fill(Path(ellipseIn: CGRect(x: center.x-radius, y: center.y-radius, width: radius*2, height: radius*2)), with: .color(.black))
-        var ring = Path(); ring.addArc(center: center, radius: radius, startAngle: .degrees(135), endAngle: .degrees(405), clockwise: false)
-        titleContext.stroke(ring, with: .color(Color(hex: 0x33ff8c)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-        if controls.gainPosition > 0 {
-            var fill = Path(); fill.addArc(center: center, radius: radius, startAngle: .degrees(135), endAngle: .degrees(angle), clockwise: false)
-            titleContext.stroke(fill, with: .color(JarasTheme.green), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-        }
-        let radians = angle * .pi / 180
-        var needle = Path(); needle.move(to: center); needle.addLine(to: CGPoint(x: center.x + cos(radians) * 3.5, y: center.y + sin(radians) * 3.5))
-        titleContext.stroke(needle, with: .color(JarasTheme.green), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-    }
-    #endif
-    if let phase = controls.phaseRect {
-        titleContext.fill(Path(phase), with: .color(clip.phaseInverted == true ? .yellow : .black.opacity(0.28)))
-        let center = CGPoint(x: phase.midX, y: phase.midY)
-        var symbol = Path(ellipseIn: CGRect(x: center.x - 3.5 * GridSelectionItem.headerScale, y: center.y - 3.5 * GridSelectionItem.headerScale, width: 7 * GridSelectionItem.headerScale, height: 7 * GridSelectionItem.headerScale))
-        symbol.move(to: CGPoint(x: center.x-4.5 * GridSelectionItem.headerScale, y: center.y+4.5 * GridSelectionItem.headerScale)); symbol.addLine(to: CGPoint(x: center.x+4.5 * GridSelectionItem.headerScale, y: center.y-4.5 * GridSelectionItem.headerScale))
-        titleContext.stroke(symbol, with: .color(clip.phaseInverted == true ? .black : .white), lineWidth: 1.2)
-    }
-    if let pan = controls.panKnobRect {
-        let center = CGPoint(x: pan.midX, y: pan.midY)
-        let ring = Path(ellipseIn: CGRect(x: center.x-4.5 * GridSelectionItem.headerScale, y: center.y-4.5 * GridSelectionItem.headerScale, width: 9 * GridSelectionItem.headerScale, height: 9 * GridSelectionItem.headerScale))
-        titleContext.fill(ring, with: .color(.black))
-        let ink = Color(hex: 0xbf80ff)
-        titleContext.stroke(ring, with: .color(ink), lineWidth: 1.5)
-        let angle = (135 + controls.panPosition * 270) * .pi / 180
-        var needle = Path(); needle.move(to: center); needle.addLine(to: CGPoint(x: center.x+cos(angle)*3.5 * GridSelectionItem.headerScale, y: center.y+sin(angle)*3.5 * GridSelectionItem.headerScale))
-        titleContext.stroke(needle, with: .color(ink), lineWidth: 2)
-    }
-    if let panLabel = controls.panLabelRect {
-        drawTimelineItemReadout(controls.panLabel, in: panLabel, context: &titleContext)
-    }
-    if let gainLabel = controls.gainLabelRect {
-        drawTimelineItemReadout(controls.gainLabel, in: gainLabel, context: &titleContext)
-    }
-    let titleInk: Color = TimelineItemWaveformColors.usesBlackTitle(trackColor: track.color ?? JarasTheme.roleHex(track.role),
+    let titleInk: Color = stackedOverlap || TimelineItemWaveformColors.usesBlackTitle(trackColor: track.color ?? JarasTheme.roleHex(track.role),
         selected: selected, silenced: silenced, inverted: inverted) ? .black : .white
-    let titleInset = controls.titleInset
+    if !clip.isTeleprompterLyric(on: track), rect.height > GridSelectionItem.headerHeight {
+        let divider = CGRect(x: rect.minX, y: rect.minY + GridSelectionItem.headerHeight - 1,
+                             width: rect.width, height: 1)
+        titleContext.fill(Path(divider), with: .color(titleInk.opacity(GridSelectionItem.headerDividerOpacity)))
+    }
+    let titleInset: CGFloat = 2
     drawTimelineName(title, in: CGRect(x: rect.minX + titleInset, y: rect.minY, width: max(0, rect.width - titleInset), height: min(GridSelectionItem.headerHeight, rect.height)), color: titleInk, visibleRect: tile, fontSize: GridSelectionItem.headerFontSize, context: &context)
     #endif
     }
@@ -6548,7 +7466,8 @@ private func drawTimelineItem(_ clip: AudioClip, track: Track, title: String, re
         waveContext.fill(wave, with: .color(waveColor))
         return
     }
-    if (track.kind == .timecode && !clip.isProjectionMedia) || track.kind == .video || (track.kind != .standard && clip.isProjectionMedia && ["mov", "mp4", "m4v", "avi", "mkv", "webm"].contains(URL(fileURLWithPath: clip.audioFile?.path ?? "").pathExtension.lowercased())) {
+    let fileWaveform = clip.audioMedia(on: track) != nil
+    if (track.kind == .timecode && !clip.isProjectionMedia) || (track.kind == .video && !fileWaveform) {
         let body = CGRect(x: rect.minX, y: rect.minY + GridSelectionItem.headerHeight, width: rect.width, height: max(0, rect.height - GridSelectionItem.headerHeight))
         if body.height >= 12 {
             let fileExtension = URL(fileURLWithPath: clip.audioFile?.path ?? "").pathExtension
@@ -6564,17 +7483,18 @@ private func drawTimelineItem(_ clip: AudioClip, track: Track, title: String, re
             let textRect = CGRect(x: rect.minX + 5, y: rect.minY + topInset, width: rect.width - 10, height: rect.height - topInset - 3)
             if compact { titleContext.clip(to: path) }
             titleContext.clip(to: Path(textRect))
-            titleContext.draw(ItemTextColors.view(text, fallback: .black).font(.jarasSystem(size: 12, weight: .semibold)), in: textRect)
+            let preview = TeleprompterChordNotation.gridPreview(text, at: clip.startTime, in: song)
+            titleContext.draw(ItemTextColors.view(preview, fallback: .black).font(.jarasSystem(size: 12, weight: .semibold)), in: textRect)
         }
         return
     }
-    guard drawWaveform || track.kind != .standard || mediaDirectory == nil || (clip.audioFile ?? track.audioFile) == nil else { return }
+    guard drawWaveform || !fileWaveform || mediaDirectory == nil else { return }
     let waveTop = rect.minY + min(GridSelectionItem.bodyInset, rect.height)
-    if let mediaDirectory, let file = clip.audioFile ?? track.audioFile, track.kind == .standard {
+    if fileWaveform, let mediaDirectory, let file = clip.audioFile ?? track.audioFile {
         for fragment in tempoSegments ?? [clip] {
             var waveformContext = context
             waveformContext.clip(to: path)
-            drawTimelineAudioWaveform(fragment, url: mediaDirectory.appendingPathComponent(file.path, isDirectory: false), rect: rect, waveTop: waveTop, scale: scale, tile: tile, waveColor: waveColor, context: &waveformContext, waveformOwner: waveformOwner)
+            drawTimelineAudioWaveform(fragment, url: mediaDirectory.projectMedia(file.path), rect: rect, waveTop: waveTop, scale: scale, tile: tile, waveColor: waveColor, context: &waveformContext, waveformOwner: waveformOwner)
         }
     } else {
     var channels = clip.waveformChannels.flatMap { $0.isEmpty ? nil : $0 } ?? [clip.waveform]
@@ -6961,27 +7881,30 @@ private struct RegionShortcut: NSViewRepresentable {
 final class RegionShortcutView: NSView {
     private static let owners = NSHashTable<RegionShortcutView>.weakObjects()
     var isCurrentProject: () -> Bool = { true }
-    /// Envelope editing shares the main project window. Its point deletion and
-    /// drag cancellation must reach the focused native editor before any global
-    /// track, item, region or transport action sees the same key.
+    /// Deliver local envelope edits before the shared timeline shortcuts.
     static func envelopeOwnsEditingKey(_ event: NSEvent) -> Bool {
-        event.type == .keyDown && [51, 117, 53].contains(event.keyCode) &&
-        event.modifierFlags.intersection([.shift, .command, .control, .option]).isEmpty &&
-        event.window?.firstResponder is AutomationLaneView
+        guard event.type == .keyDown, event.window?.firstResponder is AutomationLaneView else { return false }
+        if AutomationLaneView.clipboardKey(event) != nil { return true }
+        return [51, 117, 53].contains(event.keyCode) &&
+            event.modifierFlags.intersection([.shift, .command, .control, .option]).isEmpty
     }
     /// Menu commands and keyboard events must reach the same window-scoped
     /// editor, including when AppKit dispatches a key equivalent before keyDown.
     static func performClipboard(_ key: String) {
         guard let window = NSApp.keyWindow else { return }
         if window.firstResponder is NSTextView || window.firstResponder is NSTextField {
-            let selectors = ["c": "copy:", "x": "cut:", "v": "paste:"]
+            let selectors = ["c": "copy:", "x": "cut:", "v": "paste:", "a": "selectAll:"]
             if let action = selectors[key] { NSApp.sendAction(NSSelectorFromString(action), to: nil, from: nil) }
             return
         }
         guard window.attachedSheet == nil, window.sheetParent == nil, NSApp.modalWindow == nil,
-              !NativeTimelineInputGate.shared.isBlocked(window), ControlMappings.shared.editing == nil,
-              let owner = owners.allObjects.first(where: { $0.window === window && !$0.isHiddenOrHasHiddenAncestor && $0.isCurrentProject() }) else { return }
+              !NativeTimelineInputGate.shared.isBlocked(window), ControlMappings.shared.editing == nil else { return }
+        if let lane = window.firstResponder as? AutomationLaneView, key == "c" || key == "v" {
+            lane.performClipboard(key); return
+        }
+        guard let owner = owners.allObjects.first(where: { $0.window === window && !$0.isHiddenOrHasHiddenAncestor && $0.isCurrentProject() }) else { return }
         switch key {
+        case "a": _ = EditorSelectionRouter.shared.selectAll(in: window)
         case "c": _ = owner.copyItems?()
         case "x": _ = owner.moveItems?()
         case "v": owner.pasteItems?()
@@ -6996,6 +7919,7 @@ final class RegionShortcutView: NSView {
     /// Both native event monitors consult the same priority before the setlist.
     /// Window-scoped owners avoid stale selections from another project window.
     static func handleSelectedObjectsDelete(_ event: NSEvent) -> Bool {
+        if GridSelectionView.handleHeldElasticDelete(event) { return true }
         guard !envelopeOwnsEditingKey(event), !SetlistKeyView.ownsDelete(event), [51,117].contains(event.keyCode), event.modifierFlags.intersection([.shift,.command,.control,.option]).isEmpty,
               let owner = owners.allObjects.first(where: { $0.window != nil && $0.window === event.window && $0.acceptsDelete && !$0.isHiddenOrHasHiddenAncestor && $0.hasDeletionSelection?() == true }) else { return false }
         if !event.isARepeat { owner.delete?() }
@@ -7029,6 +7953,7 @@ final class RegionShortcutView: NSView {
         Self.owners.add(self)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if Self.envelopeOwnsEditingKey(event) { return event }
+            if LibraryKeyboardArea.handle(event) { return nil }
             guard let self, event.window === self.window, self.window?.isKeyWindow == true,
                   !self.isHiddenOrHasHiddenAncestor, self.isCurrentProject(),
                   self.window?.attachedSheet == nil,
@@ -7093,21 +8018,23 @@ private extension GridSelectionItem {
     private var rulerHeight: CGFloat = 0
     private var rowOffsets: [CGFloat] = []
     private var laneHeights: [CGFloat] = []
+    private var itemsLocked = false
     private var inverted = false
     private var value: GridSelectionLayout?
     func layout(key: TimelineRenderKey, content: AnyObject, rowHeight: CGFloat, rulerHeight: CGFloat,
-                rowOffsets: [CGFloat], laneHeights: [CGFloat], inverted: Bool = false,
+                rowOffsets: [CGFloat], laneHeights: [CGFloat], inverted: Bool = false, itemsLocked: Bool = false,
                 makeItems: () -> [GridSelectionItem]) -> GridSelectionLayout {
         let contentKey = TimelineContentKey(key)
-        if let value, self.key == contentKey, self.content === content, self.inverted == inverted, self.rowHeight == rowHeight, self.rulerHeight == rulerHeight,
+        if let value, self.key == contentKey, self.content === content, self.inverted == inverted && self.itemsLocked == itemsLocked, self.rowHeight == rowHeight, self.rulerHeight == rulerHeight,
            self.rowOffsets == rowOffsets, self.laneHeights == laneHeights { return value }
         let value: GridSelectionLayout
-        if let previous = self.value, self.key == contentKey, self.content === content, self.inverted == inverted {
+        if let previous = self.value, self.key == contentKey, self.content === content, self.inverted == inverted && self.itemsLocked == itemsLocked {
             value = previous.projectingRows(offsets: rowOffsets, laneHeights: laneHeights, top: rulerHeight)
         } else {
             value = GridSelectionLayout(items: makeItems(), timeCoordinates: true)
         }
         self.key = contentKey; self.content = content; self.rowHeight = rowHeight; self.rulerHeight = rulerHeight; self.value = value
+        self.itemsLocked = itemsLocked
         self.inverted = inverted; self.rowOffsets = rowOffsets; self.laneHeights = laneHeights
         return value
     }
@@ -7128,34 +8055,84 @@ private extension GridSelectionItem {
     private var scales: [Double] = []
     private var trackIDs: [UUID] = []
     private var trackClips: [[AudioClip]] = []
+    private var stackedRows: [Bool] = []
+    private var lyricRows: [Bool] = []
+    private var reservedLanes: [UUID: Int] = [:]
     private var programMinimumHeights: [CGFloat] = []
     private var compactRows: [Bool] = []
     private var envelopeCounts: [Int] = []
     private var rows: TrackRowLayout?
+    var trackContentHeight: CGFloat { rows?.totalHeight ?? 0 }
     private var leadingInset: CGFloat = 0
-    func layout(_ tracks: [Track], height: CGFloat, key: TimelineRenderKey, leadingInset: CGFloat = 0) -> TrackRowLayout {
-        let scales = tracks.map { TrackHeightGeometry.scale($0.heightScale) }
+    private var sourceTracks: [Track] = []
+    private var sourceScales: [Double] = []
+    private var sourceDefaultStack: Bool?
+    func layout(_ tracks: [Track], height: CGFloat, key: TimelineRenderKey, leadingInset: CGFloat = 0,
+                preview: [UUID: Double] = [:]) -> TrackRowLayout {
+        let defaultStack = StemLayoutPreferences.stacksByDefault
+        // Retaining the source array keeps this identity valid until a model edit
+        // changes its backing storage. A height gesture then only changes geometry.
+        let sameSource = sourceDefaultStack == defaultStack && self.key?.recordingRevision == key.recordingRevision &&
+            sourceTracks.withUnsafeBufferPointer { old in tracks.withUnsafeBufferPointer { new in
+                old.count == new.count && old.baseAddress == new.baseAddress
+            } }
+        if sameSource, let previous = rows {
+            var scales = sourceScales
+            for (track, scale) in preview {
+                if let row = trackIDs.firstIndex(of: track) { scales[row] = scale }
+            }
+            if self.height == height && self.leadingInset == leadingInset && self.scales == scales { return previous }
+            let next = TrackRowLayout(lanes: previous.lanes, baseHeight: height, scales: scales,
+                envelopeCounts: envelopeCounts, minimumHeights: programMinimumHeights, compact: compactRows, leadingInset: leadingInset)
+            self.height = height; self.scales = scales; self.leadingInset = leadingInset; rows = next
+            return next
+        }
+        sourceTracks = tracks; sourceDefaultStack = defaultStack
+        sourceScales = tracks.map { TrackHeightGeometry.scale($0.heightScale) }
+        let scales = preview.isEmpty ? sourceScales : tracks.map { TrackHeightGeometry.scale(preview[$0.id] ?? $0.heightScale) }
         let trackIDs = tracks.map(\.id)
         let trackClips = tracks.map(\.clips)
+        let stackedRows = tracks.map(\.usesStackedStems)
+        let lyricRows = tracks.map { $0.kind.isTeleprompter }
+        let recording = RecordingLaneLayout.shared
+        let newReservations = Dictionary(uniqueKeysWithValues: Set(recording.items.values.map(\.track)).map {
+            ($0, recording.count(for: $0, existing: 0))
+        })
         let minimumHeights = tracks.map { $0.kind == .programChange ? CGFloat($0.programChangeLaneCount * 24 + 8) : 0 }
         let envelopeCounts = tracks.map { $0.automation?.visibleEnvelopes.count ?? 0 }
         // The published song can change before its render revision reaches this view.
         // Row indices must always describe the exact track snapshot being rendered.
         // Live takes are outside the saved clip array. Their lane reservation
         // must invalidate rows immediately, before recording is committed.
-        let sameTrackLayout = self.key?.recordingRevision == key.recordingRevision &&
-            self.trackIDs == trackIDs && self.trackClips == trackClips && self.programMinimumHeights == minimumHeights && self.compactRows == tracks.map(\.allowsCompactMixerHeight)
+        let sameTrackLayout = self.reservedLanes == newReservations && self.lyricRows == lyricRows &&
+            self.stackedRows == stackedRows && self.trackIDs == trackIDs && self.trackClips == trackClips && self.programMinimumHeights == minimumHeights && self.compactRows == tracks.map(\.allowsCompactMixerHeight)
         if sameTrackLayout, self.height == height, self.scales == scales,
            self.envelopeCounts == envelopeCounts, self.leadingInset == leadingInset, let rows { return rows }
         let rows: TrackRowLayout
         if sameTrackLayout, let previous = self.rows {
             rows = TrackRowLayout(lanes: previous.lanes, baseHeight: height, scales: scales, envelopeCounts: envelopeCounts, minimumHeights: minimumHeights, compact: tracks.map(\.allowsCompactMixerHeight), leadingInset: leadingInset)
         } else {
-            rows = TrackRowLayout(tracks: tracks, baseHeight: height, leadingInset: leadingInset)
+            // Inserting a take changes the lane map on its destination track.
+            // Retain the maps for the remaining tracks, including their overlap order.
+            let previous = self.rows
+            let lanes = tracks.indices.map { index -> TrackLanes in
+                let id = trackIDs[index]
+                if let previous, self.trackIDs.indices.contains(index), self.trackIDs[index] == id,
+                   self.stackedRows[index] == stackedRows[index], self.lyricRows[index] == lyricRows[index],
+                   self.reservedLanes[id] == newReservations[id], self.trackClips[index] == trackClips[index] {
+                    return previous.lanes[index]
+                }
+                var layout = TrackLanes(track: tracks[index])
+                if let reserved = newReservations[id] { layout.reserveRecordingLanes(count: reserved) }
+                return layout
+            }
+            rows = TrackRowLayout(lanes: lanes, baseHeight: height, scales: scales, envelopeCounts: envelopeCounts,
+                minimumHeights: minimumHeights, compact: tracks.map(\.allowsCompactMixerHeight), leadingInset: leadingInset)
         }
         self.key = key; self.height = height; self.rows = rows; self.leadingInset = leadingInset
         self.scales = scales; self.trackIDs = trackIDs; self.envelopeCounts = envelopeCounts
-        self.trackClips = trackClips; self.programMinimumHeights = minimumHeights; self.compactRows = tracks.map(\.allowsCompactMixerHeight)
+        self.reservedLanes = newReservations; self.lyricRows = lyricRows
+        self.stackedRows = stackedRows; self.trackClips = trackClips; self.programMinimumHeights = minimumHeights; self.compactRows = tracks.map(\.allowsCompactMixerHeight)
         return rows
     }
 }
@@ -7183,6 +8160,7 @@ private extension GridSelectionItem {
 
 @MainActor private struct TrackRowLayout {
     let baseHeight: CGFloat
+    let uniformLimits: ClosedRange<CGFloat>
     let globalLimits: ClosedRange<CGFloat>
     let scales: [Double]
     let lanes: [TrackLanes]
@@ -7193,7 +8171,7 @@ private extension GridSelectionItem {
     let heights: [CGFloat]
     let offsets: [CGFloat]
     let totalHeight: CGFloat
-    init(tracks: [Track], baseHeight: CGFloat, leadingInset: CGFloat = 0) {
+    init(tracks: [Track], baseHeight: CGFloat, leadingInset: CGFloat = 0, preview: [UUID: Double] = [:]) {
         let recordingTracks = Set(RecordingLaneLayout.shared.items.values.map(\.track))
         let lanes = tracks.map { track in
             var layout = TrackLanes(track: track)
@@ -7202,19 +8180,24 @@ private extension GridSelectionItem {
             }
             return layout
         }
-        self.init(lanes: lanes, baseHeight: baseHeight, scales: tracks.map { TrackHeightGeometry.scale($0.heightScale) }, envelopeCounts: tracks.map { $0.automation?.visibleEnvelopes.count ?? 0 }, minimumHeights: tracks.map { $0.kind == .programChange ? CGFloat($0.programChangeLaneCount * 24 + 8) : 0 }, compact: tracks.map(\.allowsCompactMixerHeight), leadingInset: leadingInset)
+        self.init(lanes: lanes, baseHeight: baseHeight, scales: tracks.map { TrackHeightGeometry.scale(preview[$0.id] ?? $0.heightScale) }, envelopeCounts: tracks.map { $0.automation?.visibleEnvelopes.count ?? 0 }, minimumHeights: tracks.map { $0.kind == .programChange ? CGFloat($0.programChangeLaneCount * 24 + 8) : 0 }, compact: tracks.map(\.allowsCompactMixerHeight), leadingInset: leadingInset)
     }
     init(lanes: [TrackLanes], baseHeight: CGFloat, scales: [Double], envelopeCounts: [Int] = [], minimumHeights: [CGFloat] = [], compact: [Bool] = [], leadingInset: CGFloat = 0) {
         precondition(lanes.count == scales.count, "Track row lanes and scales must come from the same track snapshot")
         self.envelopeCounts = lanes.indices.map { envelopeCounts.indices.contains($0) ? envelopeCounts[$0] : 0 }
         self.lanes = lanes
         self.scales = scales
-        let limits = TrackHeightGeometry.globalLimits(scales: scales, laneCounts: lanes.map(\.count), current: Double(baseHeight), compact: compact)
+        let limits = TrackHeightGeometry.globalLimits(scales: scales, laneCounts: lanes.map(\.count), current: Double(baseHeight), compact: compact, desktop: TimelineTrackHeightLimits.desktop)
         globalLimits = CGFloat(limits.lowerBound)...CGFloat(limits.upperBound)
+        if scales.contains(where: { $0 != 1 }) {
+            let uniform = TrackHeightGeometry.globalLimits(scales: Array(repeating: 1, count: lanes.count),
+                laneCounts: lanes.map(\.count), current: Double(baseHeight), compact: compact, desktop: TimelineTrackHeightLimits.desktop)
+            uniformLimits = CGFloat(uniform.lowerBound)...CGFloat(uniform.upperBound)
+        } else { uniformLimits = globalLimits }
         let displayedHeight = min(globalLimits.upperBound, max(globalLimits.lowerBound, baseHeight))
         self.baseHeight = displayedHeight
         laneHeights = lanes.enumerated().map { index, lane in
-            CGFloat(TrackHeightGeometry.laneHeight(base: Double(displayedHeight), scale: scales[index], count: lane.count, allowsCompactHeight: compact.indices.contains(index) && compact[index]))
+            CGFloat(TrackHeightGeometry.laneHeight(base: Double(displayedHeight), scale: scales[index], count: lane.count, allowsCompactHeight: compact.indices.contains(index) && compact[index], desktop: TimelineTrackHeightLimits.desktop))
         }
         let counts = self.envelopeCounts, laneHeights = self.laneHeights
         audioHeights = lanes.indices.map { max(CGFloat(lanes[$0].count) * laneHeights[$0], minimumHeights.indices.contains($0) ? minimumHeights[$0] : 0) }
@@ -7225,6 +8208,11 @@ private extension GridSelectionItem {
         var running: CGFloat = leadingInset
         offsets = heights.map { value in defer { running += value }; return running }
         totalHeight = running
+    }
+    // The per-lane size is defined even when the track has no open envelopes.
+    // Only visible lanes should change the identity of a retained mixer row.
+    func visibleEnvelopeHeight(at index: Int) -> CGFloat {
+        envelopeCounts[index] > 0 ? envelopeHeights[index] : 0
     }
     func itemLaneRatio(_ clipID: UUID, track index: Int) -> CGFloat {
         CGFloat(lanes[index].count) / CGFloat(max(1, lanes[index].localCount(for: clipID)))
@@ -7271,10 +8259,11 @@ private struct TimelineHeader: View, Equatable {
             let scale = size.width / extent
             let lanes = cachedLanes ?? RegionLanes(parts: song.parts)
             let parentIDs = cachedParentIDs ?? Set(song.parts.compactMap(\.parentRegionID))
-            let regionHeight = CGFloat(lanes.count) * 16
+            let bands = TimelineHeaderBands(regionRows: lanes.count)
+            let regionRowHeight = TimelineHeaderBands.regionRowHeight
             for (index, part) in song.parts.enumerated() {
                 guard part.parentRegionID == nil else { continue }
-                let rect = CGRect(x: part.startTime * scale, y: CGFloat(lanes.lanes[part.id] ?? 0) * 16, width: max(1, (part.endTime - part.startTime) * scale), height: 16)
+                let rect = CGRect(x: part.startTime * scale, y: CGFloat(lanes.lanes[part.id] ?? 0) * regionRowHeight, width: max(1, (part.endTime - part.startTime) * scale), height: regionRowHeight)
                 guard rect.intersects(tile) else { continue }
                 context.fill(Path(roundedRect: rect, cornerRadius: rect.width >= 5 ? 2.5 : 0), with: .color(Color(hex: part.color ?? (index % 2 == 0 ? 0x705264 : 0x885965))))
                 var labelContext = context
@@ -7284,9 +8273,12 @@ private struct TimelineHeader: View, Equatable {
                 let identifier = TimelineStaticText.label(identifierText, style: .regionIdentifier, displayScale: displayScale)
                 let identifierWidth = identifier?.width ?? 1000
                 if rect.width >= identifierWidth + 8 {
-                    identifier?.draw(at: CGPoint(x: rect.maxX - 4, y: rect.minY + 2), trailing: true, context: &labelContext)
+                    if let identifier {
+                        identifier.draw(at: CGPoint(x: rect.maxX - 4, y: rect.midY - identifier.size.height / 2), trailing: true, context: &labelContext)
+                    }
                     let nameRect = CGRect(x: rect.minX, y: rect.minY, width: max(0, rect.width - identifierWidth - 8), height: rect.height)
-                    drawTimelineName(part.displayName, in: nameRect, color: .black, visibleRect: tile, context: &labelContext)
+                    drawTimelineName(part.displayName, in: nameRect, color: .black, visibleRect: tile,
+                        verticallyCentered: true, fontSize: TimelineHeaderBands.nameFontSize, context: &labelContext)
                 }
             }
             let markers = song.markers ?? []
@@ -7297,16 +8289,25 @@ private struct TimelineHeader: View, Equatable {
                 let x = TimelineVerticalInk.center(marker.position * scale, at: displayScale)
                 guard x + 5 >= tile.minX, x - 5 <= tile.maxX else { continue }
                 let color = Color(hex: marker.isTempo ? 0x999999 : marker.color).opacity(marker.unifiedRegionID != nil || marker.sourceRegionID != nil ? 1 : 0.45)
-                var stem = Path(); stem.move(to: CGPoint(x: x, y: marker.isTempo ? regionHeight + markerLaneHeight : regionHeight + 1)); stem.addLine(to: CGPoint(x: x, y: size.height))
+                let top = marker.isTempo ? bands.numberTop + bands.numberHeight : bands.regionLaneHeight + 1
+                var stem = Path(); stem.move(to: CGPoint(x: x, y: top)); stem.addLine(to: CGPoint(x: x, y: size.height))
                 context.stroke(stem, with: .color(color), style: StrokeStyle(lineWidth: TimelineVerticalInk.width(at: displayScale), dash: marker.isTempo ? [2, 3] : []))
             }
             #if !os(macOS)
-            let barTop = regionHeight + markerLaneHeight + tempoLaneHeight
-            for y in (0...lanes.count).map { CGFloat($0) * 16 + 0.5 } +
-                [regionHeight + markerLaneHeight + 0.5, barTop + 0.5,
-                 barTop + rulerNumberLaneHeight + 0.5, size.height - 0.5] {
+            let barTop = bands.numberTop
+            for y in bands.separators {
                 var line = Path(); line.move(to: CGPoint(x: 0, y: y)); line.addLine(to: CGPoint(x: size.width, y: y))
                 context.stroke(line, with: .color(JarasTheme.line), lineWidth: 1)
+            }
+            let tempoMarkers = markers.filter(\.isTempo)
+            let widths = Dictionary(uniqueKeysWithValues: tempoMarkers.map { marker in
+                (marker.id, Double(ceil(TimelineResolvedName.label(song.markerLabel(marker), context: context).width)))
+            })
+            let flags = TimelineMarker.flagWidths(tempoMarkers, scale: scale, widths: widths, regionEnds: [:])
+            let tempoHeads = tempoMarkers.compactMap { marker -> (TimelineMarker, CGRect)? in
+                guard let width = flags[marker.id], width >= 18 else { return nil }
+                let rect = CGRect(x: marker.position * scale, y: barTop + 1, width: width, height: rulerNumberLaneHeight - 2)
+                return rect.intersects(tile) ? (marker, rect) : nil
             }
             let sample = TimelineTimeRuler.labelSample(through: extent)
             let labelWidth = TimelineStaticText.label(sample, style: .timelineNumber, displayScale: displayScale).map { Double($0.size.width) }
@@ -7322,8 +8323,17 @@ private struct TimelineHeader: View, Equatable {
                 tick.addLine(to: CGPoint(x: x, y: barTop + barLaneHeight - pixel))
                 context.stroke(tick, with: .color(Color(hex: UInt32(primaryGridColor))), lineWidth: TimelineVerticalInk.width(at: displayScale))
                 if !mark.label.isEmpty, let label = TimelineStaticText.label(mark.label, style: .timelineNumber, displayScale: displayScale) {
-                    label.draw(at: CGPoint(x: x + 3, y: barTop + (rulerNumberLaneHeight - label.size.height) / 2), context: &context)
+                    let point = CGPoint(x: x + 3, y: barTop + (rulerNumberLaneHeight - label.size.height) / 2)
+                    if !tempoHeads.contains(where: { $0.1.intersects(CGRect(origin: point, size: label.size)) }) {
+                        label.draw(at: point, context: &context)
+                    }
                 }
+            }
+            for (marker, rect) in tempoHeads {
+                let head = Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 4)
+                context.fill(head, with: .color(JarasTheme.display))
+                context.stroke(head, with: .color(JarasTheme.line), lineWidth: 1)
+                drawTimelineName(song.markerLabel(marker), in: rect, color: .white, visibleRect: tile, centered: true, context: &context)
             }
             #endif
         }
@@ -7381,6 +8391,25 @@ private final class TimelineNativeRulerView: NSView {
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    private var tempoHeads: [CGRect] = []
+
+    func setTempoHeads(_ heads: [CGRect]) {
+        guard heads != tempoHeads else { return }
+        tempoHeads = heads
+        updateNumberVisibility()
+    }
+
+    private func updateNumberVisibility() {
+        guard !previousViewport.isNull else { return }
+        let disabled = CATransaction.disableActions()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.setDisableActions(disabled) }
+        for label in labels {
+            let frame = label.frame.offsetBy(dx: previousViewport.minX, dy: previousViewport.minY)
+            label.isHidden = tempoHeads.contains { $0.intersects(frame) }
+        }
+    }
+
     func update(_ value: TimelineNativeRuler) {
         guard let root = layer else { return }
         let scale = max(1, value.displayScale), pixel = 1 / scale
@@ -7449,6 +8478,7 @@ private final class TimelineNativeRulerView: NSView {
             count += 1
         }
         while labels.count > count { labels.removeLast().removeFromSuperlayer(); labelImages.removeLast() }
+        updateNumberVisibility()
         gridLayer.frame = rect; gridLayer.lineWidth = TimelineVerticalInk.width(at: scale); gridLayer.path = grid
         ticksLayer.frame = rect; ticksLayer.lineWidth = gridLayer.lineWidth; ticksLayer.path = path
     }
@@ -7466,8 +8496,9 @@ private struct TimelineMarkerLane: View {
         ViewportTimelineCanvas(visibleRect: visibleRect, synchronized: true, documentWidth: documentWidth, diagnosticName: "marker-lane", identity: TimelineTileIdentity(renderKey: renderKey, extent: extent, light: false)) { context, size, tile, waveformOwner in
             let scale = size.width / extent
             let markers = (song.markers ?? []).filter { $0.isTempo == tempoOnly }
+            let fontSize = TimelineHeaderBands.markerFontSize(tempo: tempoOnly)
             let widths = Dictionary(uniqueKeysWithValues: markers.map { marker in
-                let label = TimelineResolvedName.label(song.markerLabel(marker), context: context)
+                let label = TimelineResolvedName.label(song.markerLabel(marker), context: context, fontSize: fontSize)
                 return (marker.id, Double(ceil(label.width)))
             })
             let flags = TimelineMarker.flagWidths(markers, scale: scale, widths: widths, regionEnds: tempoOnly ? [:] : song.markerRegionEnds)
@@ -7478,7 +8509,7 @@ private struct TimelineMarkerLane: View {
                 guard let width = flags[marker.id] else { continue }
                 let x = marker.position * scale
                 let rect = CGRect(x: x - tile.minX,
-                                  y: 1, width: width, height: markerLaneHeight - 2)
+                                  y: 1, width: width, height: TimelineHeaderBands.markerHeight(tempo: tempoOnly) - 2)
                 guard rect.intersects(visible) else { continue }
                 if tempoOnly {
                     let display = Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 4)
@@ -7487,7 +8518,8 @@ private struct TimelineMarkerLane: View {
                     drawTimelineName(song.markerLabel(marker), in: rect, color: .white, visibleRect: visible, centered: true, context: &context)
                 } else {
                     drawMarkerFlag(marker, rect: rect, context: &context)
-                    drawTimelineName(song.markerLabel(marker), in: rect, color: .black, visibleRect: visible, context: &context)
+                    drawTimelineName(song.markerLabel(marker), in: rect, color: .black, visibleRect: visible,
+                        verticallyCentered: true, fontSize: fontSize, context: &context)
                 }
             }
         }
@@ -7563,7 +8595,9 @@ private func drawTimelineItemReadout(_ value: String, in rect: CGRect, context: 
     clipped.draw(label, at: CGPoint(x: rect.minX + 1, y: rect.midY), anchor: .leading)
 }
 
-private func drawTimelineName(_ name: String, in rect: CGRect, color: Color = JarasTheme.text, visibleRect: CGRect, centered: Bool = false, fontSize: CGFloat = 9, context: inout GraphicsContext) {
+private func drawTimelineName(_ name: String, in rect: CGRect, color: Color = JarasTheme.text, visibleRect: CGRect,
+                              centered: Bool = false, verticallyCentered: Bool = false,
+                              fontSize: CGFloat = 9, context: inout GraphicsContext) {
     let available = rect.width - 8
     guard available >= 10, rect.intersects(visibleRect) else { return }
     let drawingContext = context
@@ -7575,7 +8609,13 @@ private func drawTimelineName(_ name: String, in rect: CGRect, color: Color = Ja
     clipped.clip(to: Path(roundedRect: rect, cornerRadius: 3))
     var label = TimelineResolvedName.label(displayed, context: context, fontSize: fontSize).text
     label.shading = .color(color)
-    clipped.draw(label, at: centered ? CGPoint(x: rect.midX, y: rect.midY) : CGPoint(x: rect.minX + 4, y: rect.minY + 2), anchor: centered ? .center : .topLeading)
+    if centered {
+        clipped.draw(label, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
+    } else if verticallyCentered {
+        clipped.draw(label, at: CGPoint(x: rect.minX + 4, y: rect.midY), anchor: .leading)
+    } else {
+        clipped.draw(label, at: CGPoint(x: rect.minX + 4, y: rect.minY + 2), anchor: .topLeading)
+    }
 }
 
 private struct RegionBoundaryOverlay: View {
@@ -7592,7 +8632,7 @@ private struct RegionBoundaryOverlay: View {
                 let left = TimelineVerticalInk.center(part.startTime * scale, at: displayScale) - originX
                 let right = TimelineVerticalInk.center(part.endTime * scale, at: displayScale) - originX
                 guard right >= -6, left <= size.width + 6 else { continue }
-                let top = CGFloat((lanes.lanes[part.id] ?? 0) + 1) * 16
+                let top = CGFloat((lanes.lanes[part.id] ?? 0) + 1) * TimelineHeaderBands.regionRowHeight
                 let color = Color(hex: part.color ?? (index % 2 == 0 ? 0x705264 : 0x885965))
                 var path = Path()
                 for x in [left, right] where x >= -6 && x <= size.width + 6 {
@@ -7661,6 +8701,7 @@ private struct TimelineTileIdentity: Equatable {
     var trackHeights: [CGFloat] = []
     var rulerHeight: CGFloat = 0
     var selectedClips: Set<UUID> = []
+    var nativeAudioItems: Set<UUID> = []
     var waveformPreview: ItemWaveformPreview.State? = nil
     var waveformRevision: UInt64 = 0
     var missingAudioPaths: Set<String> = []
@@ -7712,6 +8753,13 @@ private enum TimelineCanvasCoverage {
     static let horizontalBucket: CGFloat = 512
     static let verticalBand: CGFloat = 256
     static let verticalPublishStep: CGFloat = 512
+
+    static func containsVerticalViewport(_ prepared: CGRect, viewport: CGRect, documentHeight: CGFloat) -> Bool {
+        let margin = verticalBand / 4
+        return prepared.minY <= max(0, viewport.minY - margin) &&
+            prepared.maxY >= min(documentHeight, viewport.maxY + margin)
+    }
+
     static func preparedRect(visibleRect: CGRect, documentSize: CGSize) -> CGRect {
         let left = min(documentSize.width, max(0, floor(visibleRect.minX / horizontalBucket) * horizontalBucket - horizontalBucket))
         let top = min(documentSize.height, max(0, floor(visibleRect.minY / verticalBand) * verticalBand - verticalBand))
@@ -7839,6 +8887,34 @@ private final class ClipDragView: NSView {
     }
 }
 #else
+struct TouchWaveLFOOverlay: View {
+    let item: GridSelectionItem
+    let changed: (WaveLFOEnvelope, Bool) -> Void
+    @State private var wavePreview: WaveLFOEnvelope?
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if let envelope = item.waveLFO {
+                let points = item.wavePoints(wavePreview ?? envelope)
+                if !points.isEmpty {
+                    Path { path in path.addLines(points) }.stroke(Color.cyan, lineWidth: 1.5).allowsHitTesting(false)
+                    ForEach((1...4).filter { $0 != 2 || points[1] != points[2] }, id: \.self) { index in
+                        Circle().fill(Color.cyan).frame(width: 7, height: 7).padding(6).contentShape(Rectangle())
+                            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("WaveLFOItem"))
+                                .onChanged { drag in
+                                    let next = item.draggedWave(envelope, handle: index, point: drag.location)
+                                    wavePreview = next; changed(next, false)
+                                }
+                                .onEnded { drag in
+                                    let next = item.draggedWave(envelope, handle: index, point: drag.location)
+                                    wavePreview = nil; changed(next, true)
+                                })
+                            .position(points[index])
+                    }
+                }
+            }
+        }.coordinateSpace(name: "WaveLFOItem")
+    }
+}
 private struct ClipDragInput: View {
     @GestureState private var touching = false
     @State private var active: TimelineItemTouchGesture?
@@ -7850,6 +8926,7 @@ private struct ClipDragInput: View {
     let select: (Bool) -> Void
     let resize: (Bool, CGFloat, Bool) -> Void
     let fade: (Bool, Double, Bool) -> Void
+    var editWave: (WaveLFOEnvelope, Bool) -> Void = { _, _ in }
     var mute: (() -> Void)? = nil
     var cancel: () -> Void = {}
     let update: (CGSize, CGFloat, Bool) -> Void
@@ -7870,7 +8947,8 @@ private struct ClipDragInput: View {
                 }.buttonStyle(.plain).accessibilityLabel("Mute item")
                     .offset(x: rect.minX, y: rect.minY)
             }
-            if item.editable, item.duration > 0 {
+            if item.waveLFO != nil { TouchWaveLFOOverlay(item: localItem, changed: editWave) }
+            if item.editable, item.showsFadeHandles, item.duration > 0 {
                 if localItem.fadeIn > 0 || localItem.fadeOut > 0 { TimelineTouchFadeCurves(item: localItem) }
                 ForEach([true, false], id: \.self) { left in
                     if let handle = localItem.fadeHandleRect(left) {
@@ -7929,17 +9007,55 @@ private struct ClipDragInput: View {
 }
 #endif
 
-private struct TimelineMovementLockButtonStyle: ButtonStyle {
-    let locked: Bool
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.jarasSystem(size: 10, weight: .semibold))
-            .foregroundStyle(locked ? Color.black : JarasTheme.text)
-            .frame(width: 24, height: 21)
-            .background(locked ? JarasTheme.yellow.opacity(configuration.isPressed ? 0.75 : 1)
-                : JarasTheme.text.opacity(configuration.isPressed ? 0.24 : 0.12))
-            .clipShape(RoundedRectangle(cornerRadius: 3))
-            .contentShape(Rectangle())
+struct TimelineLockSelector: View {
+    let show: ShowController
+    let height: CGFloat
+    @Environment(\.desktopEditingStripDensity) private var density
+    private var showsTitle: Bool { density.showsLockTitle }
+    @ObservedObject private var updates: ShowProjectPresentation
+    @State private var showingOptions = false
+
+    init(show: ShowController, height: CGFloat = TimelineEditingBarMetrics.controlHeight) {
+        self.show = show
+        self.height = height
+        _updates = ObservedObject(wrappedValue: show.projectPresentation)
+    }
+
+    var body: some View {
+        let locked = show.timelineMovementLocked
+        HStack(spacing: 0) {
+            Button { show.setTimelineMovementLocked(!locked) } label: {
+                HStack(spacing: 5) {
+                    ControlIcon(name: locked ? "lock" : "unlock", active: false, size: 16, tintable: true)
+                    if showsTitle {
+                        Text(verbatim: "Lock")
+                            .font(.jarasSystem(size: TimelineEditingBarMetrics.labelSize, weight: .semibold))
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+                .accessibilityLabel("Lock")
+                .accessibilityIdentifier("timeline-movement-lock")
+                .accessibilityValue(locked ? "Locked" : "Unlocked")
+                .accessibilityAddTraits(locked ? .isSelected : [])
+            Button { showingOptions.toggle() } label: {
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                    .frame(width: 18, height: height).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+                .accessibilityLabel("Lock options")
+                .popover(isPresented: $showingOptions) {
+                    let options = TimelineLockOptionsView(show: show)
+                    #if os(iOS)
+                    if #available(iOS 16.4, *) { options.presentationCompactAdaptation(.popover) }
+                    else { options }
+                    #else
+                    options
+                    #endif
+                }
+        }
+        .foregroundStyle(locked ? Color.black : JarasTheme.text)
+        .frame(width: showsTitle ? 74 : 42, height: height)
+        .background(locked ? JarasTheme.yellow : Color(hex: 0x454545), in: RoundedRectangle(cornerRadius: 6))
+        .onChange(of: show.snapshot.project.id) { _ in showingOptions = false }
     }
 }
 
@@ -8022,28 +9138,31 @@ private struct TimelineDraggableMarkerLayer: View {
             // transparent Canvas here still creates a display list on every
             // zoom frame, including completely empty projects.
             if !markers.isEmpty {
+            let laneHeight = TimelineHeaderBands.markerHeight(tempo: tempoOnly)
+            let fontSize = TimelineHeaderBands.markerFontSize(tempo: tempoOnly)
             ViewportTimelineCanvas(visibleRect: viewport, synchronized: true, documentWidth: extent * scale, diagnosticName: "marker-lines", identity: TimelineTileIdentity(renderKey: key, extent: extent, light: false)) { context, size, tile, waveformOwner in
                 let widths = Dictionary(uniqueKeysWithValues: markers.map { marker in
-                    (marker.id, Double(ceil(TimelineResolvedName.label(song.markerLabel(marker), context: context).width)))
+                    (marker.id, Double(ceil(TimelineResolvedName.label(song.markerLabel(marker), context: context, fontSize: fontSize).width)))
                 })
                 let displays = TimelineMarker.flagWidths(markers, scale: scale, widths: widths, regionEnds: ends)
                 let visible = tile
                 for marker in markers {
                     let x = TimelineVerticalInk.center(marker.position * scale, at: displayScale)
                     if x >= tile.minX - 1, x <= tile.maxX + 1 {
-                        var line = Path(); line.move(to: CGPoint(x: x, y: markerLaneHeight)); line.addLine(to: CGPoint(x: x, y: size.height))
+                        var line = Path(); line.move(to: CGPoint(x: x, y: laneHeight)); line.addLine(to: CGPoint(x: x, y: size.height))
                         context.stroke(line, with: .color(Color(hex: tempoOnly ? 0x999999 : marker.color).opacity(marker.unifiedRegionID != nil || marker.sourceRegionID != nil ? 1 : 0.45)), style: StrokeStyle(lineWidth: TimelineVerticalInk.width(at: displayScale), dash: tempoOnly ? [2, 3] : []))
                     }
                     let headWidth = displays[marker.id] ?? 0
                     let rect = CGRect(x: x,
-                                      y: 1, width: headWidth, height: markerLaneHeight - 2)
+                                      y: 1, width: headWidth, height: laneHeight - 2)
                     guard rect.intersects(visible) else { continue }
                     if tempoOnly {
                         let display = Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 4)
                         context.fill(display, with: .color(JarasTheme.display))
                         context.stroke(display, with: .color(JarasTheme.line), lineWidth: 1)
                     } else { drawMarkerFlag(marker, rect: rect, context: &context) }
-                    drawTimelineName(song.markerLabel(marker), in: rect, color: tempoOnly ? .white : .black, visibleRect: visible, centered: tempoOnly, context: &context)
+                    drawTimelineName(song.markerLabel(marker), in: rect, color: tempoOnly ? .white : .black, visibleRect: visible,
+                        centered: tempoOnly, verticallyCentered: true, fontSize: fontSize, context: &context)
                 }
             }.allowsHitTesting(false)
             MarkerEditTargets(song: displayedSong, markers: markers, scale: scale, viewport: viewport, facesLeft: false,
@@ -8055,7 +9174,7 @@ private struct TimelineDraggableMarkerLayer: View {
                     if ended { preview = moved; move(moved) }
                     else { preview = moved }
                 })
-                .frame(maxWidth: .infinity, alignment: .leading).frame(height: markerLaneHeight)
+                .frame(maxWidth: .infinity, alignment: .leading).frame(height: laneHeight)
             }
         }.onChange(of: song.id) { _ in preview = nil }
         .onChange(of: song.markers) { markers in
@@ -8067,7 +9186,12 @@ private struct TimelineDraggableMarkerLayer: View {
 /// Hit targets use one fixed font, so zoom and scrolling do not change these
 /// metrics. Bound the shared cache; edited labels naturally receive a new key.
 private final class MarkerTargetLabelWidths {
-    static let shared = MarkerTargetLabelWidths()
+    static let shared = MarkerTargetLabelWidths { label in
+        Double((label as NSString).size(withAttributes: [
+            .font: NSFont.jarasSystemFont(ofSize: TimelineHeaderBands.nameFontSize, weight: .medium)
+        ]).width)
+    }
+    static let tempo = MarkerTargetLabelWidths()
     private let cache = NSCache<NSString, NSNumber>()
     private let measure: (String) -> Double
     init(measure: @escaping (String) -> Double = { label in
@@ -8271,14 +9395,14 @@ private struct MarkerEditTargets: View {
     var body: some View {
         let targets = MarkerTargetGeometry.visible(markers, scale: scale, viewport: viewport, facesLeft: facesLeft,
             regionEnds: markers.first?.isTempo == true ? [:] : song.markerRegionEnds,
-            draggingID: draggingID, label: song.markerLabel)
+            draggingID: draggingID, labels: markers.first?.isTempo == true ? .tempo : .shared, label: song.markerLabel)
         ZStack(alignment: .topLeading) {
             ForEach(targets) { target in
                 let marker = target.marker
                 MarkerEditAnchor(normalCursor: !marker.isTempo && marker.sourceRegionID == nil && marker.unifiedRegionID == nil, edit: { edit(marker) }, delete: {
                     if marker.unifiedRegionID == nil, marker.sourceRegionID == nil { delete(marker.id) }
                 }, seek: { seek(marker) }, drag: song.canDragMarker(marker) ? drag.map { action in { delta, ended in action(marker, delta, ended) } } : nil)
-                    .frame(width: target.width, height: markerLaneHeight)
+                    .frame(width: target.width, height: TimelineHeaderBands.markerHeight(tempo: marker.isTempo))
                     .offset(x: target.left)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -8287,16 +9411,7 @@ private struct MarkerEditTargets: View {
 #endif
 
 func drawMarkerFlag(_ marker: TimelineMarker, rect: CGRect, context: inout GraphicsContext) {
-    if marker.isSection {
-        var shape = Path()
-        shape.move(to: CGPoint(x: rect.minX, y: rect.midY))
-        shape.addLine(to: CGPoint(x: rect.minX + min(7, rect.width / 2), y: rect.minY))
-        shape.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        shape.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        shape.addLine(to: CGPoint(x: rect.minX + min(7, rect.width / 2), y: rect.maxY))
-        shape.closeSubpath()
-        context.fill(shape, with: .color(Color(hex: marker.color)))
-    } else if marker.sourceRegionID != nil || marker.unifiedRegionID != nil {
+    if marker.sourceRegionID != nil || marker.unifiedRegionID != nil {
         let shape = Path(roundedRect: rect.insetBy(dx: 0.6, dy: 0.6), cornerRadius: 3)
         context.fill(shape, with: .color(Color(hex: marker.color)))
         context.stroke(shape, with: .color(JarasTheme.yellow), lineWidth: 1.2)
@@ -8351,6 +9466,7 @@ private struct ItemTunerEditor: View {
                     }
                 }
             }.frame(height: min(300, CGFloat(max(1, clips.count)) * 58))
+                .disabled(!show.tunerInputAllowed).opacity(show.tunerInputAllowed ? 1 : 0.45)
             HStack { Spacer(); Button("Close") { dismiss() }.keyboardShortcut(.defaultAction) }
         }.padding(20).frame(width: 440).background(JarasTheme.panel).foregroundStyle(JarasTheme.text)
     }

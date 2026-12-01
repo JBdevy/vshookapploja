@@ -114,6 +114,9 @@ final class TimelineTrackHeightMotion {
         }
         lastInput = now
         guard !running else { return }
+        // Fractional or clamped input can accumulate without invalidating any
+        // viewport or starting a display link.
+        guard requested?.rounded() != current else { return }
         // A wheel can target the project while a teleprompter or FX window
         // remains key. Follow the input's window for display and modal checks.
         window = NSApp?.currentEvent?.window ?? NSApp?.keyWindow
@@ -123,8 +126,6 @@ final class TimelineTrackHeightMotion {
             MainActor.assumeIsolated { NativeSidebarResizeActivity.shared.begin(owner: owner) }
         }
         commit()
-        // Fractional input accumulates without scheduling idle layout work.
-        guard requested?.rounded() != current else { releaseRetainedLayouts(); return }
         if #available(macOS 14.0, *), let host = window?.contentView, window?.isVisible == true {
             let target = TimelineDisplayLinkTarget { [weak self] in self?.tick() }
             let link = host.displayLink(target: target, selector: #selector(TimelineDisplayLinkTarget.tick))
@@ -189,22 +190,62 @@ struct TimelineTrackHeightResponse {
     }
 }
 
-/// Shift (or Command/Control) + wheel changes all row heights over the mixer.
+/// Publish a group of row-height changes at most once per frame. Selection
+/// and document changes finish the old input before accepting a new target.
+final class TimelineSelectedHeightMotion {
+    private var selection = Set<UUID>()
+    private var session: UUID?
+    private var points = 0.0
+    private var lastFrame = 0.0
+    private var timer: Timer?
+    private var apply: ((Double) -> Void)?
+
+    func change(points delta: Double, selection: Set<UUID>, session: UUID, apply: @escaping (Double) -> Void) {
+        guard delta.isFinite, delta != 0, !selection.isEmpty else { return }
+        if self.session != session || self.selection != selection || points * delta < 0 { flush() }
+        self.session = session
+        self.selection = selection
+        self.apply = apply
+        points += delta
+        let delay = 1.0/60 - (ProcessInfo.processInfo.systemUptime - lastFrame)
+        if delay <= 0 { flush() }
+        else if timer == nil {
+            let next = Timer(timeInterval: delay, repeats: false) { [weak self] _ in self?.flush() }
+            timer = next
+            RunLoop.main.add(next, forMode: .common)
+        }
+    }
+    func flush() {
+        timer?.invalidate(); timer = nil
+        let amount = points, update = apply
+        points = 0; apply = nil
+        guard amount != 0 else { return }
+        lastFrame = ProcessInfo.processInfo.systemUptime
+        update?(amount)
+    }
+    deinit { timer?.invalidate() }
+}
+
+/// Shift resizes the selection. Command or Control resizes all rows.
 struct TimelineMixerHeightWheelInput: NSViewRepresentable {
     let change: (Double, Bool) -> Void
+    var changeSelected: ((Double) -> Bool)? = nil
     func makeNSView(context: Context) -> TimelineMixerHeightWheelView { TimelineMixerHeightWheelView() }
-    func updateNSView(_ view: TimelineMixerHeightWheelView, context: Context) { view.change = change }
+    func updateNSView(_ view: TimelineMixerHeightWheelView, context: Context) { view.change = change; view.changeSelected = changeSelected }
 }
 final class TimelineMixerHeightWheelView: NSView, NativeTimelineInputObserver {
     private let layoutProfile = TimelineLayoutDiagnostics.make("mixer-height-input")
     var change: ((Double, Bool) -> Void)?
+    var changeSelected: ((Double) -> Bool)?
     private var response = TimelineTrackHeightResponse()
     private var monitor: Any?
+    private var selectedHeightMomentum = false
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
         response.reset()
+        selectedHeightMomentum = false
         guard window != nil else { return }
         NativeTimelineInputGate.shared.add(self)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
@@ -212,18 +253,30 @@ final class TimelineMixerHeightWheelView: NSView, NativeTimelineInputObserver {
         }
     }
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
-    func timelineInputGateChanged(blocked: Bool) { if blocked { response.reset() } }
+    func timelineInputGateChanged(blocked: Bool) { if blocked { response.reset(); selectedHeightMomentum = false } }
     @discardableResult func handle(_ event: NSEvent) -> Bool {
-        if event.window === window, event.phase.contains(.began) { response.reset() }
         guard event.window === window, window?.attachedSheet == nil,
-              !NativeTimelineInputGate.shared.isBlocked(window),
-              !event.modifierFlags.intersection([.command, .control, .shift]).isEmpty,
-              event.momentumPhase.isEmpty, event.scrollingDeltaY != 0,
-              !isHiddenOrHasHiddenAncestor,
+              !NativeTimelineInputGate.shared.isBlocked(window), !isHiddenOrHasHiddenAncestor,
               visibleRect.contains(convert(event.locationInWindow, from: nil)) else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .control, .shift, .option])
+        if event.phase.contains(.began) { selectedHeightMomentum = false }
+        if !event.momentumPhase.isEmpty && selectedHeightMomentum {
+            if event.momentumPhase.contains(.ended) { selectedHeightMomentum = false }
+            return true
+        }
+        if modifiers.contains(.option) || modifiers.isEmpty { return false }
+        let selectedOnly = modifiers == .shift
+        let delta = selectedOnly && event.scrollingDeltaY == 0 ? event.scrollingDeltaX : event.scrollingDeltaY
+        guard event.momentumPhase.isEmpty, delta.isFinite, delta != 0 else { return selectedOnly }
+        if event.phase.contains(.began) { response.reset() }
         layoutProfile?.event("input-received", view: self, input: event)
-        let factor = response.factor(delta: Double(event.scrollingDeltaY), timestamp: event.timestamp,
+        let factor = response.factor(delta: Double(delta), timestamp: event.timestamp,
             begins: event.phase.contains(.began), precise: event.hasPreciseScrollingDeltas)
+        if selectedOnly {
+            selectedHeightMomentum = event.hasPreciseScrollingDeltas
+            _ = changeSelected?(factor)
+            return true
+        }
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) { change?(factor, !event.hasPreciseScrollingDeltas) }
@@ -248,6 +301,7 @@ struct TimelineTrackHeightResizeInput: NSViewRepresentable {
     let scrollView: () -> NSScrollView?
     let mixerWidth: CGFloat
     let interactionBlocked: Bool
+    var controlExclusions: ((NSView) -> [CGRect])? = nil
     let change: (UUID, Double, Bool) -> Void
     let cancel: () -> Void
     func makeNSView(context: Context) -> TimelineTrackHeightResizeView { TimelineTrackHeightResizeView() }
@@ -255,6 +309,7 @@ struct TimelineTrackHeightResizeInput: NSViewRepresentable {
         view.compactRows = compactRows
         view.change = change; view.cancelled = cancel
         view.scrollView = scrollView
+        view.controlExclusions = controlExclusions
         view.configure(project: project, song: song, tracks: tracks, offsets: offsets, heights: heights,
                        laneCounts: laneCounts, scales: scales, baseHeight: baseHeight, top: top,
                        verticalOffset: verticalOffset, mixerWidth: mixerWidth, blocked: interactionBlocked)
@@ -276,6 +331,7 @@ final class TimelineTrackHeightResizeView: NSView, NativeTimelineInputObserver, 
     var change: ((UUID, Double, Bool) -> Void)?
     var cancelled: (() -> Void)?
     var scrollView: (() -> NSScrollView?)?
+    var controlExclusions: ((NSView) -> [CGRect])?
     private weak var observedClip: NSClipView?
     private var clipObserver: NSObjectProtocol?
     private var currentVerticalOffset: CGFloat { scrollView?()?.contentView.bounds.minY ?? verticalOffset }
@@ -341,7 +397,10 @@ final class TimelineTrackHeightResizeView: NSView, NativeTimelineInputObserver, 
         let index = lower - 1
         if index >= 0 {
             let first = offsets[index], last = first + heights[index]
-            if heights[index] > 0 && y >= max(first, last - 6) && y < last { return index }
+            if heights[index] > 0 && y >= max(first, last - 6) && y < last {
+                if controlExclusions?(self).contains(where: { $0.contains(point) }) == true { return nil }
+                return index
+            }
         }
         return nil
     }
@@ -354,14 +413,33 @@ final class TimelineTrackHeightResizeView: NSView, NativeTimelineInputObserver, 
         observeScroll()
         guard acceptsInput else { return }
         let verticalOffset = currentVerticalOffset
+        let exclusions = controlExclusions?(self) ?? []
         for index in tracks.indices where offsets.indices.contains(index) && heights.indices.contains(index) && heights[index] > 0 {
             let footerHeight = min(6, heights[index])
             let band = CGRect(x: 0, y: top + offsets[index] + heights[index] - verticalOffset - footerHeight,
                               width: max(0, min(bounds.width, mixerWidth)), height: footerHeight)
                 .intersection(visibleRect).intersection(CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top)))
             guard !band.isEmpty else { continue }
-            addCursorRect(band, cursor: .resizeUpDown)
+            for rect in Self.resizeRects(in: band, excluding: exclusions) {
+                addCursorRect(rect, cursor: .resizeUpDown)
+            }
         }
+    }
+    static func resizeRects(in band: CGRect, excluding controls: [CGRect]) -> [CGRect] {
+        var rects = [band]
+        for control in controls where control.intersects(band) {
+            rects = rects.flatMap { rect -> [CGRect] in
+                let covered = rect.intersection(control)
+                guard !covered.isEmpty else { return [rect] }
+                return [
+                    CGRect(x: rect.minX, y: rect.minY, width: covered.minX - rect.minX, height: rect.height),
+                    CGRect(x: covered.maxX, y: rect.minY, width: rect.maxX - covered.maxX, height: rect.height),
+                    CGRect(x: covered.minX, y: rect.minY, width: covered.width, height: covered.minY - rect.minY),
+                    CGRect(x: covered.minX, y: covered.maxY, width: covered.width, height: rect.maxY - covered.maxY)
+                ].filter { !$0.isEmpty }
+            }
+        }
+        return rects
     }
     override func mouseDown(with event: NSEvent) {
         guard drag == nil, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
@@ -377,7 +455,7 @@ final class TimelineTrackHeightResizeView: NSView, NativeTimelineInputObserver, 
     override func mouseDragged(with event: NSEvent) {
         guard acceptsInput else { cancelDrag(); return }
         guard var drag else { return }
-        let limits = TrackHeightGeometry.laneLimits(count: drag.count, allowsCompactHeight: drag.compact)
+        let limits = TrackHeightGeometry.laneLimits(count: drag.count, allowsCompactHeight: drag.compact, desktop: true)
         let travel = Double((drag.startY - event.locationInWindow.y) / max(0.01, abs(convert(NSSize(width: 1, height: 1), to: nil).height)))
         let lane = min(limits.upperBound, max(limits.lowerBound, ((Double(drag.height) + travel) / Double(drag.count)).rounded()))
         let scale = min(TrackHeightGeometry.maximumScale, max(TrackHeightGeometry.minimumScale, lane / drag.denominator))
@@ -566,8 +644,11 @@ final class TimelineWheelView: NSView, NativeTimelineInputObserver {
             guard let self, let clip else { return }
             // Native clip hooks normally prepare before movement. Keep the
             // notification fallback synchronous for other NSClipView hosts.
-            if let grid = clip.superview as? GridNativeScrollView, grid.zoomAnchor != nil { return }
-            if self.publishHorizontalOffset(clip.bounds.minX) { clip.documentView?.layoutSubtreeIfNeeded() }
+            let grid = clip.superview as? GridNativeScrollView
+            if grid?.zoomAnchor != nil { return }
+            if self.publishHorizontalOffset(clip.bounds.minX) && grid?.requiresHostedHorizontalLayout?() != false {
+                clip.documentView?.layoutSubtreeIfNeeded()
+            }
         }
     }
     var verticalOffsetChanged: ((CGFloat) -> Void)?
@@ -594,6 +675,7 @@ final class TimelineWheelView: NSView, NativeTimelineInputObserver {
     var cursorX: CGFloat?
     var modelUnitWidth: Double?
     var changeZoom: ((Double, CGFloat) -> Void)?
+    var changeSelectedHeight: ((Double) -> Bool)?
     var changeTrackHeight: ((Double, Bool) -> Void)?
     private var zoomPersistenceTimer: Timer?
     private var pendingSavedZoom: Double?
@@ -688,6 +770,7 @@ final class TimelineWheelView: NSView, NativeTimelineInputObserver {
     }
     private var monitor: Any?
     private var trackpadHorizontal: Bool?
+    private var selectedHeightMomentum = false
     private var trackpadVerticalMomentum = false
     private var horizontalLimiter = HorizontalScrollLimiter()
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -755,8 +838,9 @@ final class TimelineWheelView: NSView, NativeTimelineInputObserver {
             origin.x = min(max(rect.minX, x), max(rect.minX, rect.maxX - clip.bounds.width))
         }
         if let y { origin.y = min(max(0, y), max(0, document.frame.height - clip.bounds.height)) }
-        if let grid = view as? GridNativeScrollView { grid.prepareHorizontalViewport(at: origin.x) }
-        else if x != nil, publishHorizontalOffset(origin.x) { document.layoutSubtreeIfNeeded() }
+        guard origin != clip.bounds.origin else { return }
+        // The native clip prepares the axis that actually moved in scroll(to:).
+        if x != nil, !(view is GridNativeScrollView), publishHorizontalOffset(origin.x) { document.layoutSubtreeIfNeeded() }
         clip.scroll(to: origin)
         view.reflectScrolledClipView(clip)
     }
@@ -764,18 +848,36 @@ final class TimelineWheelView: NSView, NativeTimelineInputObserver {
         let views = scrollViews
         guard let horizontal = views.first else { return false }
         let delta = abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) ? event.scrollingDeltaY : event.scrollingDeltaX
-        let shifting = event.modifierFlags.contains(.shift)
-        let scrollingVertically = event.modifierFlags.contains(.option)
-        if event.momentumPhase.isEmpty && event.phase.contains(.began) { trackpadVerticalMomentum = false }
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let scrollingVertically = modifiers.contains(.option)
+        if event.momentumPhase.isEmpty && event.phase.contains(.began) { trackpadVerticalMomentum = false; selectedHeightMomentum = false }
+        if !event.momentumPhase.isEmpty, selectedHeightMomentum {
+            if event.momentumPhase.contains(.ended) { selectedHeightMomentum = false }
+            return true
+        }
+        if modifiers == .shift {
+            stopZoomUpdates()
+            trackpadVerticalMomentum = false
+            if event.momentumPhase.isEmpty {
+                selectedHeightMomentum = event.hasPreciseScrollingDeltas
+                let heightDelta = event.scrollingDeltaY == 0 ? event.scrollingDeltaX : event.scrollingDeltaY
+                if heightDelta.isFinite && heightDelta != 0 {
+                    let factor = heightResponse.factor(delta: Double(heightDelta), timestamp: event.timestamp,
+                        begins: event.phase.contains(.began), precise: event.hasPreciseScrollingDeltas)
+                    _ = changeSelectedHeight?(factor)
+                }
+            }
+            return true
+        }
         if scrollingVertically && event.hasPreciseScrollingDeltas && !event.phase.isEmpty { trackpadVerticalMomentum = true }
         defer {
             if event.momentumPhase.contains(.ended) || event.phase.contains(.cancelled) { trackpadVerticalMomentum = false }
         }
-        let movement = delta * (event.hasPreciseScrollingDeltas ? (shifting ? 2 : 1) : (shifting ? 54 : 18))
+        let movement = delta * (event.hasPreciseScrollingDeltas ? 1 : 18)
         let heldLeftWheel = pressedMouseButtons & 1 != 0 && !event.hasPreciseScrollingDeltas &&
             event.momentumPhase.isEmpty &&
             event.modifierFlags.intersection([.command, .control, .shift, .option]).isEmpty
-        if !event.modifierFlags.intersection([.command, .control]).isEmpty {
+        if !scrollingVertically && !modifiers.intersection([.command, .control]).isEmpty {
             stopZoomUpdates()
             if event.phase.contains(.began) { heightResponse.reset() }
             if event.momentumPhase.isEmpty, event.scrollingDeltaY != 0 {
@@ -784,17 +886,19 @@ final class TimelineWheelView: NSView, NativeTimelineInputObserver {
             }
         } else if scrollingVertically || (!event.momentumPhase.isEmpty && trackpadVerticalMomentum) {
             stopZoomUpdates()
-            let amount = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 18)
-            if amount.isFinite, amount != 0, let vertical = views.dropFirst().first {
-                scroll(vertical, y: vertical.contentView.bounds.minY - amount)
+            if event.scrollingDeltaY != 0, let vertical = views.dropFirst().first {
+                // Peeking into the AppKit queue can run the window's layout
+                // observers inside this handler. Let AppKit coalesce display.
+                let amount = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 18)
+                if amount.isFinite { scroll(vertical, y: vertical.contentView.bounds.minY - amount) }
             }
-        } else if shifting || heldLeftWheel {
+        } else if heldLeftWheel {
             takeHorizontalControl(horizontal)
-            if heldLeftWheel, delta != 0, let window {
+            if delta != 0, let window {
                 // A ruler/item press must not activate on release after panning.
                 NativeTimelineInputGate.shared.cancelPendingClicks(for: window)
             }
-            let limited = horizontalLimiter.limit(movement, timestamp: event.timestamp, begins: event.phase.contains(.began), speed: shifting ? 12600 : 4200)
+            let limited = horizontalLimiter.limit(movement, timestamp: event.timestamp, begins: event.phase.contains(.began), speed: 4200)
             let origin = horizontal.contentView.bounds.minX
             let target = origin - limited
             if horizontal.documentView != nil, target + horizontal.contentView.bounds.width > horizontal.contentView.documentRect.maxX - 160 { extend?() }
@@ -992,6 +1096,7 @@ final class TimelineRulerView: NSView, NativeTimelineInputObserver {
     private var inputWidth: CGFloat { documentWidth ?? bounds.width }
     var markerCursor: (NSEvent) -> NSCursor? = { _ in nil }
     var seek: ((Double, Bool) -> Void)?
+    var seekOnPress: (() -> Bool)?
     var selectTime: ((Double, Double) -> Void)?
     var selectedTime: (() -> (Double, Double)?)?
     var resizeTime: ((Double, Bool) -> Void)?
@@ -1006,6 +1111,7 @@ final class TimelineRulerView: NSView, NativeTimelineInputObserver {
     private var startY: CGFloat = 0
     private var previousX: CGFloat = 0
     private var dragging = false
+    private var soughtOnPress = false
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil { NativeTimelineInputGate.shared.add(self) }
@@ -1048,6 +1154,8 @@ final class TimelineRulerView: NSView, NativeTimelineInputObserver {
         previousX = event.locationInWindow.x
         dragging = false
         selectionEdge = areaEdge(event)
+        soughtOnPress = selectionEdge == nil && seekOnPress?() == true
+        if soughtOnPress { seek?(fraction(event), event.modifierFlags.contains(.shift)) }
     }
     override func mouseDragged(with event: NSEvent) {
         if selectionStart != nil { rightMouseDragged(with: event); return }
@@ -1082,7 +1190,7 @@ final class TimelineRulerView: NSView, NativeTimelineInputObserver {
         if hypot(event.locationInWindow.x - startX, event.locationInWindow.y - startY) >= 3 { dragging = true }
         if let selectionEdge {
             if dragging { resizeTime?(fraction(event), selectionEdge) }
-        } else if !dragging { seek?(fraction(event), event.modifierFlags.contains(.shift)) }
+        } else if !dragging && !soughtOnPress { seek?(fraction(event), event.modifierFlags.contains(.shift)) }
         selectionEdge = nil
         self.startX = nil
         dragging = false

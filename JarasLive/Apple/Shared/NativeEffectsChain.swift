@@ -95,12 +95,19 @@ final class NativeEffectsChain {
             if mediaDirectory != oldValue { triggerSamplePaths.removeAll(); settings = nil }
         }
     }
-    var triggerTailDuration: Double {
+    var sampleEffectTailDuration: Double {
         guard let settings else { return 0 }
         return settings.effectKeys.reduce(0) { total, key in
-            guard settings.kind(of: key) == "CatLive Trigger", settings.isEnabled(key),
-                  let node = key == "CatLive Trigger" ? trigger : instanceNodes[key] as? AVAudioUnitEffect else { return total }
-            return total + JarasDynamics.triggerSampleDuration(node)
+            guard settings.isEnabled(key) else { return total }
+            switch settings.kind(of: key) {
+            case "CatLive Trigger":
+                guard let node = key == "CatLive Trigger" ? trigger : instanceNodes[key] as? AVAudioUnitEffect else { return total }
+                return total + JarasDynamics.triggerSampleDuration(node)
+            case NativeFXSettings.reverbConvolution:
+                return total + (creativeNodes[key]?.auAudioUnit.tailTime ?? 0)
+            default:
+                return total
+            }
         }
     }
     private var triggerSamplePaths: [String: String] = [:]
@@ -159,23 +166,49 @@ final class NativeEffectsChain {
     private var creativeNodes: [String: AVAudioUnitEffect] = [:]
     private func configureCreativeEffects(_ next: NativeFXSettings) {
         for key in next.effectKeys {
-            guard let kind = NativeCreativeEffect(rawValue: next.kind(of: key)) else { continue }
+            let name = next.kind(of: key)
+            let isConvolution = name == NativeFXSettings.reverbConvolution
+            let kind = NativeCreativeEffect(rawValue: name)
+            guard isConvolution || kind != nil else { continue }
             let value = next.settings(for: key)
             let node: AVAudioUnitEffect
             if let existing = creativeNodes[key] {
                 if settings?.settings(for: key) == value { continue }
                 node = existing
             } else {
-                guard let index = NativeCreativeEffect.allCases.firstIndex(of: kind) else { continue }
-                node = JarasCreativeEffects.makeEffect(index + 1)
+                if isConvolution { node = JarasConvolution.makeNode() }
+                else {
+                    guard let kind, let index = NativeCreativeEffect.allCases.firstIndex(of: kind) else { continue }
+                    node = JarasCreativeEffects.makeEffect(index + 1)
+                }
                 creativeNodes[key] = node
                 engine?.attach(node)
                 if kind == .divisionGate { JarasCreativeEffects.setTempoMap(node, points: externalTempoPoints) }
             }
-            let parameters = value.creativeParameters(kind) ?? [:]
-            JarasCreativeEffects.configure(node, enabled: value.isEnabled(kind.rawValue),
-                parameters: kind.parameters.map { NSNumber(value: parameters[$0.key] ?? $0.initial) })
+            if let kind {
+                let parameters = value.creativeParameters(kind) ?? [:]
+                JarasCreativeEffects.configure(node, enabled: value.isEnabled(kind.rawValue),
+                    parameters: kind.parameters.map { NSNumber(value: parameters[$0.key] ?? $0.initial) })
+            } else {
+                configureConvolution(node, settings: value)
+            }
         }
+    }
+    private static let convolutionPresets = NativeConvolutionSettings.presets.map {
+        Bundle.main.url(forResource: $0, withExtension: "wav", subdirectory: "ConvolutionIR")
+    }
+    private func configureConvolution(_ node: AVAudioUnitEffect, settings: NativeFXSettings) {
+        let parameters = settings.convolutionParameters
+        let response: URL?
+        if let path = parameters.impulsePath {
+            response = mediaDirectory?.appendingPathComponent(path, isDirectory: false)
+        } else if Self.convolutionPresets.indices.contains(parameters.preset) {
+            response = Self.convolutionPresets[parameters.preset]
+        } else {
+            response = nil
+        }
+        JarasConvolution.configure(node, enabled: settings.convolutionEnabled == true,
+                                   mix: Float(parameters.mix / 100), response: response)
     }
     var hasClockedEffects: Bool {
         #if os(macOS)
@@ -222,7 +255,8 @@ final class NativeEffectsChain {
     private func configureInstances(_ next: NativeFXSettings, rate: Double) {
         for instance in next.instances ?? [] where next.inserted.contains(instance.effectKey) {
             let key = instance.effectKey, value = instance.settings
-            guard DrummerPadKind(rawValue: instance.kind) == nil, instance.kind != "Arpeggiator", instance.kind != "CatSynth", NativeCreativeEffect(rawValue: instance.kind) == nil else { continue }
+            guard DrummerPadKind(rawValue: instance.kind) == nil, instance.kind != "Arpeggiator", instance.kind != "CatSynth",
+                  instance.kind != NativeFXSettings.reverbConvolution, NativeCreativeEffect(rawValue: instance.kind) == nil else { continue }
             let node: AVAudioNode
             if let existing = instanceNodes[key] { node = existing }
             else {
@@ -337,6 +371,25 @@ final class NativeEffectsChain {
     var externalError: Error?
     private var failedExternalPlugins: [String: (ExternalPlugin, Error)] = [:]
     private var instrumentMIDIInput = false
+    private var araTimeline: NSDictionary?
+    private var appliedARATimeline: NSDictionary?
+    private var araPlaybackAllowed = false
+    var hasARATimeline: Bool { araTimeline != nil }
+
+    func configureARATimeline(_ timeline: NSDictionary?) {
+        if let timeline, timeline.isEqual(araTimeline) { return }
+        if timeline == nil && araTimeline == nil { return }
+        araTimeline = timeline
+        araPlaybackAllowed = false
+        failedExternalPlugins.removeAll()
+        for node in externalNodes.values { JarasVST3.araPlayback(node, allowed: false) }
+    }
+
+    func allowARAPlayback(_ allowed: Bool) {
+        guard araPlaybackAllowed != allowed else { return }
+        araPlaybackAllowed = allowed
+        for node in externalNodes.values { JarasVST3.araPlayback(node, allowed: allowed) }
+    }
     #endif
     private var externalTempoSections: [TimelineTempoSection]?
     private var externalTempoPoints: [[String: NSNumber]] = []
@@ -344,7 +397,7 @@ final class NativeEffectsChain {
         guard externalTempoSections != sections else { return }
         externalTempoSections = sections
         externalTempoPoints = sections.map { ["seconds": NSNumber(value: $0.start), "bpm": NSNumber(value: $0.bpm),
-            "beats": NSNumber(value: $0.beats), "unit": NSNumber(value: $0.unit)] }
+            "beats": NSNumber(value: $0.beats), "unit": NSNumber(value: $0.unit), "bpmSlope": NSNumber(value: $0.bpmSlope)] }
         for node in gateNodes { JarasCreativeEffects.setTempoMap(node, points: externalTempoPoints) }
         #if os(macOS)
         for node in externalNodes.values { JarasVST3.setTempoMap(node, points: externalTempoPoints) }
@@ -383,10 +436,11 @@ final class NativeEffectsChain {
               let index = settings?.externalPlugins?.firstIndex(where: { $0.id == plugin.id }) else { return }
         settings?.externalPlugins?[index].componentState = plugin.componentState
         settings?.externalPlugins?[index].controllerState = plugin.controllerState
+        settings?.externalPlugins?[index].araState = plugin.araState
         JarasVST3.rememberCapturedState(source, identifier: plugin.id,
-            component: plugin.componentState, controller: plugin.controllerState)
+            component: plugin.componentState, controller: plugin.controllerState, ara: plugin.araState)
     }
-    func prepareExternal(_ plugin: ExternalPlugin) throws -> AVAudioUnitEffect {
+    func prepareExternal(_ plugin: ExternalPlugin, timeline: NSDictionary? = nil) throws -> AVAudioUnitEffect {
         let node: AVAudioUnitEffect
         if let existing = externalNodes[plugin.id] { node = existing }
         else {
@@ -403,8 +457,11 @@ final class NativeEffectsChain {
         // so the processor must receive its owning graph's mode explicitly.
         let offline = engine?.isInManualRenderingMode == true && engine?.manualRenderingMode == .offline
         if node.auAudioUnit.isRenderingOffline != offline { node.auAudioUnit.isRenderingOffline = offline }
-        let data = try JSONEncoder().encode([plugin])
-        try JarasVST3.configure(node, plugins: JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? [])
+        let data = try JSONEncoder().encode(plugin)
+        var description = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+        description["araTimeline"] = timeline
+        try JarasVST3.configure(node, plugins: [description])
+        JarasVST3.araPlayback(node, allowed: araPlaybackAllowed)
         JarasVST3.instrumentMIDIInput(node, enabled: instrumentMIDIInput)
         if externalTempoSections != nil { JarasVST3.setTempoMap(node, points: externalTempoPoints) }
         JarasVST3.setSequence(node, notes: !midiSequenceInstrumentsOnly || plugin.category.contains("Instrument") ? midiSequenceNotes : [])
@@ -453,17 +510,36 @@ final class NativeEffectsChain {
     }
     var output: AVAudioNode { outputDestination ?? outputMix }
     func setSourceChannelMode(_ mode: Int) { JarasEqualizer.setInputChannelMode(equalizer, mode: Int32(mode)) }
+    static func overlapEnvelopes(for track: Track) -> [String: Data] {
+        guard UserDefaults.standard.bool(forKey: StemLayoutPreferences.crossfadeKey), track.usesStackedStems else { return [:] }
+        let entries: [[Any]] = track.clips.compactMap { clip in
+            guard clip.duration > 0, clip.muted != true, clip.midi == nil, clip.text == nil, !clip.isImage,
+                  (clip.audioFile ?? track.audioFile) != nil else { return nil }
+            return [clip.id.uuidString.lowercased(), clip.startTime, clip.startTime + clip.duration]
+        }
+        return entries.count > 1 ? JarasEqualizer.overlapEnvelopes(entries) : [:]
+    }
+    private var overlapEnvelope: Data?
+    func setOverlapEnvelope(_ envelope: Data?) {
+        guard overlapEnvelope != envelope else { return }
+        overlapEnvelope = envelope
+        JarasEqualizer.setOverlapEnvelope(equalizer, data: envelope)
+    }
     private var itemFadeClock: (position: Double, host: UInt64, sample: Double) = (0, 0, 0)
+    var trackWaveLFO: WaveLFOEnvelope?
     func configureItemFade(_ clip: AudioClip, position: Double, hostTime: UInt64 = 0, sampleTime: Double = 0) {
         itemFadeClock = (position - (clip.fadeTimelineStart ?? clip.startTime), hostTime, sampleTime)
         updateItemFade(clip)
     }
     func updateItemFade(_ clip: AudioClip) {
+        let wave = clip.effectiveWaveLFO(inheriting: trackWaveLFO)
         JarasEqualizer.setInputFade(equalizer, fadeIn: clip.fadeIn ?? 0, fadeOut: clip.fadeOut ?? 0,
                                     fadeInCurve: clip.fadeInCurve ?? 0, fadeInSCurve: clip.fadeInSCurve ?? 1,
                                     fadeOutCurve: clip.fadeOutCurve ?? 0, fadeOutSCurve: clip.fadeOutSCurve ?? 1,
                                     duration: clip.fadeTimelineDuration ?? clip.duration, position: itemFadeClock.position,
-                                    hostTime: itemFadeClock.host, sampleTime: itemFadeClock.sample)
+                                    hostTime: itemFadeClock.host, sampleTime: itemFadeClock.sample,
+                                    waveEnabled: wave != nil, attack: wave?.attack ?? 0, hold: wave?.hold ?? 0, decay: wave?.decay ?? 0,
+                                    sustain: wave?.sustain ?? 1, release: wave?.release ?? 0)
     }
     func setPlaybackBoundary(_ host: UInt64 = 0) { JarasEqualizer.setPlaybackBoundary(equalizer, hostTime: host) }
     func setSourcePolarity(_ inverted: Bool) { JarasEqualizer.setPolarity(equalizer, inverted: inverted) }
@@ -620,8 +696,10 @@ final class NativeEffectsChain {
         observe(observedEffects)
     }
     func resetTails() {
-        for node in nodes { node.auAudioUnit.reset() }
-        for node in instanceNodes.values { (node as? AVAudioUnit)?.auAudioUnit.reset() }
+        for node in nodes where !JarasRequestNativePlaybackReset(node) { node.auAudioUnit.reset() }
+        for case let node as AVAudioUnit in instanceNodes.values where !JarasRequestNativePlaybackReset(node) {
+            node.auAudioUnit.reset()
+        }
         meterTime = 0; meterCache.removeAll(keepingCapacity: true)
         delayAnalysisPeaks.removeAll(keepingCapacity: true)
     }
@@ -653,7 +731,9 @@ final class NativeEffectsChain {
         let rate = max(8000, format?.sampleRate ?? equalizer.outputFormat(forBus: 0).sampleRate)
         #if os(macOS)
         let retained = Set((next.externalPlugins ?? []).filter { next.inserted.contains($0.effectKey) }.map(\.id))
-        guard next != settings || rate != sampleRate || Set(externalNodes.keys).union(failedExternalPlugins.keys) != retained else { return }
+        let araTimelineChanged = araTimeline !== appliedARATimeline
+        guard next != settings || rate != sampleRate || araTimelineChanged ||
+                Set(externalNodes.keys).union(failedExternalPlugins.keys) != retained else { return }
         #else
         guard next != settings || rate != sampleRate else { return }
         #endif
@@ -664,10 +744,14 @@ final class NativeEffectsChain {
         failedExternalPlugins = failedExternalPlugins.filter { retained.contains($0.key) }
         for plugin in next.externalPlugins ?? [] where next.inserted.contains(plugin.effectKey) {
             let failed = failedExternalPlugins[plugin.id]
+            let itemScoped = araTimeline?["itemScoped"] as? Bool == true
+            let first = itemScoped ? plugin.usesARA : next.inserted.first == plugin.effectKey
+            let previouslyFirst = settings?.inserted.first == plugin.effectKey
             if plugin != settings?.externalPlugins?.first(where: { $0.id == plugin.id }) || rate != sampleRate ||
+                (first && araTimelineChanged) || (!itemScoped && araTimeline != nil && first != previouslyFirst) ||
                 (externalNodes[plugin.id] == nil && failed?.0 != plugin) {
                 do {
-                    _ = try prepareExternal(plugin)
+                    _ = try prepareExternal(plugin, timeline: first ? araTimeline : nil)
                     failedExternalPlugins[plugin.id] = nil
                 } catch {
                     // One broken insert must never prevent a later instrument
@@ -677,6 +761,7 @@ final class NativeEffectsChain {
                 }
             }
         }
+        appliedARATimeline = araTimeline
         externalError = (next.externalPlugins ?? []).compactMap { failedExternalPlugins[$0.id]?.1 }.first
         #endif
         if next.inserted.contains("Pitch"), pitch == nil {
@@ -772,7 +857,10 @@ final class NativeEffectsChain {
         for (key, node) in instanceNodes {
             let enabled = effects.contains(key)
             switch settings?.kind(of: key) {
-            case "EQ": JarasEqualizer.setAnalysisEnabled(node as! AVAudioUnitEffect, enabled: enabled)
+            case "EQ":
+                let eq = node as! AVAudioUnitEffect
+                JarasEqualizer.setAnalysisEnabled(eq, enabled: enabled)
+                JarasEqualizer.setOutputMeteringEnabled(eq, enabled: enabled)
             case "Compressor", "Limiter": JarasDynamics.setCompressorMeteringEnabled(node as! AVAudioUnitEffect, enabled: enabled)
             case "Reverb", "CatLive Trigger", "Cat Gate":
                 JarasDynamics.setAnalysisEnabled(node as! AVAudioUnitEffect, input: true, enabled: enabled)
@@ -781,6 +869,7 @@ final class NativeEffectsChain {
             }
         }
         JarasEqualizer.setAnalysisEnabled(equalizer, enabled: effects.contains("EQ"))
+        JarasEqualizer.setOutputMeteringEnabled(equalizer, enabled: effects.contains("EQ"))
         JarasDynamics.setCompressorMeteringEnabled(compressor, enabled: effects.contains("Compressor"))
         if let limiter { JarasDynamics.setCompressorMeteringEnabled(limiter, enabled: effects.contains("Limiter")) }
         if let reverb = reverbNode {
@@ -859,6 +948,11 @@ final class NativeEffectsChain {
         let output = JarasEqualizer.analysisFrame(equalizer, input: false)
         guard input != nil || output != nil else { return nil }
         return EQAnalysisFrame(input: input, output: output, sampleRate: equalizer.outputFormat(forBus: 0).sampleRate)
+    }
+    func takeEQOutputPeaks(_ effect: String) -> SIMD2<Double> {
+        let eq = (instanceNodes[effect] as? AVAudioUnitEffect) ?? equalizer
+        return SIMD2(Double(JarasEqualizer.takeOutputPeak(eq, channel: 0)),
+                     Double(JarasEqualizer.takeOutputPeak(eq, channel: 1)))
     }
     func effectPeaks(_ effect: String) -> [Float] {
         if let node = instanceNodes[effect] {

@@ -19,7 +19,7 @@ def declaration(marker):
     return source[start:end].replace('private func ', 'func ', 1).replace('private struct ', 'struct ', 1)
 fixture = Path('Tests/Apple/IpadSetlistBlockDeletionTests.swift').read_text()
 fixture = fixture.replace('// PRODUCTION_NATIVE_SETLIST_REMOVAL', declaration('private struct NativeSetlistRemoval'))
-methods = ['selectSetlistEntry', 'prepareNativeSetlistDrag', 'deleteNativeSelection', 'requestNativeSetlistRemoval', 'confirmNativeSetlistRemoval', 'remoteSetlistBlockNumber', 'performRemoteBlockMIDI']
+methods = ['selectSetlistEntry', 'prepareNativeSetlistDrag', 'deleteNativeSelection', 'requestNativeRegionRemoval', 'requestNativeSetlistRemoval', 'confirmNativeSetlistRemoval', 'remoteSetlistBlockNumber', 'performRemoteBlockMIDI']
 if 'private func resetSetlistBrowsing(' in source:
     methods.append('resetSetlistBrowsing')
     fixture = fixture.replace('nativeKeyboardBrowsing', 'setlistBrowsing')

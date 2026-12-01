@@ -1,6 +1,9 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import AVFoundation
+#if os(iOS)
+import Combine
+#endif
 #if os(macOS)
 import AppKit
 import AudioToolbox
@@ -34,7 +37,7 @@ extension UTType {
     let multitrack = MultitrackPresentation()
     func dropAtNativeGrid(_ providers: [NSItemProvider], position: Double, track: UUID?) -> Bool {
         guard let song = show.current else { return false }
-        return importAudio(providers, start: position, track: track, song: song.id, layout: .separateTracks)
+        return dropAtGrid(providers, start: position, track: track, song: song.id, layout: .separateTracks)
     }
     private func importLyrics(_ providers: [NSItemProvider], at position: Double, song: UUID, project: UUID) {
         busy = true
@@ -98,12 +101,17 @@ extension UTType {
     @Published var projectTabIndex = 0
 
     #if os(iOS)
-    enum NativePicker: String, Identifiable { case project, projectFile, projectFolder, reaper, logic, package, packageDestination, stems, trackAudio, trackMedia, storage, temporaryDestination; var id: String { rawValue } }
+    enum NativePicker: String, Identifiable { case project, projectFile, projectFolder, reaper, logic, package, packageDestination, stems, trackAudio, trackMedia, storage; var id: String { rawValue } }
     @Published var nativePicker: NativePicker?
     @Published var nativePackagePrompt: PortableProjectImportPrompt?
     @Published private(set) var nativeStorageDirectory: URL?
     @Published private(set) var nativeStorageNeedsAccess = false
     private static let nativeStorageBookmarksKey = "jaras.nativeStorageBookmarks"
+    static var nativeFileBrowserBookmarks: [Data] {
+        let defaults = UserDefaults.standard
+        return (defaults.array(forKey: nativeStorageBookmarksKey) as? [Data] ?? [])
+            + (defaults.array(forKey: "jaras.nativeImportedProjectBookmarks") as? [Data] ?? [])
+    }
     private var restoredNativeStorageBookmarks: [Data] = []
     private var nativeStorageScopes: [URL] = []
     private var afterNativeStorage: (() -> Void)?
@@ -176,6 +184,7 @@ extension UTType {
                     try ProjectMigration.save(result, to: destination)
                     return result
                 }.value
+                if isReaper { UserDefaults.standard.set(false, forKey: StemLayoutPreferences.stackedKey) }
                 warnings = result.warnings.map { JarasLocalization.string($0) }
                 let missing = ProjectAudioRecovery.missingPaths(in: result.project, directory: destination.deletingLastPathComponent())
                 if missing.isEmpty {
@@ -309,12 +318,14 @@ extension UTType {
         }
     }
     private func receiveNativeStorage(_ root: URL) {
+        let resume = afterNativeStorage
+        afterNativeStorage = nil
         let scoped = root.startAccessingSecurityScopedResource()
         guard scoped else { error = "Could not access the selected folder."; return }
         busy = true; status = "Preparing external project folder…"; error = ""
         Task {
             var retained = false
-            var resume: (() -> Void)?
+            var preparedStorage = false
             defer { if !retained { root.stopAccessingSecurityScopedResource() } }
             do {
                 if ready { try await show.saveForClosing() }
@@ -351,14 +362,16 @@ extension UTType {
                 recent = recent.map { prepared.movedDocuments[$0.standardizedFileURL] ?? $0 }
                 for document in prepared.documents where !recent.contains(document) { recent.append(document) }
                 persistRecentProjects()
-                resume = afterNativeStorage; afterNativeStorage = nil
+                preparedStorage = true
             } catch { self.error = error.localizedDescription }
-            busy = false; status = ""; resume?()
+            busy = false; status = ""
+            if preparedStorage { resume?() }
         }
     }
     @Published var nativeNamePrompt = false
     @Published var nativeProjectName = ""
-    private var nativePendingCreation: (scan: StemScan?, detectBPM: Bool, recordingChannels: Int?)?
+    private var nativePendingCreation: (scan: StemScan?, detectBPM: Bool, recordingChannels: Int?, copyMedia: Bool)?
+    var nativeNamingTemporarySave: Bool { isTemporary && nativePendingCreation == nil }
     private var nativeScopedFolders: [URL] = []
     private var nativeAudioTarget: (session: UUID, song: UUID, track: UUID, position: Double)?
     func chooseNativeTrackAudio(_ track: UUID) {
@@ -389,8 +402,11 @@ extension UTType {
         nativePicker = nil
         if kind == .project || kind == .projectFile || kind == .reaper || kind == .logic { if let url = urls.first { receiveNativeProject(url) }; return }
         if kind == .projectFolder { if let url = urls.first { receiveNativeProjectFolder(url) } else { cancelNativeProjectOpen() }; return }
-        if kind == .temporaryDestination { if let root = urls.first { receiveTemporaryDestination(root) }; return }
-        if kind == .storage { if let root = urls.first { receiveNativeStorage(root) }; return }
+        if kind == .storage {
+            if let root = urls.first { receiveNativeStorage(root) }
+            else { cancelNativePicker(kind: .storage) }
+            return
+        }
         if kind == .packageDestination { if let root = urls.first { receiveNativePackageDestination(root) }; return }
         if kind == .trackAudio || kind == .trackMedia {
             guard let target = nativeAudioTarget else { return }
@@ -413,24 +429,29 @@ extension UTType {
         folders = urls; folderReview = urls
         confirmFolders(urls)
     }
-    func confirmNativeStemImport(detectBPM: Bool) {
+    func confirmNativeStemImport(detectBPM: Bool, copyMedia: Bool = true) {
         guard let scan, !scan.folders.isEmpty else { error = "Select folders containing audio files."; return }
         guard !busy, !TrackRecording.shared.recording, !TrackRecording.shared.busy else {
             error = "Finish recording and pending operations before importing audio."; return
         }
         guard show.canControl() else { error = "Project editing is not available right now."; return }
         error = ""
-        if adding { finish(scan: scan, detectBPM: detectBPM, destination: nil) }
+        if adding { finish(scan: scan, detectBPM: detectBPM, destination: nil, copyMedia: copyMedia) }
         else {
-            nativePendingCreation = (scan, detectBPM, nil)
+            nativePendingCreation = (scan, detectBPM, nil, copyMedia)
             confirmNativeProjectName(presentPrompt: false)
         }
     }
     func confirmNativeProjectName(presentPrompt: Bool = true) {
-        if isTemporary && nativePendingCreation == nil {
-            do { _ = try ProjectName.validated(nativeProjectName) }
+        if nativeNamingTemporarySave {
+            guard let directory = nativeTemporarySaveDirectory() else { return }
+            let name: String
+            do { name = try ProjectName.validated(nativeProjectName) }
             catch { self.error = error.localizedDescription; nativeNamePrompt = true; return }
-            nativePicker = .temporaryDestination; return
+            let destination = ProjectDirectoryPolicy.availableFolder(named: name, in: directory)
+                .appendingPathComponent(name).appendingPathExtension("jl")
+            Task { await promoteTemporary(to: destination) }
+            return
         }
         guard let pending = nativePendingCreation else { return }
         let name = nativeProjectName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -444,7 +465,7 @@ extension UTType {
         }
         let directory = ProjectDirectoryPolicy.availableFolder(named: name, in: storage)
         nativePendingCreation = nil
-        finish(scan: pending.scan, detectBPM: pending.detectBPM, destination: directory.appendingPathComponent(name).appendingPathExtension("jl"), recordingChannels: pending.recordingChannels)
+        finish(scan: pending.scan, detectBPM: pending.detectBPM, destination: directory.appendingPathComponent(name).appendingPathExtension("jl"), recordingChannels: pending.recordingChannels, copyMedia: pending.copyMedia)
     }
     func cancelNativeProjectName() { nativePendingCreation = nil }
     #endif
@@ -594,8 +615,50 @@ extension UTType {
         let project: UUID
         let session: UUID
     }
+    #if os(iOS)
+    private static func loadNativeDrop(_ provider: NSItemProvider) -> Future<URL, Error> {
+        // Future starts immediately. SwiftUI requires the request to begin
+        // before onDrop returns, even though the data may arrive later.
+        Future { complete in
+            if provider.hasItemConformingToTypeIdentifier(WorkspaceBrowserFileTransfer.type.identifier) {
+                WorkspaceBrowserFileTransfer.load(provider, completion: complete)
+            } else if provider.hasItemConformingToTypeIdentifier(LibrarySamplerTransfer.type.identifier) {
+                _ = provider.loadDataRepresentation(forTypeIdentifier: LibrarySamplerTransfer.type.identifier) { data, error in
+                    if let url = LibrarySamplerTransfer.url(data) { complete(.success(url)) }
+                    else { complete(.failure(error ?? ProjectError.invalid("Could not read the dropped file."))) }
+                }
+            } else if provider.canLoadObject(ofClass: NSURL.self) {
+                _ = provider.loadObject(ofClass: NSURL.self) { item, error in
+                    if let url = item as? URL, url.isFileURL { complete(.success(url)) }
+                    else { complete(.failure(error ?? ProjectError.invalid("Could not read the dropped file."))) }
+                }
+            } else {
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, error in
+                    complete(Result {
+                        if let error { throw error }
+                        let url: URL?
+                        if let value = item as? URL { url = value }
+                        else if let value = item as? Data { url = URL(dataRepresentation: value, relativeTo: nil) }
+                        else if let value = item as? String { url = URL(string: value) }
+                        else { url = nil }
+                        guard let url, url.isFileURL else { throw ProjectError.invalid("Could not read the dropped file.") }
+                        return url
+                    })
+                }
+            }
+        }
+    }
+    #endif
     @Published var pendingAudioDrop: PendingAudioDrop?
-    func importAudio(_ providers: [NSItemProvider], start: Double, track: UUID?, song: UUID, layout: AudioDropLayout? = nil, gap: Double = 0) -> Bool {
+    func dropAtGrid(_ providers: [NSItemProvider], start: Double, track: UUID?, song: UUID,
+                    layout: AudioDropLayout? = nil) -> Bool {
+        importAudio(providers, start: start, track: track, song: song,
+                    layout: track != nil && providers.count > 1 ? .separateTracks : layout,
+                    followsGridRows: true)
+    }
+
+    func importAudio(_ providers: [NSItemProvider], start: Double, track: UUID?, song: UUID, layout: AudioDropLayout? = nil,
+                     gap: Double = 0, followsGridRows: Bool = false) -> Bool {
         guard show.canControl(), ready, !busy, !providers.isEmpty, let destination = currentURL,
               let arrangement = show.snapshot.project.songs.first(where: { $0.id == song }) else { return false }
         let projectID = show.snapshot.project.id
@@ -611,15 +674,32 @@ extension UTType {
             pendingAudioDrop = PendingAudioDrop(providers: providers, start: start, track: track, song: song, project: projectID, session: show.projectSessionID)
             return true
         }
-        let targets = track.flatMap { id in arrangement.tracks.contains { $0.id == id } ? [id] : nil } ?? []
         let dropLayout = layout ?? .separateTracks
+        let targets: [UUID]
+        if followsGridRows, dropLayout == .separateTracks, providers.count > 1, let track {
+            let visibility = TrackVisibilityPreferences.shared.state(for: projectID)
+            let visible = visibility.visibleTracks(in: arrangement.tracks, area: .trackMixer)
+            guard let index = visible.firstIndex(where: { $0.id == track }) else {
+                audioImportError = "The destination track no longer exists"; return false
+            }
+            targets = StemProjectImporter.gridDropRows(in: visible, startingAt: index, limit: providers.count)
+                .map { visible[$0].id }
+        } else {
+            targets = track.map { [$0] } ?? []
+        }
         let videoTrackAvailable = arrangement.tracks.contains { $0.kind == .video }
+        #if os(iOS)
+        let nativeLoads = providers.map(Self.loadNativeDrop)
+        #endif
         busy = true; importingAudio = true; audioImportProgress = nil; status = "Importing audio…"; audioImportError = ""
         Task {
             defer { busy = false; importingAudio = false; audioImportProgress = nil }
             var prepared: StemProjectImporter.DroppedAudio?
             do {
                 var urls: [URL] = []
+                #if os(iOS)
+                for load in nativeLoads { urls.append(try await load.value) }
+                #else
                 for provider in providers {
                     if provider.hasItemConformingToTypeIdentifier(LibrarySamplerTransfer.type.identifier) {
                         let sample: URL = try await withCheckedThrowingContinuation { continuation in
@@ -645,7 +725,9 @@ extension UTType {
                     }
                     urls.append(url)
                 }
-                let sources = urls
+                #endif
+                let sources = urls.filter(GridMediaFileFilter.accepts)
+                guard !sources.isEmpty else { return }
                 let lyrics = sources.filter { $0.pathExtension.lowercased() == "jllyrics" }
                 if !lyrics.isEmpty {
                     guard lyrics.count == sources.count else { throw ProjectError.invalid("Drop lyrics separately from audio and video.") }
@@ -669,7 +751,7 @@ extension UTType {
                         }
                     }
                 }.value
-                if let prepared {
+                if let prepared, !prepared.tracks.isEmpty {
                     for imported in prepared.tracks where imported.kind == .video || imported.kind.isTeleprompter {
                         guard show.snapshot.project.songs.first(where: { $0.id == song })?.tracks.contains(where: { $0.id == imported.id && $0.kind == imported.kind }) == true else {
                             throw ProjectError.invalid("The destination Video track no longer exists")
@@ -678,7 +760,25 @@ extension UTType {
                     // Visible items request their waveform cache asynchronously.
                     // Insert first: analysis must never gate the drop or mutate
                     // the project later (which could resurrect an undone item).
-                    try show.insertAudioTracks(prepared.tracks, song: song, project: projectID)
+                    let importedPaths = Set(prepared.tracks.flatMap { track in
+                        track.clips.compactMap { $0.audioFile?.path }
+                    })
+                    let remainingMissing = missingAudioPaths.subtracting(importedPaths)
+                    let restoresMedia = remainingMissing != missingAudioPaths
+                    if restoresMedia { projectAudio.setMissingAudioPaths(remainingMissing) }
+                    do {
+                        if followsGridRows {
+                            let currentIDs = Set(show.snapshot.project.songs.first(where: { $0.id == song })?.tracks.map(\.id) ?? [])
+                            guard targets.allSatisfy(currentIDs.contains) else {
+                                throw ProjectError.invalid("The destination track no longer exists")
+                            }
+                        }
+                        try show.insertAudioTracks(prepared.tracks, song: song, project: projectID)
+                    } catch {
+                        if restoresMedia { projectAudio.setMissingAudioPaths(missingAudioPaths) }
+                        throw error
+                    }
+                    if restoresMedia { missingAudioPaths = remainingMissing }
                 }
             } catch {
                 if let prepared { for folder in prepared.folders { try? FileManager.default.removeItem(at: folder) } }
@@ -1027,74 +1127,80 @@ extension UTType {
             guard stems.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(root + "/") else {
                 throw ProjectError.invalid("Invalid project media path.")
             }
-            var folder = stems.appendingPathComponent("MP3 Max", isDirectory: true)
-            var suffix = 1
-            while fm.fileExists(atPath: folder.path) {
-                suffix += 1
-                folder = stems.appendingPathComponent("MP3 Max \(suffix)", isDirectory: true)
-            }
-            try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+            var outputs: [URL] = []
             var complete = false
-            defer { if !complete { try? fm.removeItem(at: folder) } }
-            var names = Set<String>(), replacements: [String: AudioFile] = [:]
+            defer { if !complete { for output in outputs { try? fm.removeItem(at: output) } } }
+            var names = Set(try fm.contentsOfDirectory(atPath: stems.path).map { $0.lowercased() })
+            var replacements: [String: AudioFile] = [:]
             for (index, path) in paths.enumerated() {
-                let source = path.hasPrefix("/") ? URL(fileURLWithPath: path) : directory.appendingPathComponent(path)
+                let source = path.hasPrefix("/") ? URL(fileURLWithPath: path) : directory.projectMedia(path)
                 let base = source.deletingPathExtension().lastPathComponent
                 var name = base + ".mp3", duplicate = 1
                 while !names.insert(name.lowercased()).inserted {
                     duplicate += 1
                     name = "\(base) - \(duplicate).mp3"
                 }
-                let target = folder.appendingPathComponent(name)
+                let target = stems.appendingPathComponent(name)
+                let temporary = stems.appendingPathComponent(".\(UUID().uuidString).mp3")
+                defer { try? fm.removeItem(at: temporary) }
                 do {
-                    try JarasMP3Encoder.encodeWav(source, to: target)
-                    let output = try AVAudioFile(forReading: target)
+                    try JarasMP3Encoder.encodeWav(source, to: temporary)
+                    let output = try AVAudioFile(forReading: temporary)
                     guard output.length > 0 else { throw ProjectError.invalid("The converted audio is empty.") }
+                    try fm.moveItem(at: temporary, to: target)
+                    outputs.append(target)
                 } catch {
                     throw ProjectError.invalid(source.lastPathComponent + " — " + error.localizedDescription)
                 }
-                replacements[path] = AudioFile(path: "Stems/" + folder.lastPathComponent + "/" + name)
+                replacements[path] = AudioFile(path: "Stems/" + name)
                 await progress(index + 1, paths.count)
             }
             complete = true
-            return (folder, replacements)
+            return (outputs, replacements)
         }.value
         guard show.projectSessionID == session, show.projectRevision == revision, currentURL == document,
               !show.snapshot.transport.playing, !show.snapshot.transport.subPlay.playing else {
-            try? FileManager.default.removeItem(at: converted.0)
+            for output in converted.0 { try? FileManager.default.removeItem(at: output) }
             throw ProjectError.invalid("The project changed during conversion. Please try again.")
         }
         guard show.replaceTimelineAudio(converted.1) else {
+            for output in converted.0 { try? FileManager.default.removeItem(at: output) }
             throw ProjectError.invalid(show.message)
         }
         try await show.flushProject()
         return converted.1.count
     }
-    private func preloadTimelineWaveforms(_ project: Project, at url: URL, unreadableAudioPaths: Set<String> = []) async {
+    private func preloadTimelineWaveforms(_ project: Project, at url: URL, unreadableAudioPaths: Set<String> = []) async -> Set<String> {
         let directory = url.deletingLastPathComponent()
         let missing = await Task.detached(priority: .userInitiated) {
             Set(ProjectAudioRecovery.missingPaths(in: project, directory: directory)).union(unreadableAudioPaths)
         }.value
-        let files = project.songs.flatMap(\.tracks).filter { $0.kind == .standard }.flatMap { track in
-            track.clips.compactMap { clip -> URL? in
-                guard !clip.isImage, let file = clip.audioFile ?? track.audioFile, !missing.contains(file.path) else { return nil }
-                return directory.appendingPathComponent(file.path)
+        var paths = Set<String>()
+        #if os(macOS)
+        var movies = Set<String>()
+        #endif
+        for song in project.songs {
+            for track in song.tracks {
+                for clip in track.clips where !clip.isImage {
+                    guard let file = clip.audioFile ?? track.audioFile, !missing.contains(file.path) else { continue }
+                    if track.kind == .standard || clip.isProjectionMedia { paths.insert(file.path) }
+                    #if os(macOS)
+                    if clip.isProjectionMedia, clip.audioFile != nil { movies.insert(file.path) }
+                    #endif
+                }
             }
         }
+        let files = paths.map { directory.projectMedia($0) }
         #if os(macOS)
         // Resolve movie audio before the workspace can start playback. A
         // render deadline must never wait for AVAssetReader container decoding.
-        let movies = Set(project.songs.flatMap(\.tracks).flatMap(\.clips).compactMap { clip -> String? in
-            guard clip.isProjectionMedia, !clip.isImage, let path = clip.audioFile?.path, !missing.contains(path) else { return nil }
-            return path
-        })
         let opening = openingCancellation
         if !movies.isEmpty {
             status = "Preparing audio…"
-            await Task.detached(priority: .userInitiated) {
+            await Task.detached(priority: .userInitiated) { [movies] in
                 for path in movies {
                     guard opening?.cancelled != true, !Task.isCancelled else { return }
-                    _ = try? AudioFileRead.openMedia(directory.appendingPathComponent(path), cancelled: { opening?.cancelled == true })
+                    _ = try? AudioFileRead.openMedia(directory.projectMedia(path), cancelled: { opening?.cancelled == true })
                 }
             }.value
         }
@@ -1116,6 +1222,7 @@ extension UTType {
                 self.openingProgress?.fraction = max(progress.fraction, start + (0.9 - start) * Double(done) / Double(max(1, total)))
             }
         }
+        return missing
     }
     private func closeProjectEditors() {
         #if os(macOS)
@@ -1130,6 +1237,7 @@ extension UTType {
         guard ready, show.hasUnsavedChanges else { return }
         #if os(macOS)
         let alert = NSAlert()
+        alert.icon = ProjectSaveAlert.appIcon
         alert.messageText = String(format: JarasLocalization.string("Do you want to save the project %@?"), show.snapshot.project.name)
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: JarasLocalization.string("Don't Save"))
@@ -1218,7 +1326,7 @@ extension UTType {
         }
         if GlobalProjectTiming.load() == nil, let song = project.songs.first { GlobalProjectTiming(song: song).save() }
         try project.validate()
-        await preloadTimelineWaveforms(project, at: url, unreadableAudioPaths: unreadableAudioPaths)
+        let missing = await preloadTimelineWaveforms(project, at: url, unreadableAudioPaths: unreadableAudioPaths)
         status = "Preparing audio…"
         await Task.yield()
         #if os(macOS)
@@ -1243,8 +1351,8 @@ extension UTType {
         try show.replaceProject(project)
         resetProjectSelections()
         await store.select(url: url, savedProject: project)
-        let missing = Set(ProjectAudioRecovery.missingPaths(in: project, directory: url.deletingLastPathComponent())).union(unreadableAudioPaths)
-        try await projectAudio.openPreparedProject(directory: url.deletingLastPathComponent(), project: show.snapshot.project)
+        try await projectAudio.openPreparedProject(directory: url.deletingLastPathComponent(), project: show.snapshot.project,
+                                                   unreadableAudioPaths: missing)
         projectAudio.setMissingAudioPaths(missing)
         VideoPlayback.shared.open(directory: url.deletingLastPathComponent())
         VideoPlayback.teleprompter.open(directory: url.deletingLastPathComponent())
@@ -1270,9 +1378,15 @@ extension UTType {
     }
     private func finishOpening(_ project: Project, at url: URL) async throws {
         status = "Preparing waveforms…"
+        #if os(macOS)
+        let externalOverviewIsCurrent: (@Sendable (URL) -> Bool)? = { TimelineAudioWaveform.hasCurrentPeakFile($0) }
+        #else
+        let externalOverviewIsCurrent: (@Sendable (URL) -> Bool)? = nil
+        #endif
         let prepared = try await ProjectOpeningWork.run {
             var ignored = Set<String>(), notices: [String] = []
-            let enriched = try StemProjectImporter.populateChannelOverviews(project, directory: url.deletingLastPathComponent(), onUnreadable: { path, error in
+            let enriched = try StemProjectImporter.populateChannelOverviews(project, directory: url.deletingLastPathComponent(),
+                externalOverviewIsCurrent: externalOverviewIsCurrent, onUnreadable: { path, error in
                 ignored.insert(path); notices.append(path + "\n" + error.localizedDescription)
             })
             return (enriched, ignored, notices)
@@ -1466,6 +1580,7 @@ extension UTType {
                     TeleprompterPreferences.shared.reload(); TeleprompterPreferences.second.reload()
                     TPNoticeController.shared.reload()
                 }
+                if isReaper { UserDefaults.standard.set(false, forKey: StemLayoutPreferences.stackedKey) }
                 warnings = result.warnings.map { JarasLocalization.string($0) }
                 let missing = ProjectAudioRecovery.missingPaths(in: result.project, directory: destination.deletingLastPathComponent())
                 if !missing.isEmpty {
@@ -1561,50 +1676,11 @@ extension UTType {
         }
         do {
             var imported = track
-            imported.clips = [try Self.readMIDIItem(url, start: cursor)]
+            imported.clips = [try StemProjectImporter.readMIDIItem(url, start: cursor)]
             try show.insertAudioTracks([imported], song: song.id, project: project)
         } catch { audioImportError = error.localizedDescription }
     }
 
-    nonisolated private static func readMIDIItem(_ url: URL, start: Double) throws -> AudioClip {
-        let unreadable = ProjectError.invalid("Could not read the MIDI file.")
-        var source: MusicSequence?
-        guard NewMusicSequence(&source) == noErr, let source else { throw unreadable }
-        defer { DisposeMusicSequence(source) }
-        guard MusicSequenceFileLoad(source, url as CFURL, .midiType, []) == noErr else { throw unreadable }
-        var count: UInt32 = 0
-        MusicSequenceGetTrackCount(source, &count)
-        var notes: [MIDINote] = [], duration = 0.0
-        for index in 0..<count {
-            var track: MusicTrack?
-            var iterator: MusicEventIterator?
-            guard MusicSequenceGetIndTrack(source, index, &track) == noErr, let track,
-                  NewMusicEventIterator(track, &iterator) == noErr, let iterator else { continue }
-            defer { DisposeMusicEventIterator(iterator) }
-            var hasEvent = DarwinBoolean(false)
-            while MusicEventIteratorHasCurrentEvent(iterator, &hasEvent) == noErr, hasEvent.boolValue {
-                var beat: MusicTimeStamp = 0, kind: MusicEventType = 0, size: UInt32 = 0
-                var data: UnsafeRawPointer?
-                MusicEventIteratorGetEventInfo(iterator, &beat, &kind, &data, &size)
-                if kind == kMusicEventType_MIDINoteMessage, let data, size >= MemoryLayout<MIDINoteMessage>.size {
-                    let note = data.load(as: MIDINoteMessage.self)
-                    var begin = 0.0, end = 0.0
-                    if note.velocity > 0, MusicSequenceGetSecondsForBeats(source, beat, &begin) == noErr,
-                       MusicSequenceGetSecondsForBeats(source, beat + Double(note.duration), &end) == noErr,
-                       begin.isFinite, end.isFinite, begin >= 0, end > begin {
-                        notes.append(.init(start: begin * 2, length: (end - begin) * 2, pitch: Int(note.note),
-                                           velocity: Int(note.velocity), channel: Int(note.channel) + 1))
-                        duration = max(duration, end)
-                    }
-                }
-                MusicEventIteratorNextEvent(iterator)
-            }
-        }
-        guard !notes.isEmpty else { throw ProjectError.invalid("The MIDI file contains no notes.") }
-        var item = AudioClip(id: UUID(), name: url.deletingPathExtension().lastPathComponent, startTime: start, duration: duration)
-        item.midi = MIDIItem(notes: notes)
-        return item
-    }
     #endif
     func browsePortablePackage() {
         guard !busy, !TrackRecording.shared.recording, !TrackRecording.shared.busy else { return }
@@ -1695,6 +1771,15 @@ extension UTType {
     func createTemporary(fromFileMenu: Bool = false) {
         guard show.canControl(), !busy, !importingAudio, !show.saving,
               !TrackRecording.shared.recording, !TrackRecording.shared.busy else { return }
+        #if os(iOS)
+        guard nativePicker == nil else { return }
+        refreshNativeStorage()
+        guard nativeStorageDirectory != nil else {
+            afterNativeStorage = { [weak self] in self?.createTemporary(fromFileMenu: fromFileMenu) }
+            chooseNativeStorage()
+            return
+        }
+        #endif
         if isTemporary {
             error = ""; opened = UUID(); return
         }
@@ -1741,28 +1826,18 @@ extension UTType {
             .appendingPathComponent(name).appendingPathExtension("jl")
         await promoteTemporary(to: destination)
         #else
+        guard nativeTemporarySaveDirectory() != nil else { return }
         nativeProjectName = ""; nativePendingCreation = nil; nativeNamePrompt = true
         #endif
     }
     #if os(iOS)
-    private func receiveTemporaryDestination(_ root: URL) {
-        guard isTemporary else { return }
-        let scoped = root.startAccessingSecurityScopedResource()
-        let name: String
-        do { name = try ProjectName.validated(nativeProjectName) }
-        catch { if scoped { root.stopAccessingSecurityScopedResource() }; self.error = error.localizedDescription; return }
-        Task {
-            let destination = ProjectDirectoryPolicy.availableFolder(named: name, in: root)
-                .appendingPathComponent(name).appendingPathExtension("jl")
-            await promoteTemporary(to: destination)
-            if currentURL == destination {
-                if scoped { nativeStorageScopes.append(root) }
-                if let bookmark = try? root.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
-                    var bookmarks = UserDefaults.standard.array(forKey: "jaras.nativeImportedProjectBookmarks") as? [Data] ?? []
-                    bookmarks.append(bookmark); UserDefaults.standard.set(bookmarks, forKey: "jaras.nativeImportedProjectBookmarks")
-                }
-            } else if scoped { root.stopAccessingSecurityScopedResource() }
+    private func nativeTemporarySaveDirectory() -> URL? {
+        refreshNativeStorage()
+        guard let nativeStorageDirectory else {
+            show.modalNotice = JarasLocalization.string("Choose the project folder in Home before saving this session.")
+            return nil
         }
+        return nativeStorageDirectory
     }
     #endif
     private func promoteTemporary(to destination: URL) async {
@@ -1848,8 +1923,8 @@ extension UTType {
         guard (1...128).contains(channels) else { error = "Choose between 1 and 128 channels."; return }
         finish(scan: nil, detectBPM: false, recordingChannels: channels)
     }
-    func confirmImport(detectBPM: Bool) { guard let scan else { return }; finish(scan: scan, detectBPM: detectBPM) }
-    private func finish(scan: StemScan?, detectBPM: Bool, recordingChannels: Int? = nil) {
+    func confirmImport(detectBPM: Bool, copyMedia: Bool = true) { guard let scan else { return }; finish(scan: scan, detectBPM: detectBPM, copyMedia: copyMedia) }
+    private func finish(scan: StemScan?, detectBPM: Bool, recordingChannels: Int? = nil, copyMedia: Bool = true) {
         guard show.canControl(), !busy, !TrackRecording.shared.recording, !TrackRecording.shared.busy else { return }
         #if os(iOS)
         if !(scan != nil && adding) {
@@ -1857,15 +1932,15 @@ extension UTType {
             // from the alert's button can leave its keyboard window in charge
             // while Files tries to focus its new-folder rename field.
             guard nativeStorageDirectory != nil else {
-                afterNativeStorage = { [weak self] in self?.finish(scan: scan, detectBPM: detectBPM, recordingChannels: recordingChannels) }
+                afterNativeStorage = { [weak self] in self?.finish(scan: scan, detectBPM: detectBPM, recordingChannels: recordingChannels, copyMedia: copyMedia) }
                 nativePicker = .storage; return
             }
-            nativePendingCreation = (scan, detectBPM, recordingChannels); nativeProjectName = ""; nativeNamePrompt = true; return
+            nativePendingCreation = (scan, detectBPM, recordingChannels, copyMedia); nativeProjectName = ""; nativeNamePrompt = true; return
         }
         #endif
-        finish(scan: scan, detectBPM: detectBPM, destination: nil, recordingChannels: recordingChannels)
+        finish(scan: scan, detectBPM: detectBPM, destination: nil, recordingChannels: recordingChannels, copyMedia: copyMedia)
     }
-    private func finish(scan: StemScan?, detectBPM: Bool, destination: URL?, recordingChannels: Int? = nil) {
+    private func finish(scan: StemScan?, detectBPM: Bool, destination: URL?, recordingChannels: Int? = nil, copyMedia: Bool = true) {
         let append = scan != nil && adding
         let url: URL
         if append {
@@ -1890,7 +1965,7 @@ extension UTType {
         do { try ProjectDirectoryPolicy.validate(url) }
         catch { self.error = error.localizedDescription; return }
         let remove = removal
-        busy = true; error = ""; status = "Copying audio and saving project…"
+        busy = true; error = ""; status = copyMedia ? "Copying audio and saving project…" : "Preparing audio…"
         let canExecute = show.canExecute
         show.canExecute = { false }
         Task {
@@ -1927,7 +2002,7 @@ extension UTType {
                     var readWarnings: [String] = []
                     var project = try scan.map { try StemProjectImporter.build(scan: $0, remove: remove, base: importBase, destination: url, progress: { [weak self] current, total, name in
                         Task { @MainActor [weak self] in self?.status = "Importing \(current)/\(total): \(name)" }
-                    }, onUnreadable: { _, _ in }) } ?? importBase
+                    }, onUnreadable: { _, _ in }, copyMedia: copyMedia) } ?? importBase
                     if project.projectSyncID == nil { project.projectSyncID = UUID() }
                     var tempoWarnings: [String] = []
                     do {
@@ -1940,7 +2015,7 @@ extension UTType {
                             try Task.checkCancellation()
                             if song.markers?.contains(where: { $0.isTempo && $0.regionOwnerID == region.id }) == true { continue }
                             let detection = try ClickTempoDetector.markersWithMeter(song: song, region: region) { file in
-                                try TimelineAudioWaveform.clickTransients(directory.appendingPathComponent(file.path)).map {
+                                try TimelineAudioWaveform.clickTransients(directory.projectMedia(file.path)).map {
                                     ClickTempoDetector.Transient(position: $0.position, peak: $0.peak, shape: $0.shape)
                                 }
                             }
@@ -1959,14 +2034,16 @@ extension UTType {
                     } catch {
                         let existing = Set(importBase.songs.flatMap(\.tracks).flatMap(\.clips).compactMap { $0.audioFile?.path })
                         let imported = project.songs.flatMap(\.tracks).flatMap(\.clips).compactMap { $0.audioFile?.path }.filter { !existing.contains($0) }
-                        for folder in Set(imported.map { url.deletingLastPathComponent().appendingPathComponent($0).deletingLastPathComponent() }) { try? FileManager.default.removeItem(at: folder) }
+                        for path in Set(imported) where !LinkedStemMedia.isReference(path) {
+                            try? FileManager.default.removeItem(at: url.deletingLastPathComponent().appendingPathComponent(path))
+                        }
                         throw error
                     }
                 }.value
                 if currentURL != url { try await rememberProjectMedia() }
                 // The new file is already saved. Do not save the old snapshot
                 // over it, or redirect later saves if backend activation fails.
-                await preloadTimelineWaveforms(result.0, at: url)
+                let missing = await preloadTimelineWaveforms(result.0, at: url)
                 if append {
                     // Appending is an edit of the live session, not a project load.
                     // Retain transport, voices, record arms and viewport state.
@@ -1977,7 +2054,9 @@ extension UTType {
                     try show.replaceProject(result.0)
                     resetProjectSelections()
                     await store.select(url: url, savedProject: result.0)
-                    try await projectAudio.openPreparedProject(directory: url.deletingLastPathComponent(), project: show.snapshot.project)
+                    try await projectAudio.openPreparedProject(directory: url.deletingLastPathComponent(), project: show.snapshot.project,
+                                                               unreadableAudioPaths: missing)
+                    projectAudio.setMissingAudioPaths(missing)
                     VideoPlayback.shared.open(directory: url.deletingLastPathComponent())
                     VideoPlayback.teleprompter.open(directory: url.deletingLastPathComponent())
                     VideoPlayback.teleprompter2.open(directory: url.deletingLastPathComponent())
@@ -2102,7 +2181,7 @@ struct ProjectBrowserView: View {
     @State private var selectingMultipleProjects = false
     @State private var recentStorage: [URL: String] = [:]
     private var filteredRecent: [URL] { documents.recent.filter { RecentProjectEntry.matches($0, query: recentSearch) } }
-    @State private var askingForBPM = false
+    @State private var askingForMediaLocation = false
     @State private var recordingSetup = false
     @State private var recordingChannelCount = 32
     #if os(iOS)
@@ -2140,8 +2219,8 @@ struct ProjectBrowserView: View {
                     }.frame(maxHeight: 120)
                 }
                 TextField("Names to remove, separated by commas", text: $documents.removal).textFieldStyle(.roundedBorder)
-                Text("Original folders remain unchanged. Audio is copied beside the .jl project.").font(.jarasCaption2).foregroundStyle(JarasTheme.secondary)
-                HStack { Button("Back", action: documents.reviewFolderOrder); Spacer(); Button("Create / Add") { askingForBPM = true }.buttonStyle(StageButtonStyle(color: JarasTheme.green)).keyboardShortcut(.defaultAction) }
+                Text("Next, choose whether to copy the audio into the project or use the source folder.").font(.jarasCaption2).foregroundStyle(JarasTheme.secondary)
+                HStack { Button("Back", action: documents.reviewFolderOrder); Spacer(); Button("Create / Add") { askingForMediaLocation = true }.buttonStyle(StageButtonStyle(color: JarasTheme.green)).keyboardShortcut(.defaultAction) }
                 #endif
             } else {
                 HStack {
@@ -2358,9 +2437,11 @@ struct ProjectBrowserView: View {
                 Text("Open a project before using Add Project.")
             }
             #if os(macOS)
-            .confirmationDialog("Detect BPM for each song?", isPresented: $askingForBPM, titleVisibility: .visible) {
-                Button("Yes") { documents.confirmImport(detectBPM: true) }
-                Button("No") { documents.confirmImport(detectBPM: false) }
+            .sheet(isPresented: $askingForMediaLocation) {
+                StemImportOptions { bpm, copy in
+                    askingForMediaLocation = false
+                    documents.confirmImport(detectBPM: bpm, copyMedia: copy)
+                }
             }
             #endif
     }
@@ -2690,7 +2771,7 @@ final class ProjectWindowAnchor: NSView {
         window.toggleFullScreen(nil)
     }
     static let editorFrameSize = NSSize(width: 1440, height: 791)
-    static let editorMinimumFrameSize = NSSize(width: 1162, height: 757)
+    static let editorMinimumFrameSize = NSSize(width: 1263, height: 757)
     static func configureChrome(of window: NSWindow) {
         // The interface already stays below the native titlebar. Extending its
         // host underneath it makes AppKit walk every control's drag-prevention
@@ -2791,9 +2872,10 @@ final class ProjectWindowAnchor: NSView {
     private func applyMinimum(_ minimum: NSSize, available: NSSize, to window: NSWindow) {
         let size = NSSize(width: min(available.width, minimum.width * interfaceScale),
                           height: min(available.height, minimum.height * interfaceScale))
-        if window.minSize != size {
-            window.contentMinSize = window.contentRect(forFrameRect: NSRect(origin: .zero, size: size)).size
-        }
+        let contentMinimum = window.contentRect(forFrameRect: NSRect(origin: .zero, size: size)).size
+        // The observer watches the content minimum. Comparing the outer frame
+        // minimum here can write the same content value and notify us again.
+        if window.contentMinSize != contentMinimum { window.contentMinSize = contentMinimum }
     }
     private func keepEditorMinimum(on window: NSWindow) {
         guard editor, configuredWindow === window else { return }
@@ -2917,7 +2999,8 @@ private final class ProjectSourcePanelValidator: NSObject, NSOpenSavePanelDelega
     func source() -> Source {
         if let token, pasteboard.string(forType: itemType) == token { return tracksCopied ? .tracks : .items }
         let urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
-        return urls.isEmpty ? .none : .files(urls)
+        let supported = urls.filter(GridMediaFileFilter.accepts)
+        return supported.isEmpty ? .none : .files(supported)
     }
     nonisolated static func containsVisualMedia(_ urls: [URL]) -> Bool {
         urls.contains { url in

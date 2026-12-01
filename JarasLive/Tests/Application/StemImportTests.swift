@@ -3,6 +3,35 @@ import AVFoundation
 @testable import JarasApplication
 
 final class StemImportTests: XCTestCase {
+    func testLinkedStemsReopenFromTheirOwnFoldersAndKeepMatchingFileNamesIndependent() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try fixture(root, folder: "Stems/Song A", file: "Kick.wav")
+        let second = try fixture(root, folder: "Song B", file: "Kick.wav", seconds: 0.2)
+        let directory = root.appendingPathComponent("Project")
+        let document = directory.appendingPathComponent("Show.jl")
+        let scan = try StemProjectImporter.scan([first,second])
+        let result = try StemProjectImporter.build(scan: scan, remove: "", base: .empty(name: "Links"),
+                                                   destination: document, copyMedia: false)
+        let paths = result.mediaPaths.sorted()
+        XCTAssertEqual(paths.count, 2)
+        let expected = Set([first,second].map { $0.appendingPathComponent("Kick.wav").standardizedFileURL.path })
+        let freshRegistry = LinkedStemMedia()
+        let files = paths.map { freshRegistry.resolve($0,in: directory) }
+        XCTAssertEqual(Set(files.map { $0.standardizedFileURL.path }), expected)
+        for (path,file) in zip(paths,files) {
+            XCTAssertTrue(LinkedStemMedia.isReference(path))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent(path).path))
+            XCTAssertEqual(freshRegistry.waveform(inSourceFolderOf: file)?.path, file.deletingLastPathComponent().appendingPathComponent("WF/Kick.wav.waveform").path)
+        }
+        let reopened = try ProjectDocumentCodec.decode(ProjectDocumentCodec.encode(result))
+        XCTAssertEqual(ProjectAudioRecovery.missingPaths(in: reopened,directory: directory), [])
+        let copied = try StemProjectImporter.build(scan: scan, remove: "", base: reopened, destination: document, copyMedia: true)
+        let newPaths = copied.mediaPaths.subtracting(result.mediaPaths)
+        XCTAssertEqual(newPaths.count, 2)
+        XCTAssertTrue(newPaths.allSatisfy { !LinkedStemMedia.isReference($0) && FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) })
+    }
+
     func testImportedTracksUseTheirInstrumentIconAndKeepAnExistingCustomIcon() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -65,6 +94,60 @@ final class StemImportTests: XCTestCase {
         XCTAssertEqual(clip.startTime, region.startTime + 2)
         XCTAssertEqual(clip.regionOwnerID, region.id)
         try project.validate()
+    }
+
+    func testAddStemsRoutesMIDIFromPlainAndMultitrackFolders() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let audio = try fixture(root, folder: "Audio", file: "Rhodes.wav")
+        let destination = root.appendingPathComponent("Project/Show.jl")
+        let base = try StemProjectImporter.build(scan: StemProjectImporter.scan([audio]), remove: "",
+            base: .empty(name: "MIDI routing"), destination: destination)
+        let existingRhodes = try XCTUnwrap(base.songs[0].tracks.first { $0.name == "Rhodes" })
+        let note = MIDINote(start: 0.25, length: 0.5, pitch: 66, velocity: 91, channel: 12)
+        for hasManifest in [false, true] {
+            let folder = root.appendingPathComponent(hasManifest ? "Multitrack" : "Plain Stems")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let names = ["Rhodes", "Zyxx Klynt"]
+            let tracks = try names.map { name -> Track in
+                let clip = AudioClip(id: UUID(), name: name, startTime: 22, duration: 2,
+                    midi: MIDIItem(notes: [note]))
+                try MIDIItemExport.data(for: clip).write(to: folder.appendingPathComponent(name + ".mid"))
+                var track = Track(id: UUID(), name: name, role: .other)
+                track.clips = [clip]
+                return track
+            }
+            if hasManifest {
+                var song = Project.empty(name: "Export source").songs[0]
+                let region = Part(id: UUID(), name: "Exported song", startTime: 20, endTime: 25)
+                song.parts = [region]
+                song.tracks = tracks
+                let manifest = try MultitrackRegionData.snapshot(song: song, region: region, tracks: tracks,
+                    renderedStems: [], lyricsFiles: [], midiFiles: names.map { $0 + ".mid" })
+                try JSONEncoder().encode(manifest).write(to: folder.appendingPathComponent(".jldata-Exported song"))
+            }
+            let project = try StemProjectImporter.build(scan: StemProjectImporter.scan([folder]), remove: "",
+                base: base, destination: destination)
+            let song = project.songs[0]
+            let region = try XCTUnwrap(song.parts.last)
+            let midiTracks = song.tracks.filter { $0.clips.contains { $0.midi != nil } }
+            XCTAssertEqual(midiTracks.flatMap(\.clips).filter { $0.midi != nil }.count, 2)
+            XCTAssertTrue(midiTracks.contains { $0.id == existingRhodes.id })
+            let group = try XCTUnwrap(song.tracks.first { $0.name == "Midis" })
+            let unknown = try XCTUnwrap(midiTracks.first { $0.parentTrackID == group.id })
+            XCTAssertEqual(unknown.name, "MIDI")
+            XCTAssertEqual(unknown.outputPatches, [.masterGroup])
+            for track in midiTracks {
+                let clip = try XCTUnwrap(track.clips.first { $0.midi != nil })
+                let imported = try XCTUnwrap(clip.midi?.notes.first)
+                XCTAssertEqual(imported.pitch, note.pitch)
+                XCTAssertEqual(imported.channel, note.channel)
+                XCTAssertEqual(imported.velocity, note.velocity)
+                XCTAssertEqual(imported.start, note.start, accuracy: 0.001)
+                XCTAssertEqual(clip.startTime - region.startTime, hasManifest ? 2 : 0, accuracy: 0.001)
+            }
+            try project.validate()
+        }
     }
 
     func testMultitrackManifestRestoresMediaAndLyricsRelativeToEachNewRegion() throws {
@@ -283,6 +366,26 @@ final class StemImportTests: XCTestCase {
         XCTAssertEqual(imported.songs[0].tracks.flatMap(\.clips).first?.pitchSemitones, -3)
     }
 
+    func testCreateAndAppendNumberStemItemsAcrossTheGridAndPreserveLegacyDuplicates() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = try fixture(root, folder: "Song A", file: "Kick.wav")
+        let b = try fixture(root, folder: "Song B", file: "Kick.wav")
+        let scan = try StemProjectImporter.scan([a, b])
+        let destination = root.appendingPathComponent("Project/Show.jl")
+        var project = try StemProjectImporter.build(scan: scan, remove: "", base: .empty(name: "Show"), destination: destination)
+        func labels(_ value: Project) -> [String] {
+            value.songs[0].tracks.flatMap { $0.clips.filter { $0.audioFile != nil }.map(\.name) }.sorted()
+        }
+        XCTAssertEqual(labels(project), ["Kick 001.wav", "Kick.wav"])
+        for row in project.songs[0].tracks.indices {
+            for index in project.songs[0].tracks[row].clips.indices { project.songs[0].tracks[row].clips[index].name = "Kick.wav" }
+        }
+        project = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project))
+        try project.validate()
+        let appended = try StemProjectImporter.build(scan: scan, remove: "", base: project, destination: destination)
+        XCTAssertEqual(labels(appended), ["Kick 001.wav", "Kick 002.wav", "Kick.wav", "Kick.wav"])
+    }
     func testAppendMatchesCustomNamesBeforeTaxonomyAndPreservesTracks() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -452,6 +555,37 @@ final class StemImportTests: XCTestCase {
         XCTAssertFalse(overview.waveform.isEmpty)
         XCTAssertTrue(clip.waveform.isEmpty, "Cache analysis must not mutate a previously inserted or undone item")
     }
+
+    func testDroppedAudioRemainsReadableAfterSavingAndReopening() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let name = "Vinheta - ensaio #2 (100%).wav"
+        let source = try fixture(root, folder: "Áudios", file: name).appendingPathComponent(name)
+        let document = root.appendingPathComponent("Sessão/Show.jl")
+        let store = DocumentProjectStore()
+        var project = Project.empty(name: "Show")
+        await store.select(url: document, id: project.id)
+        let drop = try StemProjectImporter.prepareDroppedAudio([source], start: 0, destinationTracks: [],
+                                                              destination: document, deferWaveform: true)
+        project.songs[0].tracks = drop.tracks
+        // The desktop bridge omits empty channel overviews when it saves an item.
+        project.songs[0].tracks[0].clips[0].waveformChannels = nil
+        try await store.save(project)
+        await store.deselect()
+        let loaded = try await ProjectStore(url: document).load()
+        let reopened = try XCTUnwrap(loaded)
+        let folder = document.deletingLastPathComponent()
+        XCTAssertEqual(reopened.mediaPaths, ["Stems/" + name])
+        XCTAssertTrue(ProjectAudioRecovery.missingPaths(in: reopened, directory: folder).isEmpty)
+        var unreadable: [String] = []
+        let enriched = try StemProjectImporter.populateChannelOverviews(reopened, directory: folder) { path, _ in unreadable.append(path) }
+        XCTAssertTrue(unreadable.isEmpty)
+        XCTAssertFalse(enriched.songs[0].tracks[0].clips[0].waveformChannels?.isEmpty ?? true)
+        let copy = folder.appendingPathComponent("Stems").appendingPathComponent(name)
+        XCTAssertEqual(try Data(contentsOf: source), try Data(contentsOf: copy))
+        XCTAssertGreaterThan(try AVAudioFile(forReading: copy).length, 0)
+    }
+
     func testGridDropReusesOnlyMatchingNameAndContents() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -524,6 +658,30 @@ final class StemImportTests: XCTestCase {
         project.songs[0].tracks[0].clips.removeLast()
         let opened = try StemProjectImporter.populateChannelOverviews(project, directory: root)
         XCTAssertFalse(try XCTUnwrap(opened.songs[0].tracks[0].clips[0].waveformChannels).isEmpty)
+    }
+    func testOpeningKeepsRepeatedExternalOverviewsAndEnrichesOnlyLegacyClips() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try fixture(root, folder: "Stems", file: "Kick.wav")
+        _ = try fixture(root, folder: "Stems", file: "Bass.wav")
+        var project = Project.empty(name: "External waveforms")
+        var track = Track(id: UUID(), name: "Audio", role: .init(rawValue: "audio"))
+        track.clips = ["Kick.wav", "Kick.wav", "Bass.wav", "Kick.wav"].enumerated().map { index, name in
+            AudioClip(id: UUID(), name: name, startTime: Double(index), duration: 0.1, audioFile: AudioFile(path: "Stems/" + name))
+        }
+        track.clips[3].waveform = [0.5]
+        project.songs[0].tracks = [track]
+        var checked: [String: Int] = [:]
+        let opened = try StemProjectImporter.populateChannelOverviews(project, directory: root, externalOverviewIsCurrent: {
+            checked[$0.lastPathComponent, default: 0] += 1
+            return $0.lastPathComponent == "Kick.wav"
+        })
+        let clips = opened.songs[0].tracks[0].clips
+        XCTAssertEqual(checked, ["Kick.wav": 1, "Bass.wav": 1])
+        XCTAssertEqual(Array(clips.prefix(2)), Array(track.clips.prefix(2)))
+        XCTAssertNotNil(clips[2].waveformChannels)
+        XCTAssertNotNil(clips[3].waveformChannels)
+        XCTAssertEqual(clips[3].waveform, [0.5])
     }
     func fixture(_ root: URL, folder: String, file: String, seconds: Double = 0.1) throws -> URL {
         let directory = root.appendingPathComponent(folder)
@@ -684,9 +842,40 @@ final class StemImportTests: XCTestCase {
         let bad = root.appendingPathComponent("bad.wav")
         try Data("not audio".utf8).write(to: bad)
         let existing = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Project/Stems").path)
-        XCTAssertThrowsError(try StemProjectImporter.prepareDroppedAudio([one, bad], start: 0, destinationTracks: [], destination: destination))
+        let skipped = try StemProjectImporter.prepareDroppedAudio([bad], start: 0, destinationTracks: [], destination: destination)
+        XCTAssertTrue(skipped.tracks.isEmpty)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Project/Stems").path), existing)
+        let mixed = try StemProjectImporter.prepareDroppedAudio([one, bad], start: 0, destinationTracks: [], destination: destination)
+        XCTAssertEqual(mixed.tracks.count, 1)
+        let kept = try XCTUnwrap(mixed.tracks.first?.clips.first?.audioFile)
+        XCTAssertEqual(try Data(contentsOf: destination.deletingLastPathComponent().appendingPathComponent(kept.path)), try Data(contentsOf: one))
     }
+    func testGridBatchDropRoutesDownFromHoveredTrackAndCreatesOnlyOverflow() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let names = ["Take A", "Take B", "Take C"]
+        let urls = try names.map { name in
+            let file = name + ".wav"
+            return try fixture(root, folder: "Source", file: file, seconds: 0.2).appendingPathComponent(file)
+        }
+        let tracks = [
+            Track(id: UUID(), name: "Selected", role: .other),
+            Track(id: UUID(), name: "Drop here", role: .other),
+            Track(id: UUID(), name: "Program Change", role: TrackRole(rawValue: "programChange")),
+            Track(id: UUID(), name: "Next visible audio", role: .other)
+        ]
+        let rows = StemProjectImporter.gridDropRows(in: tracks, startingAt: 1, limit: urls.count)
+        XCTAssertEqual(rows, [1, 3])
+        let destinations = rows.map { tracks[$0].id }
+        let result = try StemProjectImporter.prepareDroppedAudio(urls, start: 12, destinationTracks: destinations,
+            destination: root.appendingPathComponent("Project/Show.jl"))
+        XCTAssertEqual(Array(result.tracks.prefix(2).map(\.id)), destinations)
+        XCTAssertFalse(tracks.map(\.id).contains(result.tracks[2].id))
+        XCTAssertEqual(result.tracks[2].name, "Take C")
+        XCTAssertEqual(result.tracks.flatMap(\.clips).map(\.name), names)
+        XCTAssertEqual(result.tracks.flatMap(\.clips).map(\.startTime), [12, 12, 12])
+    }
+
     func testSameTrackDropUsesGapAndExtensionFreeNames() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -722,10 +911,12 @@ final class StemImportTests: XCTestCase {
             XCTAssertEqual(track.clips.map(\.startTime), [30, 30])
             XCTAssertEqual(track.clips.map(\.name), ["One", "Two"])
             XCTAssertTrue(track.clips.allSatisfy { $0.waveform.isEmpty })
-            let lanes = TrackLanes(track: track)
+            var separated = track
+            separated.stackedStems = false
+            let lanes = TrackLanes(track: separated)
             XCTAssertEqual(lanes.count, 2)
             XCTAssertNotEqual(lanes.lanes[track.clips[0].id], lanes.lanes[track.clips[1].id])
-            let restored = try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(track))
+            let restored = try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(separated))
             XCTAssertEqual(TrackLanes(track: restored), lanes)
             XCTAssertEqual(restored.clips.map(\.startTime), [30, 30])
         }

@@ -161,7 +161,15 @@ struct AdvancedView: View {
                     if tab == .pads { AdvancedPadsSettings() }
                     if tab == .setlist { AdvancedSetlistColors() }
                     if tab == .keyboard { AdvancedKeyboardSettings() }
-                    if tab == .record || tab == .reRender { MediaProcessingFormatEditor(scope: tab == .record ? "record" : "rerender").id(tab.rawValue) }
+                    if tab == .record || tab == .reRender {
+                        MediaProcessingFormatEditor(scope: tab == .record ? "record" : "rerender").id(tab.rawValue)
+                    }
+                    if tab == .record {
+                        StopPlaybackOnRecordDisarm()
+                        #if os(macOS)
+                            .toggleStyle(.checkbox)
+                        #endif
+                    }
                     Spacer(minLength: 0)
                 }.padding(20).frame(maxWidth: .infinity, alignment: .topLeading)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -170,7 +178,7 @@ struct AdvancedView: View {
                 Divider()
                 HStack {
                     if let invalidField {
-                        Text(LocalizedStringKey(invalidField == 0 ? "Enter a BPM between 60 and 300." : "Invalid time signature."))
+                        Text(LocalizedStringKey(invalidField == 0 ? "Enter a BPM between 60 and 600." : "Invalid time signature."))
                             .font(.jarasCaption).foregroundStyle(.red)
                     } else if !applyError.isEmpty { Text(LocalizedStringKey(applyError)).font(.jarasCaption).foregroundStyle(.red) }
                     Spacer()
@@ -228,7 +236,7 @@ struct AdvancedView: View {
     }
     private func apply() {
         guard let tempo = Double(bpm.replacingOccurrences(of: ",", with: ".")), tempo.isFinite else { bpm = String(format: "%g", show.current?.bpm ?? 120); reject(0); return }
-        let clamped = min(300, max(60, tempo))
+        let clamped = min(TimelineTempo.bpmRange.upperBound, max(TimelineTempo.bpmRange.lowerBound, tempo))
         guard tempo == clamped else { bpm = String(format: "%g", clamped); reject(0); return }
         guard let numerator = Int(beats), (1...32).contains(numerator) else { reject(1); return }
         guard let denominator = Int(unit), TimelineTempo.beatUnits.contains(denominator) else { reject(2); return }
@@ -291,7 +299,7 @@ struct TempoMarkerEditor: View {
     private func apply() {
         guard let value = Double(bpm.replacingOccurrences(of: ",", with: ".")), value.isFinite, TimelineTempo.bpmRange.contains(value),
               let beats = Int(beats), (1...32).contains(beats), let unit = Int(unit), TimelineTempo.beatUnits.contains(unit) else {
-            if let value = Double(bpm), value.isFinite { bpm = String(format: "%g", min(300, max(60, value))) }
+            if let value = Double(bpm), value.isFinite { bpm = String(format: "%g", min(TimelineTempo.bpmRange.upperBound, max(TimelineTempo.bpmRange.lowerBound, value))) }
             invalid = true; withAnimation(.linear(duration: 0.35)) { shake += 1 }; return
         }
         var edited = marker; edited.name = "TEMPO"; edited.color = 0x999999
@@ -304,7 +312,7 @@ struct TempoMarkerEditor: View {
 private struct AdvancedMixerSettings: View {
     @AppStorage private var style: MixerTrackStyle
 
-    init(key: String) { _style = AppStorage(wrappedValue: .standard, key) }
+    init(key: String) { _style = AppStorage(wrappedValue: MixerTrackStyle.defaultStyle, key) }
 
     var body: some View {
         HStack {
@@ -332,8 +340,10 @@ private struct AdvancedTimelineSettings: View {
     @State private var confirmingCleanup = false
     @State private var showingMP3Conversion = false
     @AppStorage(JarasInterfaceTheme.preferenceKey) private var interfaceTheme = JarasInterfaceTheme.defaultTheme
+    @AppStorage(StemLayoutPreferences.stackedKey) private var stackedStems = StemLayoutPreferences.stackedDefault
+    @AppStorage(StemLayoutPreferences.crossfadeKey) private var crossfadeOverlaps = false
     @AppStorage("jaras.timeline.continuousScroll") private var continuousScroll = false
-    @AppStorage("jaras.timeline.invertWaveformColors") private var invertWaveformColors = false
+    @AppStorage(TimelineAppearanceDefaults.invertWaveformColorsKey) private var invertWaveformColors = TimelineAppearanceDefaults.invertWaveformColors
     @AppStorage("jaras.timeline.gridlines") private var gridlines = GlobalProjectTiming.load()?.settings.divisions != 0
     init(show: ShowController, documents: ProjectDocuments?) {
         self.show = show; self.documents = documents
@@ -365,6 +375,24 @@ private struct AdvancedTimelineSettings: View {
                     Text("Inverted").tag(true)
                 }.labelsHidden()
             }
+            HStack {
+                Text("Stem organization in the grid"); Spacer()
+                Picker("Stem organization in the grid", selection: Binding(get: { stackedStems }, set: { value in
+                    guard stackedStems != value else { return }
+                    stackedStems = value
+                    show.stemPreferencesChanged()
+                })) {
+                    Text(verbatim: "Crossfader").tag(true)
+                    Text(verbatim: "Separate").tag(false)
+                }.labelsHidden()
+            }
+            HStack {
+                Text("Crossfade overlapping items"); Spacer()
+                Picker("Crossfade overlapping items", selection: $crossfadeOverlaps) {
+                    Text("Enabled").tag(true)
+                    Text("Disabled").tag(false)
+                }.labelsHidden()
+            }.onChange(of: crossfadeOverlaps) { _ in show.stemPreferencesChanged() }
             SetlistTextColorRow(title: "Timeline background", swatch: .background, theme: interfaceTheme)
             SetlistTextColorRow(title: "Vertical grid color", swatch: .verticalGrid, theme: interfaceTheme)
             SetlistTextColorRow(title: "Horizontal grid color", swatch: .horizontalGrid, theme: interfaceTheme)
@@ -466,8 +494,13 @@ private struct TimelineMP3ConversionView: View {
 private struct AdvancedSetlistColors: View {
     @AppStorage("jaras.setlist.idMode") private var idMode = "playlist"
     @AppStorage("jaras.setlist.fontStyle") private var fontStyle = 0
+    @AppStorage(SetlistDisplayMode.key) private var setlistMode = SetlistDisplayMode.normal
     var body: some View {
         VStack(spacing: 18) {
+            Picker("Setlist mode", selection: $setlistMode) {
+                Text(verbatim: "Normal").tag(SetlistDisplayMode.normal)
+                Text(verbatim: "Compact").tag(SetlistDisplayMode.compact)
+            }.accessibilityIdentifier("setlist-display-mode")
             Picker("Setlist ID mode", selection: $idMode) {
                 Text("Playlist ID").tag("playlist")
                 Text("Region ID").tag("region")

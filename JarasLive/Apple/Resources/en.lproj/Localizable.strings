@@ -204,7 +204,7 @@
 "Arm track for recording" = "Arm track for recording";
 "Record armed tracks" = "Record armed tracks";
 "Repeat (R)" = "Repeat (R)";
-"Right-click the zero line to add a band." = "Right-click the zero line to add a band.";
+"Double-click the graph to add a band." = "Double-click the graph to add a band.";
 "Remove band" = "Remove band";
 "Slope" = "Slope";
 "Band" = "Band";
@@ -298,7 +298,7 @@
 "Double-click to reset to 0 dB" = "Double-click to reset to 0 dB";
 "Drag vertically. Double-click to reset." = "Drag vertically. Double-click to reset.";
 "Edit" = "Edit";
-"Enter a BPM between 60 and 300." = "Enter a BPM between 60 and 300.";
+"Enter a BPM between 60 and 600." = "Enter a BPM between 60 and 600.";
 "Envelope" = "Envelope";
 "Export" = "Export";
 "High Shelf" = "High Shelf";
@@ -384,7 +384,7 @@
 "Review stems" = "Review stems";
 "Repeated names were found that may identify providers. Select suggestions or type names to remove." = "Repeated names were found that may identify providers. Select suggestions or type names to remove.";
 "Names to remove, separated by commas" = "Names to remove, separated by commas";
-"Original folders remain unchanged. Audio is copied beside the .jl project." = "Original folders remain unchanged. Audio is copied beside the .jl project.";
+"Next, choose whether to copy the audio into the project or use the source folder." = "Next, choose whether to copy the audio into the project or use the source folder.";
 "Back" = "Back";
 "Create / Add" = "Create / Add";
 "Opening project…" = "Opening project…";
@@ -421,6 +421,7 @@
 "Delete region" = "Delete region";
 "Remove from playlist" = "Remove from playlist";
 "Delete this region?" = "Delete this region?";
+"Delete marker?" = "Delete this marker?";
 "Remove this song from the playlist?" = "Remove this song from the playlist?";
 "Ungroup" = "Ungroup";
 "Split selected items at the edit cursor?" = "Split selected items at the edit cursor?";
@@ -662,7 +663,7 @@
 "This routing would create an audio feedback loop." = "This routing would create an audio feedback loop.";
 
 "Plugins" = "Plugins";
-"External" = "External (VST3)";
+"External" = "External";
 "Plugin" = "Plugin";
 "VST3 paths" = "VST3 paths";
 "Add path" = "Add path";
@@ -789,10 +790,11 @@
 
 "Normalize selected items" = "Normalize selected items";
 
-"Maximum item gain: +24 dB" = "Maximum item gain: +24 dB";
+"Maximum item gain: +30 dB" = "Maximum item gain: +30 dB";
 
 "Create marker" = "Create marker";
 
+"Insert Elastic Point" = "Insert Elastic Point";
 "Create tempo marker" = "Create tempo marker";
 
 "Tempo marker" = "Tempo marker";
@@ -900,6 +902,7 @@
 "Playlist song text" = "Playlist song text";
 "Unified drawer song text" = "Songs inside unified regions";
 
+"Setlist mode" = "Setlist mode";
 "Setlist font" = "Setlist font";
 
 "Regular" = "Regular";
@@ -1197,6 +1200,9 @@
 "Open CatLive and enable Remote on your Mac." = "Open CatLive and enable Remote on your PC.";
 
 "Exit Remote" = "Exit Remote";
+"Exit Native?" = "Exit Native?";
+"Temporary projects will be discarded. Return to the mode selection?" = "Temporary projects will be discarded. Return to the mode selection?";
+"Close the open projects and return to the mode selection?" = "Close the open projects and return to the mode selection?";
 
 "Observer" = "Observer";
 
@@ -2267,7 +2273,7 @@
 "Bluetooth microphone" = "Bluetooth microphone";
 "Using the Bluetooth microphone may reduce headset playback quality." = "Using the Bluetooth microphone may reduce headset playback quality.";
 
-"Preview on/off" = "Preview on/off";
+"Preview on/off" = "Show/Hide Preview";
 
 "Insert media" = "Insert media";
 
@@ -2356,7 +2362,10 @@
 "Bloquear tudo" = "Lock all";
 "Regiões e marcadores" = "Regions and markers";
 "Itens" = "Items";
-"Volume e pan dos itens" = "Item volume and pan";
+"Posição dos itens" = "Item position";
+"Volume dos itens" = "Item volume";
+"Pan dos itens" = "Item pan";
+"Mute dos itens" = "Item mute";
 
 "Open project location" = "Open project location";
 
@@ -2377,7 +2386,7 @@
 
 "Opening backup…" = "Opening backup…";
 
-"Full lyrics" = "Full lyrics";
+"Full lyrics" = "Add Lyrics";
 
 "Create items" = "Create items";
 
@@ -2393,13 +2402,13 @@
 
 "The text track is no longer available." = "The text track is no longer available.";
 
-"The song changed. Open Full lyrics again." = "The song changed. Open Full lyrics again.";
+"The song changed. Open Add Lyrics again." = "The song changed. Open Add Lyrics again.";
 
 "Could not create the lyrics items." = "Could not create the lyrics items.";
 
 "250+ — Not available" = "250+ — Not available";
 
-"Your project contains more than 250 simultaneous audio voices at some points. At those points, Parts, real-time BPM changes and Repeat are unavailable." = "Your project contains more than 250 simultaneous audio voices at some points. At those points, Parts, real-time BPM changes and Repeat are unavailable.";
+"Some passages exceed 250 simultaneous audio voices. Parts, quantized seeks, Repeat and certain live tempo changes are limited in those passages." = "Some passages exceed 250 simultaneous audio voices. Parts, quantized seeks, Repeat and certain live tempo changes are limited in those passages.";
 
 "Export ziplive" = "Export ziplive";
 
@@ -2499,6 +2508,8 @@
 
 "Faixa da região " = "Region strip ";
 
+"Detach video" = "Detach video";
+"Dock video" = "Dock video";
 "Fechar vídeo" = "Close video";
 
 "Formato do projeto reduzido" = "Reduced project format";
@@ -2677,7 +2688,6 @@
 "Add Samplers" = "Add Samplers";
 "New note" = "New note";
 "Delete note" = "Delete note";
-"Samplers must be between 0 and 60 seconds." = "Samplers must be between 0 and 60 seconds.";
 "Do you want to save the project %@?" = "Do you want to save the project %@?";
 "Don't Save" = "Don't Save";
 "Resize Library" = "Resize Library";
@@ -2721,3 +2731,51 @@
 "Could not import SF2:" = "Could not import SF2:";
 
 "Receive Audio Transmitter" = "Receive Audio Transmitter";
+"Edit note" = "Edit note";
+"Confirm note edit" = "Confirm note edit";
+"Preview region color" = "Preview region color";
+"Custom preview region color" = "Custom preview region color";
+"Preview region scale" = "Preview region scale";
+"Preview block scale" = "Preview block scale";
+"Preview region duration scale" = "Preview region duration scale";
+"Preview block duration scale" = "Preview block duration scale";
+"Show lyrics alongside preview" = "Show lyrics alongside preview";
+
+"Stem organization in the grid" = "Stem organization in the grid";
+
+"Separated" = "Separated";
+
+"Crossfade overlapping items" = "Crossfade overlapping items";
+"Hoz Mixer All" = "All";
+"Sends" = "Sends";
+"Bus" = "Bus";
+"Standard channels" = "Standard channels";
+"Wide channels" = "Wide channels";
+"Files" = "Files";
+"Locations" = "Locations";
+"Refresh folders" = "Refresh folders";
+"Empty folder" = "Empty folder";
+"Home folder" = "Home folder";
+"Documents folder" = "Documents folder";
+"List view" = "List view";
+"Column view" = "Column view";
+"Search files" = "Search files";
+"No matching files" = "No matching files";
+"Forward" = "Forward";
+"Loading" = "Loading";
+"Enable Remote" = "Enable Remote";
+"Remote device name" = "Remote device name";
+"Choose the project folder in Home before saving this session." = "Choose the project folder in Home before saving this session.";
+"Where should CatLive use the media files?" = "Where should CatLive use the media files?";
+"Copy to project" = "Copy to project";
+"Use source folder" = "Use source folder";
+
+"Adjust BPM" = "Adjust BPM";
+"Render all audio items in this region at a fixed BPM? The following songs will move together." = "Render all audio items in this region at a fixed BPM? The following songs will move together.";
+"Target BPM" = "Target BPM";
+"Nenhum marcador de tempo encontrado." = "No tempo marker found.";
+"A região precisa ter pelo menos dois BPMs diferentes." = "The region needs at least two different tempos.";
+"The project changed during Adjust BPM." = "The project changed during Adjust BPM.";
+"Stop playback and wait for the project to finish loading." = "Stop playback and wait for the project to finish loading.";
+
+"Align" = "Align";

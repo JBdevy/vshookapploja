@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
     var id: String { title }
     let title: String
     var destructive = false
+    var enabled = true
     let action: () -> Void
 }
 @MainActor enum IpadItemContextMenu {
@@ -55,7 +56,7 @@ struct IpadItemBodyContextMenu: UIViewRepresentable {
             guard !actions.isEmpty else { return nil }
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
                 UIMenu(children: actions.map { command in
-                    UIAction(title: command.title, attributes: command.destructive ? .destructive : []) { _ in command.action() }
+                    UIAction(title: command.title, attributes: command.enabled ? (command.destructive ? .destructive : []) : .disabled) { _ in command.action() }
                 })
             }
         }
@@ -103,7 +104,7 @@ struct IpadItemBodyContextMenu: UIViewRepresentable {
     private var editableIDs: Set<UUID> { Set(standard.map { $0.1.id }) }
     private var audio: [(Track, AudioClip)] {
         entries.filter { track, clip in
-            (track.kind == .standard || clip.isProjectionMedia) && clip.midi == nil && !clip.isImage && (clip.audioFile ?? track.audioFile) != nil
+            clip.audioMedia(on: track) != nil
         }
     }
     private var audioIDs: Set<UUID> { Set(audio.map { $0.1.id }) }
@@ -136,8 +137,12 @@ struct IpadItemBodyContextMenu: UIViewRepresentable {
                         action("Editar nome", symbol: "pencil") { editingName = true }
                     }
                     if track.kind == .standard || clip.isProjectionMedia {
-                        action("Adjust volume", symbol: "speaker.wave.2") { mixParameter = "volume" }
-                        action("Adjust pan", symbol: "slider.horizontal.3") { mixParameter = "pan" }
+                        if !show.timelineItemVolumeLocked {
+                            action("Adjust volume", symbol: "speaker.wave.2") { mixParameter = "volume" }
+                        }
+                        if !show.timelineItemPanLocked {
+                            action("Adjust pan", symbol: "slider.horizontal.3") { mixParameter = "pan" }
+                        }
                     }
                     if entries.count == 1, clip.midi != nil { action("Exportar MIDI", symbol: "square.and.arrow.up") { exportMIDI() } }
                     if fileURL != nil { action("Open file location", symbol: "folder") { locatingFile = true } }
@@ -145,7 +150,7 @@ struct IpadItemBodyContextMenu: UIViewRepresentable {
                     if track.kind == .standard || clip.isProjectionMedia {
                         action("FX", symbol: "slider.horizontal.3") { show.reportItemSelection(targets); fx = true }
                     }
-                    if !editableIDs.isEmpty {
+                    if !editableIDs.isEmpty && !show.timelineItemMuteLocked {
                         let muted = standard.allSatisfy { $0.1.muted == true }
                         action(muted ? "Unmute items" : "Mute items", symbol: muted ? "speaker.wave.2" : "speaker.slash") {
                             show.setItemsMix(editableIDs, muted: !muted)
@@ -156,6 +161,12 @@ struct IpadItemBodyContextMenu: UIViewRepresentable {
                     }
                     if !rateIDs.isEmpty {
                         action("Config rate", symbol: "speedometer") { configuringRate = true }
+                    }
+                    if track.kind == .standard, clip.midi == nil, clip.text == nil, !clip.isProjectionMedia,
+                       (clip.audioFile ?? track.audioFile) != nil, !show.timelineItemsLocked {
+                        action("Insert Elastic Point", symbol: "arrow.left.and.right") {
+                            show.insertElasticPoints(Set(entries.map { $0.1.id })); close()
+                        }
                     }
                     if !audio.isEmpty {
                         tuner
@@ -185,7 +196,7 @@ struct IpadItemBodyContextMenu: UIViewRepresentable {
                             }
                         }
                     }
-                    if !audioIDs.intersection(editableIDs).isEmpty { action("Export", symbol: "square.and.arrow.up") { exporting = true } }
+                    if !audioIDs.isEmpty { action("Export Audio", symbol: "square.and.arrow.up") { exporting = true } }
                     if !processing.error.isEmpty { Text(verbatim: processing.error).font(.jarasCaption).foregroundStyle(.red) }
                     Button("Delete", role: .destructive) { show.deleteItems(Set(entries.map { $0.1.id })); close() }
                         .frame(maxWidth: .infinity, minHeight: 44).buttonStyle(.bordered)
@@ -280,7 +291,8 @@ struct IpadItemBodyContextMenu: UIViewRepresentable {
                     Button { adjustPitch(clip.id, by: 1) } label: { Image(systemName: "plus").frame(width: 34, height: 34) }
                 }
             }
-        }.padding(10).background(JarasTheme.display, in: RoundedRectangle(cornerRadius: 7))
+        }.disabled(!show.tunerInputAllowed).opacity(show.tunerInputAllowed ? 1 : 0.45)
+            .padding(10).background(JarasTheme.display, in: RoundedRectangle(cornerRadius: 7))
     }
     private func beginSeparation() {
         separating = true; separation.start(item: item, show: show, documents: documents)
@@ -327,7 +339,8 @@ struct IpadItemBodyContextMenu: UIViewRepresentable {
             }
         } else if editingText {
             IpadCompactModal {
-                TextItemEditor(text: context?.1.text ?? "", apply: { show.updateTextItem(item, text: $0) }, close: { editingText = false })
+                TextItemEditor(text: context?.1.text ?? "", semitones: context.flatMap { show.current?.pitchRegion(at: $0.1.startTime)?.semitones } ?? 0,
+                               apply: { show.updateTextItem(item, text: $0) }, close: { editingText = false })
             }
         } else if normalize {
             IpadCompactModal { ItemNormalizationEditor(show: show, documents: documents, items: audioIDs, close: { normalize = false }) }
@@ -338,7 +351,7 @@ struct IpadItemBodyContextMenu: UIViewRepresentable {
         } else if exporting, let song = show.current {
             IpadCompactModal(preferredSize: CGSize(width: 540, height: 480)) {
                 IpadItemExportEditor(request: .init(project: show.snapshot.project, song: song,
-                    items: audioIDs.intersection(editableIDs), mediaDirectory: documents.currentURL?.deletingLastPathComponent()), close: { exporting = false })
+                    items: audioIDs, mediaDirectory: documents.currentURL?.deletingLastPathComponent()), close: { exporting = false })
             }
         }
     }
@@ -572,13 +585,13 @@ private struct IpadItemMixEditor: View {
                 TextField("", value: $value, format: .number.precision(.fractionLength(1)))
                     .textFieldStyle(.roundedBorder).keyboardType(.numbersAndPunctuation)
             }
-            Slider(value: $value, in: pan ? -100...100 : -60...24)
+            Slider(value: $value, in: pan ? -100...100 : -60...AudioClip.maximumGainDecibels)
             HStack {
                 Button("Reset") { value = 0 }
                 Spacer()
                 Button("Apply") {
                     guard value.isFinite else { return }
-                    apply(pan ? min(1, max(-1, value / 100)) : (value <= -60 ? 0 : pow(10, min(24, value) / 20)))
+                    apply(pan ? min(1, max(-1, value / 100)) : (value <= -60 ? 0 : pow(10, min(AudioClip.maximumGainDecibels, value) / 20)))
                     close()
                 }.buttonStyle(.borderedProminent)
             }

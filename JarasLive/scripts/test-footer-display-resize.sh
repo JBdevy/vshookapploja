@@ -18,7 +18,7 @@ transport = Path('Apple/Shared/TransportView.swift').read_text()
 start = transport.index('struct FooterPlaylistDisplay:')
 playlist = transport[start:transport.index('\n#endif', start)]
 start = transport.index('struct SongNameDisplay:')
-display = transport[start:transport.index('private struct PanelCollapseButton:', start)]
+display = transport[start:transport.index('struct PanelCollapseButton:', start)]
 # Count the font actually requested by the production view, without adding a
 # test counter or extra observation to the application.
 display = display.replace('private var fontScale: CGFloat { max(1, sqrt(height / 25)) }',
@@ -26,7 +26,7 @@ display = display.replace('private var fontScale: CGFloat { max(1, sqrt(height /
 theme = Path('Apple/Shared/Theme.swift').read_text()
 colors = theme[theme.index('enum JarasInterfaceTheme:'):theme.index('    static func track(')] + '}\n'
 colors += theme[theme.index('extension Color {'):theme.index('struct StageButtonStyle:')]
-colors = colors.replace('            .desktopIconTooltip(title)\n', '')
+colors = colors.replace('            .desktopIconTooltip(title == "File" ? nil : title)\n', '')
 fx = Path('Apple/Shared/FXEditor.swift').read_text()
 keys = fx[fx.index('private struct OpenFXKey:'):fx.index('enum FXModelLookup')]
 region = Path('Apple/Shared/RegionEditor.swift').read_text()

@@ -75,6 +75,61 @@ let directory = FileManager.default.temporaryDirectory.appendingPathComponent("p
 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 defer { try? FileManager.default.removeItem(at: directory) }
 
+// End two non-zero samples together at an edit boundary inside the render
+// block. An abrupt step to silence clicks even with all PCM already buffered.
+do {
+    let sampleRate = 48_000.0
+    let block: AVAudioFrameCount = 128
+    let endFrame = 913.0
+    let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)!
+    let url = directory.appendingPathComponent("nonzero-item-end.wav")
+    let samples = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2048)!
+    samples.frameLength = samples.frameCapacity
+    for frame in 0..<Int(samples.frameLength) {
+        samples.floatChannelData![0][frame] = 0.25
+        samples.floatChannelData![1][frame] = -0.25
+    }
+    do {
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        try file.write(from: samples)
+    }
+    for rate in [1.0, 1.25] {
+        let engine = AVAudioEngine()
+        let source = JarasPreparedClip(format: format)
+        engine.attach(source.node)
+        engine.connect(source.node, to: engine.mainMixerNode, format: format)
+        try engine.enableManualRenderingMode(.realtime, format: format, maximumFrameCount: block)
+        try engine.start()
+        try source.prepare(url, sourceFrame: 0, endFrame: endFrame, rate: rate, pitch: 12 * log2(rate),
+                           loopStart: 0, loopEnd: 0)
+        source.start(atHostTime: 0, ramp: false)
+        let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: block)!
+        let end = Int(ceil(endFrame / rate))
+        var recorded: [Float] = []
+        while recorded.count < end + Int(block) {
+            var status: OSStatus = 0
+            output.frameLength = block
+            require(engine.manualRenderingBlock(block, output.mutableAudioBufferList, &status) == .success && status == 0,
+                    "Item ending failed to render")
+            for frame in 0..<Int(block) {
+                let left = output.floatChannelData![0][frame]
+                require(abs(left + output.floatChannelData![1][frame]) < 0.000001,
+                        "Item ending shifted one stereo channel")
+                recorded.append(left)
+            }
+        }
+        require(recorded[..<(end - Int(sampleRate * 0.002))].allSatisfy { abs($0 - 0.25) < 0.000001 },
+                "The boundary changed PCM before the short de-click")
+        require(recorded[(end - 1)] > 0 && recorded[(end - 1)] < 0.003,
+                "Item ending produced an abrupt step into silence")
+        require(recorded[end...].allSatisfy { $0 == 0 }, "Item leaked past its exact end")
+        require(source.underruns == 0, "Item ending exhausted buffered PCM")
+        source.stop()
+        engine.stop()
+    }
+    print("PREPARED_CLIP_EXACT_END_WITHOUT_STEP_OK")
+}
+
 for sampleRate in [44100.0, 48000.0] {
     let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)!
     let url = directory.appendingPathComponent("source-\(Int(sampleRate)).wav")
@@ -274,7 +329,7 @@ do {
     try engine.start()
     defer { source.stop(); engine.stop() }
     let first = directory.appendingPathComponent("source-48000.wav")
-    let second = directory.appendingPathComponent("retry-source.wav")
+    let second = directory.appendingPathComponent("retry-source.caf")
     let samples = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480000)!
     samples.frameLength = samples.frameCapacity
     for n in 0..<Int(samples.frameLength) {
@@ -315,7 +370,7 @@ do {
 // A decoder blocked on one file must not starve a healthy stem.
 
 do {
- let slowURL = directory.appendingPathComponent("slow-source.wav")
+ let slowURL = directory.appendingPathComponent("slow-source.caf")
  // Keep the file longer than the initial batched lookahead, so this test
  // necessarily requests a new page after the decoder is blocked.
  let originalFile = try AVAudioFile(forReading: directory.appendingPathComponent("source-48000.wav"))
@@ -348,7 +403,7 @@ do {
  try engine.start()
  let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512)!
  gate.enable(); slow.start(atHostTime: 0, ramp: false); healthy.start(atHostTime: 0, ramp: false)
- for _ in 0..<180 {
+ for _ in 0..<330 {
   var status: OSStatus = 0; output.frameLength = 512
   require(engine.manualRenderingBlock(512, output.mutableAudioBufferList, &status) == .success && status == 0,
           "Blocked-decoder render failed")

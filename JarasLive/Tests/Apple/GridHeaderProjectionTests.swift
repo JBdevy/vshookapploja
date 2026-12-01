@@ -13,16 +13,18 @@ item.hasSelectableMediaHeader = true
 item.blackTitle = true
 item.selectedBlackTitle = true
 grid.updateLayout(GridSelectionLayout(items: [item]), pixelsPerSecond: 30)
-func pixels(scale: Int = 1) -> Data {
+func pixels(scale: Int = 1, dirty: CGRect? = nil, previous: Data? = nil) -> Data {
     let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 700 * scale, pixelsHigh: 300 * scale,
         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
         colorSpaceName: .deviceRGB, bytesPerRow: 700 * scale * 4, bitsPerPixel: 32)!
+    if let previous { previous.copyBytes(to: bitmap.bitmapData!, count: previous.count) }
     NSGraphicsContext.saveGraphicsState()
     let context = NSGraphicsContext(bitmapImageRep: bitmap)!.cgContext
     context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
     context.translateBy(x: 0, y: 300); context.scaleBy(x: 1, y: -1)
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-    grid.draw(grid.bounds)
+    if let dirty { context.clip(to: dirty); context.clear(dirty) }
+    grid.draw(dirty ?? grid.bounds)
     NSGraphicsContext.restoreGraphicsState()
     window.displayIfNeeded()
     grid.needsDisplay = false
@@ -39,15 +41,57 @@ precondition(alphaAt(selectedPixels, 107) == 255 && alphaAt(deselectedPixels, 10
              "Selection fills the entire visible header, including beyond the title")
 precondition(alphaAt(selectedPixels, 135) == alphaAt(deselectedPixels, 135),
              "Selection stripe leaves the waveform body untouched")
+precondition(alphaAt(deselectedPixels, 116) > 0 && alphaAt(deselectedPixels, 115) == 0,
+             "One narrow line separates the header from the waveform across the whole item")
 grid.updateSelection([])
 precondition(pixels() == deselectedPixels, "Clearing selection must restore the original header")
 print("GRID_HEADER_SELECTION_INVALIDATION_AND_RESTORE_OK")
+do {
+    var testItem = item
+    testItem.rect = CGRect(x: 30, y: 100, width: 500, height: 100)
+    testItem.duration = 5
+    grid.updateLayout(GridSelectionLayout(items: [testItem]), pixelsPerSecond: 30)
+    let plain = pixels()
+    var envelope = WaveLFOEnvelope()
+    envelope.attack = 1; envelope.hold = 0.5; envelope.decay = 1; envelope.sustain = 0.6; envelope.release = 1
+    testItem.waveLFO = envelope
+    grid.updateLayout(GridSelectionLayout(items: [testItem]), pixelsPerSecond: 30)
+    let ink = pixels()
+    precondition(ink != plain, "Adding Wave LFO must draw the envelope directly on the audio item")
+    let handles = testItem.wavePoints(envelope)
+    precondition(handles.count == 6 && handles[2].x - handles[1].x == 50 && testItem.rect.contains(handles[4]))
+    let changed = testItem.draggedWave(envelope, handle: 3, point: CGPoint(x: 330, y: testItem.waveBody.midY))
+    precondition(abs(changed.decay - 1.5) < 1e-9 && abs(changed.sustain - 0.5) < 1e-9)
+    testItem.waveLFO = nil
+    grid.updateLayout(GridSelectionLayout(items: [testItem]), pixelsPerSecond: 30)
+    precondition(pixels() == plain, "A track envelope must leave its items free of envelope ink")
+    testItem.fxBypassed = true
+    testItem.waveLFO = nil
+    grid.updateLayout(GridSelectionLayout(items: [testItem]), pixelsPerSecond: 30)
+    precondition(pixels() != ink, "Bypass must update the overlay")
+    grid.updateLayout(GridSelectionLayout(items: [item]), pixelsPerSecond: 30)
+}
+print("GRID_WAVE_LFO_VISIBLE_ENVELOPE_EDIT_AND_BYPASS_OK")
+
+// AppKit can already have a narrow dirty strip when it restores the horizontal
+// scroll position. That strip cannot replace titles across the retained backing.
+grid.timelineOrigin.x = 240
+let partial = pixels(dirty: CGRect(x: 688, y: 76, width: 10, height: 200), previous: deselectedPixels)
+precondition(partial == deselectedPixels, "The dirty strip did not include the old title")
+precondition(grid.invalidateHeaderProjectionIfNeeded(),
+    "A partial paint at the restored origin must not certify stale titles across the retained backing")
+let restoredWithoutZoom = pixels()
+grid.timelineOrigin.x = 0
+_ = pixels()
+precondition(restoredWithoutZoom != deselectedPixels)
+print("GRID_HEADER_PARTIAL_REPAINT_DURING_RESTORE_OK")
+
 for scale in [1, 2] {
     grid.timelineOrigin = CGPoint(x: 900, y: 0)
     let reference = pixels(scale: scale)
     for frame in 1...400 {
         grid.timelineOrigin.x = 900 + CGFloat(frame) * 1.25
-        precondition(!grid.invalidateHeaderProjectionIfNeeded(), "unchanged pinned headers retain backing during continuous scroll")
+        precondition(!grid.invalidateHeaderProjectionIfNeeded(), "offscreen item controls do not invalidate the backing")
         precondition(pixels(scale: scale) == reference, "skipping redraw preserves actual rendered pixels at each scale")
     }
     grid.timelineOrigin.x = 1
@@ -60,7 +104,7 @@ for scale in [1, 2] {
     precondition(grid.invalidateHeaderProjectionIfNeeded(), "visible fade grips follow every scroll frame")
     _ = pixels(scale: scale)
 }
-grid.timelineOrigin = CGPoint(x: 900, y: 0)
+grid.timelineOrigin = .zero
 _ = pixels()
 let unchanged = GridSelectionLayout(items: [item])
 grid.updateLayout(unchanged, pixelsPerSecond: 30)
@@ -103,8 +147,8 @@ grid.timelineOrigin.x += 100
 precondition(!grid.invalidateHeaderProjectionIfNeeded(), "empty grid scroll needs no header painting")
 print("GRID_HEADER_800_STABLE_SCROLL_FRAMES_IDENTICAL_PIXELS_1X_2X_FADES_CONTROLS_AND_DELETION_OK")
 
-// A growing recording must keep its name at the visible left edge even inside
-// a 512-point hosted-canvas bucket, and when crossing several bucket edges.
+// An offscreen recording name does not jump to the visible edge as the
+// recording grows, including across hosted-canvas bucket boundaries.
 grid.updateLayout(GridSelectionLayout(items: []), pixelsPerSecond: 30)
 grid.timelineOrigin = CGPoint(x: 900, y: 0)
 var take = GridSelectionItem(id: UUID(), rect: CGRect(x: 0, y: 100, width: 1250, height: 70),
@@ -120,7 +164,7 @@ for scale in [1, 2] {
         take.rect.size.width = grid.timelineOrigin.x + 350
         grid.updateLayout(GridSelectionLayout(items: []), pixelsPerSecond: 30)
         grid.recordingHeaders = [take]
-        precondition(pixels(scale: scale) == reference, "recording title must stay fixed during continuous scroll and growth")
+        precondition(pixels(scale: scale) == reference, "offscreen recording name must remain outside the viewport")
     }
 }
 let recordingPixels = pixels()
@@ -128,7 +172,7 @@ grid.recordingHeaders = []
 precondition(pixels() != recordingPixels, "finishing a take clears its temporary title")
 print("RECORDING_HEADER_2000_GROWING_SCROLL_FRAMES_STABLE")
 
-// Follow visibility is a state transition, independent of a zoom gesture.
+// Playback follow translates the viewport without moving the item header.
 item.fadeIn = 0; item.fadeOut = 0
 let threshold = GridSelectionItem.followingHeaderMinimumScale
 let headerLayout = GridSelectionLayout(items: [item])
@@ -142,13 +186,11 @@ let lowVisible = pixels()
 following(true)
 precondition(pixels() == lowVisible, "Distant zoom keeps names visible during continuous follow")
 grid.updateLayout(headerLayout, pixelsPerSecond: threshold)
-let hidden = pixels()
-precondition(hidden != lowVisible, "At the reference zoom, active follow hides item controls and names")
-following(false)
 let highVisible = pixels()
-precondition(highVisible != hidden, "Stopping/manual interruption must restore rendered names without another zoom")
+following(false)
+precondition(pixels() == highVisible, "Stopping does not alter the item header")
 following(true)
-precondition(pixels() == hidden, "Resuming continuous follow hides names again")
+precondition(pixels() == highVisible, "Continuous follow keeps controls at the item start")
 grid.updateLayout(headerLayout, pixelsPerSecond: threshold - 0.01)
 precondition(pixels() == lowVisible, "Zooming below the reference restores names while playback continues")
 following(false)
@@ -156,10 +198,10 @@ grid.timelineOrigin.x = 100
 let lowScrolled = pixels()
 precondition(lowScrolled != lowVisible, "Distant headers move with their original item start")
 grid.updateLayout(headerLayout, pixelsPerSecond: threshold)
-let pinnedReference = pixels()
-grid.timelineOrigin.x = 200
-precondition(pixels() == pinnedReference, "Closer manual scrolling keeps headers at the visible edge")
-print("GRID_HEADER_REFERENCE_ZOOM_FIXED_START_FOLLOW_HIDE_STOP_MANUAL_AND_RESUME_OK")
+let fixedReference = pixels()
+grid.timelineOrigin.x = 900
+precondition(pixels() != fixedReference, "Closer scrolling carries the item controls past the viewport edge")
+print("GRID_HEADER_REFERENCE_ZOOM_FIXED_START_FOLLOW_STOP_MANUAL_AND_RESUME_OK")
 
 // More simultaneously visible names than the shared bitmap cache can retain.
 // Keep their positions inside the viewport throughout rapid zoom reversals.
@@ -207,3 +249,36 @@ precondition(HeaderProjectionProbe.titleBuilds == initialShapes,
     "Visible titles must retain their shaped text even when they exceed the global bitmap cache budget")
 print("DENSE_ZOOM_512_TITLES_30_FRAMES_NO_RESHAPING_SINGLE_PROJECTION_OK \(Int(denseZoomElapsed))ms")
 grid.updateLayout(GridSelectionLayout(items: []), pixelsPerSecond: 30); drawDenseHeaders()
+
+final class HeaderTestDocument: NSView { override var isFlipped: Bool { true } }
+let outer = NSScrollView(frame: CGRect(x: 0, y: 0, width: 700, height: 300))
+let tileColumn = HeaderTestDocument(frame: CGRect(x: 0, y: 0, width: 700, height: 900))
+let inner = NSScrollView(frame: tileColumn.bounds)
+let document = HeaderTestDocument(frame: CGRect(x: 0, y: 0, width: 2100, height: 900))
+window.contentView = outer
+outer.documentView = tileColumn
+tileColumn.addSubview(inner)
+inner.documentView = document
+grid.removeFromSuperview()
+document.addSubview(grid)
+grid.headerDocument = document
+grid.frame = CGRect(x: 128, y: 0, width: 828, height: 300)
+grid.headerHeight = 64
+grid.updateLayout(GridSelectionLayout(items: [
+    GridSelectionItem(id: UUID(), rect: CGRect(x: 245, y: 100, width: 220, height: 66), name: "14-PIANO LIVE-grudado")
+]), pixelsPerSecond: 1)
+inner.contentView.scroll(to: CGPoint(x: 128, y: 0))
+grid.observeHeaderScroll()
+_ = pixels()
+let tileProjections = HeaderProjectionProbe.projections
+for x in 129...245 {
+    inner.contentView.scroll(to: CGPoint(x: x, y: 0))
+    precondition(!grid.invalidateHeaderProjectionIfNeeded(), "Scrolling within the title tile keeps its document pixels")
+}
+precondition(HeaderProjectionProbe.projections == tileProjections, "Small horizontal pans must reuse the title projection")
+let firstTileInk = pixels()
+inner.contentView.scroll(to: CGPoint(x: 270, y: 0))
+grid.setFrameOrigin(CGPoint(x: 256, y: 0))
+grid.headerTileMoved()
+precondition(pixels() != firstTileInk, "Changing the title tile places the ink at its new document-relative position")
+print("GRID_HEADER_DOCUMENT_TILE_117_PANS_REUSE_ONE_PROJECTION_OK")

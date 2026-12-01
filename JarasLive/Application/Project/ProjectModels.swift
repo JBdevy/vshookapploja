@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(UniformTypeIdentifiers)
+import UniformTypeIdentifiers
+#endif
 
 public struct TrackRole: Codable, Hashable, Sendable, RawRepresentable {
     public var rawValue: String
@@ -8,9 +11,145 @@ public struct TrackRole: Codable, Hashable, Sendable, RawRepresentable {
     public init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
     public func encode(to encoder: Encoder) throws { var box = encoder.singleValueContainer(); try box.encode(rawValue) }
 }
+public struct AdjustedVideoSource: Codable, Equatable, Sendable {
+    public struct Point: Codable, Equatable, Sendable { public var time: Double; public var source: Double }
+    public var path: String
+    public var points: [Point]
+    public var loopStart: Double?
+    public var loopLength: Double?
+    func clock(at time: Double) -> (Double, Double) {
+        guard points.count >= 2 else { return (time, 1) }
+        let index = min(points.count - 2, max(0, points.lastIndex(where: { $0.time <= time }) ?? 0))
+        let a = points[index], b = points[index+1]
+        let rate = (b.source-a.source)/(b.time-a.time)
+        return (a.source + (time-a.time)*rate, rate)
+    }
+}
 public struct AudioFile: Codable, Equatable, Sendable { public var path: String; public var sha256: String? }
 public struct ItemTempoReference: Codable, Equatable, Sendable { public var markerID: UUID; public var rate: Double; public init(markerID: UUID, rate: Double) { self.markerID = markerID; self.rate = rate } }
-public struct AudioClip: Codable, Identifiable, Equatable, Sendable { public var id: UUID; public var name: String; public var startTime: Double; public var duration: Double; public var separatedStemTracks: [UUID]?; public var sourceOffset: Double = 0; public var waveform: [Double] = []; public var audioFile: AudioFile?; public var gain: Double?; public var phaseInverted: Bool? = nil; public var pan: Double? = nil; public var normalizationGain: Double?; public var fadeIn: Double?; public var fadeOut: Double?; public var fadeInCurve: Double? = nil; public var fadeInSCurve: Double? = nil; public var fadeOutCurve: Double? = nil; public var fadeOutSCurve: Double? = nil;  public var fadeTimelineStart: Double?; public var fadeTimelineDuration: Double?; public var channelMode: Int?; public var waveformChannels: [[Double]]?; public var muted: Bool?; public var playbackRate: Double?; public var recordingLane: Int?; public var loopStart: Double?; public var loopLength: Double?; public var fx: NativeFXSettings?; public var timecode: TimecodeSettings?; public var timecodeStartOffset: Double?; public var timecodeEndOffset: Double?; public var fxBypassed: Bool?; public var text: String?; public var midi: MIDIItem?; public var frozenMIDI: Bool?; public var renderedTiming: Bool?; public var pitchSemitones: Double? = nil; public var regionOwnerID: UUID? = nil; public var automation: TrackAutomation? = nil; public var automationSourceOffset: Double? = nil; public var tempoBasePlaybackRate: Double? = nil; public var renderedTempo: Bool? = nil; public var clickDouble: Bool? = nil; public var tempoRateReferences: [ItemTempoReference]? = nil; public var audioRate: Double { playbackRate ?? 1 } }
+public struct ElasticPoint: Codable, Equatable, Sendable {
+    public var position: Double
+    public var source: Double
+    // Normalized linear playback-rate slope for the interval after this marker.
+    // The first marker also owns the interval from the start of the item.
+    public var slopeBefore: Double? = nil
+    public var slopeAfter: Double? = nil
+    public init(position: Double, source: Double) {
+        self.position = position; self.source = source
+    }
+    public static func valid(_ points: [Self]) -> Bool {
+        guard points.count <= 256 else { return false }
+        var previous = Self(position: 0, source: 0)
+        for point in points {
+            guard point.position.isFinite, point.source.isFinite,
+                  [point.slopeBefore, point.slopeAfter].compactMap({ $0 }).allSatisfy({ $0.isFinite && abs($0) < 1 }),
+                  point.position >= previous.position + 0.000001, point.source >= previous.source + 0.000001,
+                  point.position <= 0.999999, point.source <= 0.999999 else { return false }
+            previous = point
+        }
+        return true
+    }
+}
+public struct ElasticSpeed: Equatable, Sendable {
+    public var start: Double
+    public var end: Double
+    public func value(at fraction: Double) -> Double { start + (end - start) * fraction }
+    public func distance(at fraction: Double) -> Double { fraction * (start + value(at: fraction)) / 2 }
+    /// Schedule a continuous source mapping using available constant-rate voices.
+    public func slices(duration: Double, emit: (Double, Double, Double) -> Void) {
+        let count = Int(min(256, max(1, ceil(abs(end - start) * 100))))
+        for slice in 0..<count {
+            let a = Double(slice) / Double(count), b = Double(slice + 1) / Double(count)
+            emit(a * duration, b * duration, value(at: (a + b) / 2))
+        }
+    }
+    public static func laneOffset(rate: Double, height: Double) -> Double {
+        -tanh(log2(max(0.01, rate))) * max(0, height / 2 - 6)
+    }
+    public static func label(_ rate: Double) -> String { String(format: "%.2fx", locale: Locale(identifier: "en_US_POSIX"), rate) }
+}
+public extension Array where Element == ElasticPoint {
+    func slopeForElasticSpan(_ span: Int) -> Double {
+        (span == 0 ? first?.slopeBefore : self[span - 1].slopeAfter) ?? 0
+    }
+    func speedForElasticSpan(_ span: Int, referenceRate: Double = 1) -> ElasticSpeed {
+        let left = span == 0 ? Element(position: 0, source: 0) : self[span - 1]
+        let next = span == count ? Element(position: 1, source: 1) : self[span]
+        let mean = referenceRate * (next.source - left.source) / (next.position - left.position)
+        let slope = slopeForElasticSpan(span)
+        return ElasticSpeed(start: mean * (1 - slope), end: mean * (1 + slope))
+    }
+    private mutating func setElasticSlope(_ value: Double, span: Int) {
+        let slope = abs(value) < 1e-12 ? nil : Optional(value)
+        if span == 0 { self[0].slopeBefore = slope } else { self[span - 1].slopeAfter = slope }
+    }
+    /// A rate drag ripples subsequent anchors. Shift preserves both ends and
+    /// changes the opposite rate by the amount required to consume the same audio.
+    @discardableResult mutating func adjustElasticRate(index: Int, right: Bool, down: Double,
+        preservePositions: Bool, reset: Bool, referenceRate: Double) -> Double {
+        guard indices.contains(index), down.isFinite, referenceRate.isFinite, referenceRate > 0 else { return 1 }
+        let span = right ? index + 1 : index
+        let left = span == 0 ? 0 : self[span - 1].position
+        let end = span == count ? 1 : self[span].position
+        var speed = speedForElasticSpan(span, referenceRate: referenceRate)
+        let sum = speed.start + speed.end, old = right ? speed.start : speed.end
+        let steps = (down / 2).rounded(.towardZero)
+        guard reset || steps != 0 else { return 1 }
+        let lower = Swift.min(0.01, sum / 4)
+        let target = reset ? 1 : Swift.max(lower, (round(old * 100) - steps) / 100)
+        let near = preservePositions ? Swift.min(sum - lower, target) : target
+        if right { speed.start = near; if preservePositions { speed.end = sum - near } }
+        else { speed.end = near; if preservePositions { speed.start = sum - near } }
+        let total = speed.start + speed.end
+        let delta = preservePositions ? 0 : (end - left) * (sum / total - 1)
+        let ratio = 1 + delta
+        var changed = self
+        if delta != 0 {
+            for i in indices { changed[i].position = (self[i].position + (i >= span ? delta : 0)) / ratio }
+        }
+        changed.setElasticSlope((speed.end - speed.start) / total, span: span)
+        guard Element.valid(changed) else { return 1 }
+        self = changed
+        return ratio
+    }
+    mutating func insertElasticAnchor(_ anchor: Element) {
+        let span = firstIndex { $0.position >= anchor.position } ?? count
+        let left = span == 0 ? 0 : self[span - 1].position
+        let end = span == count ? 1 : self[span].position
+        let speed = speedForElasticSpan(span)
+        let middle = speed.value(at: (anchor.position - left) / (end - left))
+        var replacement = self
+        if span == 0, !replacement.isEmpty { replacement[0].slopeBefore = nil }
+        replacement.insert(anchor, at: span)
+        guard Element.valid(replacement) else { return }
+        replacement.setElasticSlope((middle - speed.start) / (middle + speed.start), span: span)
+        replacement.setElasticSlope((speed.end - middle) / (speed.end + middle), span: span + 1)
+        self = replacement
+    }
+    func constrainedElasticPosition(index: Int, proposed: Double) -> Double {
+        let left = index > 0 ? self[index - 1] : Element(position: 0, source: 0)
+        let right = index + 1 < count ? self[index + 1] : Element(position: 1, source: 1)
+        let source = self[index].source
+        let lower = left.position + Swift.max(0.000002, (source - left.source) / 8)
+        let upper = right.position - Swift.max(0.000002, (right.source - source) / 8)
+        return lower <= upper ? Swift.max(lower, Swift.min(upper, proposed)) : self[index].position
+    }
+}
+public struct AudioClip: Codable, Identifiable, Equatable, Sendable { public static let maximumGainDecibels: Double = 30; public static let maximumGain = pow(10.0, maximumGainDecibels / 20); public var id: UUID; public var name: String; public var startTime: Double; public var duration: Double; public var separatedStemTracks: [UUID]?; public var sourceOffset: Double = 0; public var waveform: [Double] = []; public var audioFile: AudioFile?; public var gain: Double?; public var phaseInverted: Bool? = nil; public var pan: Double? = nil; public var normalizationGain: Double?; public var fadeIn: Double?; public var fadeOut: Double?; public var fadeControlsEnabled: Bool? = nil; public var fadeInCurve: Double? = nil; public var fadeInSCurve: Double? = nil; public var fadeOutCurve: Double? = nil; public var fadeOutSCurve: Double? = nil;  public var fadeTimelineStart: Double?; public var fadeTimelineDuration: Double?; public var channelMode: Int?; public var waveformChannels: [[Double]]?; public var muted: Bool?; public var playbackRate: Double?; public var recordingLane: Int?; public var loopStart: Double?; public var loopLength: Double?; public var fx: NativeFXSettings?; public var timecode: TimecodeSettings?; public var timecodeStartOffset: Double?; public var timecodeEndOffset: Double?; public var fxBypassed: Bool?; public var text: String?; public var midi: MIDIItem?; public var frozenMIDI: Bool?; public var renderedTiming: Bool?; public var pitchSemitones: Double? = nil; public var regionOwnerID: UUID? = nil; public var automation: TrackAutomation? = nil; public var automationSourceOffset: Double? = nil; public var tempoBasePlaybackRate: Double? = nil; public var renderedTempo: Bool? = nil; public var clickDouble: Bool? = nil; public var tempoRateReferences: [ItemTempoReference]? = nil; public var adjustedVideo: AdjustedVideoSource? = nil; public var elasticPoints: [ElasticPoint]? = nil; public var elasticSourceScale: Double? = nil; public var audioRate: Double { playbackRate ?? 1 } }
+extension AudioClip {
+    var itemWaveLFO: WaveLFOEnvelope? {
+        guard fxBypassed != true, let envelope = fx?.activeWaveLFO, midi == nil, !isImage else { return nil }
+        return envelope
+    }
+    func effectiveWaveLFO(inheriting trackEnvelope: WaveLFOEnvelope?) -> WaveLFOEnvelope? {
+        if fxBypassed != true, fx?.inserted.contains(NativeFXSettings.waveLFOName) == true {
+            return itemWaveLFO
+        }
+        guard let trackEnvelope, midi == nil, !isImage else { return nil }
+        return trackEnvelope
+    }
+}
+
 public extension AudioClip {
     func isTeleprompterLyric(on track: Track) -> Bool {
         track.kind.isTeleprompter && !isProjectionMedia && audioFile == nil && midi == nil
@@ -20,7 +159,38 @@ public extension AudioClip {
         return track.kind == .standard && text == nil && timecode == nil &&
             (track.audioFile != nil || !waveform.isEmpty || waveformChannels?.isEmpty == false)
     }
-    var isProjectionMedia: Bool { audioFile?.path.hasPrefix("Videos/") == true }
+    /// File-backed audio, including movie soundtracks independently of live video monitoring.
+    public func audioMedia(on track: Track) -> AudioFile? {
+        guard midi == nil, let file = audioFile ?? track.audioFile else { return nil }
+        guard isProjectionMedia || track.kind == .video else { return track.kind == .standard ? file : nil }
+        let ext = (file.path as NSString).pathExtension.lowercased()
+        switch ext {
+        case "mov", "mp4", "m4v", "avi", "mkv", "webm", "mpg", "mpeg", "wmv", "mts", "m2ts",
+             "wav", "wave", "aif", "aiff", "aifc", "mp3", "m4a", "aac", "caf", "flac": return file
+        default:
+            #if canImport(UniformTypeIdentifiers)
+            if let type = UTType(filenameExtension: ext), type.conforms(to: .movie) || type.conforms(to: .audio) { return file }
+            #endif
+            return nil
+        }
+    }
+    var isProjectionMedia: Bool { adjustedVideo != nil || audioFile?.path.hasPrefix("Videos/") == true }
+    func adjustedVideoSource(at edges: [Double], newTime: (Double) -> Double) -> AdjustedVideoSource? {
+        guard let path = adjustedVideo?.path ?? audioFile?.path else { return nil }
+        let prior = adjustedVideo?.points.map { startTime + $0.time } ?? []
+        let boundaries = Set(edges + prior.filter { $0 > startTime && $0 < startTime + duration }).sorted()
+        return AdjustedVideoSource(path: path, points: boundaries.map {
+            .init(time: newTime($0) - newTime(startTime), source: adjustedVideo?.clock(at: $0-startTime).0 ?? (sourceOffset+($0-startTime)*audioRate))
+        }, loopStart: adjustedVideo?.loopStart ?? loopStart, loopLength: adjustedVideo?.loopLength ?? loopLength)
+    }
+    func visualClip(at time: Double) -> Self {
+        guard let visual = adjustedVideo else { return self }
+        let elapsed = time - startTime, (source, rate) = visual.clock(at: elapsed)
+        var copy = self; copy.audioFile = AudioFile(path: visual.path); copy.adjustedVideo = nil
+        copy.sourceOffset = source - elapsed*rate; copy.playbackRate = rate
+        copy.loopStart = visual.loopStart; copy.loopLength = visual.loopLength
+        return copy
+    }
     var isImage: Bool { isProjectionMedia && ["png", "jpg", "jpeg", "gif", "heic", "heif", "tif", "tiff", "bmp", "webp", "avif"].contains(URL(fileURLWithPath: audioFile?.path ?? "").pathExtension.lowercased()) }
 }
 /// The existing persisted channel field also identifies a MIDI take (zero PCM channels).
@@ -57,7 +227,7 @@ public struct ProgramChangeLayout: Equatable, Sendable {
     }
 }
 public enum TrackMixerComponent: Int, CaseIterable, Sendable {
-    case patch = 1, fx = 2, envelope = 4, rec = 8, inputMonitor = 16, pan = 32, mute = 64, solo = 128, phase = 256
+    case patch = 1, fx = 2, envelope = 4, rec = 8, inputMonitor = 16, pan = 32, mute = 64, solo = 128, phase = 256, vuMeter = 512
     public static let compactMask = patch.rawValue | fx.rawValue | envelope.rawValue | rec.rawValue | pan.rawValue
     public var title: String {
         switch self {
@@ -70,14 +240,23 @@ public enum TrackMixerComponent: Int, CaseIterable, Sendable {
         case .mute: return "M"
         case .solo: return "S"
         case .phase: return "Phase"
+        case .vuMeter: return "VU Meter"
         }
     }
 }
 public struct Track: Codable, Identifiable, Equatable, Sendable {
+    /// nil inherits the global Timeline setting. Stored values override it for this track.
+    public var stackedStems: Bool? = nil
     public var hiddenMixerComponents: Int? = nil
     public var supportsMixerComponents: Bool { kind == .standard && role.rawValue != "vinhetas" }
-    public var allowsCompactMixerHeight: Bool { supportsMixerComponents || kind == .programChange || kind == .click || kind.isTeleprompter }
-    public var mixerComponentMask: Int { supportsMixerComponents ? hiddenMixerComponents ?? 0 : 0 }
+    public var allowsCompactMixerHeight: Bool { kind == .standard || kind == .programChange || kind == .click || kind.isTeleprompter }
+    public var availableMixerComponents: [TrackMixerComponent] {
+        supportsMixerComponents ? TrackMixerComponent.allCases : [.vuMeter]
+    }
+    public func applicableMixerComponentMask(_ mask: Int) -> Int {
+        supportsMixerComponents ? mask : mask & TrackMixerComponent.vuMeter.rawValue
+    }
+    public var mixerComponentMask: Int { applicableMixerComponentMask(hiddenMixerComponents ?? 0) }
     public func showsMixerComponent(_ component: TrackMixerComponent) -> Bool {
         mixerComponentMask & component.rawValue == 0
     }
@@ -197,23 +376,27 @@ public enum TrackHeightGeometry {
     public static func scale(_ value: Double?) -> Double { value.flatMap { isValidScale($0) ? $0 : nil } ?? 1 }
     public static let minimumLaneHeight = 66.0
     public static let compactMinimumLaneHeight = 28.0
+    public static let desktopMinimumLaneHeight = 34.0
+    public static let desktopCompactMinimumLaneHeight = 18.0
     public static let compactControlHeight = 64.0
-    public static func laneLimits(count: Int, allowsCompactHeight: Bool = false) -> ClosedRange<Double> {
-        let minimum = allowsCompactHeight ? compactMinimumLaneHeight : minimumLaneHeight
-        return count > 1 ? max(26, minimum / Double(count))...168 : minimum...240
+    public static func laneLimits(count: Int, allowsCompactHeight: Bool = false, desktop: Bool = false) -> ClosedRange<Double> {
+        let regular = desktop ? desktopMinimumLaneHeight : minimumLaneHeight
+        let compact = desktop ? desktopCompactMinimumLaneHeight : compactMinimumLaneHeight
+        let minimum = allowsCompactHeight ? compact : regular
+        return count > 1 ? max(desktop ? desktopCompactMinimumLaneHeight : 26, minimum / Double(count))...168 : minimum...240
     }
-    public static func laneHeight(base: Double, scale: Double, count: Int, allowsCompactHeight: Bool = false) -> Double {
-        let limits = laneLimits(count: count, allowsCompactHeight: allowsCompactHeight)
+    public static func laneHeight(base: Double, scale: Double, count: Int, allowsCompactHeight: Bool = false, desktop: Bool = false) -> Double {
+        let limits = laneLimits(count: count, allowsCompactHeight: allowsCompactHeight, desktop: desktop)
         return min(limits.upperBound, max(limits.lowerBound, base * (count > 1 ? 0.7 : 1) * scale))
     }
     /// Stop a shared zoom at the first row limit, keeping all row proportions.
-    public static func globalLimits(scales: [Double], laneCounts: [Int], current: Double = 64, compact: [Bool] = []) -> ClosedRange<Double> {
+    public static func globalLimits(scales: [Double], laneCounts: [Int], current: Double = 64, compact: [Bool] = [], desktop: Bool = false) -> ClosedRange<Double> {
         let hasCompact = compact.prefix(scales.count).contains(true)
-        var lower = hasCompact ? Double.infinity : minimumLaneHeight, upper = 240.0
+        var lower = hasCompact ? Double.infinity : (desktop ? desktopMinimumLaneHeight : minimumLaneHeight), upper = 240.0
         for (index, scale) in scales.enumerated() {
             let count = laneCounts.indices.contains(index) ? laneCounts[index] : 1
             let isCompact = compact.indices.contains(index) && compact[index]
-            let limits = laneLimits(count: count, allowsCompactHeight: isCompact), multiplier = scale * (count > 1 ? 0.7 : 1)
+            let limits = laneLimits(count: count, allowsCompactHeight: isCompact, desktop: desktop), multiplier = scale * (count > 1 ? 0.7 : 1)
             // Full rows stop at their own floor while compact rows continue to shrink.
             if !hasCompact { lower = max(lower, limits.lowerBound / multiplier) }
             else if isCompact { lower = min(lower, limits.lowerBound / multiplier) }
@@ -306,10 +489,12 @@ public struct Part: Codable, Identifiable, Equatable, Sendable {
     public var totalLoop: Bool? = nil
     public var subplayInitSeconds: Double? = nil
     public var subplayInitBars: Int? = nil
+    public static let maxSubplayInitSeconds = 10
+    public static let maxSubplayInitBars = 5
     public var subplayInitSelection: Int {
-        if let bars = subplayInitBars { return min(5, max(1, bars)) * 2 }
+        if let bars = subplayInitBars { return min(Self.maxSubplayInitBars, max(1, bars)) * 2 }
         if subplayInitSeconds == 0 { return 0 }
-        return Int(min(5, max(1, subplayInitSeconds ?? 1))) * 2 - 1
+        return Int(min(Double(Self.maxSubplayInitSeconds), max(1, subplayInitSeconds ?? 1))) * 2 - 1
     }
     public var semitones: Int { pitchSemitones ?? 0 }
     public var usesUppercase: Bool { uppercaseName ?? true }
@@ -344,6 +529,8 @@ public struct TimelineMarker: Codable, Identifiable, Equatable, Sendable {
     public var loopSection: Bool? = nil
     public var automaticSectionTargetID: UUID? = nil
     public var automaticSectionRepeatCount: Int? = nil
+    public var tempoCurve: TempoAutomationCurve? = nil
+    public static let loopSectionColor: UInt32 = 0xff3030
     public var isLoopSection: Bool { isSection && loopSection == true }
     public var markerEditorName: String { (isLoopSection ? "*" : isSection ? "$" : "") + name }
     public mutating func applySectionPrefix() {
@@ -352,10 +539,13 @@ public struct TimelineMarker: Codable, Identifiable, Equatable, Sendable {
         guard raw.hasPrefix("$") || raw.hasPrefix("*") else { return }
         section = true; loopSection = raw.hasPrefix("*")
         let slot = (1...4).contains { raw.hasPrefix("*\($0)") }
-        name = String(raw.dropFirst(slot ? 2 : 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let suffix = String(raw.dropFirst(slot ? 2 : 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+        name = suffix.isEmpty ? (slot ? "Loop " + String(raw.dropFirst().prefix(1)) : isLoopSection ? "Loop" : "Trecho") : suffix
     }
     public var isSection: Bool { section == true && !isTempo }
     public var isTempo: Bool { tempoBPM != nil }
+    public var isArrangementMarker: Bool { isSection && unifiedRegionID == nil && sourceRegionID == nil }
+    public var isNavigationMarker: Bool { !isTempo && !isSection }
     public static let maximumNameLength = 256
     public static let maximumSectionNameLength = 256
     public static func flagWidths(_ markers: [Self], scale: Double, widths: [UUID: Double], regionEnds: [UUID: Double] = [:], facesLeft: Bool = false) -> [UUID: Double] {
@@ -498,7 +688,51 @@ public struct Song: Codable, Identifiable, Equatable, Sendable {
         }
         return result
     }
-    public var pitchGroups: [Track] { tracks.filter { track in track.kind == .standard && tracks.contains { $0.parentTrackID == track.id } } }
+    /// Each part ends at the next part in its song or the next song boundary.
+    public var sectionMarkerEnds: [UUID: Double] {
+        let markers = self.markers ?? []
+        let sections = markers.filter(\.isArrangementMarker)
+            .sorted { $0.position < $1.position }
+        guard !sections.isEmpty else { return [:] }
+        let roots = Dictionary(uniqueKeysWithValues: parts.filter { $0.parentRegionID == nil }.map { ($0.id, $0) })
+        let ownerRoots = Dictionary(uniqueKeysWithValues: parts.map { ($0.id, $0.parentRegionID ?? $0.id) })
+        let linked = Dictionary(grouping: markers.filter { !$0.isTempo && $0.unifiedRegionID != nil }) { $0.unifiedRegionID! }
+        let flaggedChildren = Set(linked.values.flatMap { $0.compactMap(\.sourceRegionID) })
+        var boundaries = linked.mapValues { $0.map(\.position) }
+        for child in parts where !flaggedChildren.contains(child.id) {
+            if let root = child.parentRegionID { boundaries[root, default: []].append(child.startTime) }
+        }
+        boundaries = boundaries.mapValues { $0.sorted() }
+        var sectionTimes: [UUID?: (current: Double, next: Double)] = [:]
+        var result: [UUID: Double] = [:]
+        for section in sections.reversed() {
+            let position = section.position
+            let owner = section.regionOwnerID.flatMap { ownerRoots[$0] }.flatMap { roots[$0] }
+            let root = owner.flatMap { $0.startTime <= position && position < $0.endTime ? $0 : nil }
+                ?? regionMovementOwner(at: position).flatMap { roots[$0] }
+            let rootID = root?.id
+            var end = root?.endTime ?? duration
+            let later = sectionTimes[rootID]
+            let next = (later?.current == position ? later?.next : later?.current) ?? .infinity
+            end = min(end, next)
+            if let rootID, let cues = boundaries[rootID] {
+                var low = 0, high = cues.count
+                while low < high {
+                    let middle = (low + high) / 2
+                    if cues[middle] <= position { low = middle + 1 } else { high = middle }
+                }
+                if low < cues.count { end = min(end, cues[low]) }
+            }
+            if end > position { result[section.id] = end }
+            sectionTimes[rootID] = (position, next)
+        }
+        return result
+    }
+
+    public var pitchGroups: [Track] {
+        let parents = Set(tracks.compactMap(\.parentTrackID))
+        return tracks.filter { $0.kind == .standard && parents.contains($0.id) }
+    }
     public var pitchTracks: [Track] { let folders = Set(pitchGroups.map(\.id)); return tracks.filter { $0.kind == .standard && !folders.contains($0.id) } }
     public func pitchTargets(_ region: Part) -> (tracks: Set<UUID>, groups: Set<UUID>) {
         (Set(region.pitchTrackIDs ?? pitchTracks.map(\.id)), Set(region.pitchGroupIDs ?? pitchGroups.map(\.id)))
@@ -521,6 +755,17 @@ public struct Song: Codable, Identifiable, Equatable, Sendable {
         return track.mute || !(TrackHierarchy.soloAudibleTracks(tracks)?.contains(track.id) ?? true)
     }
 }
+extension Song {
+    mutating func setTimelineNames(regions: [UUID: String], markers names: [UUID: String]) {
+        for index in parts.indices {
+            if let name = regions[parts[index].id] { parts[index].name = name }
+        }
+        for index in markers?.indices ?? 0..<0 {
+            if let id = markers?[index].id, let name = names[id] { markers?[index].name = name }
+        }
+    }
+}
+
 public struct Setlist: Codable, Identifiable, Equatable, Sendable { public var id: UUID; public var name: String; public var songIds: [UUID] }
 public struct RegionPlaylistDuplicate: Codable, Identifiable, Equatable, Sendable {
     public var id: UUID
@@ -716,6 +961,15 @@ public indirect enum PortableProjectJSON: Codable, Equatable, Sendable {
     }
 }
 
+public enum TimelineLocks {
+    public static let regions = 1, itemPosition = 2
+    public static let itemVolume = 8, itemPan = 16, itemMute = 32
+    public static let all = regions | itemPosition | itemVolume | itemPan | itemMute
+    public static func normalize(_ options: Int) -> Int {
+        // Older projects stored one bit for volume and pan.
+        (options & all) | (options & 4 == 0 ? 0 : itemVolume | itemPan)
+    }
+}
 public struct Project: Codable, Identifiable, Equatable, Sendable {
     /// Additive packages already applied; repeated imports never restore deleted content.
     public var partialImportIDs: [UUID]? = nil
@@ -727,7 +981,7 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
     public var timelineMovementLocked: Bool? = nil
     /// Independent edit locks: regions/markers=1, item geometry=2, item gain/pan=4.
     public var timelineLockOptions: Int? = nil
-    public var configuredTimelineLocks: Int { (timelineLockOptions ?? 7) & 7 }
+    public var configuredTimelineLocks: Int { TimelineLocks.normalize(timelineLockOptions ?? TimelineLocks.all) }
     public var effectiveTimelineLocks: Int { timelineMovementLocked == true ? configuredTimelineLocks : 0 }
     /// Windows grandMA2 assignments and reserved destinations must survive a Mac save.
     public var windowsLighting: PortableProjectJSON? = nil
@@ -885,6 +1139,14 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
                     try register(clip.id)
                     guard (clip.waveformChannels ?? []).allSatisfy({ $0.allSatisfy { $0.isFinite && (0...1).contains($0) } }) else { throw ProjectError.invalid("Invalid channel waveform") }
                     guard clip.audioRate.isFinite, (1.0/32...32).contains(clip.audioRate) else { throw ProjectError.invalid("Invalid audio playback rate.") }
+                    if let visual = clip.adjustedVideo {
+                        guard clip.audioFile != nil, visual.points.count >= 2, visual.points[0].time == 0,
+                              visual.points.allSatisfy({ $0.time.isFinite && $0.source.isFinite && $0.source >= 0 }),
+                              zip(visual.points, visual.points.dropFirst()).allSatisfy({ $0.time < $1.time && $0.source < $1.source }),
+                              visual.loopStart.map({ $0.isFinite && $0 >= 0 }) ?? true,
+                              visual.loopLength.map({ $0.isFinite && $0 > 0 }) ?? true else { throw ProjectError.invalid("Invalid adjusted video clock") }
+                    }
+                    guard ElasticPoint.valid(clip.elasticPoints ?? []), clip.elasticSourceScale.map({ $0.isFinite && $0 > 0 }) ?? true else { throw ProjectError.invalid("Invalid elastic points") }
                     let tempoReferences = clip.tempoRateReferences ?? []
                     guard Set(tempoReferences.map(\.markerID)).count == tempoReferences.count, tempoReferences.allSatisfy({ $0.rate.isFinite && $0.rate > 0 }) else { throw ProjectError.invalid("Invalid item tempo reference") }
                     if let reference = clip.tempoBasePlaybackRate { guard reference.isFinite, (1.0/32...32).contains(reference) else { throw ProjectError.invalid("Invalid tempo playback reference.") } }
@@ -897,7 +1159,7 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
                     guard clip.gain == nil || (clip.gain!.isFinite && clip.gain! >= 0) else { throw ProjectError.invalid("Invalid clip gain") }
                     guard clip.startTime.isFinite, clip.duration.isFinite, clip.startTime >= 0, clip.duration > 0, clip.startTime + clip.duration <= song.duration, clip.sourceOffset.isFinite, clip.sourceOffset >= 0, clip.waveform.allSatisfy({ $0.isFinite && (0...1).contains($0) }) else { throw ProjectError.invalid("Bloco de áudio inválido.") }
                 }
-                for file in [track.audioFile, track.clickSound].compactMap({ $0 }) + track.clips.compactMap(\.audioFile) {
+                for file in [track.audioFile, track.clickSound].compactMap({ $0 }) + track.clips.compactMap(\.audioFile) + track.clips.compactMap({ $0.adjustedVideo.map { AudioFile(path: $0.path) } }) {
                     let parts = file.path.split(separator: "/", omittingEmptySubsequences: false)
                     guard !file.path.isEmpty, !file.path.contains("\\"), !file.path.contains(":"), parts.allSatisfy({ !$0.isEmpty && $0 != ".." && $0 != "." }) else { throw ProjectError.invalid("Use caminhos relativos para o áudio.") }
                     if let hash = file.sha256 { guard hash.count == 64, hash.allSatisfy({ $0.isHexDigit }) else { throw ProjectError.invalid("SHA-256 inválido.") } }
@@ -1017,6 +1279,7 @@ public struct TransportState: Codable, Equatable, Sendable {
     public var automaticSectionNotice: String? = nil
     public var sectionQueueStartedAt: Double?
     public var sectionJumpSerial: UInt64?
+    public var repeatWrapSerial: UInt64? = nil
     public var beatSeek: TransportBeatSeek? = nil
     public var multiLoop: MultiLoopPlayback?
     public var ignoreNextAfter: Double?
@@ -1135,6 +1398,31 @@ public struct ProjectSyncMixer: Codable, Sendable {
 public struct PlaybackSnapshot: Codable, Sendable { public var transport: TransportState; public var nextSongId: UUID?; public var syncSetlist: RegionSetlist? = nil; public var syncMixer: ProjectSyncMixer? = nil }
 
 /// Interval partitioning: adjacent items share a lane; simultaneous items never do.
+public enum StemLayoutPreferences {
+    public static let stackedKey = "jaras.timeline.stackedStems"
+    public static let crossfadeKey = "jaras.timeline.crossfadeOverlaps"
+    public static let stackedDefault = true
+    public static var stacksByDefault: Bool {
+        (UserDefaults.standard.object(forKey: stackedKey) as? Bool) ?? stackedDefault
+    }
+}
+
+public extension Track {
+    var usesStackedStems: Bool {
+        stackedStems ?? (!kind.isTeleprompter && StemLayoutPreferences.stacksByDefault)
+    }
+
+    /// Rotate only the occupied slots. Three overlapping clips must all be reachable.
+    mutating func cycleOverlappingStems(at time: Double) -> UUID? {
+        guard usesStackedStems else { return nil }
+        let hits = clips.indices.filter { clips[$0].startTime <= time && time < clips[$0].startTime + clips[$0].duration }
+        guard hits.count > 1, let first = hits.first, let last = hits.last else { return nil }
+        let previous = clips[last]
+        for (lower, upper) in zip(hits, hits.dropFirst()).reversed() { clips[upper] = clips[lower] }
+        clips[first] = previous
+        return clips[last].id
+    }
+}
 public struct TrackLanes: Equatable {
     // Imports can round clip boundaries to the nearest audio sample.
     private static let edgeTolerance = 1.0 / 44_100
@@ -1142,24 +1430,48 @@ public struct TrackLanes: Equatable {
     public var count: Int = 1
     private var localCounts: [UUID: Int] = [:]
     private var localLanes: [UUID: Int] = [:]
+    private var stacked = false
+    private var stackDepths: [UUID: Int] = [:]
     public init(track: Track) {
-        var ends: [Double] = []
+        stacked = track.usesStackedStems
+        if stacked && track.clips.count < 2 { return }
         let ordered = track.clips.enumerated().sorted {
             if $0.element.startTime != $1.element.startTime { return $0.element.startTime < $1.element.startTime }
             // Equal-position lyrics keep their imported top-to-bottom order.
             if track.kind.isTeleprompter { return $0.offset < $1.offset }
             return $0.element.id.uuidString < $1.element.id.uuidString
-        }.map(\.element)
+        }
+        if stacked {
+            var first = 0
+            while first < ordered.count {
+                let clip = ordered[first].element
+                var end = clip.startTime + clip.duration
+                var last = first + 1
+                while last < ordered.count && ordered[last].element.startTime < end - Self.edgeTolerance {
+                    let next = ordered[last].element
+                    end = max(end, next.startTime + next.duration)
+                    last += 1
+                }
+                if last - first > 1 {
+                    let frontToBack = ordered[first..<last].sorted { $0.offset > $1.offset }
+                    for (depth, item) in frontToBack.enumerated() { stackDepths[item.element.id] = depth }
+                }
+                first = last
+            }
+            return
+        }
+        let orderedClips = ordered.map(\.element)
+        var ends: [Double] = []
         // Lay out existing material first. A new take stays below the material
         // it overlaps, even if recording starts before that material begins.
-        for clip in ordered where clip.recordingLane == nil {
+        for clip in orderedClips where clip.recordingLane == nil {
             let lane = ends.firstIndex(where: { $0 <= clip.startTime + Self.edgeTolerance }) ?? ends.count
             if lane == ends.count { ends.append(0) }
             ends[lane] = clip.startTime + clip.duration
             lanes[clip.id] = lane
         }
-        var placed = ordered.filter { $0.recordingLane == nil }
-        let takes = ordered.filter { $0.recordingLane != nil }.sorted {
+        var placed = orderedClips.filter { $0.recordingLane == nil }
+        let takes = orderedClips.filter { $0.recordingLane != nil }.sorted {
             if $0.recordingLane != $1.recordingLane { return ($0.recordingLane ?? 0) < ($1.recordingLane ?? 0) }
             if $0.startTime != $1.startTime { return $0.startTime < $1.startTime }
             return $0.id.uuidString < $1.id.uuidString
@@ -1185,7 +1497,7 @@ public struct TrackLanes: Equatable {
             }
             component.removeAll(keepingCapacity: true)
         }
-        for clip in ordered {
+        for clip in orderedClips {
             if clip.startTime >= componentEnd - Self.edgeTolerance { finishComponent() }
             if component.isEmpty { componentEnd = clip.startTime + clip.duration }
             else { componentEnd = max(componentEnd, clip.startTime + clip.duration) }
@@ -1193,11 +1505,14 @@ public struct TrackLanes: Equatable {
         }
         finishComponent()
     }
+    public func hasStackedOverlap(_ clipID: UUID) -> Bool { stackDepth(for: clipID) != nil }
+    public func stackDepth(for clipID: UUID) -> Int? { stackDepths[clipID] }
     public func localCount(for clipID: UUID) -> Int { localCounts[clipID] ?? count }
     public func localLane(for clipID: UUID) -> Int { localLanes[clipID] ?? lanes[clipID] ?? 0 }
     /// An active take grows independently of the project snapshot. Reserve the
     /// conventional lanes until Stop commits its complete overlap component.
     public mutating func reserveRecordingLanes(count reserved: Int) {
+        guard !stacked else { return }
         count = max(count, reserved)
         localCounts.removeAll(keepingCapacity: true)
         localLanes.removeAll(keepingCapacity: true)
@@ -1224,6 +1539,22 @@ public struct RegionLanes: Equatable {
     }
 }
 
+
+extension Project {
+    mutating func setItemMutes(_ ids: Set<UUID>, muted: Bool) -> Set<UUID> {
+        var changed = Set<UUID>()
+        for song in songs.indices {
+            for track in songs[song].tracks.indices where songs[song].tracks[track].kind == .standard {
+                let clips = songs[song].tracks[track].clips
+                for (index, clip) in clips.enumerated() where ids.contains(clip.id) && (clip.muted == true) != muted {
+                    songs[song].tracks[track].clips[index].muted = muted
+                    changed.insert(clip.id)
+                }
+            }
+        }
+        return changed
+    }
+}
 
 public enum TrackKind: String, CaseIterable, Sendable {
     case standard, video, timecode, teleprompt, teleprompt2, chords, programChange
@@ -1503,7 +1834,7 @@ public extension Song {
     func firstProjectionItem(at position: Double, trackKind: TrackKind? = nil) -> AudioClip? {
         guard position.isFinite else { return nil }
         for track in tracks where !track.mute && (trackKind.map { track.kind == $0 } ?? !track.kind.isTeleprompter) {
-            for clip in track.clips where clip.isProjectionMedia && clip.muted != true && position >= clip.startTime && position < clip.startTime + clip.duration { return clip }
+            for clip in track.clips where clip.isProjectionMedia && clip.muted != true && position >= clip.startTime && position < clip.startTime + clip.duration { return clip.visualClip(at: position) }
         }
         return nil
     }
@@ -1609,6 +1940,164 @@ public enum ItemTextColors {
     }
 }
 
+/// Chord markup is resolved for projection while the editor keeps the source text.
+public enum TeleprompterChordNotation {
+    private static let previewCache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 128
+        cache.totalCostLimit = 512 * 1024
+        return cache
+    }()
+    private static let naturalPitches = [9, 11, 0, 2, 4, 5, 7] // A through G
+    private static let sharpNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+    private static let flatNames = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]
+
+    private struct Note {
+        let range: NSRange
+        let pitch: Int
+        let accidental: Int
+        let unicode: Bool
+    }
+
+    private static func notes(_ text: NSString, from start: Int, to end: Int) -> [Note] {
+        func isSpace(_ scalar: UInt16) -> Bool { scalar == 32 || (9...13).contains(scalar) }
+        var result: [Note] = []
+        var cursor = start
+        while cursor < end {
+            let root = text.character(at: cursor)
+            if isSpace(root) { cursor += 1; continue }
+            guard (65...71).contains(root) else { return [] }
+            let first = cursor
+            cursor += 1
+            var accidental = 0
+            var unicode = false
+            if cursor < end {
+                switch text.character(at: cursor) {
+                case 35: accidental = 1
+                case 98: accidental = -1
+                case 0x266f: accidental = 1; unicode = true
+                case 0x266d: accidental = -1; unicode = true
+                default: break
+                }
+                if accidental != 0 { cursor += 1 }
+            }
+            guard cursor == end || isSpace(text.character(at: cursor)) else { return [] }
+            result.append(Note(range: NSRange(location: first, length: cursor - first),
+                               pitch: naturalPitches[Int(root) - 65] + accidental,
+                               accidental: accidental, unicode: unicode))
+        }
+        return result
+    }
+
+    static func gridPreview(_ source: String, semitones: Int = 0) -> String {
+        guard source.contains("{") else { return source }
+        let key = "\(semitones):\(source)" as NSString
+        if let cached = previewCache.object(forKey: key) { return cached as String }
+        let result = render(source, semitones: semitones)
+        previewCache.setObject(result as NSString, forKey: key, cost: source.utf8.count + result.utf8.count)
+        return result
+    }
+
+    static func gridPreview(_ source: String, at start: Double, in song: Song?) -> String {
+        guard source.contains("{") else { return source }
+        return gridPreview(source, semitones: song?.pitchRegion(at: start)?.semitones ?? 0)
+    }
+
+    public static func render(_ source: String, semitones: Int, unicodeFlats: Bool = false) -> String {
+        guard source.contains("{") else { return source }
+        let columns = ItemTextColors.columns(source)
+        if columns.count == 2 {
+            return ItemTextColors.encodeColumns(columns.map {
+                render($0, semitones: semitones, unicodeFlats: unicodeFlats)
+            })
+        }
+        let runs = ItemTextColors.runs(source)
+        let plain = runs.map(\.text).joined() as NSString
+        let shift = semitones % 12
+        var edits: [(NSRange, String)] = []
+        var start = 0
+        var depth = 0
+        var nested = false
+        for index in 0..<plain.length {
+            switch plain.character(at: index) {
+            case 123: // {
+                if depth == 0 { start = index; nested = false }
+                else { nested = true }
+                depth += 1
+            case 125 where depth > 0: // }
+                depth -= 1
+                guard depth == 0, !nested else { continue }
+                let group = notes(plain, from: start + 1, to: index)
+                guard !group.isEmpty else { continue }
+                let sharps = group.contains { $0.accidental > 0 }
+                let flats = group.contains { $0.accidental < 0 }
+                edits.append((NSRange(location: start, length: 1), ""))
+                for note in group {
+                    let original = plain.substring(with: note.range)
+                    let useFlats = note.accidental != 0 ? note.accidental < 0 : (sharps == flats ? shift < 0 : flats)
+                    let pitch = (note.pitch + shift + 24) % 12
+                    var name = shift == 0 ? original : (useFlats ? flatNames : sharpNames)[pitch]
+                    if note.unicode { name = name.replacingOccurrences(of: "#", with: "♯") }
+                    if note.unicode || unicodeFlats { name = name.replacingOccurrences(of: "b", with: "♭") }
+                    edits.append((note.range, name))
+                }
+                edits.append((NSRange(location: index, length: 1), ""))
+            default: break
+            }
+        }
+        guard !edits.isEmpty else { return source }
+        let result = NSMutableAttributedString(string: "")
+        let colorKey = NSAttributedString.Key("CatLiveChordSourceColor")
+        for run in runs {
+            result.append(NSAttributedString(string: run.text, attributes: run.color.map { [colorKey: NSNumber(value: $0)] }))
+        }
+        for (range, name) in edits.reversed() {
+            if name.isEmpty {
+                result.deleteCharacters(in: range)
+            } else if name != plain.substring(with: range) {
+                let replacement = NSMutableAttributedString(string: name,
+                    attributes: result.attributes(at: range.location, effectiveRange: nil))
+                // Keep a separate accidental colour when that part survives.
+                // An accidental added by transposition inherits the note's colour.
+                if range.length > 1, replacement.length > 1 {
+                    replacement.setAttributes(result.attributes(at: range.location + 1, effectiveRange: nil),
+                                              range: NSRange(location: 1, length: replacement.length - 1))
+                }
+                result.replaceCharacters(in: range, with: replacement)
+            }
+        }
+        let rendered = result.string as NSString
+        var formatted: [ItemTextColors.Run] = []
+        result.enumerateAttribute(colorKey, in: NSRange(location: 0, length: result.length)) { value, range, _ in
+            formatted.append(.init(text: rendered.substring(with: range), color: (value as? NSNumber)?.uint32Value))
+        }
+        return ItemTextColors.encode(formatted)
+    }
+
+    public static func semitones(in song: Song, transport: TransportState, at position: Double) -> Int {
+        if transport.playing, let id = transport.ignoreNextRegionId, let region = song.parts.first(where: { $0.id == id }) {
+            return region.semitones
+        }
+        return song.pitchRegion(at: position, fallback: transport.playing ? transport.regionId : nil)?.semitones ?? 0
+    }
+
+    struct Caption {
+        private var source = ""
+        private var shift = 0
+        private var unicodeFlats = false
+        private var rendered = ""
+
+        mutating func update(_ text: String?, semitones: Int, uppercase: Bool) -> String {
+            let text = text ?? ""
+            if source != text || shift != semitones || unicodeFlats != uppercase {
+                source = text; shift = semitones; unicodeFlats = uppercase
+                rendered = TeleprompterChordNotation.render(text, semitones: semitones, unicodeFlats: uppercase)
+            }
+            return rendered
+        }
+    }
+}
+
 /// Presentation only: never changes the project timeline or a saved playlist.
 public enum SetlistDisplayOrder {
     public static func sorted<T>(_ values: [T], mode: Int, name: (T) -> String, start: (T) -> Double) -> [T] {
@@ -1675,7 +2164,7 @@ public final class ProjectValidationCache {
 public enum PlaybackCapacity {
     public static let limit = 250
     public static let notice = "250+ — Not available"
-    public static let openingNotice = "Your project contains more than 250 simultaneous audio voices at some points. At those points, Parts, real-time BPM changes and Repeat are unavailable."
+    public static let openingNotice = "Some passages exceed 250 simultaneous audio voices. Parts, quantized seeks, Repeat and certain live tempo changes are limited in those passages."
     private static func isFile(_ clip: AudioClip, track: Track) -> Bool {
         guard let file = clip.audioFile ?? track.audioFile, !file.path.isEmpty, !clip.isImage else { return false }
         return clip.midi == nil || clip.frozenMIDI == true
@@ -1763,5 +2252,41 @@ extension Song {
             tracks.insert(track, at: tracks.firstIndex(where: { $0.kind == .standard }) ?? tracks.endIndex)
         }
         duration = max(duration, clips.map { $0.startTime + $0.duration }.max() ?? 0)
+    }
+}
+
+/// Display names are allocated on insertion. Loading a document never rewrites the grid.
+struct GridItemNames {
+    private var used: Set<String> = []
+    private var nextSuffix: [String: Int] = [:]
+
+    init(_ tracks: [Track]) {
+        for track in tracks { for item in track.clips { used.insert(item.name) } }
+    }
+
+    mutating func allocate(_ name: String) -> String {
+        guard !used.insert(name).inserted else { return name }
+        var stem = name[...]
+        var ext = ""
+        if let dot = stem.lastIndex(of: "."), dot != stem.startIndex {
+            let tail = stem[stem.index(after: dot)...].utf8
+            if (1...5).contains(tail.count), tail.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) }) {
+                ext = String(stem[dot...]); stem = stem[..<dot]
+            }
+        }
+        if let space = stem.lastIndex(of: " "), space != stem.startIndex {
+            let digits = stem[stem.index(after: space)...].utf8
+            if digits.count >= 3, digits.allSatisfy({ (48...57).contains($0) }) { stem = stem[..<space] }
+        }
+        let key = String(stem) + ext
+        var number = nextSuffix[key] ?? 0
+        var candidate: String
+        repeat {
+            number += 1
+            let digits = String(number)
+            candidate = String(stem) + " " + String(repeating: "0", count: max(0, 3 - digits.count)) + digits + ext
+        } while !used.insert(candidate).inserted
+        nextSuffix[key] = number
+        return candidate
     }
 }

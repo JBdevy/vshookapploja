@@ -6,8 +6,14 @@ import Darwin
 import SwiftUI
 struct RecognizedPlugin: Codable, Identifiable, Sendable {
     let classID: String, name: String, path: String, vendor: String, category: String
+    var supportsARA: Bool? = nil
     var id: String { path + "|" + classID }
     var isInstrument: Bool { category.contains("Instrument") }
+    var isARA: Bool { supportsARA == true || name.localizedCaseInsensitiveContains("Melodyne") }
+    var formatBadge: String {
+        if isARA { return "ARA2" }
+        return classID.hasPrefix("AU-") ? "AU" : "VST3"
+    }
     var types: [String] {
         let values = category.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         return values.isEmpty ? ["Uncategorized"] : values
@@ -18,7 +24,11 @@ struct RecognizedPlugin: Codable, Identifiable, Sendable {
         if !query.isEmpty { return [name, self.vendor, category].contains { $0.localizedStandardContains(query) } }
         return (type.isEmpty || types.contains(type)) && (vendor.isEmpty || self.vendor == vendor)
     }
-    var instance: ExternalPlugin { ExternalPlugin(classID: classID, name: name, path: path, category: category) }
+    var instance: ExternalPlugin {
+        var plugin = ExternalPlugin(classID: classID, name: name, path: path, category: category)
+        plugin.supportsARA = supportsARA ?? (isARA ? true : nil)
+        return plugin
+    }
 }
 struct PluginScanRecord: Codable, Sendable {
     let fingerprint: String
@@ -39,7 +49,7 @@ struct PluginScanRecord: Codable, Sendable {
             guard let values = try? fm.attributesOfItem(atPath: file.path), let modified = values[.modificationDate] as? Date else { return nil }
             entries.append(file.path + "|" + String((values[.size] as? NSNumber)?.uint64Value ?? 0) + "|" + String(modified.timeIntervalSince1970))
         }
-        return SHA256.hash(data: Data(("v1\n" + entries.sorted().joined(separator: "\n")).utf8)).map { String(format: "%02x", $0) }.joined()
+        return SHA256.hash(data: Data(("v2\n" + entries.sorted().joined(separator: "\n")).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }
 @MainActor final class PluginCatalog: ObservableObject {
@@ -76,7 +86,7 @@ struct PluginScanRecord: Codable, Sendable {
     }
     func matchingPlugins(query: String, type: String, vendor: String, allowsInstruments: Bool) -> [RecognizedPlugin] {
         plugins.filter {
-            (type != Self.favoritesType || isFavorite($0)) &&
+            !$0.isARA && (type != Self.favoritesType || isFavorite($0)) &&
             $0.matches(query: query, type: type == Self.favoritesType ? "" : type, vendor: vendor, allowsInstruments: allowsInstruments)
         }.sorted {
             if isFavorite($0) != isFavorite($1) { return isFavorite($0) }
@@ -108,7 +118,13 @@ struct PluginScanRecord: Codable, Sendable {
         scanProgress = nil; currentPlugin = ""; completedPlugins = 0; totalPlugins = 0
         let paths = self.paths, cache = scanCache, previousPlugins = plugins, timeout = scanTimeout
         let worker = Task.detached(priority: .utility) { () -> ([RecognizedPlugin], [String], Bool) in
-                var files = Set<URL>(), found: [RecognizedPlugin] = [], errors: [String] = []
+                var files = Set<URL>(), errors: [String] = []
+                var found = JarasVST3.installedAudioUnits().compactMap { item -> RecognizedPlugin? in
+                    guard let id = item["classID"] as? String, let name = item["name"] as? String,
+                          let path = item["path"] as? String, let vendor = item["vendor"] as? String,
+                          let category = item["category"] as? String else { return nil }
+                    return RecognizedPlugin(classID: id, name: name, path: path, vendor: vendor, category: category)
+                }
                 let fm = FileManager.default
                 for path in paths where !Task.isCancelled {
                     let root = URL(fileURLWithPath: path).standardizedFileURL
@@ -321,7 +337,7 @@ struct ExternalPluginBrowser: View {
     @State private var search = ""
     @State private var selectedType = ""
     @State private var selectedVendor = ""
-    private var availablePlugins: [RecognizedPlugin] { catalog.plugins.filter { allowsInstruments || !$0.isInstrument } }
+    private var availablePlugins: [RecognizedPlugin] { catalog.plugins.filter { !$0.isARA && (allowsInstruments || !$0.isInstrument) } }
     private var types: [String] { Set(availablePlugins.flatMap(\.types)).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
     private var vendors: [String] { Set(availablePlugins.map(\.vendor).filter { !$0.isEmpty }).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
     @FocusState private var searching: Bool
@@ -332,7 +348,7 @@ struct ExternalPluginBrowser: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("External (VST3)").font(.jarasHeadline)
+                Text("External (VST3 / AU)").font(.jarasHeadline)
                 Spacer()
                 Button(action: close) { Image(systemName: "xmark").frame(width: 32, height: 32).contentShape(Rectangle()) }
                     .buttonStyle(.plain).jarasHelp("Close")
@@ -447,7 +463,7 @@ struct ExternalPluginBrowserPresenter: NSViewRepresentable {
                 coordinator.opening = false
                 let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 680, height: 560),
                                     styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-                panel.title = JarasLocalization.string("External (VST3)")
+                panel.title = JarasLocalization.string("External (VST3 / AU)")
                 panel.isFloatingPanel = false
                 panel.hidesOnDeactivate = false
                 panel.minSize = CGSize(width: 620, height: 390)

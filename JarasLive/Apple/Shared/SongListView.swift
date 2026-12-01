@@ -120,6 +120,12 @@ private func setlistQueuedRegionID(_ region: UUID?, occurrence: UUID?, parent: U
         return cached
     }
 }
+enum SetlistDisplayMode: String {
+    case normal, compact
+    static let key = "jaras.setlist.mode"
+    func regionHeight(_ normal: CGFloat) -> CGFloat { self == .compact ? normal * 0.7 : normal }
+}
+
 struct SongListView: View {
     @AppStorage(JarasInterfaceTheme.preferenceKey) private var interfaceTheme = JarasInterfaceTheme.defaultTheme
     @AppStorage("jaras.language") private var language = "en"
@@ -165,7 +171,6 @@ struct SongListView: View {
         let project: UUID
         let song: UUID
         let playlist: UUID?
-        let keyboard: Bool
         let blocksOnly: Bool
     }
     @State private var removal: EntryRemoval?
@@ -173,6 +178,8 @@ struct SongListView: View {
     @State private var multiLoopRegion: Part?
     @State private var regionExport: RegionAudioExportRequest?
     @AppStorage("jaras.setlist.idMode") private var idMode = "playlist"
+    @AppStorage(SetlistDisplayMode.key) private var setlistMode = SetlistDisplayMode.normal
+    private var regionRowHeight: CGFloat { setlistMode.regionHeight(34) }
     @AppStorage("jaras.setlist.fontStyle") private var fontStyle = 0
     @ObservedObject private var allRegionsTextColor = AppearanceColor.shared("jaras.setlist.allRegionsTextColor", default: 0xffffff)
     @ObservedObject private var playlistTextColor = AppearanceColor.shared("jaras.setlist.playlistTextColor", default: 0x00ff9a)
@@ -192,11 +199,6 @@ struct SongListView: View {
     @AppStorage("jaras.setlist.allRegionsOrder") private var allRegionsOrder = 0
     @State private var creatingPlaylist = false
     @State private var addingToPlaylist: UUID?
-    private var playlistCandidates: [Part] {
-        guard let id = addingToPlaylist, let playlist = show.regionSetlist.playlists.first(where: { $0.id == id }) else { return show.allRegions }
-        let existing = Set(playlist.regionIds.map { playlist.regionSourceID(forEntry: $0) })
-        return show.allRegions.filter { !existing.contains($0.id) }
-    }
     @State private var showingAutoOptions = false
     @State private var subplayTrackSelection: SubplayTrackSelectionRequest?
     @State private var configInitRegion: Part?
@@ -204,17 +206,6 @@ struct SongListView: View {
     @State private var searching = false
     @State private var highlightedSearchID: UUID?
     @State private var query = ""
-    @State private var playlistName = ""
-    @State private var playlistQuery = ""
-    private var filteredPlaylistCandidates: [Part] {
-        let term = playlistQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        return playlistCandidates.filter { term.isEmpty || $0.displayName.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-    }
-    @State private var missingPlaylistName = false
-    @State private var nameShake = 0.0
-    @FocusState private var playlistNameFocused: Bool
-    @State private var selection: [UUID] = []
-    @State private var selectionAnchor: UUID?
     @FocusState private var searchFocused: Bool
     private func visibleFocusID(_ id: UUID) -> UUID {
         setlistVisibleRegionID(id, parent: show.playlistRegion(id)?.parentRegionID,
@@ -223,11 +214,11 @@ struct SongListView: View {
     private func requestRemoval(_ ids: Set<UUID>, keyboard: Bool) {
         guard !creatingPlaylist, !choosingPlaylist, !searching, editingEntry == nil,
               let song = show.current else { return }
-        let allowed = show.deletableSetlistEntries(ids)
-        guard !allowed.isEmpty else { return }
         let blocks = Set(show.listedBlocks.map(\.id))
+        let allowed = show.deletableSetlistEntries(keyboard ? ids.intersection(blocks) : ids)
+        guard !allowed.isEmpty else { return }
         removal = EntryRemoval(ids: allowed, project: show.snapshot.project.id, song: song.id,
-                               playlist: show.selectedRegionPlaylist?.id, keyboard: keyboard,
+                               playlist: show.selectedRegionPlaylist?.id,
                                blocksOnly: allowed.isSubset(of: blocks))
         confirmingRemoval = true
     }
@@ -386,14 +377,11 @@ struct SongListView: View {
                     .popover(isPresented: $choosingPlaylist, arrowEdge: .bottom) {
                         PlaylistSelectionPanel(show: show, isPresented: $choosingPlaylist, maximumListHeight: $playlistMaximumListHeight, addRegions: { id in
                             addingToPlaylist = id
-                            playlistName = show.regionSetlist.playlists.first { $0.id == id }?.name ?? ""
-                            missingPlaylistName = false; selection = []; selectionAnchor = nil
-                            playlistQuery = ""; choosingPlaylist = false; creatingPlaylist = true
+                            choosingPlaylist = false; creatingPlaylist = true
                         }, copyPlaylist: copyPlaylist) { query = "" }
                     }
                 Button {
-                    addingToPlaylist = nil; playlistName = ""; missingPlaylistName = false; nameShake = 0; selection = []; selectionAnchor = nil
-                    playlistQuery = ""; choosingPlaylist = false; creatingPlaylist = true
+                    addingToPlaylist = nil; choosingPlaylist = false; creatingPlaylist = true
                 } label: { Image(systemName: "plus").frame(width: 27, height: 30).contentShape(Rectangle()) }
                     .buttonStyle(.plain).jarasHelp("Create playlist").accessibilityLabel("Create playlist")
                 Button { searching.toggle() } label: {
@@ -439,7 +427,7 @@ struct SongListView: View {
                             let progress = active ? min(1, max(0, (transport.position - region.startTime) / duration)) : 0
                             let queueRemaining = queued ? max(0, playbackEnd - transport.position) : 0
                             let queueLength = max(0.001, playbackEnd - (transport.queueStartedAt ?? transport.position))
-                            RegionSetlistRow(region: region, fontStyle: fontStyle, nameColor: UInt32(region.parentRegionID != nil ? unifiedTextColor.value : playlist == nil ? allRegionsTextColor.value : playlistTextColor.value), number: idMode == "region" ? (regionIDs[show.playlistRegionSourceID(region.id)] ?? number) : number, selected: show.smkNavigation.focus == .songs && visibleSelection.contains(region.id),
+                            RegionSetlistRow(region: region, rowHeight: regionRowHeight, fontStyle: fontStyle, nameColor: UInt32(region.parentRegionID != nil ? unifiedTextColor.value : playlist == nil ? allRegionsTextColor.value : playlistTextColor.value), number: idMode == "region" ? (regionIDs[show.playlistRegionSourceID(region.id)] ?? number) : number, selected: show.smkNavigation.focus == .songs && visibleSelection.contains(region.id),
                                              active: active, queued: queued, prepareOnly: setlist.preparesWithoutPlayback, remaining: Int(ceil(remaining)),
                                              progress: progress, queueProgress: queued ? min(1, queueRemaining / queueLength) : 0,
                                              playedLive: show.playedLiveRegionIDs.contains(show.playlistRegionSourceID(region.id)),
@@ -500,11 +488,12 @@ struct SongListView: View {
                                     }
                                     if region.parentRegionID == nil {
                                     Button(JarasLocalization.string(playlist == nil ? "Delete region" : "Remove from playlist"), role: .destructive) {
-                                        requestRemoval([region.id], keyboard: false)
+                                        let blocks = Set(show.listedBlocks.map(\.id))
+                                        requestRemoval(targets.subtracting(blocks), keyboard: false)
                                     }
                                     }
                                 }
-                                .modifier(PlaylistRegionDrag(show: show, playlist: playlist?.id, entry: region.id, block: false, selection: $selectedEntries, locked: region.parentRegionID != nil, name: region.name, released: { selectEntry(region.id, visible: visible) }))
+                                .modifier(PlaylistRegionDrag(show: show, playlist: playlist?.id, entry: region.id, block: false, rowHeight: regionRowHeight, selection: $selectedEntries, locked: region.parentRegionID != nil, name: region.name, released: { selectEntry(region.id, visible: visible) }))
                                 .id(region.id)
                             }
                         }
@@ -555,7 +544,12 @@ struct SongListView: View {
                 toggleLive: { show.toggleSetlistLive() }, toggleParts: toggleParts)
         }
         .overlay(alignment: .top) {
-            if creatingPlaylist { creationPanel }
+            if creatingPlaylist {
+                SetlistPlaylistCreationPanel(show: show, addingToPlaylist: addingToPlaylist) { applied in
+                    creatingPlaylist = false; addingToPlaylist = nil
+                    if applied { query = "" }
+                }
+            }
         }
         #if os(macOS)
         .background(EditorSelectionArea(scope: .setlist) {
@@ -632,9 +626,11 @@ struct SongListView: View {
                 Text(verbatim: region.name).lineLimit(2)
                 Picker("Initial playback", selection: $configInitSelection) {
                     Text(verbatim: "0s").tag(0)
-                    ForEach(1...5, id: \.self) { count in
+                    ForEach(1...Part.maxSubplayInitSeconds, id: \.self) { count in
                         Text("\(count)s").tag(count * 2 - 1)
-                        Text(verbatim: "\(count) " + JarasLocalization.string(count == 1 ? "bar" : "bars")).tag(count * 2)
+                        if count <= Part.maxSubplayInitBars {
+                            Text(verbatim: "\(count) " + JarasLocalization.string(count == 1 ? "bar" : "bars")).tag(count * 2)
+                        }
                     }
                 }
                 HStack {
@@ -760,11 +756,43 @@ struct SongListView: View {
         .background(RemoteKeyboardDismissal(active: searchFocused) { searchFocused = false })
         #endif
     }
-    private var creationPanel: some View {
+
+}
+
+@MainActor struct SetlistPlaylistCreationPanel: View {
+    let show: ShowController
+    let addingToPlaylist: UUID?
+    let dismiss: (Bool) -> Void
+
+    init(show: ShowController, addingToPlaylist: UUID?, dismiss: @escaping (Bool) -> Void) {
+        self.show = show
+        self.addingToPlaylist = addingToPlaylist
+        self.dismiss = dismiss
+        _playlistName = State(initialValue: show.regionSetlist.playlists.first { $0.id == addingToPlaylist }?.name ?? "")
+    }
+
+    private var playlistCandidates: [Part] {
+        guard let id = addingToPlaylist, let playlist = show.regionSetlist.playlists.first(where: { $0.id == id }) else { return show.allRegions }
+        let existing = Set(playlist.regionIds.map { playlist.regionSourceID(forEntry: $0) })
+        return show.allRegions.filter { !existing.contains($0.id) }
+    }
+    @State private var playlistName = ""
+    @State private var playlistQuery = ""
+    private var filteredPlaylistCandidates: [Part] {
+        let term = playlistQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return playlistCandidates.filter { term.isEmpty || $0.displayName.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+    }
+    @State private var missingPlaylistName = false
+    @State private var nameShake = 0.0
+    @FocusState private var playlistNameFocused: Bool
+    @State private var selection: [UUID] = []
+    @State private var selectionAnchor: UUID?
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(addingToPlaylist == nil ? "New playlist" : "Add regions").font(.jarasSystem(size: 13, weight: .semibold)); Spacer()
-                Button { creatingPlaylist = false } label: { Image(systemName: "xmark").frame(width: 30, height: 30).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Cancel playlist creation")
+                Button { dismiss(false) } label: { Image(systemName: "xmark").frame(width: 30, height: 30).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Cancel playlist creation")
             }
             TextField("Playlist name", text: $playlistName).textFieldStyle(.roundedBorder).disabled(addingToPlaylist != nil)
                 .focused($playlistNameFocused)
@@ -838,10 +866,10 @@ struct SongListView: View {
             }
         }.padding(10).frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(JarasTheme.panel).overlay(Rectangle().stroke(JarasTheme.line))
+            .contentShape(Rectangle())
     }
     private func createPlaylist() {
-        guard creatingPlaylist else { return }
-        guard !playlistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard addingToPlaylist != nil || !playlistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             missingPlaylistName = true
             playlistNameFocused = true
             withAnimation(.linear(duration: 0.32)) { nameShake += 1 }
@@ -850,9 +878,7 @@ struct SongListView: View {
         guard !selection.isEmpty else { return }
         let applied = addingToPlaylist.map { show.addRegionsToPlaylist($0, selected: selection) }
             ?? show.createRegionPlaylist(name: playlistName, selected: selection)
-        if applied {
-            creatingPlaylist = false; query = ""
-        }
+        if applied { dismiss(true) }
     }
     private func selectForPlaylist(_ id: UUID) {
         let ids = filteredPlaylistCandidates.map(\.id)
@@ -1198,6 +1224,7 @@ private struct SetlistPressStyle: ButtonStyle {
 
 private struct RegionSetlistRow: View, Equatable {
     let region: Part
+    var rowHeight: CGFloat = 34
     var fontStyle: Int = 0
     var nameColor: UInt32 = 0xffffff
     let number: Int
@@ -1214,7 +1241,7 @@ private struct RegionSetlistRow: View, Equatable {
     var toggleDrawer: (() -> Void)? = nil
     let select: (SetlistSelectionPhase) -> Void
     static func == (a: Self, b: Self) -> Bool {
-        a.region == b.region && a.fontStyle == b.fontStyle && a.nameColor == b.nameColor && a.number == b.number && a.selected == b.selected &&
+        a.region == b.region && a.rowHeight == b.rowHeight && a.fontStyle == b.fontStyle && a.nameColor == b.nameColor && a.number == b.number && a.selected == b.selected &&
         a.active == b.active && a.queued == b.queued && a.prepareOnly == b.prepareOnly && a.remaining == b.remaining &&
         a.progress == b.progress && a.queueProgress == b.queueProgress && a.playedLive == b.playedLive && a.playback == b.playback && a.expanded == b.expanded
     }
@@ -1229,8 +1256,8 @@ private struct RegionSetlistRow: View, Equatable {
             #if os(macOS)
             NativeRegionSetlistLabel(number: number, name: region.displayName, duration: regionDurationText(Double(remaining)),
                 color: region.color ?? 0x705264, selected: selected, active: active, queued: queued, prepareOnly: prepareOnly,
-                progress: progress, queueProgress: queueProgress, fontStyle: fontStyle, nameColor: nameColor, playedLive: playedLive, playback: active || queued ? playback : nil)
-                .frame(height: 34).frame(maxWidth: .infinity).contentShape(Rectangle())
+                progress: progress, queueProgress: queueProgress, fontStyle: fontStyle, nameColor: nameColor, playedLive: playedLive, playback: active || queued ? playback : nil, rowHeight: rowHeight)
+                .frame(height: rowHeight).frame(maxWidth: .infinity).contentShape(Rectangle())
             #else
             HStack(spacing: 6) {
                 RoundedRectangle(cornerRadius: 2).fill(active ? Color.red : queued ? (prepareOnly ? JarasTheme.green : JarasTheme.yellow) : color).frame(width: 3)
@@ -1238,7 +1265,7 @@ private struct RegionSetlistRow: View, Equatable {
                     .frame(width: numberWidth, alignment: .leading)
                 Text(region.displayName).font(SetlistTypeface.font(fontStyle)).foregroundStyle(Color(hex: nameColor)).strikethrough(playedLive).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 Text(regionDurationText(Double(remaining))).font(.jarasSystem(size: 9, weight: .medium, design: .monospaced)).monospacedDigit().fixedSize()
-            }.padding(.horizontal, 8).padding(.vertical, 7).frame(height: 34).frame(maxWidth: .infinity)
+            }.padding(.horizontal, 8).padding(.vertical, 7).frame(height: rowHeight).frame(maxWidth: .infinity)
                 .background {
                     if active {
                         JarasTheme.liveOffRed
@@ -1278,12 +1305,12 @@ private struct RegionSetlistRow: View, Equatable {
                     Button(action: toggleDrawer) {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
                             .font(.jarasSystem(size: 11, weight: .bold)).foregroundStyle(JarasTheme.green)
-                            .frame(width: 14, height: 34).contentShape(Rectangle())
+                            .frame(width: 14, height: rowHeight).contentShape(Rectangle())
                     }.buttonStyle(.plain).jarasHelp("Show unified songs").accessibilityLabel("Show unified songs")
                 } else {
-                    Color.clear.frame(width: 14, height: 34).allowsHitTesting(false)
+                    Color.clear.frame(width: 14, height: rowHeight).allowsHitTesting(false)
                 }
-            }.frame(width: 14, height: 34).fixedSize()
+            }.frame(width: 14, height: rowHeight).fixedSize()
         }
     }
 }
@@ -1309,8 +1336,10 @@ private struct NativeRegionSetlistLabel: NSViewRepresentable {
     var nameColor: UInt32 = 0xffffff
     var playedLive: Bool = false
     var playback: SetlistPlaybackBinding? = nil
+    var rowHeight: CGFloat = 34
     func makeNSView(context: Context) -> NativeRegionSetlistLabelView { NativeRegionSetlistLabelView() }
     func updateNSView(_ view: NativeRegionSetlistLabelView, context: Context) {
+        view.cardHeight = rowHeight
         view.applyPalette(interfaceTheme)
         view.configure(number: number, name: name, duration: duration, color: color, selected: selected,
                        active: active, queued: queued, prepareOnly: prepareOnly, progress: progress, queueProgress: queueProgress, fontStyle: fontStyle, nameColor: nameColor, playedLive: playedLive)
@@ -1318,7 +1347,7 @@ private struct NativeRegionSetlistLabel: NSViewRepresentable {
     }
     @available(macOS 13, *)
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NativeRegionSetlistLabelView, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? 0, height: 34)
+        CGSize(width: proposal.width ?? 0, height: rowHeight)
     }
 }
 private final class NativeRegionSetlistLabelView: NSView {
@@ -1395,7 +1424,8 @@ private final class NativeRegionSetlistLabelView: NSView {
     private var roundedBounds: CGRect = .null
     private var roundedPath: CGPath?
     override var isFlipped: Bool { true }
-    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 34) }
+    var cardHeight: CGFloat = 34 { didSet { if cardHeight != oldValue { invalidateIntrinsicContentSize() } } }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: cardHeight) }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -1502,7 +1532,7 @@ private final class NativeRegionSetlistLabelView: NSView {
             context.drawLinearGradient(Self.gradients[index], start: CGPoint(x: bounds.minX,y:0), end: CGPoint(x:bounds.maxX,y:0), options: [])
         } else { context.setFillColor(playedLive ? Self.playedBackground : cardBackground); context.fill(bounds) }
         context.setFillColor(stripe)
-        context.addPath(CGPath(roundedRect: CGRect(x:8,y:7,width:3,height:20), cornerWidth:2,cornerHeight:2,transform:nil));context.fillPath()
+        context.addPath(CGPath(roundedRect: CGRect(x: 8, y: bounds.height * 7 / 34, width: 3, height: bounds.height * 20 / 34), cornerWidth:2,cornerHeight:2,transform:nil));context.fillPath()
         let nameX: CGFloat = 8 + 3 + 6 + numberWidth + 6
         let durationX = bounds.width - 8 - durationWidth
         let available = max(0, durationX - 6 - nameX)
@@ -1671,6 +1701,7 @@ final class SetlistKeyView: NSView {
                 if !event.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty { self.stopRepeating(commit: false) }
                 return event
             }
+            if LibraryKeyboardArea.handle(event) { self.stopRepeating(commit: false); return nil }
             let playlistModifiers = event.modifierFlags.intersection([.command,.control,.option,.shift])
             // Register on the document before opening the popover: AppKit's
             // popover editor can consume Tab before monitors installed inside it.
@@ -1817,10 +1848,29 @@ private final class SetlistReorderState: ObservableObject {
     private(set) var scope: String?
     #if os(macOS)
     var source: SetlistNativeDragSource?
+    private var entryPositions: [UUID: Int] = [:]
+    private var lastInsertion: Int?
     #endif
-    func begin(scope: String) { finish(); self.scope = scope }
+    func begin(scope: String, order: [UUID], moving: [UUID]) {
+        finish()
+        self.scope = scope
+        #if os(macOS)
+        let selected = Set(moving)
+        entryPositions = Dictionary(uniqueKeysWithValues: order.filter { !selected.contains($0) }
+            .enumerated().map { ($0.element, $0.offset) })
+        #endif
+    }
     func indicate(_ entry: UUID, after: Bool) {
         guard scope != nil else { return }
+        #if os(macOS)
+        if let index = entryPositions[entry] {
+            let insertion = index + (after ? 1 : 0)
+            if insertion != lastInsertion {
+                lastInsertion = insertion
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+        }
+        #endif
         if self.after != after { self.after = after }
         if target != entry { target = entry }
     }
@@ -1829,6 +1879,8 @@ private final class SetlistReorderState: ObservableObject {
         if target != nil { target = nil }
         #if os(macOS)
         source = nil
+        entryPositions.removeAll(keepingCapacity: true)
+        lastInsertion = nil
         #endif
     }
 }
@@ -1837,6 +1889,7 @@ private struct PlaylistRegionDrag: ViewModifier {
     let playlist: UUID?
     let entry: UUID
     let block: Bool
+    var rowHeight: CGFloat = 34
     @Binding var selection: Set<UUID>
     var locked = false
     var name = ""
@@ -1849,7 +1902,7 @@ private struct PlaylistRegionDrag: ViewModifier {
         else {
             draggable(content)
                 .onDrop(of: [SetlistInsertionDrop.type], delegate: SetlistInsertionDrop(
-                    show: show, scope: scope, entry: entry, height: block ? 24 : 34, state: drag))
+                    show: show, scope: scope, entry: entry, height: block ? 24 : rowHeight, state: drag))
                 .overlay(alignment: insertionAfter == true ? .bottom : .top) {
                     if insertionAfter != nil {
                         Rectangle().fill(JarasTheme.green).frame(height: 3)
@@ -1860,13 +1913,14 @@ private struct PlaylistRegionDrag: ViewModifier {
     }
     private func dragPayload() -> String {
         if !selection.contains(entry) { selection = [entry] }
-        let ids = show.setlistEntries.filter {
+        let entries = show.setlistEntries
+        let ids = entries.filter {
             guard selection.contains($0.id) else { return false }
             if playlist == nil, case .region = $0 { return false }
             return true
-        }.map { $0.id.uuidString }.joined(separator: ",")
-        drag.begin(scope: scope)
-        return "jaras-setlist:" + scope + ":" + ids
+        }.map(\.id)
+        drag.begin(scope: scope, order: entries.map(\.id), moving: ids)
+        return "jaras-setlist:" + scope + ":" + ids.map(\.uuidString).joined(separator: ",")
     }
     @ViewBuilder private func draggable(_ content: Content) -> some View {
         if block || playlist != nil {
@@ -1959,15 +2013,15 @@ private final class SetlistNativeDragView: NSView {
         let source = SetlistNativeDragSource(); source.state = state; state.source = source
         source.edgeScroll.begin(from: row)
         let item = NSDraggingItem(pasteboardWriter: text as NSString)
-        let size = NSSize(width: max(80, min(300, row.bounds.width)), height: 34)
+        let size = NSSize(width: max(80, min(300, row.bounds.width)), height: row.bounds.height)
         let title = NSAttributedString(string: row.name, attributes: [.font: NSFont.jarasSystemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.labelColor])
         let preview = NSImage(size: size, flipped: true) { rect in
             NSColor.controlBackgroundColor.withAlphaComponent(0.9).setFill()
             NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
-            title.draw(in: rect.insetBy(dx: 8, dy: 9)); return true
+            title.draw(in: rect.insetBy(dx: 8, dy: max(0, (rect.height - title.size().height) / 2))); return true
         }
         let point = row.convert(event.locationInWindow, from: nil)
-        item.setDraggingFrame(NSRect(x: point.x - size.width / 2, y: point.y - 17, width: size.width, height: size.height), contents: preview)
+        item.setDraggingFrame(NSRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), contents: preview)
         let session = row.beginDraggingSession(with: [item], event: event, source: source)
         session.animatesToStartingPositionsOnCancelOrFail = false
         return true

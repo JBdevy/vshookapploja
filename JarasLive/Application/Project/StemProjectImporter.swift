@@ -10,7 +10,7 @@ struct ImportSuggestion: Decodable, Identifiable, Sendable {
     var id: String { text }
 }
 struct ImportSourceFile: Sendable {
-    enum Payload: Sendable { case audio, lyrics(JLLyricsDocument), video(TrackKind) }
+    enum Payload: Sendable { case audio, lyrics(JLLyricsDocument), video(TrackKind), midi(MIDIItem) }
     var url: URL
     var name: String
     var duration: Double
@@ -81,6 +81,7 @@ struct MultitrackRegionData: Codable, Sendable {
     let renderedStems: [RenderedStem]
     let lyricsFiles: [String]
     var tunerUnbaked: Bool? = nil
+    var midiFiles: [String]? = nil
 
     var arrangement: Song { project.songs[0] }
     var region: Part { arrangement.parts[0] }
@@ -110,9 +111,10 @@ struct MultitrackRegionData: Codable, Sendable {
                   stem.items.allSatisfy { $0.offset.isFinite && $0.duration.isFinite && $0.duration > 0 && $0.rate.isFinite && $0.rate > 0 && (-12...12).contains($0.pitchSemitones ?? 0) }
               }),
               lyricsFiles.allSatisfy(Self.isFilename),
+              (midiFiles ?? []).allSatisfy(Self.isFilename),
               arrangement.tracks.flatMap(\.clips).allSatisfy({ clip in
                   if let file = clip.audioFile { return file.path.hasPrefix("Videos/") && Self.isFilename(String(file.path.dropFirst(7))) }
-                  return clip.text != nil
+                  return clip.text != nil || clip.midi != nil
               }) else { throw ProjectError.invalid("Invalid Multitrack region data.") }
     }
 
@@ -128,10 +130,12 @@ struct MultitrackRegionData: Codable, Sendable {
 
     static func snapshot(song: Song, region: Part, tracks: [Track],
                          renderedStems: [RenderedStem], lyricsFiles: [String], fullItems: Bool = false,
-                         tunerUnbaked: Bool = false, printedRateChange: Bool = false) throws -> Self {
-        let includesTempoMarkers = !printedRateChange && !renderedStems.contains { stem in
+                         tunerUnbaked: Bool = false, printedRateChange: Bool = false,
+                         midiFiles: [String] = []) throws -> Self {
+        let hasMIDI = tracks.contains { $0.clips.contains { $0.midi != nil } }
+        let includesTempoMarkers = hasMIDI || (!printedRateChange && !renderedStems.contains { stem in
             stem.items.contains { abs($0.rate - 1) > 1e-7 }
-        }
+        })
         let origin = region.startTime
         let printedItems = fullItems ? renderedStems.flatMap(\.items) : []
         var first = min(origin, tracks.flatMap(\.clips).map(\.startTime).min() ?? origin,
@@ -209,7 +213,7 @@ struct MultitrackRegionData: Codable, Sendable {
                 if routing.mainReceiveSlot != nil { routing.receives = routing.receives.map { $0.flatMap { trackIDs.contains($0) ? $0 : nil } } }
                 else { routing.receives = routing.receives.filter { $0.map(trackIDs.contains) ?? false } }
                 routing.transmitters = routing.transmitters.filter { $0.map(trackIDs.contains) ?? false }
-                routing.removeUnusedSendTaps()
+                routing.removeUnusedSendSettings()
                 track.routing = routing
             }
             track.automation?.mapTimelineTimes { max(0, $0 + shift) }
@@ -234,7 +238,8 @@ struct MultitrackRegionData: Codable, Sendable {
                 RenderedStem.Item(offset: item.offset, duration: item.duration, rate: item.rate)
             })
         }
-        return Self(version: 1, project: project, renderedStems: stems, lyricsFiles: lyricsFiles, tunerUnbaked: tunerUnbaked ? true : nil)
+        return Self(version: 1, project: project, renderedStems: stems, lyricsFiles: lyricsFiles,
+                    tunerUnbaked: tunerUnbaked ? true : nil, midiFiles: midiFiles.isEmpty ? nil : midiFiles)
     }
 }
 
@@ -247,36 +252,104 @@ struct ImportAudit: Decodable {
     var songs: [Region]; var tracks: [Channel]; var groups: [Group]
 }
 
+enum GridMediaFileFilter {
+    static func accepts(_ url: URL) -> Bool {
+        guard url.isFileURL, !url.hasDirectoryPath else { return false }
+        let ext = url.pathExtension.lowercased()
+        if ["jllyrics", "mid", "midi"].contains(ext) { return true }
+        guard let type = UTType(filenameExtension: ext) else { return false }
+        return type.conforms(to: .audio) || type.conforms(to: .movie) || type.conforms(to: .image)
+    }
+}
+
 /// Runs on a worker task. Audio is read in bounded buffers, never on the UI or audio thread.
 enum AudioDropLayout: String, CaseIterable, Sendable { case separateTracks, sameTrack, stacked }
 
 enum StemProjectImporter {
     struct DroppedAudio: Sendable { let tracks: [Track]; let folders: [URL]; var folder: URL { folders[0] } }
+
+    static func gridDropRows(in tracks: [Track], startingAt index: Int, limit: Int) -> [Int] {
+        guard tracks.indices.contains(index), limit > 0 else { return [] }
+        var rows = [index]
+        for next in (index + 1)..<tracks.count {
+            guard rows.count < limit else { break }
+            if tracks[next].kind == .standard { rows.append(next) }
+        }
+        return rows
+    }
+
+    static func readMIDIItem(_ url: URL, start: Double) throws -> AudioClip {
+        let unreadable = ProjectError.invalid("Could not read the MIDI file.")
+        var source: MusicSequence?
+        guard NewMusicSequence(&source) == noErr, let source else { throw unreadable }
+        defer { DisposeMusicSequence(source) }
+        guard MusicSequenceFileLoad(source, url as CFURL, .midiType, []) == noErr else { throw unreadable }
+        var count: UInt32 = 0
+        MusicSequenceGetTrackCount(source, &count)
+        var notes: [MIDINote] = [], duration = 0.0
+        for index in 0..<count {
+            var track: MusicTrack?
+            var iterator: MusicEventIterator?
+            guard MusicSequenceGetIndTrack(source, index, &track) == noErr, let track,
+                  NewMusicEventIterator(track, &iterator) == noErr, let iterator else { continue }
+            defer { DisposeMusicEventIterator(iterator) }
+            var hasEvent = DarwinBoolean(false)
+            while MusicEventIteratorHasCurrentEvent(iterator, &hasEvent) == noErr, hasEvent.boolValue {
+                var beat: MusicTimeStamp = 0, kind: MusicEventType = 0, size: UInt32 = 0
+                var data: UnsafeRawPointer?
+                MusicEventIteratorGetEventInfo(iterator, &beat, &kind, &data, &size)
+                if kind == kMusicEventType_MIDINoteMessage, let data, size >= MemoryLayout<MIDINoteMessage>.size {
+                    let note = data.load(as: MIDINoteMessage.self)
+                    var begin = 0.0, end = 0.0
+                    if note.velocity > 0, MusicSequenceGetSecondsForBeats(source, beat, &begin) == noErr,
+                       MusicSequenceGetSecondsForBeats(source, beat + Double(note.duration), &end) == noErr,
+                       begin.isFinite, end.isFinite, begin >= 0, end > begin {
+                        notes.append(.init(start: begin * 2, length: (end - begin) * 2, pitch: Int(note.note),
+                                           velocity: Int(note.velocity), channel: Int(note.channel) + 1))
+                        duration = max(duration, end)
+                    }
+                }
+                MusicEventIteratorNextEvent(iterator)
+            }
+        }
+        guard !notes.isEmpty else { throw ProjectError.invalid("The MIDI file contains no notes.") }
+        var item = AudioClip(id: UUID(), name: url.deletingPathExtension().lastPathComponent, startTime: start, duration: duration)
+        item.midi = MIDIItem(notes: notes)
+        return item
+    }
+
     private struct DroppedSource {
         let url: URL
         let kind: TrackKind
         let duration: Double
+        var midi: MIDIItem? = nil
     }
     private static func droppedSources(_ urls: [URL]) throws -> [DroppedSource] {
         var seen = Set<URL>(), sources: [DroppedSource] = []
         for url in urls {
             try Task.checkCancellation()
             guard seen.insert(url.standardizedFileURL).inserted else { continue }
-            guard url.isFileURL else { throw ProjectError.invalid("Could not read the dropped file.") }
+            guard url.isFileURL else { continue }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .contentTypeKey])
-            guard values.isRegularFile == true else { throw ProjectError.invalid("Select media files, not folders.") }
+            guard values.isRegularFile == true else { continue }
             let type = values.contentType ?? UTType(filenameExtension: url.pathExtension)
+            if ["mid", "midi"].contains(url.pathExtension.lowercased()) {
+                if let item = try? readMIDIItem(url, start: 0) {
+                    sources.append(DroppedSource(url: url, kind: .standard, duration: item.duration, midi: item.midi))
+                }
+                continue
+            }
             let knownAudio = ["wav", "wave", "aif", "aiff", "mp3", "m4a", "aac", "caf", "flac"].contains(url.pathExtension.lowercased())
             let image = type?.conforms(to: .image) == true
             guard knownAudio || image || type?.conforms(to: .audio) == true || type?.conforms(to: .movie) == true else {
-                throw ProjectError.invalid("Unsupported media file: " + url.lastPathComponent)
+                continue
             }
             if image {
                 guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) > 0,
                       CGImageSourceCopyPropertiesAtIndex(source, 0, nil) != nil else {
-                    throw ProjectError.invalid("Unsupported media file: " + url.lastPathComponent)
+                    continue
                 }
                 sources.append(DroppedSource(url: url, kind: .video, duration: 10))
                 continue
@@ -286,10 +359,11 @@ enum StemProjectImporter {
             let duration: Double
             if video { duration = asset.duration.seconds }
             else {
-                let audio = try AVAudioFile(forReading: url)
+                guard FileManager.default.isReadableFile(atPath: url.path) else { throw CocoaError(.fileReadNoPermission) }
+                guard let audio = try? AVAudioFile(forReading: url) else { continue }
                 duration = Double(audio.length) / audio.processingFormat.sampleRate
             }
-            guard duration.isFinite, duration > 0 else { throw ProjectError.invalid("Empty media file: " + url.lastPathComponent) }
+            guard duration.isFinite, duration > 0 else { continue }
             sources.append(DroppedSource(url: url, kind: video ? .video : .standard, duration: duration))
         }
         return sources
@@ -300,9 +374,8 @@ enum StemProjectImporter {
         guard destinationKind != .programChange else { throw ProjectError.invalid("Program Change tracks accept only program markers") }
         // Validate the entire batch before making any project directory or copying media.
         let sources = try droppedSources(urls)
-        guard let kind = sources.first?.kind else { throw ProjectError.invalid("No media files to import") }
-        guard sources.allSatisfy({ $0.kind == kind }) else { throw ProjectError.invalid("Drop audio and video separately") }
-        if kind != .video || layout == .stacked {
+        guard !sources.isEmpty else { return DroppedAudio(tracks: [], folders: []) }
+        if sources.contains(where: { $0.kind != .video }) || layout == .stacked {
             guard destinationKind == nil || destinationKind == .standard else { throw ProjectError.invalid("Audio files must be dropped on a standard audio track") }
         }
         let fm = FileManager.default
@@ -321,31 +394,41 @@ enum StemProjectImporter {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 progress?(index, sources.count, url.lastPathComponent)
-                let existing = try (isVideo ? videoMedia : audioMedia).identical(to: url)
-                let copied: URL
-                if let existing {
-                    copied = existing
-                } else {
-                    let name = isVideo ? videoNames.allocate(url.lastPathComponent) : audioNames.allocate(url.lastPathComponent)
-                    let folder = projectDirectory.appendingPathComponent((isVideo ? "Videos" : "Stems"), isDirectory: true)
-                    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-                    copied = folder.appendingPathComponent(name)
-                    try fm.copyItem(at: url, to: copied); folders.append(copied)
-                    if isVideo { try videoMedia.register(copied) } else { try audioMedia.register(copied) }
-                }
-                let basePath = (projectDirectory.path as NSString).resolvingSymlinksInPath
-                let copiedPath = (copied.path as NSString).resolvingSymlinksInPath
-                guard copiedPath.hasPrefix(basePath + "/") else { throw ProjectError.invalid("Imported media must stay inside the project folder") }
-                let mediaPath = String(copiedPath.dropFirst(basePath.count + 1))
-                if isVideo && !AVURLAsset(url: copied).tracks(withMediaType: .audio).isEmpty { _ = try AudioFileRead.openMedia(copied) }
-                let overview = (isVideo || deferWaveform) ? (waveform: [Double](), peak: 0.0, channels: [[Double]]()) : try audioOverview(copied, duration: source.duration)
                 let itemName = url.deletingPathExtension().lastPathComponent
-                let clip = AudioClip(id: UUID(), name: itemName, startTime: layout == .sameTrack ? cursor : start, duration: source.duration,
-                                     waveform: overview.waveform, audioFile: AudioFile(path: mediaPath), waveformChannels: overview.channels)
+                let itemStart = layout == .sameTrack ? cursor : start
+                var clip: AudioClip
+                if let midi = source.midi {
+                    clip = AudioClip(id: UUID(), name: itemName, startTime: itemStart, duration: source.duration)
+                    clip.midi = midi
+                } else {
+                    let existing = try (isVideo ? videoMedia : audioMedia).identical(to: url)
+                    let copied: URL
+                    if let existing {
+                        copied = existing
+                    } else {
+                        let name = isVideo ? videoNames.allocate(url.lastPathComponent) : audioNames.allocate(url.lastPathComponent)
+                        let folder = projectDirectory.appendingPathComponent((isVideo ? "Videos" : "Stems"), isDirectory: true)
+                        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                        copied = folder.appendingPathComponent(name)
+                        try fm.copyItem(at: url, to: copied); folders.append(copied)
+                        if isVideo { try videoMedia.register(copied) } else { try audioMedia.register(copied) }
+                    }
+                    let basePath = (projectDirectory.path as NSString).resolvingSymlinksInPath
+                    let copiedPath = (copied.path as NSString).resolvingSymlinksInPath
+                    guard copiedPath.hasPrefix(basePath + "/") else { throw ProjectError.invalid("Imported media must stay inside the project folder") }
+                    let mediaPath = String(copiedPath.dropFirst(basePath.count + 1))
+                    if isVideo && !AVURLAsset(url: copied).tracks(withMediaType: .audio).isEmpty { _ = try AudioFileRead.openMedia(copied) }
+                    let overview = (isVideo || deferWaveform) ? (waveform: [Double](), peak: 0.0, channels: [[Double]]()) : try audioOverview(copied, duration: source.duration)
+                    clip = AudioClip(id: UUID(), name: itemName, startTime: itemStart, duration: source.duration,
+                                         waveform: overview.waveform, audioFile: AudioFile(path: mediaPath), waveformChannels: overview.channels)
+                }
                 if layout != .separateTracks, !tracks.isEmpty { tracks[0].clips.append(clip) }
                 else {
                     let trackID = tracks.count < destinationTracks.count ? destinationTracks[tracks.count] : UUID()
-                    var track = Track(id: trackID, name: isVideo && destinationKind?.isText == true ? destinationKind!.title : itemName, role: TrackRole(rawValue: isVideo && !destinationTracks.isEmpty && destinationKind != .video ? (destinationKind?.rawValue ?? "other") : "other"), color: Track.defaultStandardColor)
+                    let kind = index == 0 ? destinationKind : nil
+                    var track = Track(id: trackID, name: isVideo && kind?.isText == true ? (kind?.title ?? itemName) : itemName,
+                                      role: TrackRole(rawValue: isVideo && kind != .video ? (kind?.rawValue ?? "other") : "other"),
+                                      color: Track.defaultStandardColor)
                     track.clips = [clip]; tracks.append(track)
                 }
                 cursor += source.duration + gap
@@ -417,12 +500,24 @@ enum StemProjectImporter {
                 guard try file.resourceValues(forKeys: [.isHiddenKey]).isHidden != true else { continue }
                 let ext = file.pathExtension.lowercased()
                 let isAudio = ["wav", "wave", "aif", "aiff", "mp3"].contains(ext)
+                let isMIDI = ["mid", "midi"].contains(ext)
                 let isLyrics = ext == "jllyrics"
                 let isVideo = UTType(filenameExtension: ext)?.conforms(to: .movie) == true
-                guard isAudio || isLyrics || (isVideo && regionData == nil) else { continue }
+                guard isAudio || isLyrics || isMIDI || (isVideo && regionData == nil) else { continue }
                 let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                 guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
                 do {
+                    if isMIDI {
+                        guard !(regionData?.midiFiles ?? []).contains(where: {
+                            $0.caseInsensitiveCompare(file.lastPathComponent) == .orderedSame
+                        }) else { continue }
+                        let clip = try readMIDIItem(file, start: 0)
+                        if let midi = clip.midi {
+                            files.append(.init(url: file, name: file.lastPathComponent, duration: clip.duration, payload: .midi(midi)))
+                            names.append(file.deletingPathExtension().lastPathComponent)
+                        }
+                        continue
+                    }
                     if isLyrics {
                         let document = try JSONDecoder().decode(JLLyricsDocument.self, from: Data(contentsOf: file))
                         let clips = try document.clips(at: regionData?.region.startTime ?? 0)
@@ -470,7 +565,7 @@ enum StemProjectImporter {
                     file.pathExtension.lowercased() == "jl" &&
                         (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
                 }
-                let reason = containsProject ? "contains a CatLive project" : "no readable WAV, AIFF or MP3 files"
+                let reason = containsProject ? "contains a CatLive project" : "no readable audio or MIDI files"
                 warnings.append("\(url.lastPathComponent): \(reason)")
             } else {
                 folders.append(ImportSourceFolder(url: url, files: files, regionData: regionData, accessRoot: accessRoot, drawer: drawer))
@@ -517,9 +612,11 @@ enum StemProjectImporter {
     }
     /// Enrich older imported items once; the saved overview avoids decoding on redraw.
     public static func populateChannelOverviews(_ source: Project, directory: URL,
+                                                externalOverviewIsCurrent: ((URL) -> Bool)? = nil,
                                                 onUnreadable: ((String, Error) -> Void)? = nil) throws -> Project {
         var project = source
         var cache: [String: [[Double]]] = [:]
+        var externalOverviews: [String: Bool] = [:]
         var unreadable = Set<String>()
         for song in project.songs.indices {
             for track in project.songs[song].tracks.indices {
@@ -529,8 +626,19 @@ enum StemProjectImporter {
                     let clip = project.songs[song].tracks[track].clips[item]
                     guard !clip.isProjectionMedia, clip.waveformChannels == nil, let file = clip.audioFile else { continue }
                     if unreadable.contains(file.path) { continue }
+                    // Documents can use separate peak files instead of embedding
+                    // a second waveform in every repeated instance of a source.
+                    if clip.waveform.isEmpty, let externalOverviewIsCurrent {
+                        let current: Bool
+                        if let cached = externalOverviews[file.path] { current = cached }
+                        else {
+                            current = externalOverviewIsCurrent(directory.projectMedia(file.path))
+                            externalOverviews[file.path] = current
+                        }
+                        if current { continue }
+                    }
                     if cache[file.path] == nil {
-                        let url = directory.appendingPathComponent(file.path)
+                        let url = directory.projectMedia(file.path)
                         guard FileManager.default.fileExists(atPath: url.path) else { continue }
                         do { cache[file.path] = try audioOverview(url, duration: clip.duration).channels }
                         catch is CancellationError { throw CancellationError() }
@@ -559,7 +667,7 @@ enum StemProjectImporter {
     }
     private typealias MediaOverview = (waveform: [Double], peak: Double, channels: [[Double]])
     private struct MediaImportJob {
-        let source: URL, copied: URL
+        let source: URL, copy: URL?
         let relative: String
         let stem: ImportAudit.Stem
         let track: Int
@@ -572,11 +680,13 @@ enum StemProjectImporter {
     }
     /// Only a few bounded decode buffers exist at once. The result slots retain
     /// input order even when a shorter file finishes before an earlier file.
-    private static func prepareMedia(_ jobs: [MediaImportJob], progress: (@Sendable (Int, Int, String) -> Void)?) throws -> [Result<MediaOverview, Error>] {
+    private static func prepareMedia(_ jobs: [MediaImportJob], created: inout [URL], progress: (@Sendable (Int, Int, String) -> Void)?) throws -> [Result<MediaOverview, Error>] {
         try Task.checkCancellation()
         let lock = NSLock()
         var next = 0, completed = 0, failure: Error?
         var results = Array<Result<MediaOverview, Error>?>(repeating: nil, count: jobs.count)
+        var written: [URL] = []
+        defer { created.append(contentsOf: written) }
         var lastProgress = 0.0
         DispatchQueue.concurrentPerform(iterations: min(4, max(1, ProcessInfo.processInfo.activeProcessorCount - 1), jobs.count)) { _ in
             while true {
@@ -587,11 +697,14 @@ enum StemProjectImporter {
                 do {
                     let scoped = job.source.startAccessingSecurityScopedResource()
                     defer { if scoped { job.source.stopAccessingSecurityScopedResource() } }
-                    try FileManager.default.copyItem(at: job.source, to: job.copied)
-                    let overview = Result { try audioOverview(job.copied, duration: job.duration) }
+                    if let copy = job.copy {
+                        try FileManager.default.copyItem(at: job.source, to: copy)
+                        lock.lock(); written.append(copy); lock.unlock()
+                    }
+                    let overview = Result { try audioOverview(job.copy ?? job.source, duration: job.duration) }
                     if case .failure(let error) = overview {
                         if error is CancellationError { throw error }
-                        try FileManager.default.removeItem(at: job.copied)
+                        if let copy = job.copy { try FileManager.default.removeItem(at: copy) }
                     }
                     lock.lock(); results[index] = overview; completed += 1
                     let now = ProcessInfo.processInfo.systemUptime
@@ -622,10 +735,69 @@ enum StemProjectImporter {
         try Task.checkCancellation()
         return try results.map { guard let result = $0 else { throw ProjectError.invalid("Missing imported audio") }; return result }
     }
+    @discardableResult
+    private static func insertStemMIDI(_ item: AudioClip, filename: String, regionName: String,
+                                      source: Track? = nil, into song: inout Song, context: JSContext) throws -> UUID {
+        struct Classification: Decodable { let name: String; let key: String; let recognized: Bool }
+        struct Category: Decodable { let name: String; let key: String }
+        let classification = try call("classifyCreateProjectTrack", args: [filename, regionName],
+                                      context: context, as: Classification.self)
+        let category = classification.recognized ? try call("resolveCreateProjectTrackGroup",
+            args: [classification.name], context: context, as: Category.self) : nil
+        let groups = Set(song.tracks.compactMap(\.parentTrackID))
+        if classification.recognized, let index = song.tracks.firstIndex(where: { track in
+            guard track.kind == .standard, !groups.contains(track.id), track.role.rawValue != "vinhetas" else { return false }
+            let name = context.objectForKeyedSubscript("canonicalExistingTrackKey")?.call(withArguments: [track.name])?.toString()
+            return name == classification.key
+        }) {
+            song.tracks[index].clips.append(item)
+            return song.tracks[index].id
+        }
+        let groupName = category?.name ?? "Midis"
+        let parent: UUID
+        if let existing = song.tracks.first(where: {
+            $0.kind == .standard && $0.parentTrackID == nil && $0.clips.isEmpty && $0.audioFile == nil &&
+                $0.name.caseInsensitiveCompare(groupName) == .orderedSame
+        }) { parent = existing.id }
+        else {
+            parent = UUID()
+            song.tracks.append(Track(id: parent, name: groupName, role: .other, color: 0x55acbe))
+        }
+        if !classification.recognized, let index = song.tracks.firstIndex(where: { track in
+            track.parentTrackID == parent && track.name.hasPrefix("MIDI") &&
+                !track.clips.contains { $0.startTime < item.startTime + item.duration && item.startTime < $0.startTime + $0.duration }
+        }) {
+            song.tracks[index].clips.append(item)
+            return song.tracks[index].id
+        }
+        let count = song.tracks.filter { $0.parentTrackID == parent }.count
+        let title = classification.recognized ? classification.name : count == 0 ? "MIDI" : "MIDI \(count + 1)"
+        let role: TrackRole
+        switch category?.key {
+        case "guitarras": role = .guitar
+        case "teclados": role = .keys
+        case "percussivo": role = .drums
+        case "sanfonas": role = .accordion
+        default: role = title.hasPrefix("Baixo") ? .bass : title == "Click" ? .click :
+            ["Guia", "Regência"].contains(title) ? .guide : .other
+        }
+        var track = source ?? Track(id: UUID(), name: title, role: role, color: Track.defaultStandardColor)
+        track.id = UUID(); track.name = title; track.role = role; track.clips = [item]; track.audioFile = nil
+        track.parentTrackID = parent; track.routing = nil; track.stereoLink = nil; track.programChanges = nil
+        track.outputs = nil; track.patch = .masterGroup; track.secondaryPatch = nil
+        if source == nil, classification.recognized {
+            track.instrumentIcon = context.objectForKeyedSubscript("catLiveStemIcon")?.call(withArguments: [title])?.toString()
+        }
+        let insertion = song.tracks.lastIndex { $0.id == parent || $0.parentTrackID == parent }
+        song.tracks.insert(track, at: insertion.map { $0 + 1 } ?? song.tracks.endIndex)
+        return track.id
+    }
+
     private static func restoreMultitrack(_ data: MultitrackRegionData, folder: URL, accessRoot: URL?, arrangement: inout Song,
                                           regionIndex: Int, directory: URL, lyrics: [JLLyricsDocument], drawerMarkerIDs: [UUID: UUID]?,
                                           renderedTracks: [UUID: Set<UUID>],
-                                          videoNames: inout MediaFileNames, copied: inout [URL],
+                                          videoNames: inout MediaFileNames, copied: inout [URL], copyMedia: Bool,
+                                          midiContext: JSContext,
                                           progress: (@Sendable (Int, Int, String) -> Void)?,
                                           onUnreadable: ((String, Error) -> Void)?) throws {
         let fm = FileManager.default
@@ -669,19 +841,23 @@ enum StemProjectImporter {
         arrangement.parts[regionIndex] = part
 
         var copiedAssets: [String: String] = [:]
+        var midiTracks: [UUID: Set<UUID>] = [:]
         var rawClips: [UUID: [AudioClip]] = [:]
         let lyricsKinds = Set(lyrics.map(\.kind))
         let total = snapshot.tracks.flatMap(\.clips).count
         var count = 0
-        func copy(_ filename: String, relative: String, allocated: String) throws -> URL {
+        func importedVideo(_ filename: String) throws -> String {
             guard MultitrackRegionData.isFilename(filename) else { throw ProjectError.invalid("Invalid Multitrack media name.") }
             let source = folder.appendingPathComponent(filename)
             let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             guard values.isRegularFile == true, values.isSymbolicLink != true else { throw ProjectError.invalid("Multitrack media is unavailable.") }
-            let target = directory.appendingPathComponent(relative, isDirectory: true).appendingPathComponent(allocated)
+            if !copyMedia { return try LinkedStemMedia.shared.reference(to: source, accessRoot: access, video: true) }
+            let allocated = videoNames.allocate(filename)
+            let target = directory.appendingPathComponent("Videos", isDirectory: true).appendingPathComponent(allocated)
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             try fm.copyItem(at: source, to: target)
-            return target
+            copied.append(target)
+            return "Videos/" + allocated
         }
         for track in snapshot.tracks {
             for var item in track.clips {
@@ -692,10 +868,7 @@ enum StemProjectImporter {
                     let filename = String(audio.path.dropFirst(7))
                     if copiedAssets[filename] == nil {
                         do {
-                            let name = videoNames.allocate(filename)
-                            let target = try copy(filename, relative: "Videos", allocated: name)
-                            copied.append(target)
-                            copiedAssets[filename] = "Videos/" + name
+                            copiedAssets[filename] = try importedVideo(filename)
                         } catch { onUnreadable?(folder.appendingPathComponent(filename).path, error); continue }
                     }
                     item.audioFile = copiedAssets[filename].map { AudioFile(path: $0) }
@@ -704,6 +877,12 @@ enum StemProjectImporter {
                 item.fadeTimelineStart = item.fadeTimelineStart.map { $0 + origin }
                 item.tempoRateReferences = item.tempoRateReferences?.compactMap { reference in
                     markerIDs[reference.markerID].map { ItemTempoReference(markerID: $0, rate: reference.rate) }
+                }
+                if item.midi != nil {
+                    let target = try insertStemMIDI(item, filename: item.name + ".mid", regionName: part.name,
+                                                   source: track, into: &arrangement, context: midiContext)
+                    midiTracks[track.id, default: []].insert(target)
+                    continue
                 }
                 rawClips[track.id, default: []].append(item)
             }
@@ -739,7 +918,10 @@ enum StemProjectImporter {
                             receives: routing.receives.compactMap { $0.flatMap { rawTargets.contains($0) ? targets[$0] : nil } }.map(Optional.some),
                             transmitters: routing.transmitters.compactMap { $0.flatMap { rawTargets.contains($0) ? targets[$0] : nil } }.map(Optional.some))
                         for source in routing.transmitters.compactMap({ $0 }) where rawTargets.contains(source) {
-                            if let destination = targets[source] { mapped.setSendTap(routing.sendTap(to: source), to: destination) }
+                            if let destination = targets[source] {
+                                mapped.setSendTap(routing.sendTap(to: source), to: destination)
+                                mapped.setSendGain(routing.sendGain(to: source), to: destination)
+                            }
                         }
                         track.routing = mapped
                     }
@@ -755,6 +937,7 @@ enum StemProjectImporter {
                 var destinations = Set<UUID>()
                 for source in ids {
                     destinations.formUnion(renderedTracks[source] ?? [])
+                    destinations.formUnion(midiTracks[source] ?? [])
                     if rawTargets.contains(source), let id = targets[source] { destinations.insert(id) }
                 }
                 return destinations
@@ -772,7 +955,7 @@ enum StemProjectImporter {
     }
 
     static func build(scan: StemScan, remove: String, base: Project, destination: URL, progress: (@Sendable (Int, Int, String) -> Void)? = nil,
-                      onUnreadable: ((String, Error) -> Void)? = nil) throws -> Project {
+                      onUnreadable: ((String, Error) -> Void)? = nil, copyMedia: Bool = true) throws -> Project {
         try ProjectDirectoryPolicy.validate(destination)
         let js = try context(), fm = FileManager.default
         func clean(_ value: String, directory: Bool) throws -> String {
@@ -786,10 +969,10 @@ enum StemProjectImporter {
         }
         var virtual: [[String: Any]] = [], sources: [String: [ImportSourceFile]] = [:]
         var supplemental: [String: [ImportSourceFile]] = [:]
-        var multitracks: [String: ImportSourceFolder] = [:]
+        var sourceFolders: [String: ImportSourceFolder] = [:]
         for (index, folder) in scan.folders.enumerated() {
             let folderPath = "/\(index)/" + (try clean(folder.url.lastPathComponent, directory: true))
-            if folder.regionData != nil { multitracks[folderPath] = folder }
+            sourceFolders[folderPath] = folder
             var entries: [[String: Any]] = [], used = Set<String>()
             var separateItems: [UUID: String] = [:]
             let metadata = folder.regionData
@@ -827,7 +1010,7 @@ enum StemProjectImporter {
                 case .video(let kind):
                     videoTimes[kind, default: 0] += media.duration
                     visualEnd = max(visualEnd, videoTimes[kind, default: 0])
-                case .lyrics: visualEnd = max(visualEnd, media.duration)
+                case .lyrics, .midi: visualEnd = max(visualEnd, media.duration)
                 case .audio: break
                 }
             }
@@ -877,7 +1060,7 @@ enum StemProjectImporter {
         let media = destination.deletingLastPathComponent().appendingPathComponent(relativeFolder)
         try fm.createDirectory(at: media, withIntermediateDirectories: true)
         var jobs: [MediaImportJob] = []
-        var copiedVideo: [URL] = []
+        var copiedVideo: [URL] = [], copiedAudio: [URL] = []
         var regionIndices: [Int] = []
         var drawerPlacement: [URL: (id: UUID, start: Double)] = [:]
         var drawerChildren: [String: (parent: UUID, cue: Double, entry: MultitrackDrawerData.Entry)] = [:]
@@ -888,7 +1071,7 @@ enum StemProjectImporter {
             for (songIndex, song) in audit.songs.enumerated() {
                 let gap = max(0, song.start - previousAuditEnd)
                 previousAuditEnd = song.end
-                let folder = multitracks[song.folderPath]
+                let folder = sourceFolders[song.folderPath]
                 let metadata = folder?.regionData
                 var origin = occupiedEnd + gap
                 if let folder, let drawer = folder.drawer,
@@ -925,7 +1108,9 @@ enum StemProjectImporter {
                         let name = fileNames.allocate(filename)
                         let rendered = renderedFiles[source.name]
                         let item = folder?.drawer != nil ? rendered?.items.first : nil
-                        jobs.append(MediaImportJob(source: source.url, copied: media.appendingPathComponent(name), relative: relativeFolder + "/" + name,
+                        let path = copyMedia ? relativeFolder + "/" + name : try LinkedStemMedia.shared.reference(
+                            to: source.url, accessRoot: folder?.accessRoot ?? source.url.deletingLastPathComponent())
+                        jobs.append(MediaImportJob(source: source.url, copy: copyMedia ? media.appendingPathComponent(name) : nil, relative: path,
                             stem: stem, track: track, start: region.startTime + (metadata?.region.startTime ?? 0) + (item?.offset ?? 0),
                             duration: item?.duration ?? source.duration, fileName: filename, renderedRegion: rendered == nil ? nil : region.id,
                             renderedSourceTrack: rendered?.track, pitchSemitones: metadata?.tunerUnbaked == true && rendered?.items.count == 1
@@ -933,7 +1118,7 @@ enum StemProjectImporter {
                     }
                 }
             }
-            let prepared = try prepareMedia(jobs, progress: progress)
+            let prepared = try prepareMedia(jobs, created: &copiedAudio, progress: progress)
             var renderedTracks: [UUID: [UUID: Set<UUID>]] = [:]
             for (job, result) in zip(jobs, prepared) {
                 guard case .success(let overview) = result else {
@@ -1032,7 +1217,8 @@ enum StemProjectImporter {
             for (index, entry) in audit.songs.enumerated() {
                 let regionIndex = regionIndices[index]
                 let region = arrangement.parts[regionIndex]
-                if let folder = multitracks[entry.folderPath], let data = folder.regionData {
+                let hasManifest = sourceFolders[entry.folderPath]?.regionData != nil
+                if let folder = sourceFolders[entry.folderPath], let data = folder.regionData {
                     let lyrics = (supplemental[entry.folderPath] ?? []).compactMap { source -> JLLyricsDocument? in
                         if case .lyrics(let document) = source.payload { return document }
                         return nil
@@ -1041,7 +1227,8 @@ enum StemProjectImporter {
                     let markerIDs = child.flatMap { drawerMarkerIDs[$0.parent] }
                     try restoreMultitrack(data, folder: folder.url, accessRoot: folder.accessRoot, arrangement: &arrangement, regionIndex: regionIndex,
                         directory: destination.deletingLastPathComponent(), lyrics: lyrics, drawerMarkerIDs: markerIDs,
-                        renderedTracks: renderedTracks[region.id] ?? [:], videoNames: &videoNames, copied: &copiedVideo, progress: progress, onUnreadable: onUnreadable)
+                        renderedTracks: renderedTracks[region.id] ?? [:], videoNames: &videoNames, copied: &copiedVideo,
+                        copyMedia: copyMedia, midiContext: js, progress: progress, onUnreadable: onUnreadable)
                     if let child, let parent = arrangement.parts.first(where: { $0.id == child.parent }) {
                         arrangement.parts[regionIndex].parentRegionID = child.parent
                         arrangement.parts[regionIndex].startTime = max(parent.startTime, arrangement.parts[regionIndex].startTime)
@@ -1052,29 +1239,45 @@ enum StemProjectImporter {
                             position: child.cue, color: child.entry.cueColor ?? part.color ?? 0x999999, unifiedRegionID: child.parent,
                             regionOwnerID: part.id, sourceRegionID: part.id))
                     }
-                    continue
                 }
                 for file in supplemental[entry.folderPath] ?? [] {
                     try Task.checkCancellation()
                     switch file.payload {
                     case .audio: break
                     case .lyrics(let document):
-                        try arrangement.insertLyrics(document, at: region.startTime, region: region.id)
+                        if !hasManifest { try arrangement.insertLyrics(document, at: region.startTime, region: region.id) }
+                    case .midi(let midi):
+                        let destinationRegion = arrangement.parts[regionIndex]
+                        let filename = try clean(file.name, directory: false)
+                        var item = AudioClip(id: UUID(), name: (filename as NSString).deletingPathExtension,
+                                             startTime: destinationRegion.startTime, duration: file.duration, midi: midi,
+                                             regionOwnerID: destinationRegion.id)
+                        var tempo = AudioTempoPrograms(song: arrangement, until: item.startTime + item.duration)
+                        tempo.preserveImportedRate(of: &item)
+                        try insertStemMIDI(item, filename: filename, regionName: destinationRegion.name, into: &arrangement, context: js)
+                        arrangement.duration = max(arrangement.duration, item.startTime + item.duration)
                     case .video(let kind):
                         let target = arrangement.tracks.firstIndex(where: {
                             $0.kind == kind && (kind != .standard || ($0.parentTrackID == nil && $0.name == "Video"))
                         })
-                        let name = videoNames.allocate(file.name)
-                        let copy = videoDirectory.appendingPathComponent(name)
-                        try fm.createDirectory(at: videoDirectory, withIntermediateDirectories: true)
-                        try fm.copyItem(at: file.url, to: copy)
-                        copiedVideo.append(copy)
+                        let path: String
+                        if copyMedia {
+                            let name = videoNames.allocate(file.name)
+                            let copy = videoDirectory.appendingPathComponent(name)
+                            try fm.createDirectory(at: videoDirectory, withIntermediateDirectories: true)
+                            try fm.copyItem(at: file.url, to: copy)
+                            copiedVideo.append(copy)
+                            path = "Videos/" + name
+                        } else {
+                            let root = sourceFolders[entry.folderPath]?.accessRoot ?? file.url.deletingLastPathComponent()
+                            path = try LinkedStemMedia.shared.reference(to: file.url, accessRoot: root, video: true)
+                        }
                         let currentEnd = target.flatMap { row in
                             arrangement.tracks[row].clips.filter(\.isProjectionMedia).filter { $0.regionOwnerID == region.id }
                                 .map { $0.startTime + $0.duration }.max()
                         } ?? region.startTime
                         var clip = AudioClip(id: UUID(), name: file.url.deletingPathExtension().lastPathComponent,
-                            startTime: currentEnd, duration: file.duration, audioFile: AudioFile(path: "Videos/" + name))
+                            startTime: currentEnd, duration: file.duration, audioFile: AudioFile(path: path))
                         clip.regionOwnerID = region.id
                         if let target { arrangement.tracks[target].clips.append(clip) }
                         else {
@@ -1092,12 +1295,19 @@ enum StemProjectImporter {
                     }
                 }
             }
+            var names = GridItemNames(project.songs[0].tracks)
+            let existing = Set(project.songs[0].tracks.flatMap { $0.clips.map(\.id) })
+            for row in arrangement.tracks.indices {
+                for index in arrangement.tracks[row].clips.indices where !existing.contains(arrangement.tracks[row].clips[index].id) {
+                    arrangement.tracks[row].clips[index].name = names.allocate(arrangement.tracks[row].clips[index].name)
+                }
+            }
             project.songs[0] = arrangement
             project.updatedAt = ISO8601DateFormatter().string(from: Date())
             try project.validate()
             return project
         } catch {
-            for job in jobs { try? fm.removeItem(at: job.copied) }
+            for copy in copiedAudio { try? fm.removeItem(at: copy) }
             for file in copiedVideo { try? fm.removeItem(at: file) }
             throw error
         }

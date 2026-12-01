@@ -1,4 +1,5 @@
 #include "Engine.hpp"
+#include "../Tracks/GridItemNames.hpp"
 #include "PlaybackScope.hpp"
 #include "SongPluginTempo.hpp"
 #include "../Songs/TempoEditMap.hpp"
@@ -12,6 +13,7 @@
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
+#include <string_view>
 namespace jaras {
 const Engine::AutomaticSectionRun* Engine::automaticSectionRun(const ID& id) const {
     const auto run = std::find_if(automaticSectionRuns_.begin(), automaticSectionRuns_.end(),
@@ -35,18 +37,21 @@ void Engine::loadProject(Project project) {
     auto ids = order(); if (!ids.empty()) transport_.songId = ids.front();
 }
 void Engine::applyProjectEdit(Project project) {
+    exchangeProjectEdit(std::move(project));
+}
+Project Engine::exchangeProjectEdit(Project project) {
     projectSync::requireWritable();
     if (project.id != project_.id) throw std::invalid_argument("Cannot edit another project");
     orderSpecialTracks(project); synchronizeTimecode(project); synchronizeRegionOwnership(project, &project_); validate(project);
-    commitProjectEdit(std::move(project));
+    return commitProjectEdit(std::move(project));
 }
-void Engine::commitProjectEdit(Project project) {
+Project Engine::commitProjectEdit(Project project) {
     if (project_.projectSyncID) project.projectSyncID = project_.projectSyncID;
     if (project_.regionSetlist && project_.regionSetlist->autoAdvance &&
         (!project.regionSetlist || !project.regionSetlist->autoAdvance)) clearWaitingQueue();
     const bool liveChanged = project_.regionSetlist && project_.regionSetlist->liveEnabled.value_or(false) !=
         (project.regionSetlist && project.regionSetlist->liveEnabled.value_or(false));
-    project_ = std::move(project);
+    std::swap(project_, project);
     if (liveChanged) liveElapsedByRegion_.clear();
     normalizeLiveMarks();
     if (!currentSong()) { const bool bypassed = transport_.multiLoopsBypassed; transport_ = {}; manualSubCursor_ = false; transport_.multiLoopsBypassed = bypassed; auto ids = order(); if (!ids.empty()) transport_.songId = ids.front(); }
@@ -56,6 +61,7 @@ void Engine::commitProjectEdit(Project project) {
     if(!region(transport_.exclusivePlaybackRegionId)) transport_.exclusivePlaybackRegionId.reset();
     if(!region(transport_.subExclusivePlaybackRegionId)) transport_.subExclusivePlaybackRegionId.reset();
     syncRegion(); autoQueueRegion(); refreshMultiLoop();
+    return project;
 }
 std::vector<ID> Engine::order() const {
     if (!project_.setlists.empty()) return project_.setlists.front().songIds;
@@ -444,7 +450,8 @@ void Engine::moveRegion(const ID& id, double start) {
 }
 void Engine::setRegionInit(const ID& id, int count, bool bars) {
     projectSync::requireWritable();
-    if(count<(bars?1:0) || count>5) throw std::invalid_argument("Invalid Config Init count");
+    if (count < (bars ? 1 : 0) || count > (bars ? Part::maxSubplayInitBars : Part::maxSubplayInitSeconds))
+        throw std::invalid_argument("Invalid Config Init count");
     for(auto& song:project_.songs) if(song.id==transport_.songId)
         for(auto& part:song.parts) if(part.id==id) {
             if(bars) part.subplayInitBars=count;
@@ -458,11 +465,23 @@ void Engine::setRegionPitch(const ID& id, int semitones, std::vector<ID> tracks,
 }
 void Engine::setRegionPitchState(const ID& id, std::optional<int> semitones,
                                 std::optional<std::vector<ID>> tracks, std::optional<std::vector<ID>> groups) {
+    if (!tunerInputAllowed()) return;
     projectSync::requireWritable();
     if (semitones && (*semitones < -12 || *semitones > 12)) throw std::invalid_argument("Invalid region pitch");
     for (auto& song : project_.songs) if (song.id == transport_.songId) {
-        for (const auto* identifiers : {&tracks, &groups}) if (*identifiers) for (const auto& target : **identifiers)
-            if (std::none_of(song.tracks.begin(), song.tracks.end(), [&](const auto& t) { return t.id == target && fixedTrackName(t.role).empty(); })) throw std::invalid_argument("Invalid pitch track");
+        std::unordered_map<std::string_view, bool> available;
+        for (const auto& track : song.tracks)
+            available.emplace(track.id, fixedTrackName(track.role).empty());
+        for (auto* targets : {&tracks, &groups}) {
+            if (!*targets) continue;
+            auto& ids = **targets;
+            ids.erase(std::remove_if(ids.begin(), ids.end(), [&](const ID& target) {
+                const auto found = available.find(target);
+                if (found == available.end()) return true;
+                if (!found->second) throw std::invalid_argument("Invalid pitch track");
+                return false;
+            }), ids.end());
+        }
         for (auto& part : song.parts) if (part.id == id) {
             part.pitchSemitones = semitones; part.pitchTrackIDs = std::move(tracks); part.pitchGroupIDs = std::move(groups); return;
         }
@@ -481,6 +500,25 @@ void Engine::editRegion(const ID& id, std::string name, unsigned color, bool upp
             return;
         }
     throw std::invalid_argument("Unknown region");
+}
+void Engine::exchangeTimelineNames(const ID& songID, std::map<ID, std::string>& regions,
+                                   std::map<ID, std::string>& markers) {
+    projectSync::requireWritable();
+    auto song = std::find_if(project_.songs.begin(), project_.songs.end(), [&](const auto& item) { return item.id == songID; });
+    if (song == project_.songs.end()) throw std::invalid_argument("Unknown song");
+    auto matched = [](const auto& entries, const auto& names) {
+        return size_t(std::count_if(entries.begin(), entries.end(), [&](const auto& entry) { return names.count(entry.id) != 0; })) == names.size();
+    };
+    if (!matched(song->parts, regions) || (!markers.empty() && (!song->markers || !matched(*song->markers, markers))))
+        throw std::invalid_argument("Unknown timeline label");
+    auto exchange = [](auto& entries, auto& names) {
+        for (auto& entry : entries) {
+            auto name = names.find(entry.id);
+            if (name != names.end()) entry.name.swap(name->second);
+        }
+    };
+    exchange(song->parts, regions);
+    if (song->markers) exchange(*song->markers, markers);
 }
 void Engine::moveClip(const ID& clipId, double start, const ID& destination) {
     projectSync::requireWritable();
@@ -525,11 +563,24 @@ void Engine::deleteManualMarker(const ID& id) {
     }
     refreshMultiLoop();
 }
+double Engine::setFreeTempo(const ID& id, double bpm) {
+    projectSync::requireWritable();
+    auto found = std::find_if(project_.songs.begin(), project_.songs.end(), [&](const Song& song) { return song.id == id; });
+    if (found == project_.songs.end() || !std::isfinite(bpm) || bpm < 60 || bpm > 600 ||
+        found->timeSettings.value_or(ProjectTimeSettings{}).timebase != ProjectTimebase::free ||
+        (found->markers && std::any_of(found->markers->begin(), found->markers->end(), [](const auto& m) { return m.tempoBPM.has_value(); })))
+        throw std::invalid_argument("Invalid free timebase tempo edit");
+    const auto before = found->bpm;
+    found->bpm = bpm;
+    return before;
+}
 void Engine::setProjectTiming(double bpm, int beats, int unit, std::optional<ProjectTimeSettings> settings) {
     projectSync::requireWritable();
-    if (const auto* song = currentSong(); song && bpm != song->bpm && liveCapacityExceeded())
+    if (const auto* song = currentSong(); song && bpm != song->bpm &&
+        (settings.value_or(ProjectTimeSettings{}).timebase != ProjectTimebase::free || !playbackCapacity::tempoChangesClockOnly(*song)) &&
+        liveCapacityExceeded())
         throw std::invalid_argument(playbackCapacity::notice);
-    if (!std::isfinite(bpm) || bpm < 60 || bpm > 300 || beats < 1 || beats > 32 ||
+    if (!std::isfinite(bpm) || bpm < 60 || bpm > 600 || beats < 1 || beats > 32 ||
         unit < 1 || unit > 64 || (unit & (unit - 1)) != 0 ||
         (settings && !validProjectTimeSettings(*settings))) throw std::invalid_argument("Invalid project timing");
     auto* song = const_cast<Song*>(currentSong());
@@ -567,7 +618,7 @@ void Engine::setProjectTiming(double bpm, int beats, int unit, std::optional<Pro
     tempoPlayback::retainRates(*song);
     song->bpm = bpm; song->beatsPerBar = beats; song->beatUnit = unit; song->timeSettings = settings;
 }
-void Engine::setMarker(ID id, std::string name, double position, unsigned color, std::optional<double> bpm, std::optional<int> beats, std::optional<int> unit, std::optional<std::string> timebase, std::optional<bool> section, std::optional<bool> loopSection) {
+void Engine::setMarker(ID id, std::string name, double position, unsigned color, std::optional<double> bpm, std::optional<int> beats, std::optional<int> unit, std::optional<std::string> timebase, std::optional<bool> section, std::optional<bool> loopSection, std::optional<std::string> tempoCurve) {
     projectSync::requireWritable();
     Project next = project_;
     auto song = std::find_if(next.songs.begin(), next.songs.end(), [&](const auto& value) { return value.id == transport_.songId; });
@@ -591,6 +642,11 @@ void Engine::setMarker(ID id, std::string name, double position, unsigned color,
     if (marker.section.value_or(false) && !std::any_of(song->parts.begin(), song->parts.end(), [&](const auto& part) { return position >= part.startTime && position <= part.endTime; })) throw std::invalid_argument("Section markers can only be created inside a song.");
     marker.tempoBPM = bpm; marker.tempoBeats = beats; marker.tempoUnit = unit;
     marker.tempoTimebase = std::move(timebase);
+    if (bpm) {
+        marker.tempoCurve = tempoCurve ? std::move(tempoCurve)
+            : found != song->markers->end() ? found->tempoCurve : std::nullopt;
+        if (marker.tempoCurve == "square") marker.tempoCurve.reset();
+    }
     tempoPlayback::edited(beforeTempoEdit,found==song->markers->end()?nullptr:&*found,marker);
     if (std::isfinite(position)) song->duration = std::max(song->duration, position);
     if (marker.sourceRegionID) for (auto& part : song->parts) if (part.id == *marker.sourceRegionID) {
@@ -712,6 +768,13 @@ void Engine::setMarkers(const std::vector<TimelineMarker>& markers, const std::v
         if(transport_.multiLoop) {transport_.multiLoop->start=map->position(transport_.multiLoop->start);transport_.multiLoop->end=map->position(transport_.multiLoop->end);}
     }
 }
+static unsigned randomArrangementColor() {
+    static thread_local std::mt19937 generator(std::random_device{}());
+    std::uniform_int_distribution<unsigned> channel(70, 235);
+    const auto red = channel(generator);
+    const auto green = channel(generator);
+    return (red << 16) | (green << 8) | channel(generator);
+}
 void Engine::regionFromClip(const ID& clipId, ID regionId) {
     projectSync::requireWritable();
     regionsFromClips({{clipId, std::move(regionId)}});
@@ -722,8 +785,6 @@ void Engine::regionsFromClips(const std::vector<std::pair<ID, ID>>& items) {
     Project next = project_;
     auto song = std::find_if(next.songs.begin(), next.songs.end(), [&](const auto& value) { return value.id == transport_.songId; });
     if (song == next.songs.end()) throw std::invalid_argument("No current arrangement");
-    static std::mt19937 colors(std::random_device{}());
-    std::uniform_int_distribution<unsigned> channel(70, 235);
     for (const auto& [clipId, regionId] : items) {
         const AudioClip* source = nullptr;
         for (const auto& track : song->tracks) for (const auto& clip : track.clips) if (clip.id == clipId) {
@@ -742,7 +803,7 @@ void Engine::regionsFromClips(const std::vector<std::pair<ID, ID>>& items) {
             }
         }
         if (name.empty()) name = source->name;
-        const unsigned rgb = (channel(colors) << 16) | (channel(colors) << 8) | channel(colors);
+        const unsigned rgb = randomArrangementColor();
         song->parts.push_back({regionId, name, source->startTime, source->startTime + source->duration, rgb});
         for (auto& track : song->tracks) for (auto& clip : track.clips) if (clip.id == clipId) clip.regionOwnerID = regionId;
     }
@@ -795,6 +856,7 @@ void Engine::setClipFXBypass(const ID& id, bool bypassed) {
     throw std::invalid_argument("Unknown FX item");
 }
 void Engine::setClipPitchState(const ID& id, std::optional<double> semitones) {
+    if (!tunerInputAllowed()) return;
     projectSync::requireWritable();
     if (semitones && (!std::isfinite(*semitones) || *semitones < -12 || *semitones > 12))
         throw std::invalid_argument("Invalid item pitch");
@@ -805,6 +867,23 @@ void Engine::setClipPitchState(const ID& id, std::optional<double> semitones) {
     }
     throw std::invalid_argument("Unknown item");
 }
+void Engine::setItemsMuted(const std::set<ID>& ids, bool muted) {
+    projectSync::requireWritable();
+    if (ids.empty()) return;
+    std::vector<AudioClip*> selected;
+    selected.reserve(ids.size());
+    for (auto& song : project_.songs) {
+        for (auto& track : song.tracks) {
+            if (!fixedTrackName(track.role).empty()) continue;
+            for (auto& clip : track.clips)
+                if (ids.count(clip.id)) selected.push_back(&clip);
+        }
+    }
+    if (selected.size() != ids.size()) throw std::invalid_argument("Unknown or ineligible mute target");
+    for (auto* clip : selected) clip->muted = muted;
+    if (projectSync::internalDepth == 0) ++syncRevision_;
+}
+
 void Engine::setClipName(const ID& id, std::string name) {
     projectSync::requireWritable();
     if (name.empty()) throw std::invalid_argument("Item name cannot be empty");
@@ -901,7 +980,10 @@ void Engine::pasteItems(const ID& songID, std::vector<Track> tracks, bool moving
             }
         }
     }
+    std::optional<GridItemNames> names;
+    if (!moving) names.emplace(song->tracks);
     for (auto& source : tracks) {
+        if (names) for (auto& clip : source.clips) names->assign(clip.name);
         auto target = std::find_if(song->tracks.begin(), song->tracks.end(), [&](const auto& track) { return track.id == source.id; });
         for (auto& clip : source.clips) { song->duration = std::max(song->duration, clip.startTime + clip.duration); target->clips.push_back(std::move(clip)); }
     }
@@ -913,7 +995,9 @@ void Engine::insertAudioTracks(const ID& songID, std::vector<Track> tracks) {
     Project next = project_;
     auto song = std::find_if(next.songs.begin(), next.songs.end(), [&](const auto& value) { return value.id == songID; });
     if (song == next.songs.end()) throw std::invalid_argument("Unknown destination grid");
+    GridItemNames names(song->tracks);
     for (auto& imported : tracks) {
+        for (auto& clip : imported.clips) names.assign(clip.name);
         const bool projectionMedia = !imported.clips.empty() && std::all_of(imported.clips.begin(), imported.clips.end(), [](const auto& clip) { return clip.audioFile && clip.audioFile->path.rfind("Videos/", 0) == 0; });
         if (!projectionMedia && (imported.role.id == "timecode" || imported.role.id == "chords")) throw std::invalid_argument("Audio requires an audio track");
         if (imported.clips.empty()) throw std::invalid_argument("Missing imported audio item");
@@ -951,10 +1035,70 @@ void Engine::addRecordedClip(const ID& id, AudioClip clip, bool replacing) {
     }
     throw std::invalid_argument("Unknown recording track");
 }
+std::map<ID,double> Engine::setTrackHeights(const ID& songID, const std::map<ID,double>& scales) {
+    projectSync::requireWritable();
+    for (const auto& entry : scales)
+        if (!std::isfinite(entry.second) || entry.second < .1 || entry.second > 10.)
+            throw std::invalid_argument("Invalid track height");
+    auto song = std::find_if(project_.songs.begin(), project_.songs.end(), [&](const Song& s){ return s.id == songID; });
+    if (song == project_.songs.end()) throw std::invalid_argument("Unknown grid");
+    std::map<ID,double> previous;
+    size_t found = 0;
+    for (const auto& row : song->tracks) if (auto it = scales.find(row.id); it != scales.end()) {
+        ++found;
+        if (row.heightScale.value_or(1.) != it->second) previous.emplace(row.id, row.heightScale.value_or(1.));
+    }
+    if (found != scales.size()) throw std::invalid_argument("Unknown track");
+    for (auto& row : song->tracks) if (auto it = scales.find(row.id); it != scales.end())
+        row.heightScale = it->second == 1. ? std::nullopt : std::optional<double>(it->second);
+    return previous;
+}
+void Engine::setTrackHeight(const ID& songID, const std::optional<ID>& id, double scale) {
+    projectSync::requireWritable();
+    if (!std::isfinite(scale) || scale < 0.1 || scale > 10 || (!id && scale != 1))
+        throw std::invalid_argument("Invalid track height");
+    const auto song = std::find_if(project_.songs.begin(), project_.songs.end(), [&](const auto& entry) { return entry.id == songID; });
+    if (song == project_.songs.end()) throw std::invalid_argument("Unknown grid");
+    if (!id) {
+        for (auto& track : song->tracks) track.heightScale.reset();
+        return;
+    }
+    const auto row = std::find_if(song->tracks.begin(), song->tracks.end(), [&](const auto& track) { return track.id == *id; });
+    if (row == song->tracks.end()) throw std::invalid_argument("Unknown track");
+    row->heightScale = scale == 1 ? std::nullopt : std::optional<double>(scale);
+}
+void Engine::setTimelineLocks(bool locked, int options) {
+    projectSync::requireWritable();
+    project_.timelineMovementLocked = locked;
+    project_.timelineLockOptions = TimelineLocks::normalize(options);
+}
 void Engine::editMasterColor(unsigned color) {
     projectSync::requireWritable();
     if (color > 0xffffff) throw std::invalid_argument("Invalid master color");
     project_.masterColor = color;
+}
+Engine::TrackColors Engine::randomTrackColors(const ID& songID, const std::set<ID>& tracks) const {
+    TrackColors result;
+    const auto* song = currentSong();
+    if (!song || song->id != songID) return result;
+    std::set<unsigned> assigned;
+    for (const auto& track : song->tracks) if (tracks.count(track.id)) {
+        unsigned color;
+        do { color = randomArrangementColor(); } while (track.color == color || !assigned.insert(color).second);
+        result.emplace(track.id, color);
+    }
+    return result;
+}
+void Engine::exchangeTrackColors(const ID& songID, TrackColors& colors) {
+    projectSync::requireWritable();
+    const auto song = std::find_if(project_.songs.begin(), project_.songs.end(), [&](const auto& row) { return row.id == songID; });
+    if (song == project_.songs.end()) throw std::invalid_argument("Unknown grid");
+    for (const auto& entry : colors)
+        if (entry.second && *entry.second > 0xffffff) throw std::invalid_argument("Invalid track color");
+    for (auto& track : song->tracks) {
+        const auto entry = colors.find(track.id);
+        if (entry != colors.end()) track.color.swap(entry->second);
+    }
 }
 void Engine::editTrack(const ID& id, std::string name, std::optional<unsigned> color) {
     projectSync::requireWritable();
@@ -993,11 +1137,12 @@ std::map<ID, int> Engine::setTrackMixerComponents(const ID& songID, const std::m
     std::vector<std::pair<Track*, int>> changes;
     for (auto& track : song->tracks) {
         const auto mask = masks.find(track.id);
-        if (mask == masks.end() || !track.supportsMixerComponents()) continue;
+        if (mask == masks.end()) continue;
         const int oldMask = track.hiddenMixerComponents.value_or(0);
-        if (oldMask == mask->second) continue;
+        const int newMask = track.supportsMixerComponents() ? mask->second : (oldMask & ~Track::vuBit) | (mask->second & Track::vuBit);
+        if (oldMask == newMask) continue;
         previous.emplace(track.id, oldMask);
-        changes.emplace_back(&track, mask->second);
+        changes.emplace_back(&track, newMask);
     }
     for (const auto& [track, mask] : changes) {
         track->hiddenMixerComponents = mask ? std::optional<int>(mask) : std::nullopt;
@@ -1172,7 +1317,7 @@ void Engine::execute(const Command& c) {
     const bool enablingLoop = c.kind == CommandKind::toggleLoop && !transport_.loop.enabled;
     const bool armingPart = c.kind == CommandKind::queueSection && transport_.playing &&
         transport_.queuedSectionMarkerId != std::optional<ID>(c.target);
-    if ((c.kind == CommandKind::tempo || armingPart) && liveCapacityExceeded())
+    if (armingPart && liveCapacityExceeded())
         throw std::invalid_argument(playbackCapacity::notice);
     if (enablingLoop) {
         auto candidate = transport_;
@@ -1350,6 +1495,7 @@ void Engine::execute(const Command& c) {
             }
         throw std::invalid_argument("Unknown clip");
     case CommandKind::clipPitch:
+        if (!tunerInputAllowed()) return;
         if (!std::isfinite(c.value) || c.value < -12 || c.value > 12) throw std::invalid_argument("Invalid item pitch");
         for (auto& song : project_.songs) for (auto& track : song.tracks) for (auto& clip : track.clips)
             if (clip.id == c.target) {
@@ -1386,6 +1532,8 @@ void Engine::execute(const Command& c) {
         for (auto& song : project_.songs) for (auto& track : song.tracks) for (auto& clip : track.clips)
             if (clip.id == c.target) {
                 if (!fixedTrackName(track.role).empty() && !(clip.audioFile && clip.audioFile->path.rfind("Videos/", 0) == 0)) throw std::invalid_argument("Special items cannot have fades");
+                if (clip.fadeIn.value_or(0) > 0 || clip.fadeOut.value_or(0) > 0 || c.value > 0)
+                    clip.fadeControlsEnabled = true;
                 auto& fade = c.kind == CommandKind::clipFadeIn ? clip.fadeIn : clip.fadeOut;
                 fade = c.value == 0 ? std::nullopt : std::optional<double>(std::min(clip.duration,c.value));
                 return;
@@ -1394,7 +1542,7 @@ void Engine::execute(const Command& c) {
     case CommandKind::clipNormalization:
     case CommandKind::clipGain:
         if (c.value < 0) throw std::invalid_argument("Item gain cannot be negative");
-        if (c.kind == CommandKind::clipGain && c.value > std::pow(10.0, 24.0 / 20.0)) throw std::invalid_argument("Item gain must be between silence and +24 dB");
+        if (c.kind == CommandKind::clipGain && c.value > std::pow(10.0, AudioClip::maximumGainDecibels / 20.0)) throw std::invalid_argument("Item gain must be between silence and +30 dB");
         for (auto& song : project_.songs) for (auto& track : song.tracks) for (auto& clip : track.clips)
             if (clip.id == c.target) {
                 if (!fixedTrackName(track.role).empty() && !(clip.audioFile && clip.audioFile->path.rfind("Videos/", 0) == 0)) throw std::invalid_argument("Special item gain cannot be changed");
@@ -1475,22 +1623,43 @@ void Engine::execute(const Command& c) {
     case CommandKind::queue:
         if (std::none_of(project_.songs.begin(), project_.songs.end(), [&](const auto& s) { return s.id == c.target; })) throw std::invalid_argument("Unknown queued song");
         transport_.queue.songId = c.target; break;
-    case CommandKind::queueBeatSeek: {
+    case CommandKind::queueBeatSeek:
+    case CommandKind::queueBarSeek:
+    case CommandKind::queueMarkerSeek:
+    case CommandKind::queuePartSeek: {
         const auto *song = currentSong();
         if (!song) break;
         if (!transport_.playing) { execute({CommandKind::editSeek, {}, c.value}); break; }
         const auto position = transport_.position;
         const auto destination = std::clamp(c.value, 0., song->duration);
+        transport_.editPosition = destination;
+        transport_.beatSeek.reset();
+        const auto looping = transport_.loop.enabled && transport_.loop.start && transport_.loop.end &&
+            *transport_.loop.end > position && !(transport_.multiLoop && !transport_.multiLoop->released);
+        if (c.kind == CommandKind::queueMarkerSeek || c.kind == CommandKind::queuePartSeek) {
+            const bool parts = c.kind == CommandKind::queuePartSeek;
+            std::optional<double> boundary;
+            if (song->markers) for (const auto &marker : *song->markers) {
+                if (marker.tempoBPM || marker.section.value_or(false) != parts || marker.unifiedRegionID ||
+                    marker.sourceRegionID || marker.position <= position || (looping && marker.position > *transport_.loop.end)) continue;
+                if (!boundary || marker.position < *boundary) boundary = marker.position;
+            }
+            if (boundary) {
+                transport_.beatSeek = BeatSeek{*boundary, destination};
+                cancelQueuedSection();
+            }
+            break;
+        }
+        const bool bar = c.kind == CommandKind::queueBarSeek;
         const auto tempo = pluginTempoMap(*song);
-        auto boundary = std::min(song->duration, tempo.nextBeatAfter(position));
-        if (transport_.loop.enabled && transport_.loop.start && transport_.loop.end &&
-            *transport_.loop.end > position && *transport_.loop.end < boundary &&
-            !(transport_.multiLoop && !transport_.multiLoop->released)) {
-            const auto firstBeat = tempo.nextBeatAfter(*transport_.loop.start - 1e-8);
+        auto boundary = std::min(song->duration, tempo.nextBeatAfter(position, bar));
+        if (bar && looping && *transport_.loop.end < boundary) {
+            boundary = *transport_.loop.end;
+        } else if (looping && *transport_.loop.end < boundary) {
+            const auto firstBeat = tempo.nextBeatAfter(*transport_.loop.start - 1e-8, bar);
             if (firstBeat <= *transport_.loop.start + 1e-9 || firstBeat > *transport_.loop.end)
                 boundary = *transport_.loop.end;
         }
-        transport_.editPosition = destination;
         transport_.beatSeek = BeatSeek{std::max(position, boundary), destination};
         cancelQueuedSection();
         break;
@@ -1551,26 +1720,24 @@ void Engine::execute(const Command& c) {
                 transport_.loop.start = transport_.multiLoop->start;
                 transport_.loop.end = transport_.multiLoop->end;
             }
-            else if (const auto* song = currentSong(); song && song->markers) {
+            else if (const auto* song = currentSong()) {
                 const double cursor = transport_.playing ? transport_.position : transport_.editPosition;
+                std::optional<double> regionStart, regionEnd;
+                for (const auto& part : song->parts) if (part.startTime <= cursor && cursor < part.endTime) {
+                    if (!regionStart || part.startTime > *regionStart) regionStart = part.startTime;
+                    if (!regionEnd || part.endTime < *regionEnd) regionEnd = part.endTime;
+                }
                 std::optional<double> left, right;
-                for (const auto& marker : *song->markers) {
+                if (song->markers) for (const auto& marker : *song->markers) {
                     if (!marker.section.value_or(false) || marker.tempoBPM) continue;
+                    if (regionStart && (marker.position < *regionStart || marker.position > *regionEnd)) continue;
                     if (marker.position <= cursor && (!left || marker.position > *left)) left = marker.position;
                     if (marker.position > cursor && (!right || marker.position < *right)) right = marker.position;
                 }
                 if (left && right) { transport_.loop.start = left; transport_.loop.end = right; }
-            }
-            if (!transport_.loop.start || !transport_.loop.end || *transport_.loop.end <= *transport_.loop.start) {
-                transport_.loop.start.reset(); transport_.loop.end.reset();
-                if (const auto* song = currentSong()) {
-                    const double cursor = transport_.playing ? transport_.position : transport_.editPosition;
-                    for (const auto& part : song->parts) if (part.startTime <= cursor && cursor < part.endTime) {
-                        if (!transport_.loop.start || part.startTime > *transport_.loop.start) transport_.loop.start = part.startTime;
-                        if (!transport_.loop.end || part.endTime < *transport_.loop.end) transport_.loop.end = part.endTime;
-                    }
-                    if (transport_.loop.start && song->markers) for (const auto& marker : *song->markers)
-                        if (marker.section.value_or(false) && !marker.tempoBPM && marker.position > cursor && marker.position < *transport_.loop.end) transport_.loop.end = marker.position;
+                else if (!transport_.loop.start || !transport_.loop.end || *transport_.loop.end <= *transport_.loop.start) {
+                    transport_.loop.start = regionStart;
+                    transport_.loop.end = right && regionEnd ? right : regionEnd;
                 }
             }
             if (!transport_.loop.start || !transport_.loop.end || *transport_.loop.end <= *transport_.loop.start) break;
@@ -1907,8 +2074,8 @@ void Engine::advanceWithoutLiveTracking(double elapsed) {
 // song's tempo. Integrate tempo/meter changes inside that initial passage.
 static double automaticSubplayInitDuration(const Song& song, const Part& queued, std::optional<int> barsOverride = std::nullopt) {
     const auto bars=barsOverride ? barsOverride : queued.subplayInitBars;
-    if(!bars) return std::clamp(queued.subplayInitSeconds.value_or(1),0.0,5.0);
-    double cursor=queued.startTime, remaining=std::clamp(*bars,1,5);
+    if(!bars) return std::clamp(queued.subplayInitSeconds.value_or(1),0.0,double(Part::maxSubplayInitSeconds));
+    double cursor=queued.startTime, remaining=std::clamp(*bars,1,Part::maxSubplayInitBars);
     while(remaining>0) {
         const auto* active=tempoPlayback::active(song,cursor);
         double next=std::numeric_limits<double>::infinity();
@@ -2005,6 +2172,7 @@ void Engine::advanceContinuous(double elapsed, const TimelineMarker* sectionDest
             transport_.position += elapsed;
             if (transport_.position >= *transport_.loop.end) {
                 ++transport_.sectionJumpSerial;
+                ++transport_.repeatWrapSerial;
                 transport_.position = *transport_.loop.start + std::fmod(transport_.position - *transport_.loop.start, *transport_.loop.end - *transport_.loop.start);
             }
             syncRegion(); return;
@@ -2113,7 +2281,7 @@ void Engine::setTrackRouting(const std::vector<std::pair<ID,TrackRouting>>& rout
             Track* found = nullptr;
             for (auto& song : project_.songs) for (auto& track : song.tracks) if (track.id == value.first) found = &track;
             if (!found) throw std::invalid_argument("Unknown track");
-            previous.push_back({found,found->routing});found->routing=value.second;
+            previous.push_back({found,found->routing});found->routing=value.second;found->routing->removeUnusedSendGains();
         }
         for (const auto& song : project_.songs) validateRouting(song);
     } catch (...) {for (auto it=previous.rbegin();it!=previous.rend();++it)it->first->routing=it->second;throw;}
@@ -2239,7 +2407,10 @@ bool Engine::advanceMultiLoop(double elapsed, double secondaryAdvance) {
     if (next < state.start) return false;
     state.gates = true; state.amount = 1; transport_.loop.enabled = true;
     transport_.loop.start = state.start; transport_.loop.end = state.end;
-    if (next >= state.end) ++transport_.sectionJumpSerial;
+    if (next >= state.end) {
+        ++transport_.sectionJumpSerial;
+        ++transport_.repeatWrapSerial;
+    }
     transport_.position = next >= state.end ? state.start + std::fmod(next - state.start, state.end - state.start) : next;
     syncRegion();
     return true;

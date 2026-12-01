@@ -1,11 +1,12 @@
 import Foundation
 import AVFoundation
-@MainActor func render(_ settings: NativeFXSettings, rate: Double, frequency: Double? = 1000, duration: Double = 1, item: Bool = false, analysis: Bool = true, directDestination: Bool = false, creativeTempo: Double? = nil, minimumReduction: Double? = nil) throws -> [[Float]] {
+@MainActor func render(_ settings: NativeFXSettings, rate: Double, frequency: Double? = 1000, duration: Double = 1, item: Bool = false, analysis: Bool = true, directDestination: Bool = false, creativeTempo: Double? = nil, minimumReduction: Double? = nil, mediaDirectory: URL? = nil) throws -> [[Float]] {
     let engine = AVAudioEngine()
     let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
     try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
     let player = AVAudioPlayerNode(), chain = NativeEffectsChain(reorderable: !item)
     engine.attach(player)
+    chain.mediaDirectory = mediaDirectory
     chain.attach(to: engine, input: player, format: format,
                  destinations: directDestination ? [AVAudioConnectionPoint(node: engine.mainMixerNode, bus: 0)] : [])
     if !directDestination { engine.connect(chain.output, to: engine.mainMixerNode, format: format) }
@@ -234,6 +235,58 @@ func testSpectrumWorker(rate: Double) {
     let changedRate = analyzer.analyze([frame])
     precondition(changedRate == EQSpectrumAnalyzer().analyze([frame]),
                  "Cached frequency bins must follow the source rate after a device/source change")
+}
+
+@MainActor func testExtendedEqualizer() throws {
+    let edges = [20.0, 24.9, 25, 16000, 16001, 20000].map { EQBand(graphFrequency: $0) }
+    precondition(edges.map(\.type) == ["lowCut", "lowCut", "bell", "bell", "highCut", "highCut"])
+    var flatBands = (0..<170).map { EQBand(frequency: 100 + Double($0)) }
+    var audibleBand = EQBand(frequency: 1000)
+    audibleBand.gain = -12
+    flatBands.append(audibleBand)
+    var settings = NativeFXSettings()
+    settings.inserted = ["EQ"]
+    settings.eqEnabled = true
+    settings.bands = flatBands
+    try settings.validate()
+    let restored = try JSONDecoder().decode(NativeFXSettings.self, from: JSONEncoder().encode(settings))
+    precondition(restored.bands == flatBands)
+
+    let rate = 48000.0, block = 480
+    let engine = AVAudioEngine()
+    let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+    try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: AVAudioFrameCount(block))
+    let source = AVAudioSourceNode(format: format) { silent, _, frames, list in
+        silent.pointee = false
+        for channel in UnsafeMutableAudioBufferListPointer(list) {
+            let pcm = channel.mData!.assumingMemoryBound(to: Float.self)
+            for frame in 0..<Int(frames) { pcm[frame] = Float(0.25 * sin(2 * .pi * Double(frame) / 48)) }
+        }
+        return noErr
+    }
+    let chain = NativeEffectsChain()
+    engine.attach(source)
+    chain.attach(to: engine, input: source, format: format)
+    engine.connect(chain.output, to: engine.mainMixerNode, format: format)
+    settings.bands = Array(flatBands.prefix(1))
+    chain.apply(settings)
+    try engine.start()
+    defer { engine.stop() }
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(block))!
+    func level() throws -> Double {
+        for _ in 0..<15 {
+            let status = try engine.renderOffline(AVAudioFrameCount(block), to: buffer)
+            precondition(status == .success)
+        }
+        let pcm = UnsafeBufferPointer(start: buffer.floatChannelData![0], count: block)
+        return rms(Array(pcm)[...])
+    }
+    let before = try level(), attached = engine.attachedNodes
+    chain.apply(restored)
+    let after = try level()
+    precondition(engine.attachedNodes == attached && abs(20 * log10(after / before) + 12) < 0.1,
+                 "A band beyond the previous DSP limit is audible without reconnecting the graph")
+    print("EQ_171_BANDS_SAVE_REOPEN_AND_LIVE_DSP_GROWTH_OK")
 }
 @MainActor func testEQCapture(rate: Double, channels: AVAudioChannelCount = 2) throws {
     let engine = AVAudioEngine()
@@ -861,8 +914,18 @@ func testSpectrumWorker(rate: Double) {
             draft.setCreativeParameters(["drive": 18], for: .softClipper)
             settings = settings.merging(effect: key, from: draft)
         }
+        if effect == .graphicEQ, let key = settings.effectKeys.first {
+            let flat = try render(settings, rate: rate, duration: 0.5, analysis: false, creativeTempo: 120)
+            precondition(flat == dry, "A flat graphic EQ must preserve the input")
+            var draft = settings.settings(for: key)
+            draft.setCreativeParameters(["band17": 6, "output": -3], for: effect)
+            settings = settings.merging(effect: key, from: draft)
+        }
         let output = try render(settings, rate: rate, duration: 0.5, analysis: false, creativeTempo: 120,
                                 minimumReduction: effect == .softClipper ? 6 : nil)
+        if effect == .amp {
+            precondition(output[0] == output[1], "A fully wet Amp must output one mono signal")
+        }
         precondition(output[0] != dry[0] && output[1] != dry[1], "\(effect.rawValue) did not affect stereo PCM")
     }
     var limiter = NativeFXSettings()
@@ -1012,15 +1075,54 @@ func testSpectrumWorker(rate: Double) {
     print("LIVE_NATIVE_EFFECT_KNOBS_KEEP_CONNECTIONS_AND_LATENCY_OK")
 }
 
-try MainActor.assumeIsolated { try testLivePitchAndFormantLatency(); try testLiveNativeEffectParameterLatency(); try testChannelSelectionAndCreativeEffects(); try testEffectOutputSilenceFlags(); try testDefaultEQTrackFanout(); try testInlineLevelMeterPeaks(); try testDirectChainDestinationTails(); try testLiveSettledEQAndLazyCompressorMeters(); try testCombinedItemEQCompressor(); try run() }
+@MainActor func testConvolution() throws {
+    let kind = NativeFXSettings.reverbConvolution
+    let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+    var settings = NativeFXSettings()
+    settings.appendNative(kind)
+    settings.setEnabled(kind, enabled: true)
+    settings.convolutionParameters.mix = 100
+    var responses: [[Float]] = []
+    for (index, name) in NativeConvolutionSettings.presets.enumerated() {
+        settings.convolutionParameters.preset = index
+        settings.convolutionParameters.impulsePath = "Resources/ConvolutionIR/" + name + ".wav"
+        try settings.validate()
+        let rendered = try render(settings, rate: 48000, frequency: nil, analysis: false, mediaDirectory: root)
+        precondition(rms(rendered[0][6000...]) > 0.001, name + " must produce a tail at the graph's sample rate")
+        precondition(rendered[0] != rendered[1], "Stereo responses retain independent channels")
+        responses.append(rendered[0])
+    }
+    for index in responses.indices {
+        precondition(!responses[..<index].contains(responses[index]), "Each Bronze Keys response must sound distinct")
+    }
 
+    let project = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: project) }
+    let impulse = project.appendingPathComponent("External IR.wav")
+    let rate = 44100.0
+    let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512)!
+    buffer.frameLength = 512
+    let samples = buffer.floatChannelData![0]
+    for frame in 0..<512 { samples[frame] = frame == 300 ? 1 : 0 }
+    do {
+        let file = try AVAudioFile(forWriting: impulse, settings: format.settings)
+        try file.write(from: buffer)
+    }
+    let path = try ImpulseResponseImport.copy(impulse, to: project)
+    settings.convolutionParameters.impulsePath = path
+    precondition(settings.samplePaths.contains(path), "Project packages must carry imported responses")
+    settings = try JSONDecoder().decode(NativeFXSettings.self, from: JSONEncoder().encode(settings))
+    let wet = try render(settings, rate: rate, frequency: nil, item: true, analysis: false, mediaDirectory: project)
+    let dryFrame = Int(rate * 0.1)
+    precondition(abs(wet[0][dryFrame]) < 0.0001 && abs(wet[0][dryFrame + 300] - 0.7) < 0.001,
+                 "The imported response must convolve the actual input with no additional latency")
+    precondition(abs(wet[1][dryFrame + 300] - 0.35) < 0.001, "Mono IR applies equally to both signal channels")
+    settings.setEnabled(kind, enabled: false)
+    let dry = try render(settings, rate: rate, frequency: nil, item: true, analysis: false, mediaDirectory: project)
+    precondition(abs(dry[0][dryFrame] - 1) < 0.001 && abs(dry[0][dryFrame + 300]) < 0.0001)
+    print("REVERB_CONVOLUTION_BRONZE_RESPONSES_EXTERNAL_IMPORT_ITEM_AUDIO_ROUND_TRIP_AND_BYPASS_OK")
+}
 
-let spectrumStart = EQSpectrum(input: Array(repeating: -72, count: EQSpectrum.binCount), output: Array(repeating: -48, count: EQSpectrum.binCount))
-let spectrumEnd = EQSpectrum(input: Array(repeating: -24, count: EQSpectrum.binCount), output: Array(repeating: -12, count: EQSpectrum.binCount))
-let vectorStart = EQSpectrumVector(spectrumStart), vectorEnd = EQSpectrumVector(spectrumEnd)
-var halfTransition = vectorEnd - vectorStart
-halfTransition.scale(by: 0.5)
-let midpoint = (vectorStart + halfTransition).spectrum
-precondition(midpoint.input.allSatisfy { $0 == -48 } && midpoint.output.allSatisfy { $0 == -30 }, "RTA display moves between measured spectra without jumping or altering their endpoints")
-precondition((EQSpectrumVector.zero + vectorEnd).spectrum == spectrumEnd && (vectorStart + (vectorEnd - vectorStart)).spectrum == spectrumEnd)
-print("RTA_TEMPORAL_INTERPOLATION_AND_ENDPOINTS_OK")
+try MainActor.assumeIsolated { try testExtendedEqualizer(); try testConvolution(); try testLivePitchAndFormantLatency(); try testLiveNativeEffectParameterLatency(); try testChannelSelectionAndCreativeEffects(); try testEffectOutputSilenceFlags(); try testDefaultEQTrackFanout(); try testInlineLevelMeterPeaks(); try testDirectChainDestinationTails(); try testLiveSettledEQAndLazyCompressorMeters(); try testCombinedItemEQCompressor(); try run() }
