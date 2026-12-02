@@ -224,6 +224,9 @@ enum AppStartupPresentation {
                 #else
                 let foreground = NativeProjectTabs.shared.isForeground(show)
                 #endif
+                #if os(iOS)
+                if foreground { TeleprompterTimerController.shared.observePlayback(snapshot) }
+                #endif
                 if foreground && repeatWasEnabled && !repeatEnabled { TimelineAreaSelection.shared.clear() }
                 repeatWasEnabled = repeatEnabled
                 do {

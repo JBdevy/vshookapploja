@@ -1927,16 +1927,21 @@ struct IpadWorkspaceFloatingPanel<Content: View>: View {
     var minimumHeight: CGFloat = 200
     var dock: (() -> Void)? = nil
     let close: () -> Void
+    var preferredSize: CGSize? = nil
+    var placementOffset: CGFloat = 0
+    var activate: (() -> Void)? = nil
     @ViewBuilder let content: () -> Content
     @State private var position = CGPoint(x: 24, y: 82)
-    @State private var height = 340.0
+    @State private var height: CGFloat?
+    @State private var placed = false
     @GestureState private var movement = CGSize.zero
     @GestureState private var resize: CGFloat = 0
 
     var body: some View {
         GeometryReader { viewport in
-            let width = min(920, viewport.size.width)
-            let currentHeight = min(viewport.size.height, max(minimumHeight, height + resize))
+            let width = min(preferredSize?.width ?? 920, viewport.size.width)
+            let baseHeight = height ?? preferredSize?.height ?? 340
+            let currentHeight = min(viewport.size.height, max(minimumHeight, baseHeight + resize))
             let xLimit = max(0, viewport.size.width - width)
             let yLimit = max(0, viewport.size.height - currentHeight)
             VStack(spacing: 0) {
@@ -1950,6 +1955,7 @@ struct IpadWorkspaceFloatingPanel<Content: View>: View {
                 }.padding(.horizontal, 10).contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 5, coordinateSpace: .global)
                         .updating($movement) { drag, value, _ in value = drag.translation }
+                        .onChanged { _ in activate?() }
                         .onEnded { drag in
                             position.x = min(xLimit, max(0, position.x + drag.translation.width))
                             position.y = min(yLimit, max(0, position.y + drag.translation.height))
@@ -1960,13 +1966,22 @@ struct IpadWorkspaceFloatingPanel<Content: View>: View {
                     .frame(maxWidth: .infinity).frame(height: 16).contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
                         .updating($resize) { drag, value, _ in value = drag.translation.height }
-                        .onEnded { drag in height = min(viewport.size.height, max(minimumHeight, height + drag.translation.height)) })
+                        .onEnded { drag in height = min(viewport.size.height, max(minimumHeight, baseHeight + drag.translation.height)) })
                     .accessibilityLabel(Text("Resize \(title)"))
             }.frame(width: width, height: currentHeight)
                 .background(JarasTheme.panel)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .shadow(color: .black.opacity(0.4), radius: 10)
                 .buttonStyle(.plain)
+                .background { if activate != nil { IpadFloatingPanelInput() } }
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded { activate?() })
+                .onAppear {
+                    guard !placed else { return }
+                    placed = true
+                    position.x += placementOffset
+                    position.y += placementOffset
+                }
                 .offset(x: min(xLimit, max(0, position.x + movement.width)),
                         y: min(yLimit, max(0, position.y + movement.height)))
         }

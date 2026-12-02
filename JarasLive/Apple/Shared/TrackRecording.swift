@@ -1370,6 +1370,8 @@ struct TrackInputMonitorButton: View {
     var height: CGFloat = 21
     var fillsRow = false
     var fontSize: CGFloat = 10
+    var touchWidth: CGFloat? = nil
+    var touchHeight: CGFloat? = nil
 
     var body: some View {
         let enabled = !track.receivesMain && track.inputMonitoring == true
@@ -1382,6 +1384,7 @@ struct TrackInputMonitorButton: View {
                 .frame(maxHeight: fillsRow ? .infinity : nil)
                 .background(enabled ? JarasTheme.green : TrackMixerButtonAppearance.trackControl,
                             in: RoundedRectangle(cornerRadius: TrackMixerButtonAppearance.radius))
+                .frame(width: touchWidth, height: touchHeight)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
             .disabled(track.receivesMain)

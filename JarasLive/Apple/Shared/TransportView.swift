@@ -952,7 +952,7 @@ struct ProGridToolPicker: View {
             }.frame(width: Self.width, height: height)
                 .background(Color(hex: 0x454545), in: RoundedRectangle(cornerRadius: 5))
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel("Grid tool").accessibilityValue(JarasLocalization.string(selection.rawValue))
+        }.buttonStyle(.plain).accessibilityLabel("Grid tool").accessibilityValue(selection == .mute ? "Mute Item" : JarasLocalization.string(selection.rawValue))
         .popover(isPresented: $open, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(ProGridTool.allCases, id: \.self) { tool in
@@ -962,7 +962,7 @@ struct ProGridToolPicker: View {
                     } label: {
                         HStack {
                             icon(tool).frame(width: 22)
-                            Text(LocalizedStringKey(tool.rawValue))
+                            Text(verbatim: tool == .mute ? "Mute Item" : JarasLocalization.string(tool.rawValue))
                             Spacer(minLength: 10)
                             if tool == selection { Image(systemName: "checkmark") }
                         }.frame(height: 24).contentShape(Rectangle())

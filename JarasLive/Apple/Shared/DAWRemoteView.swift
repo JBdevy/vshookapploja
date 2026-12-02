@@ -160,6 +160,7 @@ struct DAWRemoteClientView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var remote: DAWRemoteSession = .shared
     @StateObject private var localTimer = RemoteLocalTimer()
+    @FocusState private var pinFocused: Bool
     @State private var directorPIN = ""
     @State private var enteringMode: DAWRemoteAccess?
     @State private var batteryWarning = DAWRemoteBatteryWarning()
@@ -312,9 +313,10 @@ struct DAWRemoteClientView: View {
                         .font(.jarasSystem(size: 30, weight: .semibold, design: .monospaced))
                         .multilineTextAlignment(.center).padding(12).frame(width: 180)
                         .background(RemoteSurface.background).clipShape(RoundedRectangle(cornerRadius: 10))
+                        .focused($pinFocused)
                         .accessibilityLabel("Senha de quatro dígitos · Four-digit PIN")
                         .onChange(of: directorPIN) { value in directorPIN = String(value.filter { $0.isASCII && $0.isNumber }.prefix(4)) }
-                    Button { remote.requestAccess(enteringMode, pin: directorPIN) } label: {
+                    Button { pinFocused = false; remote.requestAccess(enteringMode, pin: directorPIN) } label: {
                         HStack { if remote.authorizing { ProgressView() }; Text(verbatim: "Conectar · Connect"); Image(systemName: "arrow.right") }
                             .font(.jarasHeadline).padding(.vertical, 12).frame(maxWidth: .infinity)
                     }.buttonStyle(.borderedProminent).tint(JarasTheme.green)
@@ -328,6 +330,7 @@ struct DAWRemoteClientView: View {
                 .foregroundStyle(JarasTheme.secondary)
         }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(20)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RemoteKeyboardDismissal(active: pinFocused) { pinFocused = false })
     }
 
     private var connectionPicker: some View {
@@ -3583,7 +3586,9 @@ private struct TrackMixFeedbackPanel: View {
         VStack(spacing: 4) {
             HStack(alignment: .top, spacing: 6) {
                 tabletFileMenu(width: 34)
-                phoneInformationDisplay.frame(width: 85, height: 32)
+                if !footerInformationText.isEmpty {
+                    phoneInformationDisplay.frame(width: 85, height: 32)
+                }
                 Spacer(minLength: 0)
                 VStack(alignment: .trailing, spacing: 1) {
                     HStack(spacing: 6) {
@@ -3600,6 +3605,7 @@ private struct TrackMixFeedbackPanel: View {
                         .lineLimit(1).minimumScaleFactor(0.7)
                         .frame(maxWidth: .infinity).frame(height: 32)
                         .padding(.horizontal, 125)
+                        .allowsHitTesting(false)
                         .accessibilityLabel("Current song")
                 }
             HStack(spacing: TransportControlMetrics.groupSpacing) {
@@ -8127,6 +8133,7 @@ private struct RemoteNativeTrackButtonStyle: ButtonStyle {
     var height: CGFloat = 22
     var usesTrackFace = false
     var ink: Color? = nil
+    var tapHeight: CGFloat? = nil
     func makeBody(configuration: Configuration) -> some View {
         let label = configuration.label.font(.jarasSystem(size: 10, weight: .semibold))
             .foregroundStyle(ink ?? (activeColor == nil ? Color.white : Color.black))
@@ -8139,7 +8146,7 @@ private struct RemoteNativeTrackButtonStyle: ButtonStyle {
                 label.modifier(RemoteControlSurface(color: activeColor?.opacity(configuration.isPressed ? 0.75 : 1), radius: 3))
             }
         }
-            .frame(width: width + touchPadding, height: height < 22 ? height : max(28, height)).contentShape(Rectangle())
+            .frame(width: width + touchPadding, height: tapHeight ?? (height < 22 ? height : max(28, height))).contentShape(Rectangle())
     }
 }
 
@@ -9060,8 +9067,9 @@ private struct RemoteNativeMixerRow: View, Equatable {
             lhs.selected == rhs.selected &&
             lhs.selection == rhs.selection && lhs.groupGuides == rhs.groupGuides && lhs.groupColor == rhs.groupColor && lhs.isGroup == rhs.isGroup && lhs.track.hasSameMixerControls(as: rhs.track)
     }
-    private func condensedRow(show: ShowController, nativeTrack: Track, nameColor: UInt32, icon: String?) -> some View {
-        HStack(spacing: 3) {
+    private func condensedRow(show: ShowController, nativeTrack: Track, nameColor: UInt32, icon: String?, rowHeight: CGFloat) -> some View {
+        let touchHeight = min(28, max(0, rowHeight))
+        return HStack(spacing: 3) {
             if let icon, TrackIconCatalog.contains(icon) {
                 TrackIconDisplay(id: icon).foregroundStyle(.white).frame(width: 20, height: 20)
                     .allowsHitTesting(false).accessibilityHidden(true)
@@ -9073,18 +9081,18 @@ private struct RemoteNativeMixerRow: View, Equatable {
             Spacer(minLength: 0)
             HStack(spacing: 3) {
                 if nativeTrack.kind == .standard && nativeTrack.showsMixerComponent(.rec) {
-                    TrackRecordButton(show: show, track: nativeTrack, touchHeight: 21, touchWidth: 22)
+                    TrackRecordButton(show: show, track: nativeTrack, touchHeight: touchHeight, touchWidth: 28)
                 }
                 if nativeTrack.kind == .standard && nativeTrack.role.rawValue != "vinhetas" && nativeTrack.showsMixerComponent(.inputMonitor) {
-                    TrackInputMonitorButton(show: show, track: nativeTrack, width: 22, height: 21)
+                    TrackInputMonitorButton(show: show, track: nativeTrack, width: 22, height: min(21, touchHeight), touchWidth: 28, touchHeight: touchHeight)
                 }
                 if nativeTrack.showsMixerComponent(.mute) {
                     Button("M") { toggleMix(.mute) }.buttonStyle(RemoteNativeTrackButtonStyle(
-                        activeColor: track.mute ? TrackMixerButtonAppearance.muted : nil, width: 22, touchPadding: 0, height: 21, usesTrackFace: true))
+                        activeColor: track.mute ? TrackMixerButtonAppearance.muted : nil, width: 22, touchPadding: 6, height: min(21, touchHeight), usesTrackFace: true, tapHeight: touchHeight))
                 }
                 if nativeTrack.showsMixerComponent(.solo) {
                     Button("S") { toggleMix(.solo) }.buttonStyle(RemoteNativeTrackButtonStyle(
-                        activeColor: track.solo ? JarasTheme.yellow : nil, width: 22, touchPadding: 0, height: 21, usesTrackFace: true))
+                        activeColor: track.solo ? JarasTheme.yellow : nil, width: 22, touchPadding: 6, height: min(21, touchHeight), usesTrackFace: true, tapHeight: touchHeight))
                 }
             }.anchorPreference(key: IpadTrackControlsBoundsKey.self, value: .bounds) { [$0] }
             if track.canMeter != false {
@@ -9159,7 +9167,7 @@ private struct RemoteNativeMixerRow: View, Equatable {
                         .frame(width: min(200, max(0, geometry.size.width - hierarchyWidth - stripeWidth - 75)))
                 }.frame(maxHeight: .infinity)
             } else if heightCompact, let localShow, let nativeTrack {
-                condensedRow(show: localShow, nativeTrack: nativeTrack, nameColor: nameColor, icon: trackIcon)
+                condensedRow(show: localShow, nativeTrack: nativeTrack, nameColor: nameColor, icon: trackIcon, rowHeight: geometry.size.height)
             } else {
                 ZStack(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -9204,8 +9212,8 @@ private struct RemoteNativeMixerRow: View, Equatable {
                             if visible(.rec) { TrackRecordButton(show: localShow, track: row, touchHeight: touchHeight, touchWidth: 32)
                                 .frame(width: 32, height: touchHeight) }
                             if visible(.inputMonitor) { TrackInputMonitorButton(show: localShow, track: row,
-                                width: RemoteNativeTrackControlLayout.buttonFaceWidth, height: buttonHeight)
-                                .frame(width: RemoteNativeTrackControlLayout.buttonTouchWidth, height: touchHeight) }
+                                width: RemoteNativeTrackControlLayout.buttonFaceWidth, height: buttonHeight,
+                                touchWidth: RemoteNativeTrackControlLayout.buttonTouchWidth, touchHeight: touchHeight) }
                         }
                         } else if kind == .click, let localShow {
                             if showsPatch, let openPatch { Button("Patch", action: openPatch).buttonStyle(RemoteNativeTrackButtonStyle(width: 44, height: buttonHeight)) }
@@ -10274,6 +10282,7 @@ private struct RemoteNativeNoticeOverlay: View {
     let close: () -> Void
     var managesSubscription = true
     @ObservedObject var remote: DAWRemoteSession = .shared
+    @FocusState private var noticeFocused: Bool
     @State private var draft = ""
     @State private var globalDraft = ""
     @State private var slot = -1
@@ -10339,7 +10348,7 @@ private struct RemoteNativeNoticeOverlay: View {
                 }.pickerStyle(.segmented).onChange(of: slot) { value in
                     draft = value < 0 ? globalDraft : notices.templates[value]
                 }
-                TextEditor(text: $draft).font(.jarasSystem(size: 18)).scrollContentBackground(.hidden)
+                TextEditor(text: $draft).focused($noticeFocused).font(.jarasSystem(size: 18)).scrollContentBackground(.hidden)
                     .frame(height: 150).padding(8).background(Color(hex: 0x101010))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.14), lineWidth: 1).allowsHitTesting(false))
@@ -10364,6 +10373,9 @@ private struct RemoteNativeNoticeOverlay: View {
             } else { ProgressView("Aguardando recados…").frame(maxWidth: .infinity, maxHeight: .infinity) }
         }.background(RemoteSurface.panel).foregroundStyle(JarasTheme.text)
             .disabled(presentation.dismissed)
+            #if os(iOS)
+            .background(RemoteKeyboardDismissal(active: noticeFocused) { noticeFocused = false })
+            #endif
             .onAppear {
                 presentation = RemoteNoticePresentation(project: remote.remoteState?.project)
                 if managesSubscription { command(.remotePanel, value: 3) }
@@ -10990,15 +11002,19 @@ private final class RemoteSidebarEdgeView: UIView, UIGestureRecognizerDelegate {
 /// gestures. Switching between text fields must keep the keyboard open.
 struct RemoteKeyboardDismissal: UIViewRepresentable {
     let active: Bool
+    var onTouchDown = false
     let dismiss: () -> Void
     func makeUIView(context: Context) -> RemoteKeyboardTapView { RemoteKeyboardTapView() }
     func updateUIView(_ view: RemoteKeyboardTapView, context: Context) {
-        view.dismiss = dismiss; view.tap.isEnabled = active
+        view.dismiss = dismiss
+        view.dismissOnTouchDown = onTouchDown
+        view.tap.isEnabled = active
     }
     static func dismantleUIView(_ view: RemoteKeyboardTapView, coordinator: ()) { view.detach() }
 }
 final class RemoteKeyboardTapView: UIView, UIGestureRecognizerDelegate {
     var dismiss: (() -> Void)?
+    var dismissOnTouchDown = false
     private weak var installedWindow: UIWindow?
     lazy var tap: UITapGestureRecognizer = {
         let recognizer = UITapGestureRecognizer(target: self, action: #selector(tapped))
@@ -11015,6 +11031,10 @@ final class RemoteKeyboardTapView: UIView, UIGestureRecognizerDelegate {
     func detach() { installedWindow?.removeGestureRecognizer(tap); installedWindow = nil }
     @objc private func tapped() { dismiss?() }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if dismissOnTouchDown {
+            if !bounds.contains(touch.location(in: self)) { dismiss?() }
+            return false
+        }
         var view = touch.view
         while let current = view {
             if current is UITextField || current is UITextView { return false }

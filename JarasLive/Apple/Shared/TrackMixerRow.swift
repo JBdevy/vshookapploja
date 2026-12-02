@@ -4986,15 +4986,21 @@ private struct TrackInspectorItemControls: View {
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             chip("−", label: "Decrease", active: false, color: JarasTheme.text, action: decrease)
             if let key, field == key {
+                let finish: () -> Void = {
+                    guard field == key else { return }
+                    if let value = typedValue(input, field: key) { commit?(value) }
+                    focusedField = nil
+                    field = nil
+                }
                 TextField(title, text: $input)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 10, design: .monospaced))
                     .frame(width: 46)
                     .focused($focusedField, equals: key)
-                    .onSubmit {
-                        if let value = typedValue(input, field: key) { commit?(value) }
-                        field = nil
-                    }
+                    .onSubmit { finish() }
+                    #if os(iOS)
+                    .background(RemoteKeyboardDismissal(active: true, onTouchDown: true, dismiss: finish))
+                    #endif
             } else {
                 Text(verbatim: value).font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .lineLimit(1).minimumScaleFactor(0.75).frame(width: 46, height: 22)

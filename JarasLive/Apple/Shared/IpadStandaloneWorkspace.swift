@@ -179,6 +179,7 @@ import Combine
         var track: UUID?
         var clip: UUID?
         var effect: String?
+        var placementOffset: CGFloat = 0
     }
     private struct PatchTarget: Identifiable {
         let id = UUID()
@@ -215,6 +216,7 @@ import Combine
     @State private var clickSoundTrack: UUID?
     @State private var trackEdit: TrackDetailsEditRequest?
     @State private var fx: FXTarget?
+    @State private var pluginWindows: [FXTarget] = []
     @State private var automationTrack: UUID?
     @State private var patch: PatchTarget?
     @State private var sends: SendsTarget?
@@ -239,7 +241,7 @@ import Combine
                     detectSelectionBPM: { selection in
                         guard let song = show.current, TimelineAreaSelection.shared.range == selection else { return }
                         selectionTempoRequest = SelectionTempoRequest(selection: selection, song: song, documents: documents)
-                    }, openPatch: { patch = .init(track: $0) }, openPlugin: { fx = .init(track: $0, effect: $1) },
+                    }, openPatch: { patch = .init(track: $0) }, openPlugin: openPlugin,
                     openSelectedPatch: { patch = .init(track: $0.first, targets: $0.map { Optional($0) }) },
                     openTrackAutomation: { automationTrack = $0 },
                     openTrackDetails: { presentTrackDetails($0) },
@@ -271,8 +273,9 @@ import Combine
         .onAppear { local.start(); IpadItemContextMenu.commands = itemMenuCommands; IpadTimelinePointerContextMenu.contains = IpadItemMenuAnchorView.contains }
         .onDisappear { local.stop(); IpadItemContextMenu.commands = { _, _ in [] }; IpadTimelinePointerContextMenu.contains = { _ in false } }
         .disabled(dialogOpen || audio.localSessionReconfiguring).accessibilityHidden(dialogOpen)
+        .overlay { floatingPlugins.allowsHitTesting(!dialogOpen) }
         .overlay { workspaceDialogs }
-        .onChange(of: show.projectSessionID) { _ in selectionTempoRequest = nil; adjustingBPM = nil; sends = nil }
+        .onChange(of: show.projectSessionID) { _ in selectionTempoRequest = nil; adjustingBPM = nil; sends = nil; fx = nil; pluginWindows.removeAll() }
         .overlay(alignment: .bottom) {
             if audio.localSessionReconfiguring && !audio.error.isEmpty {
                 Text(verbatim: audio.error).font(.jarasCallout).multilineTextAlignment(.center)
@@ -522,23 +525,50 @@ import Combine
             } else {
                 IpadItemActions(show: show, documents: documents, item: clip, targets: itemMenuTargets, initialAction: itemMenuAction, close: { itemMenu = nil })
             }
-        } else if let target = fx {
+        } else if let clip = fx?.clip {
+            IpadCompactModal(preferredSize: CGSize(width: 860, height: 555)) {
+                IpadStandaloneFXManager(show: show, clip: clip, close: { fx = nil })
+            }
+        }
+    }
+
+    private func raisePlugin(_ id: UUID) {
+        guard let index = pluginWindows.firstIndex(where: { $0.id == id }),
+              index != pluginWindows.indices.last else { return }
+        let target = pluginWindows.remove(at: index)
+        pluginWindows.append(target)
+    }
+
+    private func openPlugin(_ track: UUID?, _ effect: String) {
+        if let target = pluginWindows.first(where: { $0.track == track && $0.effect == effect }) {
+            raisePlugin(target.id)
+            return
+        }
+        pluginWindows.append(.init(track: track, effect: effect, placementOffset: CGFloat(pluginWindows.count % 6) * 20))
+    }
+
+    @ViewBuilder private var floatingPlugins: some View {
+        ForEach(pluginWindows) { target in
             if let effect = target.effect {
                 let kind = show.fxSettings(target.track).kind(of: effect)
-                IpadCompactModal(preferredSize: FXEditor.ipadPreferredSize(for: kind)) {
-                    FXEditor(show: show, track: target.track, effect: effect, close: { fx = nil })
+                let size = FXEditor.ipadPreferredSize(for: kind)
+                let close = { pluginWindows.removeAll { $0.id == target.id } }
+                IpadWorkspaceFloatingPanel(title: EffectPresentation.title(kind), minimumHeight: min(360, size.height),
+                                           close: close, preferredSize: size, placementOffset: target.placementOffset,
+                                           activate: { raisePlugin(target.id) }) {
+                    FXEditor(show: show, track: target.track, effect: effect, close: close)
                         .pluginTrackSelection { selection in
-                            guard fx?.id == target.id,
+                            guard let index = pluginWindows.firstIndex(where: { $0.id == target.id }),
                                   show.fxSettings(selection.track).effectKeys.contains(selection.effect) else { return }
                             show.commitFX()
-                            fx = .init(track: selection.track, effect: selection.effect)
+                            pluginWindows[index].track = selection.track
+                            pluginWindows[index].effect = selection.effect
+                            raisePlugin(target.id)
                         }
-                        .id(target.id)
+                        .inFloatingIpadPanel()
+                        .id(PluginTrackTarget(track: target.track, effect: effect))
                 }
-            } else if let clip = target.clip {
-                IpadCompactModal(preferredSize: CGSize(width: 860, height: 555)) {
-                    IpadStandaloneFXManager(show: show, clip: clip, close: { fx = nil })
-                }
+                .zIndex(Double(pluginWindows.firstIndex(where: { $0.id == target.id }) ?? 0))
             }
         }
     }

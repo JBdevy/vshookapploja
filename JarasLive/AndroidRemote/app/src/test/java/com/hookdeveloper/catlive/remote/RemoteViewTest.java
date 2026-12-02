@@ -233,6 +233,14 @@ public class RemoteViewTest {
   assertEquals(RemoteWidgets.dp(200),tempo.getWidth(),2);
   assertEquals(RemoteWidgets.dp(132),tuner.getWidth(),2);
   assertEquals("play",app.play.icon);
+  assertNotNull("The icon-only Play button needs a centered foreground drawable", app.play.getForeground());
+  assertEquals("Play", app.play.getContentDescription());
+  app.state.put("playing",true);
+  app.refresh();
+  assertEquals("stop",app.play.icon);
+  assertNotNull(app.play.getForeground());
+  app.state.put("playing",false);
+  app.refresh();
   assertEquals("fadeout",app.fadeoutControl.icon);
   assertEquals("Fadeout",app.fadeoutControl.caption);
   assertEquals(RemoteWidgets.dp(44),((ViewGroup)tempo).getChildAt(0).getWidth());

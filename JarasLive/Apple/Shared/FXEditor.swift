@@ -120,6 +120,7 @@ struct FXEditor: View {
     @State private var choosingImpulse = false
     @State private var impulseBusy = false
     @State private var impulseError = ""
+    private var floatingIpadPanel = false
     #if os(iOS)
     var selectPluginTrack: ((PluginTrackTarget) -> Void)? = nil
     @State private var presetLibrary = FXPresetLibrary()
@@ -170,8 +171,8 @@ struct FXEditor: View {
         close()
     }
     var body: some View {
-        VStack(spacing: 16) {
-            if !clipChainEditor {
+        VStack(spacing: floatingIpadPanel ? 8 : 16) {
+            if !clipChainEditor && !floatingIpadPanel {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         #if os(iOS)
@@ -300,7 +301,8 @@ struct FXEditor: View {
         }.environment(\.fxDialAccent, NativeFXAppearance.accent(page))
         .environment(\.fxMIDIScope, FXMIDIScope(track: track, clip: clip, effect: effectKey))
         #if os(iOS)
-        .padding(12).frame(maxWidth: .infinity, minHeight: compactControls ? 260 : 410)
+        .padding(floatingIpadPanel ? 8 : 12)
+        .frame(maxWidth: .infinity, minHeight: floatingIpadPanel ? nil : (compactControls ? 260 : 410))
         .background { editorBackground }.foregroundStyle(JarasTheme.text)
         #else
         .padding(clipChainEditor ? 0 : 20).frame(minWidth: page == NativeFXSettings.waveLFOName ? 500 : clipChainEditor ? 600 : 640, idealWidth: page == NativeFXSettings.waveLFOName ? 520 : clipChainEditor ? 700 : 740, maxWidth: .infinity, minHeight: page == NativeFXSettings.waveLFOName ? 330 : compactControls ? (clipChainEditor ? 260 : 340) : (clipChainEditor ? 410 : 540), idealHeight: page == NativeFXSettings.waveLFOName ? 350 : compactControls ? (clipChainEditor ? 280 : 360) : (clipChainEditor ? 440 : 560), maxHeight: .infinity).background { editorBackground }.foregroundStyle(JarasTheme.text).clipShape(RoundedRectangle(cornerRadius: 12)).shadow(radius: clipChainEditor ? 0 : 20)
@@ -360,8 +362,15 @@ struct FXEditor: View {
         return editor
     }
 
+    func inFloatingIpadPanel() -> Self {
+        var editor = self
+        editor.floatingIpadPanel = true
+        return editor
+    }
+
     static func ipadPreferredSize(for effect: String) -> CGSize {
         switch effect {
+        case "EQ": return CGSize(width: 650, height: 410)
         case "CatSynth": return CGSize(width: 980, height: 640)
         case "Drummer Pad 48", "EQ - 31 Band": return CGSize(width: 900, height: 470)
         case "Drummer Pad 16": return CGSize(width: 750, height: 520)
@@ -384,12 +393,12 @@ struct FXEditor: View {
         let chosen = presets.first { $0.id == selectedPresetID }
         let defaultID = presetLibrary.defaults[identity] ?? ""
         let canUsePresets = chain.inserted.contains(effectKey) && DrummerPadKind(rawValue: page) == nil
-        return HStack(spacing: 6) {
+        return HStack(spacing: 4) {
             if clip == nil, let selectPluginTrack {
                 IpadPluginTrackMenu(show: show, target: .init(track: track, effect: effectKey),
                                     projectRevision: show.projectRevision, select: selectPluginTrack)
                     .equatable()
-                    .frame(maxWidth: 160, alignment: .leading)
+                    .frame(maxWidth: 132, alignment: .leading)
             }
             Button { restoreFXHistory(redo: false) } label: {
                 Image(systemName: "arrow.uturn.backward")
@@ -414,12 +423,21 @@ struct FXEditor: View {
                         Image(systemName: "chevron.down").font(.caption2)
                     }
                 }.accessibilityLabel("Presets").layoutPriority(1)
-                Button("Save preset…") { presetName = ""; showingPresetName = true }
-                Button("Use as default") { setDefaultPreset() }
+                Button { presetName = ""; showingPresetName = true } label: {
+                    Image(systemName: "square.and.arrow.down")
+                }.accessibilityLabel("Save preset…")
+                Button { setDefaultPreset() } label: {
+                    Image(systemName: "star")
+                }.accessibilityLabel("Use as default")
                     .disabled(selectedPresetID == nil || selectedPresetID == defaultID)
             }
+            if floatingIpadPanel {
+                Button(role: .destructive, action: remove) { Image(systemName: "trash") }
+                    .accessibilityLabel("Remove effect")
+            }
             Spacer(minLength: 0)
-        }.buttonStyle(IpadDialogButtonStyle())
+        }.font(.jarasSystem(size: 11, weight: .semibold))
+            .buttonStyle(IpadDialogButtonStyle())
     }
 
     private func presetMenuLabel(_ title: String, id: String, defaultID: String) -> some View {

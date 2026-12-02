@@ -125,8 +125,9 @@ final class RemoteWidgets {
         void style(int color,boolean on){tint=color;active=on;setTextColor(color);setBackground(on?surface(blend(0xff282828,color,.35f),blend(0xff1b1b1b,color,.35f),0x3affffff,5):panel(5));invalidate();}
         void trackStyle(int color,boolean on){tint=color;active=on;setTextColor(on?Color.BLACK:Color.WHITE);setPadding(0,0,0,0);setBackground(new InsetDrawable(trackButtonSurface(color,on),dp(3),dp(3),dp(3),dp(3)));invalidate();}
         void solid(int color){setTextColor(Color.BLACK);setBackground(surface(blend(color,Color.WHITE,.10f),blend(color,Color.BLACK,.12f),color,5));}
-        void transportStyle(int background,int foreground){tint=foreground;setTextColor(foreground);setBackground(surface(background,background,Color.TRANSPARENT,6));invalidate();}
+        void transportStyle(int background,int foreground){tint=foreground;setTextColor(foreground);setBackground(surface(background,background,Color.TRANSPARENT,6));if(centeredTransportIcon!=null)centeredTransportIcon.invalidateSelf();invalidate();}
         private boolean transportDrawing;
+        private Drawable centeredTransportIcon;
         private int saveStatus = -1;
         void showSaveStatus(boolean pending, boolean saving) {
             int status = saving ? 2 : pending ? 1 : 0;
@@ -150,6 +151,26 @@ final class RemoteWidgets {
             transportDrawing = true;
             caption = label;
             icon(key, accessible);
+            if (label.isEmpty() && ("play".equals(key) || "stop".equals(key))) {
+                if (centeredTransportIcon == null) {
+                    centeredTransportIcon = new Drawable() {
+                        @Override public void draw(Canvas canvas) {
+                            Rect bounds = getBounds();
+                            float size = Math.min(dp(19), Math.min(bounds.width(), bounds.height()));
+                            drawVectorIcon(canvas, icon, bounds.exactCenterX(), bounds.exactCenterY(), size, tint);
+                        }
+                        @Override public void setAlpha(int alpha) {}
+                        @Override public void setColorFilter(ColorFilter filter) {}
+                        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+                    };
+                    setForeground(centeredTransportIcon);
+                    setForegroundGravity(Gravity.FILL);
+                }
+                centeredTransportIcon.invalidateSelf();
+            } else if (centeredTransportIcon != null) {
+                setForeground(null);
+                centeredTransportIcon = null;
+            }
         }
         private void drawTransportGlyph(Canvas c) {
             final int w = getWidth(), h = getHeight();
@@ -199,7 +220,7 @@ final class RemoteWidgets {
         }
         void trailingIcon(String key){trailingIcon=key;setPadding(dp(9),dp(4),dp(27),dp(4));setSingleLine(true);setEllipsize(android.text.TextUtils.TruncateAt.END);}
         @Override public void setEnabled(boolean on){super.setEnabled(on);setAlpha(on?1:.35f);}
-        @Override protected void onDraw(Canvas c){if(isPressed()){Paint p=new Paint();p.setColor(0x25ffffff);c.drawRoundRect(0,0,getWidth(),getHeight(),dp(5),dp(5),p);}super.onDraw(c);if(transportDrawing){drawTransportGlyph(c);return;}if(!tabletCompoundIcon&&!leadingIcon.isEmpty())drawIcon(c,leadingIcon,dp(17),getHeight()/2f,dp(17),getCurrentTextColor());if(!trailingIcon.isEmpty())drawIcon(c,trailingIcon,getWidth()-dp(14),getHeight()/2f,dp(12),getCurrentTextColor());if(!icon.isEmpty()){float size=dp(caption.isEmpty()?21:14);drawIcon(c,icon,getWidth()/2f,getHeight()/2f-(caption.isEmpty()?0:dp(6)),size,tint,topToolbar);if(!caption.isEmpty()){Paint p=new Paint(3);p.setColor(tint);p.setTypeface(bold);p.setTextSize(dp(9));p.setTextAlign(Paint.Align.CENTER);c.drawText(RemoteText.ui(caption),getWidth()/2f,getHeight()/2f+dp(12),p);}}}
+        @Override protected void onDraw(Canvas c){if(isPressed()){Paint p=new Paint();p.setColor(0x25ffffff);c.drawRoundRect(0,0,getWidth(),getHeight(),dp(5),dp(5),p);}super.onDraw(c);if(transportDrawing){if(centeredTransportIcon==null)drawTransportGlyph(c);return;}if(!tabletCompoundIcon&&!leadingIcon.isEmpty())drawIcon(c,leadingIcon,dp(17),getHeight()/2f,dp(17),getCurrentTextColor());if(!trailingIcon.isEmpty())drawIcon(c,trailingIcon,getWidth()-dp(14),getHeight()/2f,dp(12),getCurrentTextColor());if(!icon.isEmpty()){float size=dp(caption.isEmpty()?21:14);drawIcon(c,icon,getWidth()/2f,getHeight()/2f-(caption.isEmpty()?0:dp(6)),size,tint,topToolbar);if(!caption.isEmpty()){Paint p=new Paint(3);p.setColor(tint);p.setTypeface(bold);p.setTextSize(dp(9));p.setTextAlign(Paint.Align.CENTER);c.drawText(RemoteText.ui(caption),getWidth()/2f,getHeight()/2f+dp(12),p);}}}
         @Override public boolean onTouchEvent(MotionEvent e){boolean r=super.onTouchEvent(e);invalidate();return r;}
     }
     static void drawIcon(Canvas canvas,String key,float cx,float cy,float size,int color){

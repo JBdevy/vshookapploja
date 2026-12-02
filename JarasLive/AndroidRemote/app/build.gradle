@@ -7,8 +7,8 @@ android {
         applicationId 'com.hookdeveloper.catlive.remote'
         minSdk 26
         targetSdk 36
-        versionCode providers.gradleProperty('catliveVersionCode').orElse('1241').get().toInteger()
-        versionName providers.gradleProperty('catliveVersionName').orElse('2.04').get()
+        versionCode providers.gradleProperty('catliveVersionCode').orElse('1422').get().toInteger()
+        versionName providers.gradleProperty('catliveVersionName').orElse('2.05').get()
     }
     sourceSets { main.assets.srcDir '../../Resources/ControlIcons' }
     buildFeatures { buildConfig true }
