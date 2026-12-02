@@ -1210,10 +1210,12 @@ struct TabletWorkspacePanelWidths {
     let setlist: Double
     let grid: Double
 
-    init(trackVisible: Bool, trackWidth: Double, setlistFraction: Double, reference: Double, available: Double) {
+    init(trackVisible: Bool, trackWidth: Double, setlistFraction: Double, reference: Double, available: Double,
+         minimumGridWidth: Double = 0) {
         let available = max(0, available)
-        track = trackVisible ? min(available, trackWidth) : 0
-        setlist = min(setlistFraction * reference, available - track)
+        let sidebarBudget = max(0, available - minimumGridWidth)
+        track = trackVisible ? min(sidebarBudget, trackWidth) : 0
+        setlist = min(setlistFraction * reference, sidebarBudget - track)
         grid = available - track - setlist
     }
 }

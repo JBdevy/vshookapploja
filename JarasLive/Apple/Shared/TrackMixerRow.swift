@@ -6286,18 +6286,8 @@ private struct FooterMixerStrip: View, Equatable {
     private var id: UUID? { track?.id }
     private var settings: NativeFXSettings { track?.fx ?? masterState?.masterFX ?? NativeFXSettings() }
     private var color: Color { Color(hex: track.map { $0.color ?? JarasTheme.roleHex($0.role) } ?? Project.defaultMasterColor) }
-    #if os(iOS)
-    @Environment(\.trackMixFeedback) private var trackMixFeedback
-    #endif
     private func toggleMixerSwitch(_ command: ShowCommand) {
         show.sendTrackMixerButton(command, target: id)
-        #if os(iOS)
-        if let track {
-            let muted = command == .mute
-            trackMixFeedback?.show(track: track.id, name: track.name, control: muted ? .mute : .solo,
-                                   value: (muted ? track.mute : track.solo) ? 0 : 1)
-        }
-        #endif
     }
     private var hasStandardControls: Bool { track == nil || track?.kind == .standard }
     private var hasFXClipboard: Bool { !focused && track?.supportsMixerComponents == true }

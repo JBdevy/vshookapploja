@@ -16,6 +16,10 @@ on:
         description: 'Enviar o IPA ao App Store Connect'
         type: boolean
         default: true
+      build_android:
+        description: 'Compilar também o Android'
+        type: boolean
+        default: true
       existing_ios_run:
         description: 'ID de uma execução bem-sucedida para enviar seu IPA já compilado'
         type: string
@@ -81,7 +85,7 @@ jobs:
       APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ secrets.CATLIVE_APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
   android:
     needs: prepare
-    if: inputs.existing_ios_run == ''
+    if: inputs.existing_ios_run == '' && (github.event_name == 'push' || inputs.build_android)
     uses: ./.github/workflows/catlive-android-release.yml
     with:
       version: ${{ needs.prepare.outputs.version }}

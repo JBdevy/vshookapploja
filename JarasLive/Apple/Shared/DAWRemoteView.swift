@@ -1172,15 +1172,13 @@ private struct RemoteSidebarRail<Content: View>: View {
 }
 
 enum TrackMixControl: Equatable {
-    case pan, mute, solo
+    case pan
 
     func display(_ value: Double) -> String {
         switch self {
         case .pan:
             let percent = Int((abs(value) * 100).rounded())
             return percent == 0 ? "Center" : "\(percent)%\(value < 0 ? "L" : "R")"
-        case .mute, .solo:
-            return JarasLocalization.string(self == .mute ? "Mute" : "Solo") + " " + JarasLocalization.string(value == 0 ? "Off" : "On")
         }
     }
 }
@@ -1198,7 +1196,7 @@ enum TrackMixControl: Equatable {
 
     func show(track: UUID, name: String, control: TrackMixControl, value: Double) {
         reading = Reading(track: track, name: name, control: control, value: value)
-        resetTimeout(control)
+        resetTimeout()
     }
 
     func dismiss() {
@@ -1207,24 +1205,13 @@ enum TrackMixControl: Equatable {
         reading = nil
     }
 
-    private func resetTimeout(_ control: TrackMixControl) {
+    private func resetTimeout() {
         hide?.cancel()
-        let delay: UInt64 = control == .pan ? 2_000_000_000 : 1_500_000_000
+        let delay: UInt64 = 2_000_000_000
         hide = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: delay) } catch { return }
             self?.dismiss()
         }
-    }
-}
-
-private struct TrackMixFeedbackKey: EnvironmentKey {
-    static let defaultValue: TrackMixFeedback? = nil
-}
-
-extension EnvironmentValues {
-    var trackMixFeedback: TrackMixFeedback? {
-        get { self[TrackMixFeedbackKey.self] }
-        set { self[TrackMixFeedbackKey.self] = newValue }
     }
 }
 
@@ -2666,13 +2653,16 @@ private struct TrackMixFeedbackPanel: View {
                 ? clampedNativeTrackMixerWidth(CGFloat(nativeTrackMixerWidth) + nativeTrackMixerResize)
                     + (showsTrackVU ? TrackMixerVU.columnWidth : 0)
                 : RemoteTabletMixerMetrics.width)
-            let libraryAvailable = max(0, referenceSpace - focusWidth - proWidth - (mixerCollapsed ? 0 : fixedTrackWidth))
+            // Keep a real timeline viewport when all three left panels are open.
+            // The scaled workspace passes logical points throughout this layout.
+            let gridReserve = showNativePanels ? min(140, referenceSpace * 0.25) : 0
+            let libraryAvailable = max(0, referenceSpace - focusWidth - proWidth - gridReserve - (mixerCollapsed ? 0 : fixedTrackWidth))
             let libraryMaximum = WorkspaceLibrary.maximumWidth(folders: nativeLibraryFoldersWidth, available: libraryAvailable)
             let libraryWidth = showNativePanels && nativeLibraryOpen
                 ? min(libraryMaximum, max(WorkspaceLibrary.minimumPanelWidth, liveLibraryWidth ?? nativeLibraryWidth)) : 0
             let panelSpace = max(1, referenceSpace - libraryWidth - focusWidth - proWidth)
             let widths = TabletWorkspacePanelWidths(trackVisible: !mixerCollapsed, trackWidth: fixedTrackWidth,
-                setlistFraction: setlistFraction, reference: referenceSpace, available: panelSpace)
+                setlistFraction: setlistFraction, reference: referenceSpace, available: panelSpace, minimumGridWidth: gridReserve)
             let trackWidth = widths.track
             let normalSetlist = widths.setlist
             let setlistDividerWidth: CGFloat = local ? TimelineVerticalBar.width : 10
@@ -2682,7 +2672,6 @@ private struct TrackMixFeedbackPanel: View {
             let resizeSetlist = { (translation: Double) in
                 let start = setlistResizeStart ?? normalSetlist
                 if setlistResizeStart == nil { setlistResizeStart = start }
-                let gridReserve = local ? TimelineVerticalBar.width : 0
                 let width = min(max(0, panelSpace - trackWidth - gridReserve), max(0, start - translation))
                 let fraction = width / referenceSpace
                 if setlistFraction != fraction { liveSetlistFraction = fraction }
@@ -2752,7 +2741,6 @@ private struct TrackMixFeedbackPanel: View {
                         }
                         if let localShow, focusWidth > 0 {
                             FooterHorizontalMixer(show: localShow, focused: true)
-                                .environment(\.trackMixFeedback, trackMixFeedback)
                                 .environment(\.openFX, openNativeFX)
                                 .environment(\.openClipFXChain, { openItemFX?($0) })
                                 .frame(width: focusWidth)
@@ -2862,7 +2850,6 @@ private struct TrackMixFeedbackPanel: View {
                                                 }
                                             }
                                         FooterHorizontalMixer(show: localShow, retainedHeight: max(0, mixerContentHeight - 18))
-                                            .environment(\.trackMixFeedback, trackMixFeedback)
                                             .environment(\.openFX, openNativeFX)
                                             .frame(height: max(0, dockHeight - 18))
                                     }
@@ -2963,7 +2950,6 @@ private struct TrackMixFeedbackPanel: View {
                                               dock: { nativeHozMixerDetached = false },
                                               close: toggleHozMixer) {
                         FooterHorizontalMixer(show: localShow)
-                            .environment(\.trackMixFeedback, trackMixFeedback)
                             .environment(\.openFX, openNativeFX)
                     }
                 }
@@ -8150,6 +8136,52 @@ private struct RemoteNativeTrackButtonStyle: ButtonStyle {
     }
 }
 
+private struct IpadTrackMixButton: UIViewRepresentable {
+    @Environment(\.isEnabled) private var isEnabled
+    let mute: Bool
+    let active: Bool
+    let color: Color
+    let face: CGSize
+    let action: () -> Void
+
+    func makeUIView(context: Context) -> Control { Control() }
+
+    func updateUIView(_ button: Control, context: Context) {
+        button.action = action
+        button.isEnabled = isEnabled
+        button.faceSize = face
+        button.face.text = mute ? "M" : "S"
+        button.face.textColor = active ? .black : .white
+        button.face.backgroundColor = UIColor(active ? color : TrackMixerButtonAppearance.trackControl)
+        button.accessibilityLabel = JarasLocalization.string(mute ? "Mute" : "Solo")
+        button.accessibilityValue = JarasLocalization.string(active ? "On" : "Off")
+        button.setNeedsLayout()
+    }
+
+    final class Control: UIButton {
+        let face = UILabel()
+        var faceSize = CGSize.zero
+        var action: (() -> Void)?
+        init() {
+            super.init(frame: .zero)
+            face.textAlignment = .center
+            face.font = .systemFont(ofSize: 10, weight: .semibold)
+            face.layer.cornerRadius = TrackMixerButtonAppearance.radius
+            face.clipsToBounds = true
+            face.isUserInteractionEnabled = false
+            addSubview(face)
+            addTarget(self, action: #selector(pressed), for: .primaryActionTriggered)
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            face.frame = CGRect(x: (bounds.width - faceSize.width) / 2, y: (bounds.height - faceSize.height) / 2,
+                                width: faceSize.width, height: faceSize.height)
+        }
+        @objc private func pressed() { action?() }
+    }
+}
+
 /// Native Parts docks share only the grid's free space. Preserve the original
 /// right-dock behavior when the left one is hidden; with both visible, reserve
 /// room for the grid and reduce the docks proportionally on narrow displays.
@@ -9061,6 +9093,9 @@ private struct RemoteNativeMixerRow: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.project == rhs.project && lhs.song == rhs.song && lhs.number == rhs.number &&
             lhs.compact == rhs.compact && lhs.nativeTrackSnapshot?.kind == rhs.nativeTrackSnapshot?.kind && lhs.nativeTrackSnapshot?.hiddenMixerComponents == rhs.nativeTrackSnapshot?.hiddenMixerComponents && lhs.local == rhs.local && lhs.remoteStripeOnly == rhs.remoteStripeOnly && lhs.nativeContextMenu == rhs.nativeContextMenu && lhs.nativePhaseInverted == rhs.nativePhaseInverted &&
+            lhs.nativeTrackSnapshot?.inputMonitoring == rhs.nativeTrackSnapshot?.inputMonitoring &&
+            lhs.nativeTrackSnapshot?.receivesMain == rhs.nativeTrackSnapshot?.receivesMain &&
+            lhs.nativeTrackSnapshot?.compactMixerControls == rhs.nativeTrackSnapshot?.compactMixerControls &&
             lhs.nativeTrackSnapshot?.fx?.inserted.isEmpty == rhs.nativeTrackSnapshot?.fx?.inserted.isEmpty &&
             lhs.nativeTrackSnapshot?.fx?.allBypassed == rhs.nativeTrackSnapshot?.fx?.allBypassed &&
             lhs.editing == rhs.editing &&
@@ -9087,12 +9122,10 @@ private struct RemoteNativeMixerRow: View, Equatable {
                     TrackInputMonitorButton(show: show, track: nativeTrack, width: 22, height: min(21, touchHeight), touchWidth: 28, touchHeight: touchHeight)
                 }
                 if nativeTrack.showsMixerComponent(.mute) {
-                    Button("M") { toggleMix(.mute) }.buttonStyle(RemoteNativeTrackButtonStyle(
-                        activeColor: track.mute ? TrackMixerButtonAppearance.muted : nil, width: 22, touchPadding: 6, height: min(21, touchHeight), usesTrackFace: true, tapHeight: touchHeight))
+                    mixButton(mute: true, faceWidth: 22, faceHeight: min(21, touchHeight), hitHeight: touchHeight)
                 }
                 if nativeTrack.showsMixerComponent(.solo) {
-                    Button("S") { toggleMix(.solo) }.buttonStyle(RemoteNativeTrackButtonStyle(
-                        activeColor: track.solo ? JarasTheme.yellow : nil, width: 22, touchPadding: 6, height: min(21, touchHeight), usesTrackFace: true, tapHeight: touchHeight))
+                    mixButton(mute: false, faceWidth: 22, faceHeight: min(21, touchHeight), hitHeight: touchHeight)
                 }
             }.anchorPreference(key: IpadTrackControlsBoundsKey.self, value: .bounds) { [$0] }
             if track.canMeter != false {
@@ -9127,6 +9160,11 @@ private struct RemoteNativeMixerRow: View, Equatable {
         let compactWidth = local && geometry.size.width < SidebarWidthLimits.nativeTrackMixerPatchThreshold
         let narrowMixer = local && geometry.size.width < SidebarWidthLimits.nativeTrackMixerEnvelopeThreshold
         let trackIcon = track.instrumentIcon
+        let iconRoom = geometry.size.height - (compactControls ? 23 : 51) - 13 - 8
+        let tallIconSize = min(iconRoom, geometry.size.width - hierarchyWidth - stripeWidth - 2 * RemoteTabletMixerMetrics.rowPadding)
+        let tallIcon = local && hasVolume && !teleprompter && tallIconSize >= 32
+            ? trackIcon.flatMap { TrackIconCatalog.contains($0) ? $0 : nil }
+            : nil
         let showsPatch = !compactWidth && visible(.patch) && openPatch != nil
         let hasPan = !local || (kind == .standard && visible(.pan))
         let controlLayout = RemoteNativeTrackControlLayout(width: max(0, geometry.size.width - stripeWidth), compact: compact,
@@ -9171,7 +9209,7 @@ private struct RemoteNativeMixerRow: View, Equatable {
             } else {
                 ZStack(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Spacer(minLength: 0)
+                    if !local { Spacer(minLength: 0) }
                     if !compactControls {
                     HStack(spacing: 3) {
                         if teleprompter {
@@ -9223,17 +9261,13 @@ private struct RemoteNativeMixerRow: View, Equatable {
                             Button(action: addText) { TeleprompterTrackButtons.addTextLabel(for: kind) }
                                 .buttonStyle(RemoteNativeTrackButtonStyle(width: 82, height: buttonHeight))
                         }
-                        let mute = Button { toggleMix(.mute) } label: { Text(verbatim: "M") }
-                            .buttonStyle(RemoteNativeTrackButtonStyle(activeColor: track.mute ? TrackMixerButtonAppearance.muted : nil,
-                                height: buttonHeight, usesTrackFace: true))
                         if hasPan {
                             IpadMixerKnob(value: track.pan, trackID: track.id, pan: true, usesMixerPanFace: local,
                                           showsPanTooltip: true, changed: adjustPan)
                                 .frame(width: 22, height: buttonHeight).accessibilityLabel("Pan " + track.name)
                         }
-                        if !local || visible(.mute) { mute }
-                        if visible(.solo) { Button { toggleMix(.solo) } label: { Text(verbatim: "S") }
-                            .buttonStyle(RemoteNativeTrackButtonStyle(activeColor: track.solo ? JarasTheme.yellow : nil, height: buttonHeight)) }
+                        if !local || visible(.mute) { mixButton(mute: true, faceHeight: buttonHeight, hitHeight: max(28, buttonHeight)) }
+                        if visible(.solo) { mixButton(mute: false, faceHeight: buttonHeight, hitHeight: max(28, buttonHeight)) }
                         }.anchorPreference(key: IpadTrackControlsBoundsKey.self, value: .bounds) { [$0] }
                         }
                     }
@@ -9242,7 +9276,7 @@ private struct RemoteNativeMixerRow: View, Equatable {
                         VStack(alignment: .leading, spacing: 0) {
                             if hasVolume {
                                 HStack(spacing: RemoteTabletMixerMetrics.spacing) {
-                                    if !narrowMixer || trackIcon != nil {
+                                    if tallIcon == nil && (!narrowMixer || trackIcon != nil) {
                                         Color.clear.frame(width: compactControls ? 24 : RemoteTabletMixerMetrics.iconWidth, height: 22)
                                             .overlay {
                                                 if let icon = trackIcon, TrackIconCatalog.contains(icon) {
@@ -9255,8 +9289,8 @@ private struct RemoteNativeMixerRow: View, Equatable {
                                     }
                                     if compactControls, let localShow, let row = nativeTrack {
                                         if visible(.inputMonitor), !vinhetas { TrackInputMonitorButton(show: localShow, track: row, width: 22, height: 21) }
-                                        if visible(.mute) { Button("M") { toggleMix(.mute) }.buttonStyle(RemoteNativeTrackButtonStyle(activeColor: track.mute ? TrackMixerButtonAppearance.muted : nil, width: 22, height: 21, usesTrackFace: true)) }
-                                        if visible(.solo) { Button("S") { toggleMix(.solo) }.buttonStyle(RemoteNativeTrackButtonStyle(activeColor: track.solo ? JarasTheme.yellow : nil, width: 22, height: 21, usesTrackFace: true)) }
+                                        if visible(.mute) { mixButton(mute: true, faceWidth: 22, faceHeight: 21, hitHeight: 23) }
+                                        if visible(.solo) { mixButton(mute: false, faceWidth: 22, faceHeight: 21, hitHeight: 23) }
                                     }
                                     if (!local || vinhetas) && track.canMeter != false {
                                         RemotePeakReadout(decibels: track.peakDB, name: track.name, project: project, song: song, target: track.id, nameColor: nameColor, reset: { send(.resetMeterPeak, 0) }).equatable()
@@ -9292,6 +9326,14 @@ private struct RemoteNativeMixerRow: View, Equatable {
                                     .anchorPreference(key: IpadTrackControlsBoundsKey.self, value: .bounds) { [$0] }
                             }
                         }
+                    }
+                    if let tallIcon {
+                        TrackIconDisplay(id: tallIcon).foregroundStyle(.white)
+                            .frame(width: tallIconSize, height: tallIconSize)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 4)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
                     Spacer(minLength: (!compact || compactControls) && !titleBesideControls ? (teleprompter ? 15 : 13) : 0)
                 }
@@ -9363,12 +9405,18 @@ private struct RemoteNativeMixerRow: View, Equatable {
         mixFeedback?.show(track: track.id, name: track.name, control: .pan, value: value)
     }
 
-    private func toggleMix(_ control: TrackMixControl) {
-        let muted = control == .mute
-        send(muted ? .mute : .solo, 0)
+    @ViewBuilder private func mixButton(mute: Bool, faceWidth: CGFloat = 26, faceHeight: CGFloat, hitHeight: CGFloat) -> some View {
+        let active = mute ? track.mute : track.solo
+        let color = mute ? TrackMixerButtonAppearance.muted : JarasTheme.yellow
+        let action = { send(mute ? .mute : .solo, 0) }
         if local {
-            mixFeedback?.show(track: track.id, name: track.name, control: control,
-                              value: (muted ? track.mute : track.solo) ? 0 : 1)
+            IpadTrackMixButton(mute: mute, active: active, color: color, face: CGSize(width: faceWidth, height: faceHeight), action: action)
+                .frame(width: faceWidth + 6, height: hitHeight)
+                .layoutPriority(1)
+                .anchorPreference(key: IpadTrackControlsBoundsKey.self, value: .bounds) { [$0] }
+        } else {
+            Button(action: action) { Text(verbatim: mute ? "M" : "S") }
+                .buttonStyle(RemoteNativeTrackButtonStyle(activeColor: active ? color : nil, height: faceHeight, usesTrackFace: mute))
         }
     }
 

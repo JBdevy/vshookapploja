@@ -1923,6 +1923,7 @@ private struct MIDIPreviewScrollBar: View {
 
 #if os(iOS)
 struct IpadWorkspaceFloatingPanel<Content: View>: View {
+    @Environment(\.ipadWorkspaceCoordinateSpace) private var coordinateSpace
     let title: String
     var minimumHeight: CGFloat = 200
     var dock: (() -> Void)? = nil
@@ -1953,7 +1954,7 @@ struct IpadWorkspaceFloatingPanel<Content: View>: View {
                     }
                     Button(action: close) { Image(systemName: "xmark").frame(width: 36, height: 36) }.accessibilityLabel("Close")
                 }.padding(.horizontal, 10).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 5, coordinateSpace: .global)
+                    .gesture(DragGesture(minimumDistance: 5, coordinateSpace: coordinateSpace)
                         .updating($movement) { drag, value, _ in value = drag.translation }
                         .onChanged { _ in activate?() }
                         .onEnded { drag in
@@ -1964,7 +1965,7 @@ struct IpadWorkspaceFloatingPanel<Content: View>: View {
                 content().frame(maxWidth: .infinity, maxHeight: .infinity)
                 Capsule().fill(JarasTheme.secondary).frame(width: 48, height: 3)
                     .frame(maxWidth: .infinity).frame(height: 16).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: coordinateSpace)
                         .updating($resize) { drag, value, _ in value = drag.translation.height }
                         .onEnded { drag in height = min(viewport.size.height, max(minimumHeight, baseHeight + drag.translation.height)) })
                     .accessibilityLabel(Text("Resize \(title)"))

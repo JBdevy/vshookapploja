@@ -422,13 +422,13 @@ struct FXEditor: View {
                             .lineLimit(1).truncationMode(.tail)
                         Image(systemName: "chevron.down").font(.caption2)
                     }
+                    .frame(minWidth: 70, maxWidth: 160, alignment: .leading)
+                    .modifier(IpadFXToolbarSurface())
                 }.accessibilityLabel("Presets").layoutPriority(1)
-                Button { presetName = ""; showingPresetName = true } label: {
-                    Image(systemName: "square.and.arrow.down")
-                }.accessibilityLabel("Save preset…")
-                Button { setDefaultPreset() } label: {
-                    Image(systemName: "star")
-                }.accessibilityLabel("Use as default")
+                Button("Save preset…") { presetName = ""; showingPresetName = true }
+                    .fixedSize(horizontal: true, vertical: false)
+                Button("Use as default") { setDefaultPreset() }
+                    .fixedSize(horizontal: true, vertical: false)
                     .disabled(selectedPresetID == nil || selectedPresetID == defaultID)
             }
             if floatingIpadPanel {
@@ -437,7 +437,28 @@ struct FXEditor: View {
             }
             Spacer(minLength: 0)
         }.font(.jarasSystem(size: 11, weight: .semibold))
-            .buttonStyle(IpadDialogButtonStyle())
+            .buttonStyle(IpadFXToolbarButtonStyle())
+    }
+
+    private struct IpadFXToolbarSurface: ViewModifier {
+        @Environment(\.isEnabled) private var enabled
+        var pressed = false
+
+        func body(content: Content) -> some View {
+            content.lineLimit(1)
+                .padding(.horizontal, 7)
+                .frame(minWidth: 29, minHeight: 28)
+                .foregroundStyle(enabled ? JarasTheme.text : JarasTheme.secondary.opacity(0.5))
+                .background(JarasTheme.panel.opacity(pressed ? 0.65 : 1), in: RoundedRectangle(cornerRadius: 5))
+                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(JarasTheme.line).allowsHitTesting(false))
+                .contentShape(Rectangle())
+        }
+    }
+
+    private struct IpadFXToolbarButtonStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.modifier(IpadFXToolbarSurface(pressed: configuration.isPressed))
+        }
     }
 
     private func presetMenuLabel(_ title: String, id: String, defaultID: String) -> some View {

@@ -192,6 +192,14 @@ let remotePanes = TabletWorkspacePanelWidths(trackVisible: true, trackWidth: 320
                                              reference: 900, available: 900)
 require(remotePanes.track == 320 && remotePanes.setlist == 580 && remotePanes.grid == 0,
         "Remote Setlist cannot resize the fixed Track Mixer")
+for scale in [0.9, 1.0] {
+    let logicalWidth = 1_024 / scale
+    let focusWidth = 210.0, libraryWidth = 310.0, trackWidth = 328.0
+    let panes = TabletWorkspacePanelWidths(trackVisible: true, trackWidth: trackWidth, setlistFraction: 0.7,
+        reference: logicalWidth, available: logicalWidth - focusWidth - libraryWidth, minimumGridWidth: 140)
+    require(panes.track == trackWidth && panes.grid >= 140 && panes.setlist >= 0,
+            "Opening Library with Track-I and Track Mixer must keep the Native grid available at both scales")
+}
 require(NativeRegionDrawerSwipe.expansion(x: -45, y: 5) == true &&
         NativeRegionDrawerSwipe.expansion(x: 45, y: 5) == false &&
         NativeRegionDrawerSwipe.expansion(x: -20, y: 0) == nil &&

@@ -18,6 +18,8 @@ struct InterfaceScaleLayout<Content: View>: View {
                 // and hit testing, while SwiftUI still lays out the unscaled frame.
                 .position(x: logicalSize.width / 2, y: logicalSize.height / 2)
         }
+        .clipped()
+        .contentShape(Rectangle())
     }
 }
 
