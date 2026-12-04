@@ -344,14 +344,17 @@ enum TimelineMetalWaveformFrameBuilder {
         [SIMD2<Float>(Float($0) / 2048, -1), SIMD2<Float>(Float($0 + 1) / 2048, 1)]
     }], start: 0, end: 1, step: TimelineAudioWaveform.peakFramesPerInterval, rate: 1, key: "timeline-repeat-band-unit", isPeakEnvelope: true)
     static func make(items: [TimelineWaveformItem], viewport: CGRect, scale: Double,
-                     cache: TimelineAudioWaveform, owner: TimelineWaveformVertexOwner, contentRevision: Int = 0, pixelDensity: Double = 2) -> MetalWaveformFrame {
+                     cache: TimelineAudioWaveform, owner: TimelineWaveformVertexOwner, contentRevision: Int = 0,
+                     pixelDensity: Double = 2, observedSourceRevision: UInt64? = nil) -> MetalWaveformFrame {
         owner.beginFrame()
         defer { owner.endFrame() }
         var strokes: [MetalWaveformStroke] = []
         guard scale.isFinite, scale > 0, viewport.width > 0, viewport.height > 0 else {
             return MetalWaveformFrame(size: viewport.size, strokes: [])
         }
-        let readinessRevision = cache.revision
+        // Rows observe only their sources. Read the latest revision as well
+        // because a recycled row may now show a different set of files.
+        let readinessRevision = max(observedSourceRevision ?? 0, cache.revision)
         for item in items where item.rect.height > 26 && item.rect.intersects(viewport) {
             let loadedHeader: TimelineAudioWaveform.Header?
             if let source = item.mediaSource {

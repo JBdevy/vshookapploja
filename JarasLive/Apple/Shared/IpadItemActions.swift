@@ -10,22 +10,104 @@ import UniformTypeIdentifiers
     var destructive = false
     var enabled = true
     let action: () -> Void
+    var menuAction: UIAction {
+        UIAction(title: title, attributes: enabled ? (destructive ? .destructive : []) : .disabled) { _ in action() }
+    }
 }
 @MainActor enum IpadItemContextMenu {
     static var commands: (UUID, Set<UUID>) -> [IpadItemMenuCommand] = { _, _ in [] }
 }
 @MainActor struct IpadItemMenuAnchor: UIViewRepresentable {
     let id: UUID
+    let selection: Set<UUID>
+    @Environment(\.isEnabled) private var enabled
+
     func makeUIView(context: Context) -> IpadItemMenuAnchorView { IpadItemMenuAnchorView() }
-    func updateUIView(_ view: IpadItemMenuAnchorView, context: Context) { view.item = id; IpadItemMenuAnchorView.anchors[id] = WeakAnchor(view) }
-    static func dismantleUIView(_ view: IpadItemMenuAnchorView, coordinator: ()) {
-        if let id = view.item, IpadItemMenuAnchorView.anchors[id]?.view === view { IpadItemMenuAnchorView.anchors.removeValue(forKey: id) }
+    func updateUIView(_ view: IpadItemMenuAnchorView, context: Context) {
+        if view.item != id {
+            view.unregister()
+            view.item = id
+            IpadItemMenuAnchorView.anchors[id] = WeakAnchor(view)
+        }
+        view.selection = selection
+        view.isUserInteractionEnabled = enabled
     }
+    static func dismantleUIView(_ view: IpadItemMenuAnchorView, coordinator: ()) { view.unregister() }
     final class WeakAnchor { weak var view: IpadItemMenuAnchorView?; init(_ view: IpadItemMenuAnchorView) { self.view = view } }
 }
-@MainActor final class IpadItemMenuAnchorView: UIView {
+
+@MainActor final class IpadItemMenuAnchorView: UIView, UIContextMenuInteractionDelegate, UIEditMenuInteractionDelegate {
     static var anchors: [UUID: IpadItemMenuAnchor.WeakAnchor] = [:]
     var item: UUID?
+    var selection: Set<UUID> = []
+    private lazy var editMenu = UIEditMenuInteraction(delegate: self)
+    private var menuCommands: [IpadItemMenuCommand] = []
+    private let previewPoint = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        previewPoint.isUserInteractionEnabled = false
+        addSubview(previewPoint)
+        addInteraction(UIContextMenuInteraction(delegate: self))
+        let gate = IpadItemMenuDelay()
+        addGestureRecognizer(gate)
+        for recognizer in gestureRecognizers ?? [] where recognizer !== gate {
+            recognizer.require(toFail: gate)
+        }
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    // The header controls and secondary mouse gestures have their own input handlers.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        point.y >= GridSelectionItem.headerHeight && event?.buttonMask.contains(.secondary) != true
+            && super.point(inside: point, with: event)
+    }
+
+    func unregister() {
+        if let item, Self.anchors[item]?.view === self { Self.anchors.removeValue(forKey: item) }
+        item = nil
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard let item else { return nil }
+        let actions = IpadItemContextMenu.commands(item, selection)
+        guard !actions.isEmpty else { return nil }
+        previewPoint.center = location
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in UIMenu(children: actions.map(\.menuAction)) }
+    }
+    private func touchPreview() -> UITargetedPreview {
+        let parameters = UIPreviewParameters()
+        parameters.backgroundColor = .clear
+        parameters.shadowPath = UIBezierPath()
+        return UITargetedPreview(view: previewPoint, parameters: parameters)
+    }
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+                                highlightPreviewForItemWithIdentifier identifier: NSCopying) -> UITargetedPreview? { touchPreview() }
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+                                dismissalPreviewForItemWithIdentifier identifier: NSCopying) -> UITargetedPreview? { touchPreview() }
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? { touchPreview() }
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? { touchPreview() }
+    static func presentPointerMenu(for item: UUID, selection: Set<UUID>, windowPosition: CGPoint) -> Bool {
+        guard let view = anchors[item]?.view, let window = view.window, window.isKeyWindow else { return false }
+        return view.presentMenu(selection: selection, at: view.convert(windowPosition, from: window))
+    }
+    private func presentMenu(selection: Set<UUID>, at point: CGPoint) -> Bool {
+        guard let item, window != nil else { return false }
+        let actions = IpadItemContextMenu.commands(item, selection)
+        guard !actions.isEmpty else { return false }
+        menuCommands = actions
+        if editMenu.view == nil { addInteraction(editMenu) }
+        editMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
+        return true
+    }
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+                             suggestedActions: [UIMenuElement]) -> UIMenu? {
+        UIMenu(children: menuCommands.map(\.menuAction))
+    }
     static func contains(_ touch: UITouch) -> Bool {
         anchors.values.contains { anchor in
             guard let view = anchor.view, view.window === touch.window, !view.isHidden else { return false }
@@ -34,33 +116,35 @@ import UniformTypeIdentifiers
     }
 }
 
-/// The item body owns context menus; header knobs retain direct touch tracking.
-struct IpadItemBodyContextMenu: UIViewRepresentable {
-    let commands: () -> [IpadItemMenuCommand]
-    @Environment(\.isEnabled) private var enabled
-    func makeUIView(context: Context) -> Surface { Surface() }
-    func updateUIView(_ view: Surface, context: Context) {
-        view.commands = commands; view.isUserInteractionEnabled = enabled
+/// Let UIKit present its standard vertical context menu only after a stationary hold.
+/// Ending or moving early rejects the menu for this touch without cancelling grid input.
+private final class IpadItemMenuDelay: UIGestureRecognizer {
+    private var timer: Timer?
+    private var start = CGPoint.zero
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
     }
-    final class Surface: UIView, UIContextMenuInteractionDelegate {
-        var commands: () -> [IpadItemMenuCommand] = { [] }
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            backgroundColor = .clear
-            addInteraction(UIContextMenuInteraction(delegate: self))
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first, timer == nil else { state = .ended; return }
+        start = touch.location(in: view)
+        let timeout = Timer(timeInterval: 2.5, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { if let self, self.state == .possible { self.state = .failed } }
         }
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-        func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
-            configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-            let actions = commands()
-            guard !actions.isEmpty else { return nil }
-            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-                UIMenu(children: actions.map { command in
-                    UIAction(title: command.title, attributes: command.enabled ? (command.destructive ? .destructive : []) : .disabled) { _ in command.action() }
-                })
-            }
-        }
+        timer = timeout
+        RunLoop.main.add(timeout, forMode: .common)
     }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let point = touches.first?.location(in: view) else { return }
+        if hypot(point.x - start.x, point.y - start.y) > 8 { state = .ended }
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { state = .ended }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .cancelled }
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { other.view === view }
+    override func reset() { timer?.invalidate(); timer = nil; super.reset() }
 }
 
 /// Context actions use the same project mutations and offline rendering as macOS.
@@ -88,6 +172,7 @@ struct IpadItemBodyContextMenu: UIViewRepresentable {
     @State private var midiDocument: MIDIItemDocument?
     @State private var fx = false
     @State private var exporting = false
+    @State private var videoExport: ItemVideoExportRequest?
     @State private var locatingFile = false
     @StateObject private var processing = IpadItemProcessingSession()
     @StateObject private var separation = CatStemSession()
@@ -119,7 +204,7 @@ struct IpadItemBodyContextMenu: UIViewRepresentable {
               let directory = documents.currentURL?.deletingLastPathComponent() else { return nil }
         return URL(fileURLWithPath: file.path, relativeTo: directory).standardizedFileURL
     }
-    private var childOpen: Bool { configuringRate || mixParameter != nil || normalize || editingText || editingName || exportingMIDI || fx || exporting || processing.running || separating }
+    private var childOpen: Bool { configuringRate || mixParameter != nil || normalize || editingText || editingName || exportingMIDI || fx || exporting || videoExport != nil || processing.running || separating }
     private var actionList: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
@@ -197,6 +282,9 @@ struct IpadItemBodyContextMenu: UIViewRepresentable {
                         }
                     }
                     if !audioIDs.isEmpty { action("Export Audio", symbol: "square.and.arrow.up") { exporting = true } }
+                    if let request = videoRequest {
+                        action(request.action.title, symbol: "film") { videoExport = request }
+                    }
                     if !processing.error.isEmpty { Text(verbatim: processing.error).font(.jarasCaption).foregroundStyle(.red) }
                     Button("Delete", role: .destructive) { show.deleteItems(Set(entries.map { $0.1.id })); close() }
                         .frame(maxWidth: .infinity, minHeight: 44).buttonStyle(.bordered)
@@ -223,6 +311,7 @@ struct IpadItemBodyContextMenu: UIViewRepresentable {
             case "text": editingText = true
             case "name": editingName = true
             case "exportMIDI": exportMIDI()
+            case "video": videoExport = videoRequest
             case "file": locatingFile = true
             case "separate": beginSeparation()
             case "render": processing.start(show: show, documents: documents, ids: audioIDs, operation: .render)
@@ -262,13 +351,16 @@ struct IpadItemBodyContextMenu: UIViewRepresentable {
         .onChange(of: show.current?.id) { if $0 != songID { processing.cancel(); close() } }
         .onDisappear { processing.cancel(); separation.cancel() }
     }
+    private var videoRequest: ItemVideoExportRequest? {
+        ItemVideoExportRequest(show: show, documents: documents, ids: Set(entries.map { $0.1.id }))
+    }
     private func exportMIDI() {
         guard entries.count == 1, let clip = context?.1 else { return }
         do { midiDocument = try MIDIItemDocument(clip: clip); exportingMIDI = true }
         catch { show.message = error.localizedDescription; close() }
     }
     private func channelTitle(_ mode: Int) -> String {
-        switch mode { case 4: return "Swap - LR"; case 1: return "Convert Mono - L"; case 2: return "Convert Mono - R"; case 3: return "Convert Mono L-R"; default: return "Convert Stereo" }
+        switch mode { case 4: return "Swap - LR"; case 1: return "Convert Mono - L"; case 2: return "Convert Mono - R"; case 3: return "Convert Mono L-R"; default: return "Stereo" }
     }
     private func adjustPitch(_ id: UUID, by step: Double) {
         let keyboard = GCKeyboard.coalesced?.keyboardInput
@@ -298,7 +390,14 @@ struct IpadItemBodyContextMenu: UIViewRepresentable {
         separating = true; separation.start(item: item, show: show, documents: documents)
     }
     @ViewBuilder private var childEditor: some View {
-        if configuringRate {
+        if let request = videoExport {
+            IpadCompactModal {
+                ItemVideoExportView(request: request, show: show, close: {
+                    videoExport = nil
+                    if initialAction == "video" { close() }
+                })
+            }
+        } else if configuringRate {
             IpadCompactModal { ItemRateEditor(show: show, items: rateIDs, close: { configuringRate = false; if initialAction == "configRate" { close() } }) }
         } else if let parameter = mixParameter, let clip = context?.1 {
             IpadCompactModal {

@@ -101,7 +101,6 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         expect(Bundle.main.object(forInfoDictionaryKey: "UIApplicationSupportsIndirectInputEvents") as? Bool == true,
                "Bundle must opt into real indirect pointer events on iPadOS 16")
         let attached = recognizers()
-        expect(attached.count == 5, "Grid input recognizers must attach once to the UIWindow")
         guard let pointer = attached.first(where: { $0 is IpadGridPointerRecognizer }) as? IpadGridPointerRecognizer,
               let scroll = attached.first(where: { $0 is UIPanGestureRecognizer && $0.allowedTouchTypes.isEmpty }) as? UIPanGestureRecognizer,
               let marquee = attached.first(where: { $0 is UILongPressGestureRecognizer }) as? UILongPressGestureRecognizer,
@@ -109,7 +108,14 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
             write("FAIL: missing attached recognizers"); return
         }
         expect(pointer.allowedTouchTypes == [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)], "Pointer consumes direct touch")
-        expect(scroll.allowedTouchTypes.isEmpty && scroll.allowedScrollTypesMask == [.continuous, .discrete], "Wheel must accept both mouse and trackpad scrolling without stealing touch pan")
+        let wheelRecognizers = attached.compactMap { $0 as? UIPanGestureRecognizer }.filter { $0.allowedTouchTypes.isEmpty }
+        // Direct taps are handled by the scroll view. Only these five gestures belong to the window.
+        let windowGestures = Set(([pointer, touchDrag, marquee] as [UIGestureRecognizer] + wheelRecognizers).map(ObjectIdentifier.init))
+        expect(wheelRecognizers.count == 2 && Set(attached.map(ObjectIdentifier.init)) == windowGestures,
+               "The grid must install exactly its pointer, drag, marquee and two wheel recognizers")
+        expect(Set(wheelRecognizers.map { $0.allowedScrollTypesMask.rawValue }) ==
+               Set([UIScrollTypeMask.continuous.rawValue, UIScrollTypeMask.discrete.rawValue]),
+               "Mouse and trackpad need separate scroll phases without stealing touch pan")
         expect(!scroll.cancelsTouchesInView, "Wheel cancels other controls")
         let rulerReset = UUID()
         capture.setEnabled(true, reset: rulerReset, capturesPointer: false)
@@ -136,7 +142,18 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         expect(!capture.gestureRecognizer(pointer, shouldReceive: PointerTouch(target: surface, point: surface.convert(CGPoint(x: 10, y: 10), to: window))), "Reserved header accepted")
         let control = UIButton(frame: CGRect(x: 100, y: 100, width: 100, height: 40))
         let label = UILabel(frame: control.bounds); control.addSubview(label); surface.addSubview(control)
-        expect(!capture.gestureRecognizer(pointer, shouldReceive: PointerTouch(target: label, point: point)), "Nested UIControl child captured")
+        let nested = PointerTouch(target: label, point: point)
+        expect(capture.gestureRecognizer(pointer, shouldReceive: nested), "Right drag must be allowed to start over an item control")
+        pointer.touchesBegan([nested], with: PointerEvent())
+        // UIKit can reset a failed synthetic gesture before the state is read.
+        expect([.failed, .possible].contains(pointer.state) && pointer.origin == .zero,
+               "Primary pointer leaked into the grid from an item control")
+        capture.setEnabled(true, reset: UUID()); await wait()
+        pointer.touchesBegan([nested], with: PointerEvent(buttons: .secondary))
+        expect(pointer.state == .began && pointer.secondary, "Right drag was rejected over an item control")
+        pointer.touchesEnded([nested], with: PointerEvent(buttons: []))
+        expect(pointer.secondary && pointer.position == point, "Right-button release lost the gesture button or position")
+        capture.setEnabled(true, reset: UUID()); await wait()
         expect(!capture.gestureRecognizer(touchDrag, shouldReceive: PointerTouch(target: label, point: point, kind: .direct)),
                "Item move intercepted a separate resize or header control")
         let editor = UITextView(frame: CGRect(x: 100, y: 150, width: 100, height: 40)); surface.addSubview(editor)
@@ -217,10 +234,22 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         capture.perform(NSSelectorFromString("pointerChanged:"), with: pointer)
         expect(events.last?.phase == .cancelled, "Cancellation not forwarded")
         capture.setEnabled(true, reset: UUID()); await wait()
+        events.removeAll()
+        IpadTimelinePointerContextMenu.contains = { _ in true }
+        pointer.touchesBegan([touch], with: PointerEvent(buttons: .secondary))
+        capture.perform(NSSelectorFromString("pointerChanged:"), with: pointer)
+        pointer.touchesMoved([touch], with: PointerEvent(buttons: .secondary))
+        capture.perform(NSSelectorFromString("pointerChanged:"), with: pointer)
+        pointer.touchesEnded([touch], with: PointerEvent(buttons: .secondary))
+        capture.perform(NSSelectorFromString("pointerChanged:"), with: pointer)
+        IpadTimelinePointerContextMenu.contains = { _ in false }
+        expect(events.map(\.phase) == [.began, .moved, .ended] && events.allSatisfy(\.secondary),
+               "A clip context menu must let the grid arbitrate right-click and right-drag")
+        capture.setEnabled(true, reset: UUID()); await wait()
 
         pointer.delegate = capture
-        var wheels: [(CGPoint, HardwareKeyboardModifiers)] = []
-        capture.wheel = { wheels.append(($0, $1)) }
+        var wheels: [IpadTimelineWheelEvent] = []
+        capture.wheel = { wheels.append($0) }
         let wheel = WheelRecognizer(); wheel.samplePoint = CGPoint(x: 200, y: 150)
         expect(capture.gestureRecognizerShouldBegin(wheel), "Valid wheel rejected")
         wheel.samplePoint = CGPoint(x: -1, y: -1)
@@ -228,13 +257,22 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         wheel.samplePoint = CGPoint(x: 200, y: 150)
         wheel.delta = CGPoint(x: 2, y: -15); wheel.flags = [.command, .shift]
         capture.perform(NSSelectorFromString("wheelChanged:"), with: wheel)
-        expect(wheels.count == 1 && wheels.last?.0 == CGPoint(x: 2, y: -15), "Wheel delta not delivered")
-        expect(wheels.last?.1 == [.command, .shift] && wheel.delta == .zero, "Wheel modifier stale or delta not consumed")
+        expect(wheels.count == 1 && wheels.last?.delta == CGPoint(x: 2, y: -15), "Wheel delta not delivered")
+        expect(wheels.last?.modifiers == [.command, .shift] && wheel.delta == .zero, "Wheel modifier stale or delta not consumed")
+        expect(wheels.last?.action(horizontal: true) == .trackHeight, "Command scrolling must resize all tracks before routing horizontal pan")
         capture.perform(NSSelectorFromString("wheelChanged:"), with: wheel)
         expect(wheels.count == 1, "Zero delta emitted a duplicate wheel event")
         wheel.flags = .alternate; wheel.delta = CGPoint(x: 0, y: 5)
         capture.perform(NSSelectorFromString("wheelChanged:"), with: wheel)
-        expect(wheels.last?.1 == .option, "Wheel uses previous click modifiers")
+        expect(wheels.last?.modifiers == .option && wheels.last?.action(horizontal: false) == .verticalScroll,
+               "Option scrolling must use vertical scroll")
+        wheel.sampleState = .ended
+        capture.perform(NSSelectorFromString("wheelChanged:"), with: wheel)
+        expect(wheels.last?.phase == .ended && wheels.last?.delta == .zero, "Trackpad finger-up was lost when its final delta was zero")
+        wheel.sampleState = .changed
+        let easing = TimelineZoomFinish(from: 1, to: 4, began: 5, duration: 0.600, immediateFraction: 0)
+        expect(easing.value(at: 5) == 1 && easing.value(at: 5.3) > 1 && easing.value(at: 5.3) < 4 &&
+               easing.value(at: 5.601) == 4, "Zoom release must ease to its target without overshooting")
 
         let field = UITextField(frame: CGRect(x: 50, y: 50, width: 200, height: 40)); surface.addSubview(field)
         field.becomeFirstResponder(); await wait()
@@ -262,7 +300,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         let workspace = UIViewController(); workspace.modalPresentationStyle = .fullScreen
         await withCheckedContinuation { continuation in root.present(workspace, animated: false) { continuation.resume() } }
         surface.removeFromSuperview(); workspace.view.addSubview(surface); await wait()
-        expect(recognizers().count == 5, "Reattaching duplicated window recognizers")
+        expect(Set(recognizers().map(ObjectIdentifier.init)) == windowGestures, "Reattaching must retain exactly the original recognizers")
         expect(capture.gestureRecognizer(pointer, shouldReceive: touch), "Presented fullscreen workspace was incorrectly blocked")
         capture.setEnabled(false, reset: UUID())
         expect(!pointer.isEnabled && !scroll.isEnabled, "Disabling did not disable recognizers")
@@ -308,7 +346,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         mixer.setContentOffset(CGPoint(x: 0, y: 300), animated: false)
         let nestedWheel = WheelRecognizer(); nestedWheel.samplePoint = CGPoint(x: 150, y: 400)
         var zoom = 1.0
-        gridCapture.wheel = { delta, _ in zoom *= exp(Double(delta.y) * 0.009) }
+        gridCapture.wheel = { event in zoom *= exp(Double(event.delta.y) * 0.009) }
         expect(gridCapture.gestureRecognizerShouldBegin(nestedWheel), "Visible grid wheel rejected after vertical scroll")
         nestedWheel.delta = CGPoint(x: 0, y: 20)
         gridCapture.perform(NSSelectorFromString("wheelChanged:"), with: nestedWheel)

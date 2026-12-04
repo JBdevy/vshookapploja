@@ -1,4 +1,5 @@
 // CatLive desktop symbols in a 24-point view box. Each entry contains its outline and filled paths.
+CATLIVE_TOOLBAR_SYMBOL("vuMeter", "m 3 14 c 3 8 7 4 12 4 c 17 4 20.5 8 21 14 m 5.7 11.8 l 6.5 12.4 m 8.2 8.5 l 8.8 9.2 m 12 6.8 l 12 7.8 m 15.8 8.5 l 15.2 9.2 m 18.3 11.8 l 17.5 12.4 m 12 14 l 16.1 10.8 m 7.4 18.2 l 9.1 21.5 l 10.8 18.2 m 13.2 18.2 l 13.2 20 q 13.2 21.6 15 21.6 q 16.8 21.6 16.8 20 l 16.8 18.2", "")
 CATLIVE_TOOLBAR_SYMBOL("doc.text", "m 6 2 l 14 2 l 19 7 l 19 20 q 19 22 17 22 l 6 22 q 4 22 4 20 l 4 4 q 4 2 6 2 z m 14 2 l 14 7 l 19 7 m 8 11 l 15 11 m 8 14 l 15 14 m 8 17 l 13 17", "")
 CATLIVE_TOOLBAR_SYMBOL("note.text", "m 4 4 l 20 4 q 22 4 22 6 l 22 18 q 22 20 20 20 l 4 20 q 2 20 2 18 l 2 6 q 2 4 4 4 z m 6 8 l 18 8 m 6 12 l 18 12 m 6 16 l 14 16", "")
 CATLIVE_TOOLBAR_SYMBOL("line.3.horizontal", "m 2 6 l 22 6 m 2 12 l 22 12 m 2 18 l 22 18", "")

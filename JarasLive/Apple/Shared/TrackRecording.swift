@@ -464,7 +464,7 @@ private final class CaptureWriter: @unchecked Sendable {
         playback.setArmedInstrumentTracks(Set(tracks.filter { track in
             track.kind == .standard && track.role.rawValue != "vinhetas" &&
                 track.monitorsMIDIInstrument(armed: armed.contains(track.id)) &&
-                (track.fx?.hasNativeMIDIInstrument == true || track.fx?.instrumentKeys.isEmpty == false ||
+                (track.midiOutputDevice != nil || track.fx?.hasNativeMIDIInstrument == true || track.fx?.instrumentKeys.isEmpty == false ||
                  track.fx?.externalPlugins?.contains { $0.category.localizedCaseInsensitiveContains("Instrument") } == true)
         }.map(\.id)))
         let desired = inputChannels > 0 && (AudioDeviceSettings.shared.usesSystemLoopback || AVCaptureDevice.authorizationStatus(for: .audio) == .authorized) ? tracks.filter {
@@ -1537,9 +1537,13 @@ struct RecordingButtonStyle: ButtonStyle {
             .frame(maxHeight: fillsRow ? .infinity : nil)
             .foregroundStyle(active ? Color.black : transport ? idleTransportForeground : Color.red)
             .background {
-                transport ? (active ? JarasTheme.liveOffRed : idleTransportBackground).opacity(configuration.isPressed ? 0.85 : 1) :
-                        active ? red.opacity(configuration.isPressed ? 0.75 : 1) :
+                if transport {
+                    TransportControlSurface(radius: cornerRadius,
+                        fill: (active ? JarasTheme.liveOffRed : idleTransportBackground).opacity(configuration.isPressed ? 0.85 : 1), glass: false)
+                } else {
+                    active ? red.opacity(configuration.isPressed ? 0.75 : 1) :
                         (configuration.isPressed ? Color(hex: 0x282828) : TrackMixerButtonAppearance.trackControl)
+                }
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
             .contentShape(Rectangle())

@@ -25,7 +25,7 @@ final class RemoteHorizontalParts extends LinearLayout {
 
         FrameLayout handle = new FrameLayout(app);
         View grip = new View(app);
-        grip.setBackground(surface(SECONDARY, SECONDARY, Color.TRANSPARENT, 2));
+        grip.setBackground(surface(SECONDARY, Color.TRANSPARENT, 2));
         handle.addView(grip,new FrameLayout.LayoutParams(dp(40), dp(3), Gravity.CENTER));
         handle.setContentDescription("Altura do Hoz-Parts");
         handle.setPointerIcon(PointerIcon.getSystemIcon(app, PointerIcon.TYPE_VERTICAL_DOUBLE_ARROW));

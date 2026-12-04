@@ -22,6 +22,18 @@ import java.util.function.Consumer;
 import static com.hookdeveloper.catlive.remote.RemoteWidgets.*;
 
 public final class MainActivity extends Activity implements RemoteSession.Listener {
+    private static String visibleTrackIcon(JSONObject track) {
+        if (track == null) return "";
+        switch (track.optString("role")) {
+            case "teleprompt":
+            case "teleprompt2":
+            case "programChange":
+            case "chords":
+                return "";
+            default:
+                return track.optString("instrumentIcon", "");
+        }
+    }
     RemoteSession remote;
     private final String tempoTapSource = UUID.randomUUID().toString();
     JSONObject state;JSONObject visibleRegion;final RemoteModel.LayoutCache layout=new RemoteModel.LayoutCache();
@@ -156,20 +168,20 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         screen="welcome";LinearLayout page=scrollingPage(28,420);((FrameLayout.LayoutParams)page.getLayoutParams()).gravity=Gravity.CENTER;page.setGravity(Gravity.CENTER);
         ImageView logo=new ImageView(this);logo.setTag("welcome-logo");logo.setScaleType(ImageView.ScaleType.FIT_CENTER);logo.setAdjustViewBounds(true);logo.setImageResource(R.drawable.catlive_logo);page.addView(logo,new LinearLayout.LayoutParams(dp(180),dp(180)));space(page,24);
         page.addView(centered("Remote",22,GREEN,true));space(page,24);page.addView(centered("Controle ou acompanhe a sessão do seu PC.",17,SECONDARY,false));space(page,24);
-        Button connect=new Button(this,"Conectar ao PC",()->{entering=true;showHome();remote.resume();});connect.setTextSize(17);connect.solid(GREEN);connect.setBackground(surface(blend(GREEN,Color.WHITE,.1f),blend(GREEN,Color.BLACK,.12f),0x2affffff,10));page.addView(connect,new LinearLayout.LayoutParams(-1,dp(48)));space(page,24);page.addView(languageSelector());
+        Button connect=new Button(this,"Conectar ao PC",()->{entering=true;showHome();remote.resume();});connect.setTextSize(17);connect.solid(GREEN);connect.setBackground(surface(blend(GREEN,Color.WHITE,.1f),0x2affffff,10));page.addView(connect,new LinearLayout.LayoutParams(-1,dp(48)));space(page,24);page.addView(languageSelector());
     }
     void showHome(){
         updateOrientation("");
         screen="home";LinearLayout page=scrollingPage(24,568);
         Button back=new Button(this,"‹  Voltar · Back",()->{entering=false;remote.exit();showWelcome();});back.setTextColor(SECONDARY);back.setTextSize(14);back.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);back.setPadding(0,0,0,0);back.setBackgroundColor(Color.TRANSPARENT);page.addView(back,new LinearLayout.LayoutParams(-1,dp(44)));space(page,22);
         LinearLayout card=column(this);pad(card,28,28);card.setGravity(Gravity.CENTER_HORIZONTAL);card.setBackground(RemoteWidgets.panel(18));page.addView(card,new LinearLayout.LayoutParams(-1,-2));
-        Icon computer=new Icon(this,"computer",GREEN,42);computer.setBackground(surface(0x1469ed91,0x1469ed91,Color.TRANSPARENT,20));card.addView(computer,new LinearLayout.LayoutParams(dp(80),dp(80)));space(card,22);
+        Icon computer=new Icon(this,"computer",GREEN,42);computer.setBackground(surface(0x1469ed91,Color.TRANSPARENT,20));card.addView(computer,new LinearLayout.LayoutParams(dp(80),dp(80)));space(card,22);
         card.addView(centered("Conectar ao PC ou iPad · Connect to PC or iPad",23,TEXT,true));space(card,8);
         card.addView(centered("Conecte os aparelhos à mesma rede. Ative Remote no CatLive do PC ou no modo Nativo do iPad e escolha-o abaixo.\n\nConnect both devices to the same network. Enable Remote in CatLive on your PC or in Native mode on your iPad, then choose it below.",14,SECONDARY,false));space(card,22);
         LinearLayout header=row(this);TextView available=label(this,"Dispositivos disponíveis · Available devices",12,SECONDARY);available.setTypeface(bold);header.addView(available,new LinearLayout.LayoutParams(0,-2,1));Button refresh=new Button(this,"",()->remote.browse());refresh.icon("refresh","Buscar PCs novamente · Refresh PCs");refresh.style(GREEN,false);refresh.setBackgroundColor(Color.TRANSPARENT);header.addView(refresh,new LinearLayout.LayoutParams(dp(44),dp(44)));card.addView(header,new LinearLayout.LayoutParams(-1,-2));space(card,10);
         LinearLayout peers=column(this);card.addView(peers,new LinearLayout.LayoutParams(-1,-2));
         for(RemoteSession.Peer peer:new ArrayList<>(remote.peers)){
-            LinearLayout item=row(this);pad(item,16,12);item.setBackground(surface(0xff242424,0xff181818,0xff444444,10));item.setMinimumHeight(dp(58));item.setContentDescription("Conectar a "+peer.name);item.setFocusable(true);item.setOnClickListener(v->remote.connect(peer));
+            LinearLayout item=row(this);pad(item,16,12);item.setBackground(surface(0xff242424,0xff444444,10));item.setMinimumHeight(dp(58));item.setContentDescription("Conectar a "+peer.name);item.setFocusable(true);item.setOnClickListener(v->remote.connect(peer));
             item.addView(new Icon(this,"computer",GREEN,26),new LinearLayout.LayoutParams(dp(28),dp(32)));TextView name=label(this,peer.name,15,TEXT);name.setText(peer.name);name.setTypeface(bold);name.setMaxLines(2);LinearLayout.LayoutParams nameLp=new LinearLayout.LayoutParams(0,-2,1);nameLp.setMargins(dp(14),0,dp(8),0);item.addView(name,nameLp);item.addView(new Icon(this,"chevron",SECONDARY,16),new LinearLayout.LayoutParams(dp(16),dp(24)));peers.addView(item,new LinearLayout.LayoutParams(-1,-2));space(peers,8);
         }
         if(remote.peers.isEmpty()){LinearLayout empty=row(this);pad(empty,14,12);empty.setBackground(background(10));ProgressBar spinner=new ProgressBar(this);spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(GREEN));empty.addView(spinner,new LinearLayout.LayoutParams(dp(20),dp(20)));TextView finding=label(this,"Procurando PCs… · Searching for PCs…",14,SECONDARY);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.leftMargin=dp(10);empty.addView(finding,lp);peers.addView(empty,new LinearLayout.LayoutParams(-1,dp(76)));}
@@ -230,7 +242,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         if(director||notices)rail("notices","Recados",()->choose("notices"));
         if(director)rail("clock","Cronômetro",this::timer);
         if(director&&RemoteWidgets.tablet&&!horizontalToolbar())addRailSave();
-        if(director){Button preview=rail("preview","Preview",()->remote.action("togglePreview"));preview.icon="";preview.setText("P\nR\nE\nV\nI\nE\nW");preview.setTextSize(10);preview.getLayoutParams().height=dp(108);preview.setOnLongClickListener(v->{menu(v,new String[]{"Preview 1","Preview 2","Preview 3","Preview 4","Preview 5","Preview 6"},i->remote.action("selectPreviewPage",null,i));return true;});}
+        if(director){Button preview=rail("preview","Preview",()->remote.action("togglePreview"));preview.icon="";preview.setText("P\nR\nE\nV\nI\nE\nW");preview.setTextSize(10);preview.getLayoutParams().height=dp(108);preview.setOnLongClickListener(v->{showPreviewOptions(v);return true;});}
         if(director&&!RemoteWidgets.tablet)addRailSave();
         View railSpacer=new View(this);rail.addView(railSpacer,new LinearLayout.LayoutParams(1,0,1));
         batteryBadge=new RemoteBattery.Badge(this,!horizontalToolbar());
@@ -293,12 +305,12 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         if(!tabletLayout()&&director&&panel.equals("parts")){View controls=setlistControls();pad(controls,10,3);column.addView(controls,new LinearLayout.LayoutParams(-1,-2));}
         footer=column(this);
         if(!fullscreen&&director&&!panel.equals("notices")&&!panel.equals("vinhetas")){
-            column.addView(footer,new LinearLayout.LayoutParams(-1,-2));footer.setBackground(surface(0xff1d1d1d,0xff101010,0xff444444,0));
+            column.addView(footer,new LinearLayout.LayoutParams(-1,-2));footer.setBackground(surface(0xff1d1d1d,0xff444444,0));
             nextDisplay=new SongDisplay(this,"Next");queuedDisplay=new SongDisplay(this,"Queued");footer.addView(nextDisplay,new LinearLayout.LayoutParams(-1,dp(25)));divider(footer);footer.addView(queuedDisplay,new LinearLayout.LayoutParams(-1,dp(25)));divider(footer);
             LinearLayout infoRow=row(this);if(sidebarHidden&&!horizontalToolbar()){Button restore=new Button(this,"›",()->{sidebarHidden=false;buildWorkspace();});restore.style(GREEN,false);infoRow.addView(restore,new LinearLayout.LayoutParams(dp(44),dp(25)));}
             information=centered("",10,GREEN,true);information.setMaxLines(2);infoRow.addView(information,new LinearLayout.LayoutParams(0,dp(25),1));footer.addView(infoRow);
         }
-        cueText=label(this,"",20,TEXT);cueText.setTypeface(bold);cueText.setGravity(Gravity.CENTER);pad(cueText,18,14);cueText.setBackground(surface(0xf0000000,0xf0000000,YELLOW,16));cueText.setVisibility(View.GONE);FrameLayout.LayoutParams cueLp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);cueLp.topMargin=dp(50);cueLp.setMargins(dp(16),dp(50),dp(16),0);root.addView(cueText,cueLp);
+        cueText=label(this,"",20,TEXT);cueText.setTypeface(bold);cueText.setGravity(Gravity.CENTER);pad(cueText,18,14);cueText.setBackground(surface(0xf0000000,YELLOW,16));cueText.setVisibility(View.GONE);FrameLayout.LayoutParams cueLp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);cueLp.topMargin=dp(50);cueLp.setMargins(dp(16),dp(50),dp(16),0);root.addView(cueText,cueLp);
         remote.subscribe(panel.equals("tp1")?1:panel.equals("tp2")?2:panel.equals("notices")?3:0);refresh();
     }
     private final class TabletGridPanes extends LinearLayout {
@@ -374,14 +386,14 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
     }
     void buildTransport(){
         if(state==null)return;if(tabletLayout()&&remote.mode.equals("observer")){buildTabletObserverHeader();return;}if(tabletLayout()&&remote.mode.equals("director")){buildTabletTransport();return;}boolean director=remote.mode.equals("director");pad(transport,6,6);
-        LinearLayout display=column(this);pad(display,6,6);display.setBackground(surface(0xff1d1d1d,0xff131313,0xff555555,5));
+        LinearLayout display=column(this);pad(display,6,6);display.setBackground(surface(0xff1d1d1d,0xff555555,5));
         if(RemoteWidgets.tablet){
             selectionTitle=label(this,"",10,SECONDARY);
             display.addView(selectionTitle,new LinearLayout.LayoutParams(-1,dp(15)));
         }
         current=label(this,"",13,GREEN);current.setTypeface(bold);current.setMaxLines(2);
         display.addView(current,new LinearLayout.LayoutParams(-1,-2));transport.addView(display,new LinearLayout.LayoutParams(-1,-2));
-        if(!director){space(transport,6);LinearLayout queueBox=column(this);pad(queueBox,6,6);queueBox.setBackground(surface(0xff1d1d1d,0xff131313,0xff555555,5));TextView caption=label(this,"Fila de espera",10,SECONDARY);caption.setTypeface(bold);queueBox.addView(caption,new LinearLayout.LayoutParams(-1,dp(15)));observerQueue=label(this,"—",13,YELLOW);observerQueue.setTypeface(bold);queueBox.addView(observerQueue,new LinearLayout.LayoutParams(-1,dp(20)));transport.addView(queueBox,new LinearLayout.LayoutParams(-1,-2));addObserverPlaylistDisplay();space(transport,6);information=centered("",10,GREEN,true);information.setBackground(surface(0xff101010,0xff101010,0xff444444,0));transport.addView(information,new LinearLayout.LayoutParams(-1,dp(25)));if(sidebarHidden&&!horizontalToolbar()){Button restore=new Button(this,"›",()->{sidebarHidden=false;buildWorkspace();});transport.addView(restore,new LinearLayout.LayoutParams(dp(44),dp(25)));}return;}
+        if(!director){space(transport,6);LinearLayout queueBox=column(this);pad(queueBox,6,6);queueBox.setBackground(surface(0xff1d1d1d,0xff555555,5));TextView caption=label(this,"Fila de espera",10,SECONDARY);caption.setTypeface(bold);queueBox.addView(caption,new LinearLayout.LayoutParams(-1,dp(15)));observerQueue=label(this,"—",13,YELLOW);observerQueue.setTypeface(bold);queueBox.addView(observerQueue,new LinearLayout.LayoutParams(-1,dp(20)));transport.addView(queueBox,new LinearLayout.LayoutParams(-1,-2));addObserverPlaylistDisplay();space(transport,6);information=centered("",10,GREEN,true);information.setBackground(surface(0xff101010,0xff444444,0));transport.addView(information,new LinearLayout.LayoutParams(-1,dp(25)));if(sidebarHidden&&!horizontalToolbar()){Button restore=new Button(this,"›",()->{sidebarHidden=false;buildWorkspace();});transport.addView(restore,new LinearLayout.LayoutParams(dp(44),dp(25)));}return;}
         LinearLayout buttons=row(this);
         buttons.setBaselineAligned(false);
         addTransportButtons(buttons,false);
@@ -401,6 +413,10 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         LinearLayout.LayoutParams numbersLayout=new LinearLayout.LayoutParams(-1,dp(32));
         numbersLayout.topMargin=dp(6);
         transport.addView(numbers,numbersLayout);
+        if (remote.mode.equals("director") && !tabletLayout()) {
+            auto = autoButton();
+            transport.addView(auto, new LinearLayout.LayoutParams(-1, dp(34)));
+        }
         addTransportProgress(transport);
     }
     private void addTransportProgress(LinearLayout panel) {
@@ -517,8 +533,19 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         });
         return all;
     }
+    private Button autoButton() {
+        Button button = new Button(this,"AUTO",() -> remote.action("toggleRegionAuto"));
+        button.setSingleLine();
+        button.setOnLongClickListener(view -> { RemoteQueueSettings.show(this); return true; });
+        return button;
+    }
     View buildSetlist(){setlistColumn=column(this);pad(setlistColumn,10,8);playlistButton=new Button(this,"",this::playlists);playlistButton.setOnLongClickListener(v->{playlistContext(v);return true;});playlistButton.setTextSize(12);playlistButton.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);playlistButton.trailingIcon("chevron.down");playlistButton.setContentDescription("Selecionar playlist");GradientDrawable playlistSurface=RemoteWidgets.panel(4);playlistSurface.setStroke(dp(.5f),0x73ffffff);playlistButton.setBackground(playlistSurface);setlistColumn.addView(playlistButton,new LinearLayout.LayoutParams(-1,dp(30)));space(setlistColumn,8);
-        LinearLayout searchLine=row(this);search=new EditText(this);search.setTextColor(TEXT);search.setSingleLine();search.setTextSize(16);search.setTypeface(regular);search.setHintTextColor(0xff666666);search.setHint("Pesquisar músicas");search.setBackground(surface(Color.BLACK,Color.BLACK,Color.TRANSPARENT,5));pad(search,8,6);search.setText(query);search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){query=s.toString();structure="";refreshStructure();}public void afterTextChanged(Editable e){}});searchLine.addView(search,new LinearLayout.LayoutParams(0,dp(36),1));auto=new Button(this,"AUTO",()->remote.action("toggleRegionAuto"));auto.setTextSize(9);auto.setSingleLine();pad(auto,2,0);LinearLayout.LayoutParams autoLp=new LinearLayout.LayoutParams(dp(40),dp(28));autoLp.setMargins(dp(6),0,0,0);if(remote.mode.equals("director"))searchLine.addView(auto,autoLp);setlistColumn.addView(searchLine);space(setlistColumn,8);if(remote.mode.equals("observer")){setlistColumn.removeAllViews();playlistButton=null;auto=null;search=null;}
+        LinearLayout searchLine=row(this);search=new EditText(this);search.setTextColor(TEXT);search.setSingleLine();search.setTextSize(16);search.setTypeface(regular);search.setHintTextColor(0xff666666);search.setHint("Pesquisar músicas");search.setBackground(surface(Color.BLACK,Color.TRANSPARENT,5));pad(search,8,6);search.setText(query);search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){query=s.toString();structure="";refreshStructure();}public void afterTextChanged(Editable e){}});searchLine.addView(search,new LinearLayout.LayoutParams(0,dp(36),1));if (remote.mode.equals("director") && tabletLayout()) {
+            auto = autoButton(); auto.setTextSize(9); pad(auto,2,0);
+            LinearLayout.LayoutParams autoLp = new LinearLayout.LayoutParams(dp(40),dp(28));
+            autoLp.leftMargin = dp(6); searchLine.addView(auto,autoLp);
+        }
+        setlistColumn.addView(searchLine);space(setlistColumn,8);if(remote.mode.equals("observer")){setlistColumn.removeAllViews();playlistButton=null;auto=null;search=null;}
         setlistScroll=new ScrollView(this);setlistScroll.setVerticalScrollBarEnabled(false);LinearLayout list=column(this);list.setTag("songs");setlistScroll.addView(list);setlistColumn.addView(setlistScroll,new LinearLayout.LayoutParams(-1,0,1));if(remote.mode.equals("director"))setlistColumn.addView(setlistControls());return setlistColumn;}
     View setlistControls(){LinearLayout row=row(this);pad(row,0,3);bypass=new Button(this,"ByPass",()->remote.action("toggleMultiLoopBypass"));live=new Button(this,"Live",()->remote.action("toggleSetlistLive"));Button parts=new Button(this,"Parts",()->{if(tabletLayout()){horizontalPartsShown=false;partsShown=!partsShown;buildWorkspace();}else choose(panel.equals("parts")?"setlist":"parts");});parts.style(GREEN,tabletLayout()?partsShown:panel.equals("parts"));for(Button b:new Button[]{bypass,live,parts}){b.setTextSize(11);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(26),1);lp.setMargins(dp(2),0,dp(2),0);row.addView(b,lp);}Button drawer=new Button(this,"⌄",()->{JSONObject r=visibleRegion;if(r==null)return;String id=RemoteModel.id(r,"id");if(!expanded.add(id))expanded.remove(id);structure="";refreshStructure();});drawer.style(GREEN,false);row.addView(drawer,new LinearLayout.LayoutParams(dp(30),dp(28)));return row;}
     View buildParts(){parts=new RemoteParts(this);return parts;}
@@ -630,7 +657,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         // Mixer touch views must survive unrelated setlist/marker packets and
         // equivalent JSON objects emitted with a different key order.
         StringBuilder mixerKey=new StringBuilder(project+"|"+panel);
-        for(JSONObject t:RemoteModel.list(RemoteModel.array(state,"tracks")))mixerKey.append(t.optString("id")).append(t.optString("name")).append(t.optString("color")).append(t.optString("instrumentIcon")).append(layout.height(RemoteModel.id(t,"id")));
+        for(JSONObject t:RemoteModel.list(RemoteModel.array(state,"tracks")))mixerKey.append(t.optString("id")).append(t.optString("name")).append(t.optString("color")).append(visibleTrackIcon(t)).append(layout.height(RemoteModel.id(t,"id")));
         if(!mixerStructure.equals(mixerKey.toString())&&trackColumn!=null&&trackColumn.isAttachedToWindow()){
             mixerStructure=mixerKey.toString();trackColumn.removeAllViews();trackRows.entrySet().removeIf(e->!e.getKey().equals("master"));int index=0;
             for(JSONObject t:RemoteModel.list(RemoteModel.array(state,"tracks"))){TrackRow row=new TrackRow(RemoteModel.id(t,"id"),++index);trackRows.put(row.id,row);trackColumn.addView(row,new LinearLayout.LayoutParams(-1,dp((float)layout.height(row.id))));}
@@ -641,7 +668,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         if(setlistScroll!=null&&setlistScroll.isAttachedToWindow()){
             LinearLayout list=(LinearLayout)setlistScroll.getChildAt(0);list.removeAllViews();songRows.clear();int index=0;
             for(JSONObject region:RemoteModel.list(RemoteModel.array(state,"regions"))){String id=RemoteModel.id(region,"id");
-                for(JSONObject block:RemoteModel.list(RemoteModel.array(state,"setlistBlocks")))if(RemoteModel.same(RemoteModel.id(block,"beforeRegion"),id)){LinearLayout header=row(this);pad(header,8,0);if(block.optBoolean("symbol",true)){TextView arrow=label(this,"⟶",24,YELLOW);header.addView(arrow,new LinearLayout.LayoutParams(dp(48),dp(26)));}TextView nameLabel=label(this,block.optString("name"),13,rgb(block.optLong("nameColor",0x69ed91)));nameLabel.setTypeface(RemoteWidgets.setlistFace(MainActivity.this, state.optInt("setlistFontStyle")));nameLabel.setMaxLines(1);nameLabel.setEllipsize(TextUtils.TruncateAt.END);header.addView(nameLabel,new LinearLayout.LayoutParams(0,-1,1));int color=rgb(block.optLong("color"));header.setBackground(surface(blend(0xff222222,color,.15f),blend(0xff222222,color,.15f),color,3));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(26));lp.setMargins(dp(3),dp(3),dp(3),dp(2));list.addView(header,lp);}
+                for(JSONObject block:RemoteModel.list(RemoteModel.array(state,"setlistBlocks")))if(RemoteModel.same(RemoteModel.id(block,"beforeRegion"),id)){LinearLayout header=row(this);pad(header,8,0);if(block.optBoolean("symbol",true)){TextView arrow=label(this,"⟶",24,YELLOW);header.addView(arrow,new LinearLayout.LayoutParams(dp(48),dp(26)));}TextView nameLabel=label(this,block.optString("name"),13,rgb(block.optLong("nameColor",0x69ed91)));nameLabel.setTypeface(RemoteWidgets.setlistFace(MainActivity.this, state.optInt("setlistFontStyle")));nameLabel.setMaxLines(1);nameLabel.setEllipsize(TextUtils.TruncateAt.END);header.addView(nameLabel,new LinearLayout.LayoutParams(0,-1,1));int color=rgb(block.optLong("color"));header.setBackground(surface(blend(0xff222222,color,.15f),color,3));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(26));lp.setMargins(dp(3),dp(3),dp(3),dp(2));list.addView(header,lp);}
                 index++;if(matches(region)){SongRow row=new SongRow(region,index,false);songRows.add(row);list.addView(row,new LinearLayout.LayoutParams(-1,dp(42*listScale())));}
                 if(expanded.contains(id)){
                     SongRow previous=null;
@@ -669,7 +696,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         if(old!=null&&signature.equals(projectLoadingSignature))return;if(old!=null)root.removeView(old);
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);
         FrameLayout overlay=new FrameLayout(this);overlay.setTag("project-loading");projectLoadingSignature=signature;overlay.setBackgroundColor(0xb3000000);overlay.setClickable(true);overlay.setFocusableInTouchMode(true);
-        LinearLayout card=column(this);card.setGravity(Gravity.CENTER_HORIZONTAL);pad(card,24,24);card.setBackground(surface(0xff292929,0xff202020,0x6669ed91,16));
+        LinearLayout card=column(this);card.setGravity(Gravity.CENTER_HORIZONTAL);pad(card,24,24);card.setBackground(surface(0xff292929,0x6669ed91,16));
         if(!opening.phase.equals("failed")){ProgressBar spinner=new ProgressBar(this);spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(GREEN));card.addView(spinner,new LinearLayout.LayoutParams(dp(28),dp(28)));space(card,16);}
         card.addView(centered(opening.phase.equals("failed")?"Não foi possível abrir o projeto":"Carregando projeto…",20,TEXT,true));space(card,12);
         if(!opening.name.isEmpty()){card.addView(centered(opening.name,16,GREEN,false));space(card,12);}
@@ -682,7 +709,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         closeDialog();cue.clear();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);
         for(int i=0;i<root.getChildCount();i++)root.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         FrameLayout overlay=new FrameLayout(this);overlay.setTag("connection");overlay.setBackgroundColor(0xa6000000);overlay.setClickable(true);overlay.setFocusableInTouchMode(true);
-        LinearLayout card=column(this);card.setGravity(Gravity.CENTER_HORIZONTAL);pad(card,28,28);float brightness=tabletLayout()?.72f:1;card.setBackground(surface(gray(.16f*brightness),gray(.105f*brightness),0x6669ed91,16));
+        LinearLayout card=column(this);card.setGravity(Gravity.CENTER_HORIZONTAL);pad(card,28,28);float brightness=tabletLayout()?.72f:1;card.setBackground(surface(gray(.16f*brightness),0x6669ed91,16));
         ProgressBar spinner=new ProgressBar(this);spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(GREEN));card.addView(spinner,new LinearLayout.LayoutParams(dp(25),dp(25)));space(card,16);
         card.addView(centered("Waiting for reconnection",20,TEXT,true));space(card,16);card.addView(centered(remote.peerName,17,GREEN,false));space(card,16);
         card.addView(centered("Open CatLive and enable Remote on your PC.",16,SECONDARY,false));space(card,16);
@@ -740,7 +767,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
     void buildTabletTransport(){
         LinearLayout middle=column(this);
         pad(middle,6,3);
-        middle.setBackground(RemoteWidgets.surface(0xff262626,0xff151515,0xff505050,7));
+        middle.setBackground(RemoteWidgets.surface(0xff262626,0xff505050,7));
         transport.addView(middle,new LinearLayout.LayoutParams(-1,-2));
         FrameLayout display=new FrameLayout(this);
         middle.addView(display,new LinearLayout.LayoutParams(-1,dp(49)));
@@ -827,7 +854,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
     private LinearLayout tabletTransportGroup(LinearLayout controls,int width,float weight) {
         LinearLayout group=row(this);
         group.setGravity(Gravity.CENTER_VERTICAL);
-        group.setBackground(RemoteWidgets.surface(0xff353535,0xff303030,0xff505050,6));
+        group.setBackground(RemoteWidgets.surface(0xff353535,0xff505050,6));
         LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(width),dp(44),weight);
         size.rightMargin=dp(6);
         controls.addView(group,size);
@@ -911,7 +938,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout root = column(this);
         pad(root, 18, 12);
-        root.setBackground(surface(0xff292929, 0xff242424, 0xff525252, 14));
+        root.setBackground(surface(0xff292929, 0xff525252, 14));
         LinearLayout title = row(this);
         TextView name = label(this, "Patch · " + trackName, 16, TEXT);
         name.setTypeface(bold);
@@ -999,6 +1026,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
     final class TrackRow extends LinearLayout {
         final String id;final int index;final Paint boundaryPaint=new Paint();LinearLayout strip,controls,line;TextView title,volumeReadout;Fader volume,pan;Button mute,solo,mono;RemoteIcons.IconView iconView;RemoteGroupGuide groupGuide;
         int stripeColor;
+        Integer lastStripColor;
         TrackRow(String id,int index){super(MainActivity.this);this.id=id;this.index=index;setOrientation(HORIZONTAL);if(id!=null){groupGuide=new RemoteGroupGuide(MainActivity.this);addView(groupGuide,new LinearLayout.LayoutParams(0,-1));}strip=column(MainActivity.this);strip.setGravity(Gravity.CENTER_VERTICAL);pad(strip,TRACK_ROW_PADDING,id==null?2:3);addView(strip,new LinearLayout.LayoutParams(0,-1,1));
             final boolean compactMaster = id == null && tabletLayout();
             final int buttonHeight = compactMaster ? 24 : 28;
@@ -1069,8 +1097,14 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
             if(track!=null&&track.optBoolean("silenced")){int gray=(Color.red(color)+Color.green(color)+Color.blue(color))/3;color=Color.rgb(gray,gray,gray);}
             boolean emphasized=track!=null&&track.optBoolean("emphasized");
             int background=stripe?(emphasized?blend(surface,Color.WHITE,.16f):surface):blend(0xff1d1d1d,color,emphasized?.65f:.50f);
-            setBackgroundColor(id==null?background:0xff1d1d1d);strip.setBackgroundColor(background);iconView.setBackgroundColor(background);if(groupGuide!=null)groupGuide.update(RemoteModel.array(state,"tracks"),id);
-            title.setText(id==null?"Master":String.format(Locale.US,"%02d  %s",index,track.optString("name")));iconView.update(id==null?"":track.optString("instrumentIcon",""));title.setTextColor(stripe?Color.WHITE:rgb(id==null?state.optLong("masterNameColor",0xffffff):track.optLong("nameColor",0xffffff)));
+            if (lastStripColor == null || lastStripColor != background) {
+                lastStripColor = background;
+                setBackgroundColor(id == null ? background : 0xff1d1d1d);
+                strip.setBackgroundColor(background);
+                iconView.setBackgroundColor(Color.TRANSPARENT);
+            }
+            if(groupGuide!=null)groupGuide.update(RemoteModel.array(state,"tracks"),id);
+            title.setText(id==null?"Master":String.format(Locale.US,"%02d  %s",index,track.optString("name")));iconView.update(visibleTrackIcon(track));title.setTextColor(stripe?Color.WHITE:rgb(id==null?state.optLong("masterNameColor",0xffffff):track.optLong("nameColor",0xffffff)));
             double gain=id==null?state.optDouble("masterVolume",1):track.optDouble("volume",1);volume.update(gain);volumeReadout.setText(volume.value<=0?"−∞":String.format(Locale.US,"%+.1f",20*Math.log10(volume.value)));if(pan!=null){pan.update(id==null?state.optDouble("masterPan",0):track.optDouble("pan"));pan.setEnabled(id!=null||state.has("masterPan"));}
             mute.trackStyle(0xffff3b30,id==null?state.optBoolean("masterMute"):track.optBoolean("mute"));solo.trackStyle(YELLOW,id==null?state.optBoolean("masterSolo"):track.optBoolean("solo"));if(mono!=null){mono.setText(state.optBoolean("masterMono")?"Mono":"Estéreo");mono.style(GREEN,state.optBoolean("masterMono"));}
 
@@ -1083,16 +1117,17 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
             setOnGenericMotionListener((v,e)->{if(e.isFromSource(android.view.InputDevice.SOURCE_MOUSE)&&(e.getButtonState()&MotionEvent.BUTTON_SECONDARY)!=0){regionMenu(this,region);return true;}return false;});
         }
         @Override protected void onDraw(Canvas c){
-            boolean active=state.optBoolean("playing")&&RemoteModel.same(RemoteModel.activeEntry(state),id),queue=state.optBoolean("playing")&&RemoteModel.same(RemoteModel.queuedEntry(state),id),selected=RemoteModel.showsSetlistSelection(state)&&RemoteModel.same(RemoteModel.id(state,"focusedRegion"),id);
-            int top=active?0xff8b2026:queue?0xffa84b13:selected?0xff2457a9:0xff282828,bottom=active?0xff4c171c:queue?0xff572808:selected?0xff152b58:0xff1b1b1b;
+            boolean inQueue=RemoteModel.same(RemoteModel.queuedEntry(state),id);
+            boolean active=state.optBoolean("playing")&&RemoteModel.same(RemoteModel.activeEntry(state),id),queue=state.optBoolean("playing")&&inQueue,selected=RemoteModel.showsSetlistSelection(state)&&RemoteModel.same(RemoteModel.id(state,"focusedRegion"),id);
+            int rowColor=active?0xff8b2026:queue?0xffa84b13:selected?0xff2457a9:0xff282828;
             String source=RemoteModel.id(region,"sourceRegionId");if(source.isEmpty())source=id;boolean played=false;for(int i=0;i<RemoteModel.array(state,"playedLiveRegionIDs").length();i++)if(RemoteModel.same(source,RemoteModel.array(state,"playedLiveRegionIDs").optString(i)))played=true;
-            if(played&&!active&&!queue&&!selected){top=0xff451010;bottom=0xff300b0b;}
+            if(played&&!active&&!queue&&!selected){rowColor=0xff451010;}
             if(child){paint.setColor(0xb369ed91);paint.setStrokeWidth(dp(1));c.drawLine(dp(8),0,dp(8),drawerContinues?getHeight():getHeight()/2f,paint);c.drawLine(dp(8),getHeight()/2f,dp(19),getHeight()/2f,paint);}
-            RectF bounds=new RectF(dp(child?23:3),dp(2),getWidth()-dp(3),getHeight()-dp(2));paint.setColor(Color.WHITE);paint.setShader(new LinearGradient(0,0,0,getHeight(),top,bottom,Shader.TileMode.CLAMP));c.drawRoundRect(bounds,dp(5),dp(5),paint);paint.setShader(null);
+            RectF bounds=new RectF(dp(child?23:3),dp(2),getWidth()-dp(3),getHeight()-dp(2));paint.setColor(rowColor);c.drawRoundRect(bounds,dp(5),dp(5),paint);
             paint.setColor(rgb(region.optLong("color",0x69ed91)));c.drawRect(dp(child?30:10),dp(9),dp(child?33:13),getHeight()-dp(9),paint);
             float x=dp(child?42:22),y=getHeight()/2f;paint.setTypeface(regular);paint.setTextSize(dp(10*listScale()));paint.setColor(SECONDARY);if(index>0){c.drawText(String.format(Locale.US,"%02d",index),x,y+dp(4),paint);x+=dp(27);}
             float right=getWidth()-dp(8);paint.setTypeface(bold);paint.setTextSize(dp(10*listScale()));paint.setColor(TEXT);String dur=RemoteModel.duration(Math.ceil(region.optDouble("end")-(active?state.optDouble("position"):region.optDouble("start"))));float dw=paint.measureText(dur);c.drawText(dur,right-dw,y+dp(4),paint);
-            paint.setTextSize(dp(13*listScale()));paint.setTypeface(RemoteWidgets.setlistFace(MainActivity.this, state.optInt("setlistFontStyle")));paint.setColor(rgb(region.optLong("nameColor",child?0xffeb3b:0xffffff)));paint.setStrikeThruText(played);
+            paint.setTextSize(dp(13*listScale()));paint.setTypeface(RemoteWidgets.setlistFace(MainActivity.this, state.optInt("setlistFontStyle")));paint.setColor(selected || active || inQueue ? Color.BLACK : rgb(region.optLong("nameColor",child?0xffeb3b:0xffffff)));paint.setStrikeThruText(played);
             String name=region.optString("name");if(!child&&!RemoteModel.children(state,id).isEmpty())name=(expanded.contains(id)?"▾ ":"▸ ")+name;
             float available=right-dw-dp(12)-x;CharSequence text=TextUtils.ellipsize(name,new TextPaint(paint),Math.max(dp(20),available),TextUtils.TruncateAt.END);c.drawText(text.toString(),x,y+dp(4),paint);paint.setStrikeThruText(false);
             if(active||queue){double fraction;if(active){double duration=region.optDouble("end")-region.optDouble("start");fraction=(displayPosition()-region.optDouble("start"))/Math.max(.001,duration);}else{double start=state.optDouble("queueStartedAt",displayPosition()),end=state.optDouble("playbackEnd",start);fraction=(end-displayPosition())/Math.max(.001,end-start);}paint.setColor(active?GREEN:YELLOW);c.drawRect(bounds.left,bounds.bottom-dp(2),bounds.left+(bounds.width()*(float)Math.max(0,Math.min(1,fraction))),bounds.bottom,paint);}
@@ -1102,14 +1137,19 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
     }
     List<String> regionMenuChoices(JSONObject region){
         String id=RemoteModel.id(region,"id");
-        if(RemoteModel.children(state,id).isEmpty())return Collections.emptyList();
-        return Collections.singletonList(expanded.contains(id)?"Fechar gaveta":"Abrir gaveta");
+        List<String> choices = new ArrayList<>();
+        if (!RemoteModel.children(state,id).isEmpty()) choices.add(expanded.contains(id)?"Fechar gaveta":"Abrir gaveta");
+        if (region.has("initSelection")) choices.add("Config Init");
+        return choices;
     }
     void regionMenu(View anchor,JSONObject region){
         if(!remote.mode.equals("director")&&!remote.mode.equals("observer"))return;
         String id=RemoteModel.id(region,"id");List<String> names=regionMenuChoices(region);
         if(names.isEmpty())return;
-        menu(anchor,names.toArray(new String[0]),index->{if(!expanded.add(id))expanded.remove(id);structure="";refreshStructure();});
+        menu(anchor,names.toArray(new String[0]),index -> {
+            if ("Config Init".equals(names.get(index))) RemoteQueueSettings.region(this, region);
+            else { if(!expanded.add(id)) expanded.remove(id); structure=""; refreshStructure(); }
+        });
     }
     void editRegion(JSONObject region){LinearLayout body=column(this);EditText name=edit(region.optString("name"),false);body.addView(name);int initial=(int)region.optLong("color",0x69ed91);final int[] color={initial};View sample=new View(this);sample.setBackgroundColor(rgb(initial));body.addView(sample,new LinearLayout.LayoutParams(-1,dp(14)));final SeekBar[] bars=new SeekBar[3];for(int i=0;i<3;i++){final int channel=i;LinearLayout row=row(this);TextView label=label(this,new String[]{"R","G","B"}[i],14,TEXT);row.addView(label,new LinearLayout.LayoutParams(dp(25),dp(40)));SeekBar bar=new SeekBar(this);bars[i]=bar;bar.setMax(255);bar.setProgress((initial>>(16-i*8))&255);bar.setProgressTintList(android.content.res.ColorStateList.valueOf(new int[]{RED,GREEN,BLUE}[i]));row.addView(bar,new LinearLayout.LayoutParams(0,dp(40),1));bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar b,int v,boolean user){if(!user)return;color[0]=(bars[0].getProgress()<<16)|(bars[1].getProgress()<<8)|bars[2].getProgress();sample.setBackgroundColor(rgb(color[0]));}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});body.addView(row);}
         LinearLayout colors=row(this);for(int c:new int[]{0xf44336,0xff9800,0xffdc52,0x69ed91,0x2d86ff,0xa128c3,0xffffff}){Button swatch=new Button(this,"",()->{color[0]=c;for(int j=0;j<3;j++)bars[j].setProgress((c>>(16-j*8))&255);sample.setBackgroundColor(rgb(c));});swatch.setBackgroundColor(rgb(c));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(30),1);lp.setMargins(dp(3),dp(8),dp(3),dp(8));colors.addView(swatch,lp);}body.addView(colors);dialog("Editar região",body,"Salvar",()->{String text=name.getText().toString().trim();if(!text.isEmpty())remote.command("editRegion",RemoteModel.id(region,"id"),color[0],text,null,null);});}
@@ -1131,13 +1171,13 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         for(Button button:new Button[]{noticeSend,noticeClear}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(44));lp.rightMargin=dp(8);actions.addView(button,lp);}body.addView(actions);space(body,8);
         LinearLayout pins=row(this);noticePin.leadingIcon("pin");LinearLayout.LayoutParams pinLayout=new LinearLayout.LayoutParams(-2,dp(44));pinLayout.rightMargin=dp(8);pins.addView(noticePin,pinLayout);
         noticePinStopped=new Button(this,"Pin while transport is stopped",()->{JSONObject n=state.optJSONObject("notices");if(n!=null&&n.has("pinWhenStopped"))remote.command("noticePinStopped",null,noticeSlot,noticeEditor.getText().toString(),null,!n.optBoolean("pinWhenStopped"));});noticePinStopped.setMaxLines(2);pins.addView(noticePinStopped,new LinearLayout.LayoutParams(0,dp(44),1));body.addView(pins);space(body,60);
-        LinearLayout slots=row(this);slots.setBackground(surface(0xff454548,0xff454548,Color.TRANSPARENT,16));
+        LinearLayout slots=row(this);slots.setBackground(surface(0xff454548,Color.TRANSPARENT,16));
         for(int i=0;i<4;i++){final int slot=i-1;Button button=new Button(this,i==0?"Global":"Recado "+i,()->selectNoticeSlot(slot));button.setTextSize(13);button.setSingleLine();pad(button,2,0);noticeSlots[i]=button;slots.addView(button,new LinearLayout.LayoutParams(0,dp(32),1));}body.addView(slots);space(body,8);
         noticeEditor=edit(globalNoticeDraft,false);noticeEditor.setSingleLine(false);noticeEditor.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);noticeEditor.setGravity(Gravity.TOP|Gravity.START);noticeEditor.setSelectAllOnFocus(false);noticeEditor.setFilters(new InputFilter[]{(source,start,end,dest,dstart,dend)->{
             String before=dest.subSequence(0,dstart).toString(),after=dest.subSequence(dend,dest.length()).toString(),insert=source.subSequence(start,end).toString();int limit=insert.length();
             while(limit>0&&(before+insert.substring(0,limit)+after).codePointCount(0,(before+insert.substring(0,limit)+after).length())>500)limit=insert.offsetByCodePoints(limit,-1);
             return limit==insert.length()?null:insert.substring(0,limit);
-        }});noticeEditor.setBackground(surface(0xff101010,0xff101010,0xff343434,6));noticeEditor.setPadding(dp(8),dp(8),dp(8),dp(8));body.addView(noticeEditor,new LinearLayout.LayoutParams(-1,dp(160)));space(body,8);
+        }});noticeEditor.setBackground(surface(0xff101010,0xff343434,6));noticeEditor.setPadding(dp(8),dp(8),dp(8),dp(8));body.addView(noticeEditor,new LinearLayout.LayoutParams(-1,dp(160)));space(body,8);
         LinearLayout detail=row(this);noticeCount=label(this,"0 / 500",12,SECONDARY);detail.addView(noticeCount,new LinearLayout.LayoutParams(0,dp(24),1));noticeSave=new Button(this,"Salvar recado",()->remote.command("noticeSaveTemplate",null,noticeSlot,noticeEditor.getText().toString(),null,null));noticeSave.setTextColor(GREEN);noticeSave.setBackgroundColor(Color.TRANSPARENT);detail.addView(noticeSave);body.addView(detail);space(body,12);
         noticeEditor.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence t,int a,int c,int f){}public void onTextChanged(CharSequence t,int a,int b,int c){if(noticeSlot<0)globalNoticeDraft=t.toString();refreshNotices();}public void afterTextChanged(Editable e){}});
         noticeSlot=-1;refreshNotices();ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.addView(body);return scroll;
@@ -1145,9 +1185,9 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
     void selectNoticeSlot(int slot){noticeSlot=slot;JSONObject notices=state.optJSONObject("notices");noticeEditor.setText(slot<0?globalNoticeDraft:RemoteModel.array(notices,"templates").optString(slot,""));noticeEditor.setSelection(noticeEditor.length());refreshNotices();}
     void refreshNotices(){
         if(noticeEditor==null)return;JSONObject notices=state.optJSONObject("notices");boolean pinned=notices!=null&&notices.optBoolean("pinned");noticeRemaining.setText(pinned?"∞":(notices==null?0:notices.optInt("remaining"))+"s");
-        String draft=noticeEditor.getText().toString();noticeCount.setText(draft.codePointCount(0,draft.length())+" / 500");noticeSend.setEnabled(!draft.trim().isEmpty()||noticeSlot>=0&&RemoteModel.array(notices,"imageSlots").optBoolean(noticeSlot));noticeSend.setAlpha(1);noticeClear.setEnabled(notices!=null&&notices.optBoolean("active"));noticePin.setTextColor(pinned?YELLOW:TEXT);noticePin.setBackground(surface(0xff4d4d4d,0xff4d4d4d,Color.TRANSPARENT,6));noticeSave.setVisibility(noticeSlot>=0?View.VISIBLE:View.GONE);
-        boolean pinStopped=notices!=null&&notices.optBoolean("pinWhenStopped");noticePinStopped.setVisibility(notices!=null&&notices.has("pinWhenStopped")?View.VISIBLE:View.GONE);noticePinStopped.setTextColor(pinStopped?YELLOW:TEXT);noticePinStopped.setBackground(surface(0xff4d4d4d,0xff4d4d4d,Color.TRANSPARENT,6));noticePinStopped.setEnabled(pinStopped||noticeSend.isEnabled());
-        for(int i=0;i<4;i++)noticeSlots[i].setBackground(surface(i==noticeSlot+1?0xff77777b:0xff454548,i==noticeSlot+1?0xff77777b:0xff454548,Color.TRANSPARENT,16));
+        String draft=noticeEditor.getText().toString();noticeCount.setText(draft.codePointCount(0,draft.length())+" / 500");noticeSend.setEnabled(!draft.trim().isEmpty()||noticeSlot>=0&&RemoteModel.array(notices,"imageSlots").optBoolean(noticeSlot));noticeSend.setAlpha(1);noticeClear.setEnabled(notices!=null&&notices.optBoolean("active"));noticePin.setTextColor(pinned?YELLOW:TEXT);noticePin.setBackground(surface(0xff4d4d4d,Color.TRANSPARENT,6));noticeSave.setVisibility(noticeSlot>=0?View.VISIBLE:View.GONE);
+        boolean pinStopped=notices!=null&&notices.optBoolean("pinWhenStopped");noticePinStopped.setVisibility(notices!=null&&notices.has("pinWhenStopped")?View.VISIBLE:View.GONE);noticePinStopped.setTextColor(pinStopped?YELLOW:TEXT);noticePinStopped.setBackground(surface(0xff4d4d4d,Color.TRANSPARENT,6));noticePinStopped.setEnabled(pinStopped||noticeSend.isEnabled());
+        for(int i=0;i<4;i++)noticeSlots[i].setBackground(surface(i==noticeSlot+1?0xff77777b:0xff454548,Color.TRANSPARENT,16));
     }
     void timer(){RemoteTimerPanel.show(this);}
     private void refreshBattery(){
@@ -1189,16 +1229,39 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         blink.start();
     }
 
+    private RemoteTPPreferences lyricProfiles;
+    RemoteTPPreferences lyricProfiles() {
+        if (lyricProfiles == null) lyricProfiles = new RemoteTPPreferences(this);
+        return lyricProfiles;
+    }
+    private void showLyricSettings(int index) {
+        JSONObject host = null;
+        if (state != null) {
+            for (JSONObject panel : RemoteModel.list(RemoteModel.array(state, "teleprompters"))) {
+                if (panel.optInt("index") == index) host = panel.optJSONObject("settings");
+            }
+        }
+        lyricProfiles().edit(remote.mode, index, host, () -> { if (tp != null) tp.invalidate(); });
+    }
     void settings(){showSettings(false);}
     void showSettings(boolean actions){
         closeDialog();Dialog d=new RemoteKeyboard.KeyboardDialog(this);activeDialog=d;d.requestWindowFeature(Window.FEATURE_NO_TITLE);LinearLayout body=column(this);pad(body,20,20);body.setBackground(RemoteWidgets.panel(16));LinearLayout heading=row(this);TextView name=label(this,"Configurações",17,TEXT);name.setTypeface(bold);heading.addView(name,new LinearLayout.LayoutParams(0,dp(32),1));Button x=new Button(this,"×",d::dismiss);x.setBackgroundColor(Color.TRANSPARENT);heading.addView(x,new LinearLayout.LayoutParams(dp(28),dp(28)));body.addView(heading);space(body,20);
         if(!remote.mode.equals("observer")){LinearLayout tabs=row(this);Button general=new Button(this,"General",()->showSettings(false)),mappings=new Button(this,"Actions",()->showSettings(true));general.style(TEXT,!actions);mappings.style(TEXT,actions);tabs.addView(general,new LinearLayout.LayoutParams(0,dp(32),1));tabs.addView(mappings,new LinearLayout.LayoutParams(0,dp(32),1));body.addView(tabs);space(body,20);}
-        if(actions){ScrollView scroll=new ScrollView(this);LinearLayout list=column(this);scroll.addView(list);body.addView(scroll,new LinearLayout.LayoutParams(-1,Math.min(dp(430),(int)(getResources().getDisplayMetrics().heightPixels*.58))));for(String action:RemoteMidi.ACTIONS){LinearLayout card=column(this);pad(card,10,10);card.setBackground(surface(0xff1d1d1d,0xff131313,0x19ffffff,6));card.addView(label(this,RemoteMidi.title(action),14,TEXT));TextView binding=label(this,midi.label(action),12,SECONDARY);card.addView(binding);LinearLayout buttons=row(this);Button learn=new Button(this,"Learn MIDI",()->{midi.learning=action.equals(midi.learning)?null:action;binding.setText(action.equals(midi.learning)?RemoteText.ui("Waiting for MIDI…"):midi.label(action));});buttons.addView(learn,new LinearLayout.LayoutParams(0,dp(34),1));Button clear=new Button(this,"Clear",()->{midi.clear(action);binding.setText("—");});buttons.addView(clear,new LinearLayout.LayoutParams(0,dp(34),1));card.addView(buttons);list.addView(card);space(list,12);}}
+        if(actions){ScrollView scroll=new ScrollView(this);LinearLayout list=column(this);scroll.addView(list);body.addView(scroll,new LinearLayout.LayoutParams(-1,Math.min(dp(430),(int)(getResources().getDisplayMetrics().heightPixels*.58))));for(String action:RemoteMidi.ACTIONS){LinearLayout card=column(this);pad(card,10,10);card.setBackground(surface(0xff1d1d1d,0x19ffffff,6));card.addView(label(this,RemoteMidi.title(action),14,TEXT));TextView binding=label(this,midi.label(action),12,SECONDARY);card.addView(binding);LinearLayout buttons=row(this);Button learn=new Button(this,"Learn MIDI",()->{midi.learning=action.equals(midi.learning)?null:action;binding.setText(action.equals(midi.learning)?RemoteText.ui("Waiting for MIDI…"):midi.label(action));});buttons.addView(learn,new LinearLayout.LayoutParams(0,dp(34),1));Button clear=new Button(this,"Clear",()->{midi.clear(action);binding.setText("—");});buttons.addView(clear,new LinearLayout.LayoutParams(0,dp(34),1));card.addView(buttons);list.addView(card);space(list,12);}}
         else {
             body.addView(label(this, "Language", 13, TEXT));
             space(body, 10);
             body.addView(languageSelector());
             space(body, 15);
+            if(!remote.mode.equals("notices")){
+                body.addView(label(this,"Teleprompter settings",13,TEXT));
+                LinearLayout panels=row(this);
+                for(int panel=1;panel<=2;panel++){
+                    final int index=panel;
+                    panels.addView(new Button(this,"TP-"+index,()->showLyricSettings(index)),new LinearLayout.LayoutParams(0,dp(36),1));
+                }
+                body.addView(panels);space(body,12);
+            }
             body.addView(label(this, "Receive Audio Transmitter", 13, TEXT));
             LinearLayout audio = row(this);
             Button enabled = new Button(this, "Enabled", () -> { remote.setReceivesMainAudio(true); showSettings(false); });
@@ -1216,10 +1279,10 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
     void navigateSong(int delta){List<JSONObject> songs=RemoteModel.list(RemoteModel.array(state,"regions"));if(songs.isEmpty())return;int at=-1;String id=RemoteModel.id(state,"focusedRegion");for(int i=0;i<songs.size();i++)if(RemoteModel.same(RemoteModel.id(songs.get(i),"id"),id))at=i;at=Math.max(0,Math.min(songs.size()-1,at+delta));remote.action("selectRegion",RemoteModel.id(songs.get(at),"id"),0);}
     void navigatePart(int delta){List<JSONObject> markers=new ArrayList<>();JSONObject r=RemoteModel.gridRegion(state);for(JSONObject m:RemoteModel.list(RemoteModel.array(state,"markers")))if(m.optBoolean("section")&&(r==null||(m.optDouble("position")>=r.optDouble("start")&&m.optDouble("position")<r.optDouble("end"))))markers.add(m);if(markers.isEmpty())return;String current=RemoteModel.id(state.optJSONObject("sectionPlayback"),"queuedMarker");int at=-1;for(int i=0;i<markers.size();i++)if(RemoteModel.same(RemoteModel.id(markers.get(i),"id"),current))at=i;at=Math.max(0,Math.min(markers.size()-1,at+delta));remote.action("queueSection",RemoteModel.id(markers.get(at),"id"),0);}
     @Override public boolean onKeyDown(int code,KeyEvent e){if(getCurrentFocus() instanceof EditText||state==null||!remote.mode.equals("director"))return super.onKeyDown(code,e);if(e.getRepeatCount()>0)return true;if(code==KeyEvent.KEYCODE_SPACE){remote.action(state.optBoolean("playing")?"stop":"play");return true;}if(code==KeyEvent.KEYCODE_TAB){if(!panel.equals("setlist"))choose("setlist");if(search!=null)search.setVisibility(search.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);return true;}if(code==KeyEvent.KEYCODE_DPAD_UP||code==KeyEvent.KEYCODE_DPAD_DOWN){int delta=code==KeyEvent.KEYCODE_DPAD_UP?-1:1;if(e.isCtrlPressed()||e.isMetaPressed())midiAction(delta<0?"playlistUp":"playlistDown");else if(panel.equals("parts"))navigatePart(delta);else navigateSong(delta);return true;}return super.onKeyDown(code,e);}
-    View languageSelector(){LinearLayout languages=row(this);languages.setBackground(surface(0xff454548,0xff454548,Color.TRANSPARENT,8));Button en=new Button(this,"English",()->changeLanguage("en")),pt=new Button(this,"Português",()->changeLanguage("pt-BR"));en.setBackground(surface(RemoteText.language.equals("en")?0xff77777b:0xff454548,RemoteText.language.equals("en")?0xff77777b:0xff454548,Color.TRANSPARENT,8));pt.setBackground(surface(RemoteText.language.equals("pt-BR")?0xff77777b:0xff454548,RemoteText.language.equals("pt-BR")?0xff77777b:0xff454548,Color.TRANSPARENT,8));languages.addView(en,new LinearLayout.LayoutParams(0,dp(36),1));languages.addView(pt,new LinearLayout.LayoutParams(0,dp(36),1));return languages;}
+    View languageSelector(){LinearLayout languages=row(this);languages.setBackground(surface(0xff454548,Color.TRANSPARENT,8));Button en=new Button(this,"English",()->changeLanguage("en")),pt=new Button(this,"Português",()->changeLanguage("pt-BR"));en.setBackground(surface(RemoteText.language.equals("en")?0xff77777b:0xff454548,Color.TRANSPARENT,8));pt.setBackground(surface(RemoteText.language.equals("pt-BR")?0xff77777b:0xff454548,Color.TRANSPARENT,8));languages.addView(en,new LinearLayout.LayoutParams(0,dp(36),1));languages.addView(pt,new LinearLayout.LayoutParams(0,dp(36),1));return languages;}
     void changeLanguage(String language){RemoteText.choose(this,language);closeDialog();if(screen.equals("workspace"))buildWorkspace();else if(screen.equals("welcome"))showWelcome();else showHome();}
     void input(String title,String value,boolean number,Consumer<String> save){EditText field=edit(value,number);dialog(title,field,"Aplicar",()->save.accept(field.getText().toString()));field.requestFocus();field.selectAll();handler.postDelayed(()->{if(field.isAttachedToWindow()&&field.hasFocus())((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(field,InputMethodManager.SHOW_IMPLICIT);},180);}
-    EditText edit(String value,boolean number){EditText e=new EditText(this);e.setText(value);e.setTypeface(regular);e.setTextColor(TEXT);e.setHintTextColor(SECONDARY);e.setTextSize(18);e.setSingleLine();e.setSelectAllOnFocus(true);pad(e,10,8);e.setBackground(surface(0xff1d1d1d,0xff171717,0xff548942,7));if(number)e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);return e;}
+    EditText edit(String value,boolean number){EditText e=new EditText(this);e.setText(value);e.setTypeface(regular);e.setTextColor(TEXT);e.setHintTextColor(SECONDARY);e.setTextSize(18);e.setSingleLine();e.setSelectAllOnFocus(true);pad(e,10,8);e.setBackground(surface(0xff1d1d1d,0xff548942,7));if(number)e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);return e;}
     void confirm(String title,String message,String yes,Runnable run){TextView text=label(this,message,16,TEXT);dialog(title,text,yes,run);}
     void dialog(String title,View body,String positive,Runnable action){
         closeDialog();Dialog d=new RemoteKeyboard.KeyboardDialog(this);activeDialog=d;d.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -1230,7 +1293,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
             if(MeasureSpec.getMode(heightSpec)!=MeasureSpec.UNSPECIFIED)limit=Math.min(limit,MeasureSpec.getSize(heightSpec));
             super.onMeasure(widthSpec,MeasureSpec.makeMeasureSpec(limit,MeasureSpec.AT_MOST));
         }};
-        box.setOrientation(LinearLayout.VERTICAL);pad(box,18,18);box.setBackground(surface(0xff343434,0xff222222,0xff686868,20));
+        box.setOrientation(LinearLayout.VERTICAL);pad(box,18,18);box.setBackground(surface(0xff343434,0xff686868,20));
         TextView heading=label(this,title,18,TEXT);heading.setTypeface(bold);box.addView(heading,new LinearLayout.LayoutParams(-1,dp(42)));
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.addView(body);box.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout buttons=row(this);Button cancel=new Button(this,"Cancelar",d::dismiss);Button ok=new Button(this,positive,()->{hideKeyboard(body);d.dismiss();action.run();});ok.style(GREEN,true);
@@ -1241,5 +1304,18 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
     }
     void closeDialog(){if(activeDialog!=null){activeDialog.dismiss();activeDialog=null;}}
     void hideKeyboard(View v){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(v.getWindowToken(),0);v.clearFocus();}
-    void menu(View anchor,String[] choices,Consumer<Integer> select){LinearLayout list=column(this);pad(list,8,8);list.setBackground(surface(0xff3b3b3b,0xff2b2b2b,0xff666666,14));PopupWindow popup=new PopupWindow(list,Math.min(dp(290),getResources().getDisplayMetrics().widthPixels-dp(24)),-2,true);popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));popup.setElevation(dp(14));for(int i=0;i<choices.length;i++){final int index=i;Button b=new Button(this,choices[i],()->{popup.dismiss();select.accept(index);});b.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);b.setTextSize(16);b.setBackgroundColor(Color.TRANSPARENT);list.addView(b,new LinearLayout.LayoutParams(-1,dp(44)));}popup.setOutsideTouchable(true);popup.showAsDropDown(anchor,0,dp(4));}
+    void showPreviewOptions(View anchor) {
+        JSONObject slots = state == null ? null : state.optJSONObject("previewSlots");
+        String follow = slots == null ? "" : slots.optString("follow","");
+        int page = state == null ? 0 : state.optInt("previewPage");
+        String[] labels = {"Preview 1","Preview 2","Preview 3","Preview 4","Preview 5","Preview 6",
+                "Bloco selecionado e Anterior","Bloco selecionado e Posterior"};
+        int selected = follow.equals("previous") ? 6 : follow.equals("next") ? 7 : page;
+        if (selected >= 0 && selected < labels.length) labels[selected] = "✓  " + labels[selected];
+        menu(anchor,labels,i -> {
+            if (i < 6) remote.action("selectPreviewPage",null,i);
+            else remote.action("setPreviewFollow",null,i == selected ? 0 : i - 5);
+        });
+    }
+    void menu(View anchor,String[] choices,Consumer<Integer> select){LinearLayout list=column(this);pad(list,8,8);list.setBackground(surface(0xff3b3b3b,0xff666666,14));PopupWindow popup=new PopupWindow(list,Math.min(dp(290),getResources().getDisplayMetrics().widthPixels-dp(24)),-2,true);popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));popup.setElevation(dp(14));for(int i=0;i<choices.length;i++){final int index=i;Button b=new Button(this,choices[i],()->{popup.dismiss();select.accept(index);});b.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);b.setTextSize(16);b.setBackgroundColor(Color.TRANSPARENT);list.addView(b,new LinearLayout.LayoutParams(-1,dp(44)));}popup.setOutsideTouchable(true);popup.showAsDropDown(anchor,0,dp(4));}
 }

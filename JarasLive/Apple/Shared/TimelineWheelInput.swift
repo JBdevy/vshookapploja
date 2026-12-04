@@ -1,3 +1,24 @@
+import Foundation
+
+/// Cubic ease-out with an immediate first response. Finger-up can lengthen
+/// the remaining finish without adding native momentum or moving the target.
+/// Reversing cancels the unseen remainder.
+struct TimelineZoomFinish {
+    let from: Double, to: Double, began: Double
+    let duration: Double
+    let immediateFraction: Double
+    init(from: Double, to: Double, began: Double, duration: Double = 0.100, immediateFraction: Double = 0.35) {
+        self.from = from; self.to = to; self.began = began
+        self.duration = duration; self.immediateFraction = immediateFraction
+    }
+    func value(at time: Double) -> Double {
+        let t = min(1, max(0, (time - began) / duration))
+        if t >= 1 { return to }
+        let fraction = 1 - (1 - immediateFraction) * pow(1 - t, 3)
+        return exp(log(from) + (log(to) - log(from)) * fraction)
+    }
+}
+
 #if os(macOS)
 import SwiftUI
 import AppKit
@@ -592,25 +613,6 @@ struct TimelineZoomResponse {
     mutating func change(delta: Double, timestamp: Double, begins: Bool, precise: Bool = true) -> Double {
         guard delta.isFinite else { return 0 }
         return delta * (precise ? TimelineZoomLimits.preciseSensitivity : TimelineZoomLimits.wheelSensitivity)
-    }
-}
-
-/// Cubic ease-out with an immediate first response. Finger-up can lengthen
-/// the remaining finish without adding native momentum or moving the target.
-/// Reversing cancels the unseen remainder.
-private struct TimelineZoomFinish {
-    let from: Double, to: Double, began: Double
-    let duration: Double
-    let immediateFraction: Double
-    init(from: Double, to: Double, began: Double, duration: Double = 0.100, immediateFraction: Double = 0.35) {
-        self.from = from; self.to = to; self.began = began
-        self.duration = duration; self.immediateFraction = immediateFraction
-    }
-    func value(at time: Double) -> Double {
-        let t = min(1, max(0, (time - began) / duration))
-        if t >= 1 { return to }
-        let fraction = 1 - (1 - immediateFraction) * pow(1 - t, 3)
-        return exp(log(from) + (log(to) - log(from)) * fraction)
     }
 }
 

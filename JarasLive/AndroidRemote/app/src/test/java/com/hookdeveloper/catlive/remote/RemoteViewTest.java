@@ -54,10 +54,10 @@ public class RemoteViewTest {
   connect("director");
   for (boolean playing : new boolean[]{false,true}) {
    app.state.put("playing",playing).put("paused",false);app.refresh();
-   assertEquals(0xff454545,((android.graphics.drawable.GradientDrawable)app.pause.getBackground()).getColors()[0]);
+   assertEquals(0xff454545,((android.graphics.drawable.GradientDrawable)app.pause.getBackground()).getColor().getDefaultColor());
   }
   app.state.put("playing",false).put("paused",true);app.refresh();
-  assertEquals(RemoteWidgets.YELLOW,((android.graphics.drawable.GradientDrawable)app.pause.getBackground()).getColors()[0]);
+  assertEquals(RemoteWidgets.YELLOW,((android.graphics.drawable.GradientDrawable)app.pause.getBackground()).getColor().getDefaultColor());
   assertEquals("pause",app.pause.icon);
   assertEquals(android.graphics.Color.WHITE,app.pause.tint);
  }

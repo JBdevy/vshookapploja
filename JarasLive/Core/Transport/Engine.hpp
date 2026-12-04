@@ -17,7 +17,7 @@ public:
     void loadProject(Project project);
     void setProjectSyncID(ID id) { if (!project_.projectSyncID) project_.projectSyncID = std::move(id); }
     projectSync::Frame projectSyncFrame() const {
-        projectSync::Frame frame{project_.projectSyncID.value_or(""), transport_, project_.regionSetlist, syncRevision_,
+        projectSync::Frame frame{project_.projectSyncID.value_or(project_.id), transport_, project_.regionSetlist, syncRevision_,
             resumeSub_,manualSubCursor_,autoRegionQueue_,automaticSubplayActive_,playStart_,subPlayStart_,automaticSubplayQueue_};
         frame.mixer={project_.masterVolume,project_.masterPan,project_.masterMute,project_.masterSolo,{}};
         for(const auto &song:project_.songs) for(const auto &track:song.tracks)
@@ -56,6 +56,7 @@ public:
     void setClipPitchState(const ID& clip, std::optional<double> semitones);
     void setClipName(const ID& clip, std::string name);
     void setItemsMuted(const std::set<ID>& ids, bool muted);
+    void setItemsGain(const std::set<ID>& ids, double gain);
     void setClipText(const ID& clip, std::string text);
     void setMIDIInput(const ID& track, int slot);
     void setMIDIChannel(const ID& track, int channel);
@@ -71,6 +72,7 @@ public:
     void exchangeTrackColors(const ID& song, TrackColors& colors);
     void editTrack(const ID& id, std::string name, std::optional<unsigned> color);
     bool soloTrackExclusively(const ID& id);
+    bool setTrackSwitchExclusively(const ID& id, CommandKind kind);
     std::map<ID,double> setTrackHeights(const ID& song, const std::map<ID,double>& scales);
     void setTrackHeight(const ID& song, const std::optional<ID>& track, double scale);
     void setTimelineLocks(bool locked, int options);

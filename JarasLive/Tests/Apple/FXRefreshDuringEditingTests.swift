@@ -8,7 +8,13 @@ import Combine
     let processingSampleRate = 44_100.0
     static let shared = StemAudioPlayback()
     var rta = 0, eqMeter = 0, meters = 0, spectrogram = 0
-    func eqSpectrumFrames(_ target: UUID?, effect: String) -> [EQAnalysisFrame] { rta += 1; return [] }
+    private let pcm = (0..<4096).map { Float(sin(Double($0 % 2048) * 2 * .pi / 64) * 0.5) }
+    func eqSpectrumFrames(_ target: UUID?, effect: String) -> [EQAnalysisFrame] {
+        rta += 1
+        let input = pcm.withUnsafeBytes { Data($0) }
+        let output = pcm.map { $0 * (rta.isMultiple(of: 2) ? 0.8 : 0.4) }.withUnsafeBytes { Data($0) }
+        return [EQAnalysisFrame(input: input, output: output, sampleRate: processingSampleRate)]
+    }
     func effectPeaks(_ target: UUID?, effect: String) -> [Float] { meters += 1; return [0.4, 0.2, 0.3, 0.1] }
     func spectrumFrame(_ target: UUID?, effect: String) -> Data? { spectrogram += 1; return nil }
 }
@@ -41,6 +47,30 @@ extension Font {
 }
 @main struct FXRefreshDuringEditingTests {
     @MainActor static func main() {
+        let partial = EQGraphDrag.position(frequency: 200, gain: 6, translation: CGSize(width: 100, height: 25),
+                                           size: CGSize(width: 300, height: 200))
+        precondition(abs(partial.frequency - 2000) < 1e-9 && partial.gain == 0)
+        let back = EQGraphDrag.position(frequency: 200, gain: 6, translation: .zero,
+                                        size: CGSize(width: 300, height: 200))
+        precondition(back.frequency == 200 && back.gain == 6, "Returning to the start must restore the original band")
+        let clamped = EQGraphDrag.position(frequency: 200, gain: 6, translation: CGSize(width: -900, height: -200),
+                                           size: CGSize(width: 300, height: 200))
+        precondition(clamped.frequency == 20 && clamped.gain == 24)
+
+        let weights: [Float] = [1, 6, 15, 20, 15, 6, 1]
+        for input in [[Float]([-96]), [-12, -44], (0..<EQSpectrum.binCount).map({ Float($0 % 64) - 60 })] {
+            var reference = input
+            for _ in 0..<2 {
+                let previous = reference
+                reference = previous.indices.map { index in
+                    weights.indices.reduce(Float(0)) { sum, tap in
+                        sum + previous[min(previous.count - 1, max(0, index + tap - 3))] * weights[tap]
+                    } / 64
+                }
+            }
+            precondition(zip(EQSpectrum.smoothedBins(input), reference).allSatisfy { abs($0 - $1) < 0.0001 },
+                         "Vector smoothing must preserve the original spectrum at the edges and center")
+        }
         _ = NSApplication.shared
         let analyzer = EQSpectrumDisplay()
         var captures = 0

@@ -6,7 +6,23 @@
 #include <algorithm>
 #include <cmath>
 namespace jaras {
-struct OutputPatch { int firstChannel = 0; int channelCount = 2; };
+struct OutputPatch {
+    enum Source { stereo, left, right };
+    int firstChannel = 0;
+    int channelCount = 2;
+    int sourceChannel = stereo;
+    bool validSource() const noexcept { return sourceChannel >= stereo && sourceChannel <= right; }
+    const char* sourceTitle() const noexcept { return sourceChannel == left ? "L" : sourceChannel == right ? "R" : "L-R"; }
+    int nextSource() const noexcept { return (sourceChannel + 1) % 3; }
+    OutputPatch routedTo(OutputPatch destination) const noexcept {
+        destination.sourceChannel = sourceChannel;
+        return destination;
+    }
+    // Index of the input in a stereo destination. Mono L-R uses both inputs at half gain.
+    int inputFor(int output) const noexcept {
+        return sourceChannel == left ? 0 : sourceChannel == right ? 1 : output;
+    }
+};
 enum class TrackSendTap { preFX, postFX, preFader, postFader };
 inline const char *sendTapID(TrackSendTap tap) {
     switch (tap) {
@@ -44,6 +60,7 @@ struct TrackRouting {
         }
     }
 };
+struct TrackMIDIDevice { std::string identifier, name; };
 struct TrackRole { std::string id = "other"; };
 struct TimecodeSettings { std::string mode = "mtc"; double frameRate = 30, offset = 0; bool regionRelative = true; int midiDestination = 0; };
 inline bool isTeleprompterRole(const TrackRole& role) { return role.id == "teleprompt" || role.id == "teleprompt2"; }
@@ -83,6 +100,8 @@ struct Track {
     std::optional<int> midiInput;
     std::optional<int> midiChannel;
     std::optional<int> midiOutput;
+    std::optional<TrackMIDIDevice> midiOutputDevice;
+    std::optional<int> midiOutputChannel;
     std::vector<ProgramChangeMarker> programChanges;
     std::vector<ChordMarker> chordMarkers;
     std::optional<ID> parentTrackID;

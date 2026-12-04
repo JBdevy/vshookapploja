@@ -24,7 +24,7 @@ final class RemoteMixerAdjustment {
             dismiss();
             displayed = track;
             card = column(activity);
-            card.setBackground(surface(0xff292929,0xff181818,0xff515151,8));
+            card.setBackground(surface(0xff292929,0xff515151,8));
             pad(card,8,8);
             LinearLayout header = row(activity);
             org.json.JSONObject source = RemoteModel.find(RemoteModel.array(activity.state,"tracks"),track);

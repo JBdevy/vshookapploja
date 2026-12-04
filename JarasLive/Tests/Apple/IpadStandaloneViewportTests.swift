@@ -137,3 +137,25 @@ for visibleSpan in [0.25, 5.0, 60.0, 300.0, overview.span] {
     }
 }
 print("IPAD_RETAINED_SCROLL_CONTINUOUS_PROJECTION_REBASE_AND_HIT_TEST_OK")
+
+// A short clip must keep the same drawable when the moving preparation
+// window advances over it, including at negative and fractional origins.
+for span in [0.25, 7.125, 63.0, overview.span] {
+    let width = 573.5
+    for start in [-0.125 * span, 0, span * 11 + 0.025, 599000] {
+        let first = IpadWaveformTiles(start: start, span: 2 * span, width: 2 * width)
+        let next = IpadWaveformTiles(start: start + span / 4, span: 2 * span, width: 2 * width)
+        require(first.indices.count <= 3 && next.indices.count <= 3, "Tile count is independent of project duration")
+        require(first.offset(at: first.indices.lowerBound) <= 0 &&
+            first.offset(at: first.indices.upperBound) >= 2 * width - 1e-6, "Edge tiles cover the full window")
+        for fraction in [0.5, 0.999, 1.0, 1.25, 1.499] {
+            let sample = start + span * fraction
+            let tile = Int(floor(sample / span))
+            require(first.indices.contains(tile) && next.indices.contains(tile) && first.time(at: tile) == next.time(at: tile),
+                    "Every point in the visible overlap keeps the identical tile and source interval")
+            let projected = next.offset(at: tile) + (sample - next.time(at: tile)) / span * width
+            require(abs(projected - (sample - next.start) / span * width) < 1e-6, "Tiles and items share the waveform coordinate")
+        }
+    }
+}
+print("IPAD_WAVEFORM_VISIBLE_TILES_PERSIST_ACROSS_FOLLOW_REBASE_OK")

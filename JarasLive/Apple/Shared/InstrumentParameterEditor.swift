@@ -55,7 +55,11 @@ struct InstrumentParameterEditor: View {
                 curve.addLine(to: CGPoint(x: inset + width, y: inset + height))
                 var area = curve; area.closeSubpath()
                 let color = JarasTheme.green
+                #if os(macOS)
                 context.fill(area, with: .linearGradient(Gradient(colors: [color.opacity(0.35), color.opacity(0.02)]), startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+                #else
+                context.fill(area, with: .color(color.opacity(0.22)))
+                #endif
                 context.stroke(curve, with: .color(color), lineWidth: 2)
             }.frame(height: 84).background(Color.black.opacity(0.66)).cornerRadius(8)
             knobs {

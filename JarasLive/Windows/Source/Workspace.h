@@ -83,6 +83,14 @@ class Workspace final : public Component,
                       std::optional<bool> saveAll = {}, std::function<void()> cancelled = {});
     Component &windowCaption();
     bool isProjectOpen() const { return projectReady; }
+    double syncZoom() const {return pixelsPerSecond/10.;}
+    double syncHeight() const {return trackHeight;}
+    bool syncCursorTracking=false;
+    bool syncCursorIsDragging() {if(!ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())syncCursorTracking=false;return syncCursorTracking;}
+    void receiveSyncView(double scale,double height) {
+        if(std::isfinite(scale) && scale>0 && scale<=100000 && std::abs(syncZoom()-scale)>.0001)zoom.setValue(scale*10.,sendNotificationSync);
+        if(std::isfinite(height) && height>0 && height<=4096 && trackHeight!=roundToInt(height))trackHeightSlider.setValue(height,sendNotificationSync);
+    }
     void returnToWorkspace();
     void resetProjectTab();
     void capture(const File &);

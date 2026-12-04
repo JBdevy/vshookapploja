@@ -1,12 +1,14 @@
 private struct IpadRegionMovePreview: Equatable { let id: UUID; let start: Double }
 private struct IpadNativeItemMove: Equatable { let start: Double }
-private struct IpadNativeItemMix: Equatable { let value: Double }
 public struct AudioClip { var id = UUID(); var startTime: Double; var duration: Double; var recordingLane: Int?; var isImage = false; var audioFile: URL? }
 public struct Track { var id = UUID(); var clips: [AudioClip]; var usesStackedStems = false; var kind = TrackKind(); var audioFile: URL? }
 public struct Part { var id = UUID(); var startTime: Double; var endTime: Double; var parentRegionID: UUID? }
 public struct Song {
     var id = UUID(); var parts: [Part]; var tracks: [Track]
+    struct Marker { let id: UUID; let position: Double; let color: UInt32 }
+    var markers: [Marker]? = nil
     var markerRegionEnds: [UUID:Double] { [:] }
+    var sectionMarkerEnds: [UUID:Double] { [:] }
 }
 
 struct TrackKind { var isTeleprompter = false }

@@ -53,7 +53,8 @@
     "rgbWindowBorderEnabled": false,
     "rgbClockBorderEnabled": false,
     "rgbTextBoxBorderEnabled": false,
-    "rgbChordBorderEnabled": false
+    "rgbChordBorderEnabled": false,
+    "lyricsDisplayMode": "page"
   },
   "day": {
     "textColor": 16777215,
@@ -109,6 +110,7 @@
     "rgbWindowBorderEnabled": false,
     "rgbClockBorderEnabled": false,
     "rgbTextBoxBorderEnabled": false,
-    "rgbChordBorderEnabled": false
+    "rgbChordBorderEnabled": false,
+    "lyricsDisplayMode": "page"
   }
 }

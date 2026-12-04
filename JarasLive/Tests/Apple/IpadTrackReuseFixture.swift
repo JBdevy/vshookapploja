@@ -80,6 +80,18 @@ private struct ReuseWorkspace: View {
         guard before >= 6, before < 30, mixer.indices.contains(0), grid.indices.contains(0) else {
             report("Unexpected mount count or positions: \(before)"); return
         }
+        guard let nearbyMixerRow = mixer.host(at: 1), let nearbyGridRow = grid.host(at: 1) else {
+            report("Missing rows before direction change"); return
+        }
+        let nearbyOffset = heights.prefix(5).reduce(0, +) + 5
+        for y in [nearbyOffset, 0] {
+            for panel in panels { panel.setContentOffset(CGPoint(x: 0, y: y), animated: false) }
+            root.view.layoutIfNeeded()
+            guard mixer.host(at: 1) === nearbyMixerRow, grid.host(at: 1) === nearbyGridRow,
+                  nearbyMixerRow.view.window != nil, nearbyGridRow.view.window != nil else {
+                report("Nearby rows detached during a short scroll reversal"); return
+            }
+        }
         let sliderViews = descendants(mixer.view, RemoteSliderTouchView.self)
         let meterViews = descendants(mixer.view, IpadMixerMeterView.self)
         let originalSliders = Set(sliderViews.map(ObjectIdentifier.init))
@@ -127,4 +139,4 @@ extension IpadRecycledTrackRowsController {
 extension IpadMixerMeterView {
     var drawnMeterLevels: SIMD2<Double>? { drawing.meterLevels }
 }
-extension IpadStereoMeterLayers { var meterLevels: SIMD2<Double>? { lastLevels } }
+extension MixerRailLayers { var meterLevels: SIMD2<Double>? { lastLevels } }

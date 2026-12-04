@@ -21,9 +21,9 @@ final class RemoteStartup extends View {
         paint.setColor(Color.WHITE);
         if(logo!=null){float fit=Math.min(192f/logo.getWidth(),232f/logo.getHeight());float w=logo.getWidth()*fit,h=logo.getHeight()*fit;canvas.drawBitmap(logo,null,new RectF((240-w)/2,(280-h)/2,(240+w)/2,(280+h)/2),paint);}
         paint.setColor(0x1fffffff);canvas.drawRect(240,0,241,280,paint);
-        paint.setColor(Color.WHITE);paint.setShader(new LinearGradient(265,70,570,130,0xff72ffb3,0xff00cf64,Shader.TileMode.CLAMP));
+        paint.setColor(0xff72ffb3);
         float[] bars={10,20,30,38,26,18,8};for(int i=0;i<bars.length;i++)canvas.drawRoundRect(265+i*5,99-bars[i]/2,268+i*5,99+bars[i]/2,1.5f,1.5f,paint);
-        paint.setTypeface(RemoteWidgets.bold);paint.setTextSize(54);canvas.drawText("CatLive",308,118,paint);paint.setShader(null);
+        paint.setTypeface(RemoteWidgets.bold);paint.setTextSize(54);canvas.drawText("CatLive",308,118,paint);
         paint.setTypeface(RemoteWidgets.regular);paint.setTextSize(12);paint.setColor(RemoteWidgets.SECONDARY);
         paint.setColor(0x2469ed91);canvas.drawRoundRect(265,204,576,209,2.5f,2.5f,paint);
         float progress=Math.min(1,(SystemClock.uptimeMillis()-started)/3000f);paint.setColor(RemoteWidgets.GREEN);canvas.drawRoundRect(265,204,265+311*progress,209,2.5f,2.5f,paint);

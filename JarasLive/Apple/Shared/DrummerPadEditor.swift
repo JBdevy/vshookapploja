@@ -76,7 +76,7 @@ struct DrummerPadEditor: View {
             }.padding(.horizontal, 8)
         }
         .padding(.horizontal, 16).padding(.vertical, 11)
-        .background(LinearGradient(colors: [Color(white: 0.17), Color(white: 0.10)], startPoint: .top, endPoint: .bottom),
+        .background(JarasInterfaceTheme.surface(Color(white: 0.17), shadedTo: Color(white: 0.10)),
                     in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.white.opacity(0.12)).allowsHitTesting(false))
         .overlay {
@@ -153,10 +153,14 @@ struct DrummerPadEditor: View {
                     ZStack {
                         key.fill(Color(white: 0.045))
                         key.inset(by: 1.5).fill(tint)
+                        #if os(macOS)
                         key.inset(by: 1.5).fill(LinearGradient(
                             colors: [.white.opacity(active ? 0.82 : 0.14), .clear,
                                      .black.opacity(active ? 0 : (slot.sample == nil ? 0.20 : 0.12))],
                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        #else
+                        if active { key.inset(by: 1.5).fill(Color.white.opacity(0.25)) }
+                        #endif
                         key.inset(by: 2).strokeBorder(Color.white.opacity(active ? 0.9 : 0.25))
                         if target || isLearning {
                             key.inset(by: 2).strokeBorder(target ? Color.white : .yellow, lineWidth: 2)

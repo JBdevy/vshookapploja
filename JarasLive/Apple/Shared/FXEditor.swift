@@ -1,6 +1,9 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import Combine
+#if os(iOS)
+import UIKit
+#endif
 
 private struct OpenFXKey: EnvironmentKey { static let defaultValue: (UUID?, String) -> Void = { _, _ in } }
 private struct OpenClipFXChainKey: EnvironmentKey { static let defaultValue: (UUID) -> Void = { _ in } }
@@ -121,6 +124,7 @@ struct FXEditor: View {
     @State private var impulseBusy = false
     @State private var impulseError = ""
     private var floatingIpadPanel = false
+    @State private var eqGesture = EQEditorGesture()
     #if os(iOS)
     var selectPluginTrack: ((PluginTrackTarget) -> Void)? = nil
     @State private var presetLibrary = FXPresetLibrary()
@@ -147,9 +151,8 @@ struct FXEditor: View {
     private var trackCaption: some View {
         Text(verbatim: title).font(.jarasCaption).foregroundStyle(Color.white.opacity(0.70)).lineLimit(1)
     }
-    private var editorBackground: LinearGradient {
-        LinearGradient(colors: NativeFXAppearance.chassis,
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    private var editorBackground: JarasInterfaceTheme.Surface {
+        JarasInterfaceTheme.surface(NativeFXAppearance.chassis[0], shadedTo: NativeFXAppearance.chassis[1], from: .topLeading, to: .bottomTrailing)
     }
     private var currentSettings: NativeFXSettings {
         if let clip { return (FXModelLookup.clip(clip, in: show.snapshot.project)?.fx ?? fallbackSettings).settings(for: effectKey) }
@@ -170,6 +173,42 @@ struct FXEditor: View {
         else { show.removeFX(track, effect: effectKey) }
         close()
     }
+    private func applyEditorSettings(_ value: NativeFXSettings) {
+        guard show.snapshot.project.id == project else { return }
+        let current = currentSettings
+        guard current.merging(effect: page, from: value) != current else { return }
+        changed = true
+        #if os(iOS)
+        selectedPresetID = nil
+        #endif
+        if let clip { show.updateClipFX(clip, effect: effectKey, settings: value) }
+        else { show.updateFX(track, effect: effectKey, settings: value) }
+    }
+
+    private func beginEQGesture(_ band: UUID, onGraph: Bool = false) {
+        guard let original = settings.bands.first(where: { $0.id == band }) else { return }
+        selected = band
+        eqGesture.begin(band: original, onGraph: onGraph, session: show.projectSessionID)
+    }
+
+    private func previewEQGesture() {
+        guard eqGesture.session == show.projectSessionID, eqGesture.shouldPreview() else { return }
+        show.previewEQEditorGesture(track, clip: clip, effect: effectKey, settings: settings)
+    }
+
+    private func endEQGesture() {
+        guard let session = eqGesture.session else { return }
+        eqGesture.end()
+        guard session == show.projectSessionID else { return }
+        let current = currentSettings
+        if current.merging(effect: page, from: settings) == current {
+            show.previewEQEditorGesture(track, clip: clip, effect: effectKey, settings: settings)
+        } else {
+            applyEditorSettings(settings)
+        }
+        show.commitFX()
+    }
+
     var body: some View {
         VStack(spacing: floatingIpadPanel ? 8 : 16) {
             if !clipChainEditor && !floatingIpadPanel {
@@ -308,24 +347,19 @@ struct FXEditor: View {
         .padding(clipChainEditor ? 0 : 20).frame(minWidth: page == NativeFXSettings.waveLFOName ? 500 : clipChainEditor ? 600 : 640, idealWidth: page == NativeFXSettings.waveLFOName ? 520 : clipChainEditor ? 700 : 740, maxWidth: .infinity, minHeight: page == NativeFXSettings.waveLFOName ? 330 : compactControls ? (clipChainEditor ? 260 : 340) : (clipChainEditor ? 410 : 540), idealHeight: page == NativeFXSettings.waveLFOName ? 350 : compactControls ? (clipChainEditor ? 280 : 360) : (clipChainEditor ? 440 : 560), maxHeight: .infinity).background { editorBackground }.foregroundStyle(JarasTheme.text).clipShape(RoundedRectangle(cornerRadius: 12)).shadow(radius: clipChainEditor ? 0 : 20)
         #endif
             .onChange(of: settings) { value in
-                guard show.snapshot.project.id == project else { return }
-                let current = currentSettings
-                guard current.merging(effect: page, from: value) != current else { return }
-                changed = true
-                #if os(iOS)
-                selectedPresetID = nil
-                #endif
-                if let clip { show.updateClipFX(clip, effect: effectKey, settings: value) }
-                else { show.updateFX(track, effect: effectKey, settings: value) }
+                guard eqGesture.session == nil else { return }
+                applyEditorSettings(value)
             }
             .onReceive(show.$snapshot.map { snapshot in
                 if let clip { return FXModelLookup.clip(clip, in: snapshot.project)?.fx ?? fallbackSettings }
                 return track.flatMap { id in FXModelLookup.track(id, in: snapshot.project)?.fx } ?? (track == nil ? snapshot.project.masterFX : nil) ?? NativeFXSettings()
             }.removeDuplicates()) { current in
+                guard eqGesture.session == nil else { return }
                 settings = settings.merging(effect: page, from: current.settings(for: effectKey))
             }
             .onAppear { drumAudio.observeEffect(audioTarget, effect: effectKey, active: true) }
             .onDisappear {
+                endEQGesture()
                 drumAudio.observeEffect(audioTarget, effect: effectKey, active: false)
                 if changed && show.snapshot.project.id == project { show.commitFX() }
             }
@@ -678,9 +712,7 @@ struct FXEditor: View {
             }
             .padding(.horizontal, 8).padding(.vertical, 10)
             .background {
-                RoundedRectangle(cornerRadius: 9).fill(LinearGradient(
-                    colors: [Color(hex: 0x241a2e), Color(hex: 0x15121c)],
-                    startPoint: .top, endPoint: .bottom))
+                RoundedRectangle(cornerRadius: 9).fill(JarasInterfaceTheme.surface(Color(hex: 0x241a2e), shadedTo: Color(hex: 0x15121c)))
             }
             .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.white.opacity(0.13)).allowsHitTesting(false) }
         }
@@ -837,9 +869,13 @@ struct FXEditor: View {
             GeometryReader { geometry in
                 ZStack {
                     Canvas { context, size in
+                        #if os(macOS)
                         context.fill(Path(CGRect(origin: .zero, size: size)),
                             with: .linearGradient(Gradient(colors: NativeFXAppearance.plum.reversed()),
                                 startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)))
+                        #else
+                        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(NativeFXAppearance.plum[1]))
+                        #endif
                         for hz in [Double](arrayLiteral: 20,50,100,200,500,1000,2000,5000,10000,20000) {
                             let x = log(hz / 20) / log(1000) * size.width
                             var line = Path(); line.move(to: CGPoint(x: x, y: 0)); line.addLine(to: CGPoint(x: x, y: size.height))
@@ -852,10 +888,7 @@ struct FXEditor: View {
                             context.stroke(line, with: .color(gain == 0 ? JarasTheme.secondary : JarasTheme.line), lineWidth: gain == 0 ? 1 : 0.5)
                         }
                     }
-                    EQRTAOverlay(audio: drumAudio, target: audioTarget, effect: effectKey) { elapsed in
-                        let peaks = drumAudio.takeEQOutputPeaks(audioTarget, effect: effectKey)
-                        eqMeter.update(left: peaks.x, right: peaks.y, elapsed: elapsed)
-                    }
+                    EQRTAOverlay(audio: drumAudio, target: audioTarget, effect: effectKey, meter: eqMeter).equatable()
                     EQResponsePlot(bands: settings.bands, enabled: settings.eqEnabled, selected: selected,
                                    sampleRate: drumAudio.processingSampleRate).equatable()
                     #if os(iOS)
@@ -872,16 +905,22 @@ struct FXEditor: View {
                             .overlay(Circle().strokeBorder(selected == band.id ? Color.white : color.opacity(0.5), lineWidth: selected == band.id ? 2 : 1))
                             .frame(width: 26, height: 26).contentShape(Circle())
                             #if os(iOS)
-                            .overlay(FXTouchDrag(began: { _ in selected = band.id }, changed: { point, _ in
+                            .overlay(FXTouchDrag(began: { _ in beginEQGesture(band.id, onGraph: true) }, changed: { _, translation in
+                                guard let origin = eqGesture.graphOrigin, origin.id == band.id,
+                                      let index = settings.bands.firstIndex(where: { $0.id == band.id }) else { return }
+                                let next = EQGraphDrag.position(frequency: origin.frequency, gain: origin.graphGain,
+                                                                translation: translation, size: geometry.size)
+                                var updated = settings.bands[index]
+                                updated.frequency = next.frequency
+                                if !updated.type.hasSuffix("Cut") { updated.gain = next.gain }
+                                guard updated != settings.bands[index] else { return }
+                                settings.bands[index] = updated
+                                previewEQGesture()
+                            }, ended: endEQGesture, reset: {
                                 guard let index = settings.bands.firstIndex(where: { $0.id == band.id }) else { return }
-                                let current = settings.bands[index]
-                                let px = log(current.frequency / 20) / log(1000) * geometry.size.width + point.x - 13
-                                let py = (24 - current.graphGain) / 48 * geometry.size.height + point.y - 13
-                                var updated = current
-                                updated.frequency = min(20000, max(20, 20 * pow(1000, Double(px / geometry.size.width))))
-                                if !updated.type.hasSuffix("Cut") { updated.gain = min(24, max(-24, 24 - py / geometry.size.height * 48)) }
-                                if updated != current { settings.bands[index] = updated }
-                            }, ended: {}))
+                                selected = band.id
+                                settings.bands[index].gain = 0
+                            }))
                             .position(x: x, y: y)
                             #else
                             .position(x: x, y: y)
@@ -893,12 +932,14 @@ struct FXEditor: View {
                             .onTapGesture { selected = band.id }
                             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("eqPlot")).onChanged { event in
                                 guard let index = settings.bands.firstIndex(where: { $0.id == band.id }) else { return }
-                                selected = band.id
+                                if eqGesture.session == nil { beginEQGesture(band.id) }
                                 var updated = settings.bands[index]
                                 updated.frequency = min(20000, max(20, 20 * pow(1000.0, Double(event.location.x / geometry.size.width))))
                                 if !updated.type.hasSuffix("Cut") { updated.gain = min(24, max(-24, 24 - event.location.y / geometry.size.height * 48)) }
-                                if updated != settings.bands[index] { settings.bands[index] = updated }
-                            })
+                                guard updated != settings.bands[index] else { return }
+                                settings.bands[index] = updated
+                                previewEQGesture()
+                            }.onEnded { _ in endEQGesture() })
                             #endif
                             .jarasHelp(String(format: "%.0f Hz · %.1f dB", band.frequency, band.gain))
                     }
@@ -950,7 +991,13 @@ struct FXEditor: View {
                         control("Q", parameter: .bandQ, band: selected, value: bandValue(band, \.q), range: 0.1...18, suffix: "").disabled(band.type.hasSuffix("Cut"))
                     }
                 }
-            }.frame(height: 76, alignment: .top)
+            }
+            #if os(iOS)
+            .frame(height: 84, alignment: .top)
+            .padding(.bottom, 10)
+            #else
+            .frame(height: 76, alignment: .top)
+            #endif
         }
     }
 
@@ -988,10 +1035,102 @@ struct FXEditor: View {
     private func control(_ label: String, parameter: NativeFXParameter.Key, band: UUID, value: Binding<Double>, range: ClosedRange<Double>, scale: Double = 1, suffix: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack { Text(verbatim: label).font(.jarasCaption); Spacer(); Text(String(format: "%.1f %@", value.wrappedValue * scale, suffix)).font(.jarasSystem(size: 10, design: .monospaced)) }
-            Slider(value: value, in: range).tint(JarasTheme.green)
+            #if os(iOS)
+            IpadEQBandSlider(label: label, value: value, range: range, logarithmic: parameter == .bandFrequency,
+                            began: { beginEQGesture(band) }, changed: previewEQGesture, ended: endEQGesture)
+                .frame(minHeight: 32)
+            #else
+            Slider(value: value, in: range, onEditingChanged: { editing in
+                if editing { beginEQGesture(band) }
+                else { endEQGesture() }
+            })
+            .tint(JarasTheme.green)
+            .onChange(of: value.wrappedValue) { _ in previewEQGesture() }
+            #endif
         }.mapFXMIDI(parameter, name: label, range: range, band: band)
     }
 }
+
+@MainActor private final class EQEditorGesture {
+    private(set) var session: UUID?
+    private(set) var graphOrigin: EQBand?
+    private var lastPreview = -Double.infinity
+
+    func begin(band: EQBand, onGraph: Bool, session: UUID) {
+        self.session = session
+        graphOrigin = onGraph ? band : nil
+        lastPreview = -.infinity
+    }
+
+    func shouldPreview() -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastPreview >= 1.0 / 60 else { return false }
+        lastPreview = now
+        return true
+    }
+
+    func end() {
+        session = nil
+        graphOrigin = nil
+    }
+}
+
+#if os(iOS)
+private struct IpadEQBandSlider: UIViewRepresentable {
+    let label: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let logarithmic: Bool
+    let began: () -> Void
+    let changed: () -> Void
+    let ended: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.displayScale) private var displayScale
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UISlider {
+        let slider = UISlider()
+        for (state, selected) in [(UIControl.State.normal, false), (.highlighted, true)] {
+            let thumb = ImageRenderer(content: MixerFaderThumb(vertical: false, selected: selected).padding(1))
+            thumb.scale = displayScale
+            slider.setThumbImage(thumb.uiImage, for: state)
+        }
+        slider.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        slider.addTarget(context.coordinator, action: #selector(Coordinator.began), for: .touchDown)
+        slider.addTarget(context.coordinator, action: #selector(Coordinator.ended), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        slider.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        slider.minimumTrackTintColor = UIColor(JarasTheme.green)
+        return slider
+    }
+
+    func updateUIView(_ slider: UISlider, context: Context) {
+        context.coordinator.parent = self
+        slider.isEnabled = enabled
+        slider.accessibilityLabel = JarasLocalization.string(label)
+        if !slider.isTracking {
+            let fraction = logarithmic ? log(value / range.lowerBound) / log(range.upperBound / range.lowerBound)
+                : (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+            slider.value = Float(min(1, max(0, fraction)))
+        }
+        slider.accessibilityValue = String(format: "%.1f", value)
+    }
+
+    final class Coordinator: NSObject {
+        var parent: IpadEQBandSlider
+        init(_ parent: IpadEQBandSlider) { self.parent = parent }
+        @objc func began() { parent.began() }
+        @objc func ended() { parent.ended() }
+        @objc func changed(_ slider: UISlider) {
+            let fraction = Double(slider.value)
+            let range = parent.range
+            parent.value = parent.logarithmic ? range.lowerBound * pow(range.upperBound / range.lowerBound, fraction)
+                : range.lowerBound + (range.upperBound - range.lowerBound) * fraction
+            parent.changed()
+        }
+    }
+}
+#endif
 
 private struct GraphicEQFader: View {
     let parameter: NativeCreativeEffect.Parameter
@@ -1020,8 +1159,7 @@ private struct GraphicEQFader: View {
                         .frame(width: 2, height: abs(center - position))
                         .position(x: x, y: (center + position) / 2)
                     RoundedRectangle(cornerRadius: 2)
-                        .fill(LinearGradient(colors: [accent.opacity(0.85), Color(hex: 0x393146)],
-                                             startPoint: .top, endPoint: .bottom))
+                        .fill(JarasInterfaceTheme.surface(accent.opacity(0.85), shadedTo: Color(hex: 0x393146)))
                         .overlay { RoundedRectangle(cornerRadius: 2).strokeBorder(accent.opacity(dragging ? 1 : 0.54)) }
                         .overlay { Rectangle().fill(Color.white.opacity(0.79)).frame(height: 1).padding(.horizontal, 3) }
                         .frame(width: min(16, max(6, geometry.size.width - 5)), height: 9)
@@ -1083,7 +1221,7 @@ private struct EQResponsePlot: View, Equatable {
             }
             var paths = Array(repeating: Path(), count: curves.count)
             var response = Path()
-            let steps = max(1, Int(ceil(size.width / 2)))
+            let steps = min(EQSpectrum.binCount, max(1, Int(ceil(size.width / 2))))
             func addPoint(_ db: Double, x: CGFloat, step: Int, to path: inout Path) {
                 let point = CGPoint(x: x, y: (24 - min(120, max(-120, db))) / 48 * size.height)
                 if step == 0 { path.move(to: point) } else { path.addLine(to: point) }

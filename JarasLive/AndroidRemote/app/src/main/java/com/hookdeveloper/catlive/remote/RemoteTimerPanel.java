@@ -115,7 +115,7 @@ final class RemoteTimerPanel extends LinearLayout {
             field.setSelectAllOnFocus(true); field.setBackground(display(5));
             field.setImeOptions(index<2?EditorInfo.IME_ACTION_NEXT:EditorInfo.IME_ACTION_DONE);
             final int next = index+1;
-            field.setOnFocusChangeListener((view,focused)->field.setBackground(surface(gray(.08f*(tablet?.72f:1)),gray(.05f*(tablet?.72f:1)),focused?GREEN:0x20ffffff,5)));
+            field.setOnFocusChangeListener((view,focused)->field.setBackground(surface(gray(.08f*(tablet?.72f:1)),focused?GREEN:0x20ffffff,5)));
             field.setOnEditorActionListener((view,action,event)->{
                 if (action==EditorInfo.IME_ACTION_NEXT && next<fields.length) { fields[next].requestFocus(); return true; }
                 if (action==EditorInfo.IME_ACTION_DONE) { app.hideKeyboard(field); requestFocus(); return true; }
@@ -153,7 +153,7 @@ final class RemoteTimerPanel extends LinearLayout {
         for (EditText field:fields) { field.setEnabled(!timer.running); field.setAlpha(timer.running?.35f:1); }
         toggle.setText(RemoteText.ui(timer.running?"Stop":"Start"));
         toggle.setTextColor(timer.running?TEXT:GREEN);
-        toggle.setBackground(timer.running?surface(0xffa62525,0xffa62525,RED,5):panel(5));
+        toggle.setBackground(timer.running?surface(0xffa62525,RED,5):panel(5));
         toggle.setEnabled(app.remote.connected && app.remote.mode.equals("director") && app.state != null && app.state.optJSONObject("timer")!=null);
     }
     void toggle() {

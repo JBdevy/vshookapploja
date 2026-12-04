@@ -760,6 +760,9 @@ print("GRID_VISIBLE_ITEM_HEADER_LEFT_SCROLL_AND_CLICK_ALIGNMENT_OK")
 grid.timelineOrigin = .zero
 var inactiveFadeLayout = GridSelectionItem(id: first, rect: CGRect(x: 100, y: 100, width: 400, height: 80), duration: 10)
 precondition(inactiveFadeLayout.fadeHandleRect(true) == nil && inactiveFadeLayout.fadeHandleRect(false) == nil)
+let preexistingFades = GridSelectionItem(id: second, rect: inactiveFadeLayout.rect, duration: 10, fadeIn: 1, fadeOut: 2)
+precondition(preexistingFades.fadeHandleRect(true) == nil && preexistingFades.fadeShapeHandle(false, sCurve: false) == nil)
+grid.itemViewOptions.insert(.fadeout)
 inactiveFadeLayout.fadeControlsEnabled = true
 grid.items = [inactiveFadeLayout]
 let fadeLayout = grid.items[0]

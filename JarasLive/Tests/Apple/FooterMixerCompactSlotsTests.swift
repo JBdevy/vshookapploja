@@ -17,6 +17,17 @@ private extension View {
 
 // PRODUCTION_CHANNEL_GEOMETRY
 
+for height: CGFloat in [230, 500, 740] {
+    let strip = FooterMixerStripLayout(height: max(height, FooterMixerStripLayout.focusedMinimumHeight))
+    let slots = FooterSlotSectionsLayout(height: strip.slotsHeight, hasRouting: true,
+                                         secondRow: true, separatedRouting: false)
+    precondition(strip.controlsHeight == FooterMixerStripLayout.standardControlsHeight,
+                 "The item card must keep the Track-I fader at its normal height")
+    precondition(slots.pluginsHeight >= 3 * 21 - 2 && slots.outputsHeight >= 40 &&
+                 slots.dividerHeight >= FooterSlotSectionsLayout.bypassRowHeight + FooterSlotSectionsLayout.secondRowHeight,
+                 "Both Track-I strips need their FX slots, bypass and routing beneath the item card")
+}
+
 for height: CGFloat in [410, 500] {
     let focused = FooterMixerStripLayout(height: height, iconHeight: 40)
     let horizontal = FooterMixerStripLayout(height: height, iconHeight: 40, expandsRails: true)
@@ -26,6 +37,17 @@ for height: CGFloat in [410, 500] {
     precondition(slots.pluginsHeight >= 19 && slots.outputsHeight >= 19)
     precondition(slots.dividerHeight >= FooterSlotSectionsLayout.bypassRowHeight + FooterSlotSectionsLayout.secondRowHeight,
                  "Longer rails must leave Copy/Paste visible")
+}
+
+// The last routing button sits directly above the VU on iPad. Extra height
+// belongs to FX slots, including on strips that only have the Main output.
+for routingHeight: CGFloat in [19, 40, 70, 112] {
+    for available: CGFloat in [380, 650, 920] {
+        let slots = FooterSlotSectionsLayout(height: available, hasRouting: true, secondRow: true,
+            separatedRouting: true, routingContentHeight: routingHeight, routingBottomInset: 2)
+        precondition(slots.outputsHeight == routingHeight + 2)
+        precondition(slots.pluginsHeight + slots.dividerHeight + slots.outputsHeight == available)
+    }
 }
 
 private struct Slot: NSViewRepresentable {

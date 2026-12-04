@@ -46,14 +46,14 @@ final class WaveformDisplayHost: UIView {
         if let error = verifyOverviewPixels() { fail(error); return }
         let block = TimelineAudioWaveform.VertexBlock(channels: [[SIMD2<Float>(0, 0), SIMD2<Float>(1, 1), SIMD2<Float>(2, 0)]],
             start: 0, end: 2, step: 1, rate: 1, key: "ipad-pan-display")
-        func frame(_ origin: Double, span: Double = 5.12) -> MetalWaveformFrame {
+        func frame(_ origin: Double, span: Double = 5.12, revision: Int = 1) -> MetalWaveformFrame {
             let rect = CGRect(origin: .zero, size: self.bounds.size)
             let scale = Float(rect.width / span)
             let item = CGRect(x: CGFloat(2 * scale) - origin, y: 0, width: CGFloat(2 * scale), height: rect.height)
             let stroke = MetalWaveformStroke(block: block, channel: 0, scale: SIMD2(scale, 32),
                 translation: SIMD2(Float(item.minX), 60), clip: rect, color: SIMD4(repeating: 1), itemRect: item)
             return MetalWaveformFrame(size: rect.size, strokes: [stroke],
-                coordinateSpace: .init(documentOrigin: CGPoint(x: origin, y: 0), pixelsPerSecond: Double(scale), contentRevision: 1))
+                coordinateSpace: .init(documentOrigin: CGPoint(x: origin, y: 0), pixelsPerSecond: Double(scale), contentRevision: revision))
         }
         surface.submit(frame(0))
         guard await wait({ self.surface.displayedOriginForPanTest == 0 }) else { fail("initial waveform never presented"); return }
@@ -71,6 +71,22 @@ final class WaveformDisplayHost: UIView {
         for _ in 0..<100 { surface.submit(frame(120)) }
         try? await Task.sleep(nanoseconds: 200_000_000)
         guard surface.submittedFrameCount == idle else { fail("waveform continued rendering after pan stopped"); return }
+        // Follow rolls the overscan window before the next row drawable is
+        // ready. The previous ink must remain over the same document samples.
+        guard let ink = surface.subviews.first else { fail("missing Metal row"); return }
+        for origin in [156.0, 180.0, 144.0] {
+            surface.submit(frame(origin), allowsAsyncPan: true)
+            guard ink.alpha == 1 else { fail("overlapping waveform blanked during playback scroll"); return }
+            let displayedX = ink.layer.convert(.zero as CGPoint, to: surface.layer).x
+            guard abs(displayedX - (120 - origin)) < 0.001 else { fail("previous peaks lost their timeline position"); return }
+        }
+        guard await wait({ self.surface.displayedOriginForPanTest == 144 }),
+              abs(ink.layer.convert(.zero as CGPoint, to: surface.layer).x) < 0.001 else { fail("replacement peaks shifted twice"); return }
+        surface.submit(frame(156, revision: 2), allowsAsyncPan: true)
+        guard ink.alpha == 0 else { fail("old peaks appeared after a row edit"); return }
+        guard await wait({ self.surface.displayedOriginForPanTest == 156 }) else { fail("edited row never presented"); return }
+        surface.submit(MetalWaveformFrame(size: bounds.size, strokes: []), allowsAsyncPan: true)
+        guard ink.alpha == 0 else { fail("empty row kept old peaks"); return }
         // Exercise both zoom limits, including items narrower than one pixel.
         // Each new viewport must reach the compositor without resizing the row
         // or presenting one of the superseded intermediate transforms.

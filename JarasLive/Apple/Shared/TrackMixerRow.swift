@@ -3,16 +3,25 @@ import Combine
 import UniformTypeIdentifiers
 #if os(iOS)
 import UIKit
+import GameController
 #endif
 
 // Modifier handling belongs to mouse controls, not MIDI/remote commands.
 @MainActor private extension ShowController {
     func sendTrackMixerButton(_ command: ShowCommand, target: UUID?) {
         #if os(macOS)
-        let clear = target != nil && (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(.command)
+        let flags = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
+        let exclusive = flags.contains(.option)
+        let clear = target != nil && flags.contains(.command)
         #else
+        let keys = GCKeyboard.coalesced?.keyboardInput
+        let exclusive = keys?.button(forKeyCode: .leftAlt)?.isPressed == true || keys?.button(forKeyCode: .rightAlt)?.isPressed == true
         let clear = false
         #endif
+        if exclusive, let target, command == .solo || command == .mute {
+            setTrackSwitchExclusively(command, target: target)
+            return
+        }
         sendMixerControl(command, target: target, clearAll: clear)
     }
 }
@@ -162,7 +171,7 @@ struct TrackMixerHeightGeometry {
         let gain = CGRect(x: volume.maxX - 4 - phaseWidth - 34, y: volume.minY, width: 34, height: volume.height)
         let right = gain.minX - 3
         let regularStart = volume.minX + 4
-        let faderStart = max(minimumFaderStart, max(right - 186, min(regularStart, max(8, right - 136))))
+        let faderStart = max(minimumFaderStart, max(right - MixerTrackIdentityLayout.maximumTrackFaderWidth, min(regularStart, max(8, right - 136))))
         let fader = CGRect(x: faderStart, y: volume.minY, width: max(0, right - faderStart), height: volume.height)
         return (fader, gain, faderStart < regularStart)
     }
@@ -176,19 +185,6 @@ struct TrackMixerHeightGeometry {
     static func progress(_ height: CGFloat) -> CGFloat {
         // Track faders keep the same visibility threshold in either style.
         height >= 64 ? 1 : 0
-    }
-    /// Blend a narrow range around the existing mode boundary without animating
-    /// the track heights themselves or rebuilding either hosted button group.
-    static func compactTransition(_ height: CGFloat) -> CGFloat {
-        let expanded = CGFloat(TrackHeightGeometry.compactControlHeight)
-        let p = min(1, max(0, (height - (expanded - 12)) / 12))
-        return p * p * (3 - 2 * p)
-    }
-    static func interpolate(_ from: CGRect, _ to: CGRect, fraction: CGFloat) -> CGRect {
-        CGRect(x: from.minX + (to.minX - from.minX) * fraction,
-               y: from.minY + (to.minY - from.minY) * fraction,
-               width: from.width + (to.width - from.width) * fraction,
-               height: from.height + (to.height - from.height) * fraction)
     }
     static func titleHeight(_ height: CGFloat) -> CGFloat { 21 - 5 * progress(height) }
     static func frames(width: CGFloat, height: CGFloat, meterWidth: CGFloat, standard: Bool,
@@ -518,16 +514,48 @@ private struct TrackMixerNativePanelContent {
     var mapVolume: (() -> Void)? = nil
     var customComponents = false
     var compactComponents = false
-    var fitsButtonsToAvailableWidth = false
+    var isTeleprompter = false
+    var showsTrackIcon = true
     var buttonContentKey: TrackMixerButtonContentKey? = nil
     var buttonEnvironment: TrackMixerButtonEnvironment? = nil
+    func controlLayout(in bounds: CGRect, meterWidth: CGFloat) -> (frames: [CGRect], expandedWidth: CGFloat) {
+        let height = bounds.height
+        let boundary = CGFloat(TrackHeightGeometry.compactControlHeight)
+        let expanded = height >= boundary
+        let canCollapse = allowsCompactHeight
+        let expandedWidth = canCollapse || expanded || customComponents
+            ? expandedButtonsWidth : phase == nil ? 122 : 147
+        let fittedWidth = TrackMixerHeightGeometry.fittedButtonsWidth(expandedWidth, in: bounds.width, folder: false)
+        let layoutHeight = canCollapse ? max(height, boundary) : height
+        var frames = TrackMixerHeightGeometry.frames(width: bounds.width, height: layoutHeight,
+            meterWidth: meterWidth, standard: true, lowerTitle: true, controlsWidth: fittedWidth)
+        if isTeleprompter {
+            frames[3].origin.y = TrackHeightGeometry.teleprompterButtonsTop
+            frames[3].size.height = TrackHeightGeometry.teleprompterButtonHeight
+            frames[4].origin.y = TrackHeightGeometry.teleprompterFaderTop
+            frames[4].size.height = TrackHeightGeometry.teleprompterFaderHeight(rowHeight: height)
+        } else if (expanded || canCollapse) && compactComponents {
+            let start = max(48, bounds.width - 227 - fittedWidth)
+            let top = TrackMixerHeightGeometry.controlTop(height: layoutHeight, groupHeight: 22)
+            frames[3] = CGRect(x: start, y: top, width: fittedWidth, height: 22)
+            let volumeStart = frames[3].maxX + 4
+            frames[4] = CGRect(x: volumeStart, y: top + 1, width: max(0, bounds.width - volumeStart - 3), height: 20)
+            frames[2] = CGRect(x: 4, y: max(25, layoutHeight - 17), width: max(0, bounds.width - 42), height: 16)
+        }
+
+        return (frames, expandedWidth)
+    }
+    func faderLayout(in volume: CGRect) -> (fader: CGRect, gain: CGRect, reclaimsPeakSpace: Bool) {
+        TrackMixerHeightGeometry.volumeControls(volume, hasPhase: phase != nil,
+            minimumFaderStart: compactComponents ? volume.minX : 49)
+    }
     func hosted(environment: TrackMixerButtonEnvironment, _ wrap: (AnyView) -> AnyView) -> Self {
         Self(title: title, slider: slider, buttons: wrap(buttons), compactButtons: wrap(compactButtons),
              compactButtonsWidth: compactButtonsWidth, allowsCompactHeight: allowsCompactHeight,
              fullHeightCompactButtons: fullHeightCompactButtons,
              phase: phase, showsVolume: showsVolume,
              expandedButtonsWidth: expandedButtonsWidth, mapVolume: mapVolume, customComponents: customComponents,
-             compactComponents: compactComponents, fitsButtonsToAvailableWidth: fitsButtonsToAvailableWidth,
+             compactComponents: compactComponents, isTeleprompter: isTeleprompter, showsTrackIcon: showsTrackIcon,
              buttonContentKey: buttonContentKey, buttonEnvironment: environment)
     }
 }
@@ -615,14 +643,12 @@ private final class TrackMixerNativePanelView: NSView {
     }
     private let title = TrackDragTitleView()
     private let slider = DirectVolumeSliderView()
-    private let readout = TrackMixerNativeGainLabel()
     private let expandedButtons = TrackMixerControlHost(rootView: AnyView(Color.clear))
     private let compactButtons = TrackMixerControlHost(rootView: AnyView(Color.clear))
     private let phase = TrackMixerNativePhaseButton()
     private let phaseArea = TrackControlSelectionExclusionView()
     private let expandedButtonBox = Box(), compactButtonBox = Box(), volumeBox = Box()
     private let sliderArea = TrackControlSelectionExclusionView()
-    private let labelArea = TrackControlSelectionExclusionView()
     private let titleArea = TrackControlSelectionExclusionView()
     private let mapping = MappingClickView()
     private var configuration: TrackMixerNativePanelContent?
@@ -642,19 +668,15 @@ private final class TrackMixerNativePanelView: NSView {
         compactButtonBox.isHidden = true
         volumeBox.autoresizesSubviews = false; volumeBox.wantsLayer = true; volumeBox.layer?.masksToBounds = true
         volumeBox.addSubview(slider)
-        for view in [title, titleArea, sliderArea, labelArea, mapping, volumeBox, readout, phaseArea, phase] as [NSView] { addSubview(view) }
+        for view in [title, titleArea, sliderArea, mapping, volumeBox, phaseArea, phase] as [NSView] { addSubview(view) }
         titleArea.selectsTrack = true
-        labelArea.selectsTrack = true
         mapping.hitHeight = 16
-        slider.valueDidChange = { [weak readout, weak slider] value in
-            readout?.value = value
+        slider.valueDidChange = { [weak slider] value in
             slider?.setAccessibilityValue(value <= -60 ? "−∞ dB" : String(format: "%.1f dB", value))
         }
-        readout.reset = { [weak slider] in guard let slider, slider.isEnabled else { return }; slider.resetToUnity() }
         slider.setAccessibilityElement(true); slider.setAccessibilityRole(.slider)
         slider.setAccessibilityLabel("Track volume")
-        slider.toolTip = JarasLocalization.string("Double-click to reset to 0 dB")
-        readout.toolTip = slider.toolTip
+        slider.setAccessibilityValue("0.0 dB")
     }
     convenience init() { self.init(frame: .zero) }
     required init?(coder: NSCoder) { fatalError() }
@@ -665,7 +687,6 @@ private final class TrackMixerNativePanelView: NSView {
         content.title.configure(title)
         title.interactionEnabled = enabled; slider.isEnabled = enabled
         content.slider.configure(slider)
-        readout.value = slider.doubleValue
         mapping.action = enabled ? content.mapVolume : nil
         if buttonsChanged {
             expandedButtons.updateContent(AnyView(content.buttons.environment(\.legacyMixerHeight, 64)))
@@ -679,62 +700,49 @@ private final class TrackMixerNativePanelView: NSView {
         super.layout()
         guard let configuration else { return }
         let height = bounds.height
-        let boundary = CGFloat(TrackHeightGeometry.compactControlHeight)
-        let expanded = height >= boundary
+        let expanded = height >= TrackHeightGeometry.compactControlHeight
         let canCollapse = configuration.allowsCompactHeight
-        let fraction = canCollapse ? TrackMixerHeightGeometry.compactTransition(height) : expanded ? 1 : 0
-        let expandedWidth = canCollapse || expanded || configuration.customComponents
-            ? configuration.expandedButtonsWidth : configuration.phase == nil ? 122 : 147
-        let fittedWidth = TrackMixerHeightGeometry.fittedButtonsWidth(expandedWidth, in: bounds.width, folder: false)
-        let layoutHeight = canCollapse ? max(height, boundary) : height
-        var frames = TrackMixerHeightGeometry.frames(width: bounds.width, height: layoutHeight,
-            meterWidth: meterWidth, standard: true, lowerTitle: true, controlsWidth: fittedWidth)
-        if (expanded || canCollapse) && configuration.compactComponents {
-            let start = max(48, bounds.width - 227 - fittedWidth)
-            let top = TrackMixerHeightGeometry.controlTop(height: layoutHeight, groupHeight: 22)
-            frames[3] = CGRect(x: start, y: top, width: fittedWidth, height: 22)
-            let volumeStart = frames[3].maxX + 4
-            frames[4] = CGRect(x: volumeStart, y: top + 1, width: max(0, bounds.width - volumeStart - 3), height: 20)
-            frames[2] = CGRect(x: 4, y: max(25, layoutHeight - 17), width: max(0, bounds.width - 42), height: 16)
+        let (frames, expandedWidth) = configuration.controlLayout(in: bounds, meterWidth: meterWidth)
+        let titleHeight = min(MixerTrackIdentityLayout.height, max(0, height - 1))
+        let nameLeft = MixerTrackIdentityLayout.nameLeading(rowHeight: height, canEnlarge: configuration.fullHeightCompactButtons && configuration.showsVolume, showsIcon: configuration.showsTrackIcon)
+        var titleFrame = CGRect(x: nameLeft, y: max(0, height - titleHeight - 1),
+                                width: max(0, bounds.width - nameLeft - 4), height: titleHeight)
+        let compactSide = min(22, max(1, height - (configuration.fullHeightCompactButtons ? 0 : 4)))
+        let reserveSignalLight = configuration.showsVolume && !configuration.isTeleprompter
+        let end = bounds.width - (reserveSignalLight ? 24 : 4)
+        let compactWidth = min(configuration.compactButtonsWidth * (configuration.isTeleprompter ? 1 : compactSide / 22), max(0, end - nameLeft))
+        let topInset: CGFloat = configuration.isTeleprompter ? TrackHeightGeometry.teleprompterButtonsTop : 4
+        let compactTop = min(topInset, max(0, (height - compactSide) / 2))
+        let compactFrame = CGRect(x: end - compactWidth, y: compactTop, width: compactWidth, height: compactSide)
+        let buttons = expanded ? frames[3] : compactFrame
+        if titleFrame.intersects(buttons) {
+            titleFrame.size.width = max(0, buttons.minX - titleFrame.minX - 3)
         }
 
         let volume = frames[4]
-        let (fader, label, _) = TrackMixerHeightGeometry.volumeControls(volume, hasPhase: configuration.phase != nil,
-            minimumFaderStart: configuration.compactComponents ? volume.minX : 49)
-        let volumeVisible = configuration.showsVolume && volume.height > 0 && (!canCollapse || fraction > 0)
-        var titleFrame = frames[2]
+        let volumeVisible = configuration.showsVolume && (configuration.isTeleprompter || !canCollapse || expanded) && volume.height >= 12
         let peakFrame = TrackMixerHeightGeometry.peakFrame(below: volume)
         if volumeVisible && meterWidth > 21 && titleFrame.intersects(peakFrame) {
             titleFrame.size.width = max(0, peakFrame.minX - titleFrame.minX - 3)
         }
-
-        let compactSide = min(22, max(1, height - (configuration.fullHeightCompactButtons ? 0 : 4)))
-        var compactFrame = frames[3]
-        var expandedFrame = frames[3]
-        if canCollapse && fraction < 1 {
-            let end = bounds.width - (configuration.showsVolume ? 24 : 4)
-            let width = min(configuration.compactButtonsWidth * (compactSide / 22), max(0, end - 55))
-            let top = max(0, (height - compactSide) / 2)
-            compactFrame = CGRect(x: end - width, y: top, width: width, height: compactSide)
-            let compactTitle = CGRect(x: 28, y: top, width: max(0, end - width - 32), height: compactSide)
-            titleFrame = TrackMixerHeightGeometry.interpolate(compactTitle, titleFrame, fraction: fraction)
-            expandedFrame = TrackMixerHeightGeometry.interpolate(compactFrame, expandedFrame, fraction: fraction)
-            compactFrame.origin = CGPoint(x: expandedFrame.maxX - width, y: expandedFrame.midY - compactSide / 2)
+        let fader = configuration.faderLayout(in: volume).fader
+        if configuration.isTeleprompter && volumeVisible && titleFrame.intersects(fader) {
+            titleFrame.size.width = min(titleFrame.width, max(0, fader.minX - titleFrame.minX - 3))
         }
 
         let disabled = CATransaction.disableActions(); CATransaction.setDisableActions(true)
         defer { CATransaction.setDisableActions(disabled) }
-        func place(_ view: NSView, _ rect: CGRect, visible: Bool = true, opacity: CGFloat = 1) {
-            let hidden = !visible || rect.width <= 0 || rect.height <= 0 || opacity <= 0
+        func place(_ view: NSView, _ rect: CGRect, visible: Bool = true) {
+            let hidden = !visible || rect.width <= 0 || rect.height <= 0
             if view.isHidden != hidden { view.isHidden = hidden }
             if !hidden {
                 if view.frame != rect { view.frame = rect }
-                if view.alphaValue != opacity { view.alphaValue = opacity }
             }
         }
         func placeButtons(_ box: Box, _ host: TrackMixerControlHost, frame: CGRect,
-                          naturalSize: CGSize, opacity: CGFloat, acceptsInput: Bool) {
-            place(box, frame, opacity: opacity)
+                          naturalSize: CGSize, visible: Bool) {
+            place(box, frame, visible: visible)
+            let acceptsInput = !box.isHidden
             if box.acceptsInput != acceptsInput {
                 box.acceptsInput = acceptsInput
                 box.setAccessibilityHidden(!acceptsInput)
@@ -742,33 +750,30 @@ private final class TrackMixerNativePanelView: NSView {
             guard !box.isHidden else { return }
             let naturalBounds = CGRect(origin: .zero, size: naturalSize)
             if box.bounds != naturalBounds { box.bounds = naturalBounds }
-            if host.frame != naturalBounds { host.frame = naturalBounds }
+            let hostFrame = naturalBounds
+            if host.frame != hostFrame { host.frame = hostFrame }
         }
         place(title, titleFrame)
         place(titleArea, titleFrame)
-        let expandedSize = CGSize(width: configuration.fitsButtonsToAvailableWidth ? expandedFrame.width : expandedWidth,
+        let expandedSize = CGSize(width: configuration.isTeleprompter ? frames[3].width : expandedWidth,
                                   height: frames[3].height)
-        let compactScale = canCollapse && !configuration.fullHeightCompactButtons ? compactSide / 22 : 1
-        let compactNaturalWidth = configuration.fullHeightCompactButtons || configuration.fitsButtonsToAvailableWidth
+        let compactScale = canCollapse && !configuration.fullHeightCompactButtons && !configuration.isTeleprompter ? compactSide / 22 : 1
+        let compactNaturalWidth = configuration.fullHeightCompactButtons || configuration.isTeleprompter
             ? compactFrame.width / compactScale : canCollapse ? configuration.compactButtonsWidth : expandedWidth
         let compactSize = CGSize(width: compactNaturalWidth, height: compactFrame.height / compactScale)
-        placeButtons(expandedButtonBox, expandedButtons, frame: expandedFrame, naturalSize: expandedSize,
-                     opacity: fraction, acceptsInput: fraction >= 0.5)
+        placeButtons(expandedButtonBox, expandedButtons, frame: frames[3], naturalSize: expandedSize,
+                     visible: expanded)
         placeButtons(compactButtonBox, compactButtons, frame: compactFrame, naturalSize: compactSize,
-                     opacity: 1 - fraction, acceptsInput: fraction < 0.5)
+                     visible: !expanded)
 
-        let volumeOpacity = canCollapse ? fraction : 1
-        let volumeInteractive = volumeVisible && volumeOpacity >= 0.5
-        volumeBox.acceptsInput = volumeInteractive
-        place(readout, label, visible: volumeVisible, opacity: volumeOpacity)
-        place(labelArea, label, visible: volumeInteractive)
-        place(volumeBox, fader, visible: volumeVisible, opacity: volumeOpacity)
+        volumeBox.acceptsInput = volumeVisible
+        place(volumeBox, fader, visible: volumeVisible)
         place(slider, CGRect(origin: .zero, size: fader.size), visible: volumeVisible)
-        place(sliderArea, fader, visible: volumeInteractive)
-        place(mapping, fader, visible: volumeInteractive && enabled && configuration.mapVolume != nil)
+        place(sliderArea, fader, visible: volumeVisible)
+        place(mapping, fader, visible: volumeVisible && enabled && configuration.mapVolume != nil)
         let phaseRect = CGRect(x: volume.maxX - 24, y: volume.minY, width: 20, height: volume.height)
-        place(phase, phaseRect, visible: volumeVisible && configuration.phase != nil, opacity: volumeOpacity)
-        place(phaseArea, phaseRect, visible: volumeInteractive && configuration.phase != nil)
+        place(phase, phaseRect, visible: volumeVisible && configuration.phase != nil)
+        place(phaseArea, phaseRect, visible: volumeVisible && configuration.phase != nil)
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard enabled else { return nil }
@@ -777,32 +782,6 @@ private final class TrackMixerNativePanelView: NSView {
     }
 
 }
-private final class TrackMixerNativeGainLabel: NSView {
-    private let screenDrawing = NativeScreenDrawing()
-    var reset: (() -> Void)?
-    var value: Double = 0 {
-        didSet {
-            guard value != oldValue else { return }
-            needsDisplay = true
-            setAccessibilityValue(value <= -60 ? "−∞ dB" : String(format: "%.1f dB", value))
-        }
-    }
-    override var isFlipped: Bool { true }
-    override init(frame: NSRect) {
-        super.init(frame: frame); setAccessibilityElement(true); setAccessibilityRole(.staticText); setAccessibilityLabel("Track volume")
-    }
-    convenience init() { self.init(frame: .zero) }
-    required init?(coder: NSCoder) { fatalError() }
-    override func draw(_ dirtyRect: NSRect) {
-        let string = value <= -60 ? "−∞" : String(format: "%+.1f", value)
-        let text = NSAttributedString(string: string, attributes: [.font: NSFont.jarasMonospacedSystemFont(ofSize: 9, weight: .medium), .foregroundColor: NSColor.white])
-        screenDrawing.draw(in: self) {
-            text.draw(at: NSPoint(x: max(0, (bounds.width - text.size().width) / 2), y: max(0, (bounds.height - text.size().height) / 2)))
-        }
-    }
-    override func mouseDown(with event: NSEvent) { if event.clickCount >= 2 { reset?() } }
-}
-
 private final class TrackMixerControlHost: NSHostingView<AnyView> {
     private var contentRevision: UInt64 = 0
     private var laidOutRevision: UInt64?
@@ -1098,7 +1077,7 @@ private final class TrackMixerNativeControlView: NSView, NativeTimelineControlIn
         let height = logicalSize.flatMap { abs($0.height - bounds.height) <= 1 ? $0.height : nil } ?? bounds.height
         let canCollapse = snapshot?.panel?.allowsCompactHeight == true
         let layoutHeight = canCollapse ? max(height, CGFloat(TrackHeightGeometry.compactControlHeight)) : height
-        let fraction = canCollapse ? TrackMixerHeightGeometry.compactTransition(height) : 1
+        let signalOnly = canCollapse && height < CGFloat(TrackHeightGeometry.compactControlHeight)
         let frames = TrackMixerHeightGeometry.frames(width: bounds.width, height: layoutHeight, meterWidth: meterWidth, standard: standard, lowerTitle: true, controlsWidth: 145)
         let disabled = CATransaction.disableActions()
         CATransaction.setDisableActions(true)
@@ -1118,14 +1097,12 @@ private final class TrackMixerNativeControlView: NSView, NativeTimelineControlIn
         }
         let compact = snapshot?.panel?.compactComponents == true
         let underFader = compact || frames[4].height > 0
-        meter.presentation = fraction < 0.5 ? .dot : underFader ? .peakLabel : .peak
+        meter.presentation = signalOnly ? .dot : underFader ? .peakLabel : .peak
         let signalFrame = CGRect(x: bounds.width - 18, y: (height - 12) / 2, width: 12, height: 12)
         let peakFrame = compact
             ? CGRect(x: bounds.width - 37, y: TrackMixerHeightGeometry.controlTop(height: layoutHeight, groupHeight: 22) + 22, width: 34, height: 12)
             : underFader ? TrackMixerHeightGeometry.peakFrame(below: frames[4]) : frames[0]
-        let meterFrame = TrackMixerHeightGeometry.interpolate(signalFrame, peakFrame, fraction: fraction)
-        let meterOpacity = abs(fraction * 2 - 1)
-        if meter.alphaValue != meterOpacity { meter.alphaValue = meterOpacity }
+        let meterFrame = signalOnly ? signalFrame : peakFrame
         update(meter, hasAudioMeter && hasFaderRail ? meterFrame : .zero)
         update(controls, CGRect(x: 0, y: 0, width: bounds.width, height: height))
         // Row geometry changes keep the same responder chain and frame observers.
@@ -1271,7 +1248,7 @@ private final class NativeMixerKnobView: NSSlider {
         return doubleValue <= -60 ? "−∞ dB" : String(format: "%+.1f dB", doubleValue)
     }
     private func showValue(_ event: NSEvent) {
-        let label = pan ? valueLabel : JarasLocalization.string("Volume") + " " + valueLabel
+        let label = pan ? valueLabel : mixerVolumeTooltip(doubleValue)
         CompactTrackValueTooltip.shared.show(label, owner: self, event: event, dragging: dragging)
     }
     func refreshLabel() { setAccessibilityValue(valueLabel); needsDisplay = true }
@@ -1409,7 +1386,9 @@ struct ClassicVUMeter: View {
     let meter: TrackMeterLevel?
     @WorkspacePreference(TrackMixerVU.styleKey) private var style = TrackMixerVU.Style.purple
     private static let marks = [-20, -10, -7, -5, -3, -2, -1, 0, 1, 2, 3]
+    #if os(macOS)
     @State private var level = -20.0
+    #endif
 
     private static func angle(_ vu: Double) -> Double {
         let amplitude = pow(10, vu / 20)
@@ -1417,7 +1396,7 @@ struct ClassicVUMeter: View {
         return (-55 + 110 * min(1, max(0, fraction))) * Double.pi / 180
     }
 
-    private static func dialPoint(_ vu: Double, radius: CGFloat) -> CGPoint {
+    fileprivate static func dialPoint(_ vu: Double, radius: CGFloat) -> CGPoint {
         let angle = angle(vu)
         return CGPoint(x: 48 + radius * sin(angle), y: 41 - radius * cos(angle))
     }
@@ -1428,9 +1407,13 @@ struct ClassicVUMeter: View {
             let scale = min(size.width / 96, size.height / 45)
             ZStack {
                 Canvas { context, _ in
+                    #if os(macOS)
                     context.fill(Path(roundedRect: CGRect(x: 0.5, y: 0.5, width: 95, height: 44), cornerRadius: 5),
                         with: .linearGradient(Gradient(colors: style.dialColors),
                             startPoint: .zero, endPoint: CGPoint(x: 0, y: 45)))
+                    #else
+                    context.fill(Path(roundedRect: CGRect(x: 0.5, y: 0.5, width: 95, height: 44), cornerRadius: 5), with: .color(Color(hex: style == .amber ? 0xf2c362 : 0x402455)))
+                    #endif
                     let casing = Path(roundedRect: CGRect(x: 0.5, y: 0.5, width: 95, height: 44), cornerRadius: 5)
                     context.stroke(casing, with: .color(style.rim), lineWidth: 1)
                     for value in Self.marks {
@@ -1448,36 +1431,90 @@ struct ClassicVUMeter: View {
                     context.draw(Text(verbatim: "VU").font(.system(size: 8, weight: .heavy, design: .monospaced))
                         .foregroundColor(style.legend), at: CGPoint(x: 48, y: 29))
                 }
+                #if os(iOS)
+                IpadClassicVUNeedle(meter: meter, ink: UIColor(style.needle))
+                #else
                 Path { path in
                     path.move(to: CGPoint(x: 48, y: 41))
                     path.addLine(to: Self.dialPoint(level, radius: 32))
                 }.stroke(style.needle, style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+                #endif
                 Circle().fill(style.needle).frame(width: 4, height: 4).position(x: 48, y: 41)
             }.frame(width: 96, height: 45)
                 .scaleEffect(scale).frame(width: size.width, height: size.height)
         }
+        #if os(macOS)
         .onReceive((meter?.vuChanges ?? Empty<Double, Never>().eraseToAnyPublisher())) { level = $0 }
         .onAppear { level = meter?.vuLevel ?? -20 }
         .onChange(of: meter.map(ObjectIdentifier.init)) { _ in level = meter?.vuLevel ?? -20 }
+        #endif
         .allowsHitTesting(false)
         .accessibilityLabel("VU Meter")
     }
 }
+
+#if os(iOS)
+private struct IpadClassicVUNeedle: UIViewRepresentable {
+    let meter: TrackMeterLevel?
+    let ink: UIColor
+
+    func makeUIView(context: Context) -> Needle { Needle() }
+    func updateUIView(_ view: Needle, context: Context) { view.bind(meter, ink: ink) }
+    static func dismantleUIView(_ view: Needle, coordinator: ()) { view.bind(nil, ink: .clear) }
+
+    final class Needle: UIView {
+        private let shape = CAShapeLayer()
+        private weak var meter: TrackMeterLevel?
+        private var subscription: AnyCancellable?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            shape.frame = CGRect(x: 0, y: 0, width: 96, height: 45)
+            shape.actions = ["path": NSNull(), "strokeColor": NSNull()]
+            shape.fillColor = nil
+            shape.lineWidth = 1.15
+            shape.lineCap = .round
+            layer.addSublayer(shape)
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        func bind(_ meter: TrackMeterLevel?, ink: UIColor) {
+            if shape.strokeColor != ink.cgColor { shape.strokeColor = ink.cgColor }
+            guard self.meter !== meter || shape.path == nil else { return }
+            self.meter = meter
+            observe()
+        }
+        override func didMoveToWindow() { super.didMoveToWindow(); observe() }
+        private func observe() {
+            subscription = nil
+            guard window != nil else { return }
+            drawNeedle(at: meter?.vuLevel ?? -20)
+            // The cached dial and track hierarchy do not receive meter pulses.
+            subscription = meter?.vuChanges.sink { [weak self] level in self?.drawNeedle(at: level) }
+        }
+        private func drawNeedle(at level: Double) {
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: 48, y: 41))
+            path.addLine(to: ClassicVUMeter.dialPoint(level, radius: 32))
+            shape.path = path
+        }
+    }
+}
+#endif
 
 struct TrackMixerVURow<Content: View>: View {
     let meter: TrackMeterLevel?
     let visible: Bool
     var showsMeter = true
     @ViewBuilder var content: Content
-    @AppStorage(TrackMixerComponentsPreset.activeKey) private var presetActive = false
-    @AppStorage(TrackMixerComponentsPreset.maskKey) private var presetMask = TrackMixerComponentsPreset.defaultMask
 
     var body: some View {
         HStack(spacing: 0) {
             content.frame(maxWidth: .infinity)
             if visible {
                 ZStack {
-                    if showsMeter && (!presetActive || presetMask & TrackMixerComponent.vuMeter.rawValue == 0) {
+                    if showsMeter {
                         ClassicVUMeter(meter: meter).frame(maxHeight: 31).padding(.horizontal, 4)
                     }
                 }
@@ -1497,7 +1534,9 @@ struct TrackMixerComponentsPresetButton: View {
     @State private var choosingComponents = false
     #endif
 
-    private func hides(_ component: TrackMixerComponent) -> Bool { mask & component.rawValue != 0 }
+    private let components = TrackMixerComponent.allCases.filter { $0 != .vuMeter }
+
+    private func shows(_ component: TrackMixerComponent) -> Bool { mask & component.rawValue == 0 }
     private func toggle(_ component: TrackMixerComponent) { mask ^= component.rawValue }
 
     var body: some View {
@@ -1511,18 +1550,18 @@ struct TrackMixerComponentsPresetButton: View {
             .accessibilityAddTraits(active ? .isSelected : [])
             .help(Text(verbatim: "Preset Components View"))
             #if os(macOS)
-            .overlay { TrackMixerPresetMenu(isChecked: hides, toggle: toggle) }
+            .overlay { TrackMixerPresetMenu(components: components, isChecked: shows, toggle: toggle) }
             #else
             .overlay { IpadTapHoldTouchSurface(tap: { active.toggle() }, hold: { choosingComponents = true }) }
             .popover(isPresented: $choosingComponents) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(TrackMixerComponent.allCases, id: \.self) { component in
+                    ForEach(components, id: \.self) { component in
                         Button { toggle(component) } label: {
-                            Label(LocalizedStringKey(component.title), systemImage: hides(component) ? "checkmark.square.fill" : "square")
+                            Label(LocalizedStringKey(component.title), systemImage: shows(component) ? "checkmark.square.fill" : "square")
                                 .foregroundStyle(JarasTheme.text)
                                 .frame(maxWidth: .infinity, minHeight: 29, alignment: .leading)
                                 .contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityAddTraits(hides(component) ? .isSelected : [])
+                        }.buttonStyle(.plain).accessibilityAddTraits(shows(component) ? .isSelected : [])
                     }
                 }
                 .font(.jarasSystem(size: 13, weight: .medium)).frame(width: 160).padding(12)
@@ -1533,6 +1572,7 @@ struct TrackMixerComponentsPresetButton: View {
 
 #if os(macOS)
 private struct TrackMixerPresetMenu: NSViewRepresentable {
+    let components: [TrackMixerComponent]
     let isChecked: (TrackMixerComponent) -> Bool
     let toggle: (TrackMixerComponent) -> Void
 
@@ -1541,7 +1581,7 @@ private struct TrackMixerPresetMenu: NSViewRepresentable {
         view.action = { [weak view] in
             guard let view, let event = NSApp.currentEvent else { return }
             let menu = NSMenu()
-            menu.addItem(trackComponentCheckboxes(isChecked: isChecked, toggle: toggle))
+            menu.addItem(trackComponentCheckboxes(components: components, isChecked: isChecked, toggle: toggle))
             NSMenu.popUpContextMenu(menu, with: event, for: view)
         }
     }
@@ -1589,7 +1629,7 @@ struct TrackMixerRow: View, Equatable {
         #endif
         let sameSelection = lhs.trackSelection == rhs.trackSelection ||
             (!lhs.trackSelection.contains(lhs.track.id) && !rhs.trackSelection.contains(rhs.track.id))
-        return lhs.show === rhs.show && lhs.projectID == rhs.projectID && sameSelection && lhs.track == rhs.track && lhs.nextTrack == rhs.nextTrack && lhs.number == rhs.number && lhs.selected == rhs.selected && lhs.silenced == rhs.silenced && lhs.showsMeterScale == rhs.showsMeterScale && lhs.showsFader == rhs.showsFader && lhs.projectDirectory == rhs.projectDirectory && sameHeightMode && lhs.isFolder == rhs.isFolder && lhs.groupDepth == rhs.groupDepth && lhs.groupColor == rhs.groupColor && lhs.lastChild == rhs.lastChild && (lhs.groupSelection != nil) == (rhs.groupSelection != nil) && (lhs.deleteTracks != nil) == (rhs.deleteTracks != nil)
+        return lhs.show === rhs.show && lhs.projectID == rhs.projectID && sameSelection && lhs.track == rhs.track && lhs.nextTrack == rhs.nextTrack && lhs.number == rhs.number && lhs.selected == rhs.selected && lhs.silenced == rhs.silenced && lhs.showsMeterScale == rhs.showsMeterScale && lhs.showsFader == rhs.showsFader && lhs.projectDirectory == rhs.projectDirectory && sameHeightMode && lhs.isFolder == rhs.isFolder && lhs.groupColumn == rhs.groupColumn && (lhs.groupSelection != nil) == (rhs.groupSelection != nil) && (lhs.deleteTracks != nil) == (rhs.deleteTracks != nil)
     }
     @Environment(\.openFX) private var openFX
     @Environment(\.editTextItem) private var editTextItem
@@ -1623,9 +1663,7 @@ struct TrackMixerRow: View, Equatable {
     var compactHeight = false
     var minimalHeight = false
     let isFolder: Bool
-    var groupDepth: Int = 0
-    var groupColor: UInt32? = nil
-    let lastChild: Bool
+    var groupColumn = MixerGroupColumn()
     let groupSelection: (() -> Void)?
     let select: () -> Void
     var importVideo: () -> Void = {}
@@ -1688,7 +1726,6 @@ struct TrackMixerRow: View, Equatable {
     @WorkspacePreference(JarasInterfaceTheme.preferenceKey) private var interfaceTheme = JarasInterfaceTheme.defaultTheme
     @AppStorage(MixerTrackStyle.trackMixerKey) private var trackStyle = MixerTrackStyle.defaultStyle
     private var usesStripe: Bool { trackStyle == .stripeOnly }
-    private var stripeWidth: CGFloat { usesStripe ? MixerTrackStyle.trackStripeWidth : 0 }
     private var nameColor: UInt32 {
         usesStripe ? MixerTrackStyle.surfaceTextHex : JarasTheme.trackNameHex(track, emphasized: selected, silenced: silenced)
     }
@@ -1700,9 +1737,12 @@ struct TrackMixerRow: View, Equatable {
         show.linkTracks(trackSelection, defaultInput: TrackRecording.shared.defaultInputPatch.firstChannel, color: top.color ?? JarasTheme.roleHex(top.role))
     }
     @ViewBuilder var body: some View {
-        if track.kind == .programChange {
-            ProgramChangeTrackRow(show: show, track: track, number: number, selected: selected, select: select, randomColor: { [ids = deletionTargets, project = projectID] in show.randomizeTrackColors(ids, project: project) }, deleteTrack: deleteSelection)
-        } else { regularBody }
+        HStack(spacing: 0) {
+            if groupColumn.width > 0 { MixerGroupGutter(column: groupColumn) }
+            if track.kind == .programChange {
+                ProgramChangeTrackRow(show: show, track: track, number: number, selected: selected, select: select, randomColor: { [ids = deletionTargets, project = projectID] in show.randomizeTrackColors(ids, project: project) }, deleteTrack: deleteSelection)
+            } else { regularBody }
+        }
     }
     @ViewBuilder private var regularBody: some View {
         let project = projectID
@@ -1714,44 +1754,9 @@ struct TrackMixerRow: View, Equatable {
             instrumentIcon: track.instrumentIcon)
         let title = (number < 10 ? "0" : "") + String(number) + "  " + track.name
         let titleColor = nameColor
-        HStack(spacing: 4) {
-            if track.parentTrackID != nil {
-                if groupDepth > 1 { Color.clear.frame(width: CGFloat(min(4, groupDepth - 1)) * 8) }
-                GroupTrackConnector(last: lastChild).stroke(groupColor.map(Color.init(hex:)) ?? JarasTheme.green, lineWidth: 1)
-                    .frame(width: 12).allowsHitTesting(false)
-            }
+        HStack(spacing: 0) {
             #if os(macOS)
-            continuousControls(title: title, color: titleColor, project: project)
-                .overlay(alignment: .topLeading) {
-                    if let icon = track.instrumentIcon, TrackIconCatalog.contains(icon), showsFader {
-                        GeometryReader { geometry in
-                            let height = geometry.size.height
-                            let canCollapse = track.allowsCompactMixerHeight
-                            let layoutHeight = canCollapse ? max(height, CGFloat(TrackHeightGeometry.compactControlHeight)) : height
-                            let fraction = canCollapse ? TrackMixerHeightGeometry.compactTransition(height) : 1
-                            let volume = TrackMixerHeightGeometry.frames(width: geometry.size.width, height: layoutHeight,
-                                meterWidth: showsTrackMeterScale ? 52 : 12, standard: track.kind == .standard,
-                                lowerTitle: true, controlsWidth: 145)[4]
-                            let size = min(20, max(0, height - 2))
-                            let compact = CGRect(x: 14 - size / 2, y: (height - size) / 2, width: size, height: size)
-                            let sideFrame = compactMixerControls
-                                ? CGRect(x: 10, y: TrackMixerHeightGeometry.controlTop(height: layoutHeight, groupHeight: 22), width: 24, height: 22)
-                                : CGRect(x: 8, y: max(0, volume.midY - 24), width: 32, height: 32)
-                            let iconTop = compactMixerControls ? sideFrame.maxY + 4 : volume.maxY + 4
-                            let iconSpace = height - TrackMixerHeightGeometry.titleHeight(height) - iconTop - 4
-                            let iconSize = min(iconSpace, max(0, geometry.size.width - 16))
-                            let full = iconSize >= 26
-                                ? CGRect(x: (geometry.size.width - iconSize) / 2, y: iconTop, width: iconSize, height: iconSize)
-                                : sideFrame
-                            if canCollapse || volume.height > 0 || compactMixerControls {
-                                let frame = TrackMixerHeightGeometry.interpolate(compact, full, fraction: fraction)
-                                TrackIconDisplay(id: icon).foregroundStyle(.white)
-                                    .frame(width: frame.width, height: frame.height).position(x: frame.midX, y: frame.midY)
-                            }
-                        }.allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                }
-                .padding(.leading, stripeWidth)
+            continuousControls(title: track.name, color: titleColor, project: project)
             #else
             if minimalHeight {
                 HStack(spacing: 3) {
@@ -1858,9 +1863,8 @@ struct TrackMixerRow: View, Equatable {
                 }.frame(height: track.kind.isTeleprompter ? 48 : compactHeight ? 21 : 24)
                 HStack(spacing: 3) {
                     if showsFader && (track.kind == .standard || track.kind == .video || track.kind == .timecode || track.kind == .click) {
-                        if let icon = track.instrumentIcon, TrackIconCatalog.contains(icon) {
-                            TrackIconDisplay(id: icon).foregroundStyle(.white).frame(width: 40, height: 40).allowsHitTesting(false)
-                        }
+                        TrackIconDisplay(id: TrackIconCatalog.displayID(track.instrumentIcon))
+                            .foregroundStyle(.white).frame(width: 40, height: 40).allowsHitTesting(false)
                         TrackVolumeFader(show: show, track: track.id, volume: track.volume, phaseInverted: track.phaseInverted == true, compact: true, showsPhase: track.kind != .timecode && track.kind != .click && track.role.rawValue != "vinhetas")
                     }
                 }.buttonStyle(TrackControlButtonStyle()).frame(height: track.kind == .standard || track.kind == .video || track.kind == .timecode || track.kind == .click ? 20 : 4)
@@ -1884,17 +1888,18 @@ struct TrackMixerRow: View, Equatable {
             #endif
         }.frame(maxHeight: .infinity).clipped()
             .background { HStack(spacing: 0) {
-                if track.parentTrackID != nil { JarasTheme.mixer.frame(width: 16) }
                 if usesStripe {
                     MixerTrackSurface(selected: selected)
                         .overlay(alignment: .leading) {
-                            JarasTheme.track(track).frame(width: MixerTrackStyle.trackStripeWidth)
+                            JarasTheme.track(track).frame(width: MixerTrackIdentityLayout.dividerX)
                         }
                 } else {
-                    JarasTheme.track(track, emphasized: selected).opacity(selected ? 0.65 : 0.50).saturation(silenced ? 0 : 1)
+                    MixerTrackStyle.fill(track.color ?? JarasTheme.roleHex(track.role), opacity: selected ? 0.65 : 0.50,
+                                             emphasized: selected, silenced: silenced)
+                        .overlay { if selected { MixerTrackStyle.selectionTint } }
                 }
             }.allowsHitTesting(false) }
-            .overlay(alignment: .bottom) { Rectangle().fill(JarasTheme.line).frame(height: 1).padding(.leading, track.parentTrackID == nil ? 0 : 16) }
+            .overlay(alignment: .bottom) { Rectangle().fill(JarasTheme.line).frame(height: 1) }
             .background { GeometryReader { geometry in
                 if track.kind == .standard { Color.clear.onDrop(of: [TrackReorderState.type], delegate: TrackInsertionDrop(show: show, track: track.id, nextTrack: nextTrack, height: geometry.size.height, state: dragState)) }
             } }
@@ -1906,7 +1911,7 @@ struct TrackMixerRow: View, Equatable {
             }
             .overlay { if dragState.blockedTarget == track.id { TrackDropBlockedBadge() } }
             #if os(macOS)
-            .overlay(TrackRightClickInput(project: project, track: track.id, kind: track.kind, dragName: track.name, selected: selected, select: select, patch: { openPatch(project: project) }, fx: { openFX(track.id, "Chain") }, edit: { editTrackDetails(details) }, randomColor: randomizeColors, icon: { editTrackDetails(details.iconRequest) }, group: show.canCreateTrackGroup(track.id) ? { show.createTrackGroup(track.id) } : nil, ungroup: isFolder ? { show.ungroupTrack(track.id) } : nil, removeFromGroup: track.parentTrackID != nil ? { show.removeTrackFromGroup(track.id) } : nil, link: canLink ? { linkSelectedTracks() } : nil, unlink: track.stereoLink != nil ? { show.unlinkTracks(track.id) } : nil, soundDesigner: track.kind == .click ? { clickSoundPresented = true } : nil, createMIDI: track.kind == .standard && track.role.rawValue != "vinhetas" ? {
+            .overlay(TrackRightClickInput(project: project, track: track.id, kind: track.kind, dragName: track.name, selected: selected, select: select, patch: { openPatch(project: project) }, fx: { openFX(track.id, "Chain") }, edit: { editTrackDetails(details) }, randomColor: randomizeColors, icon: track.kind.showsInstrumentIcon ? { editTrackDetails(details.iconRequest) } : nil, group: show.canCreateTrackGroup(track.id) ? { show.createTrackGroup(track.id) } : nil, ungroup: isFolder ? { show.ungroupTrack(track.id) } : nil, removeFromGroup: track.parentTrackID != nil ? { show.removeTrackFromGroup(track.id) } : nil, link: canLink ? { linkSelectedTracks() } : nil, unlink: track.stereoLink != nil ? { show.unlinkTracks(track.id) } : nil, soundDesigner: track.kind == .click ? { clickSoundPresented = true } : nil, createMIDI: track.kind == .standard && track.role.rawValue != "vinhetas" ? {
                 let range = TimelineAreaSelection.shared.range
                 let valid = range?.song == show.current?.id
                 show.addMIDIItem(track: track.id, start: valid ? range?.start : nil, duration: valid ? range.map { $0.end - $0.start } : nil)
@@ -1934,7 +1939,7 @@ struct TrackMixerRow: View, Equatable {
                 }
                 Button("Set Track Color") { editTrackDetails(details) }
                 Button("Set Random Color", action: randomizeColors)
-                Button("Set Track Icon") { editTrackDetails(details.iconRequest) }
+                if track.kind.showsInstrumentIcon { Button("Set Track Icon") { editTrackDetails(details.iconRequest) } }
                 if let duplicateSelection {
                     Button(LocalizedStringKey(deletionTargets.count > 1 ? "Duplicate tracks" : "Duplicate track"), action: duplicateSelection)
                 }
@@ -1972,12 +1977,26 @@ struct TrackMixerRow: View, Equatable {
     #if os(macOS)
     @ViewBuilder private func continuousControls(title: String, color: UInt32, project: UUID) -> some View {
         let usesNativeFader = track.kind == .standard || track.kind == .click || track.kind == .timecode || track.kind.isTeleprompter
-        NativeTrackMixerControls(track: track.id, meterWidth: showsTrackMeterScale ? 52 : 12, standard: track.kind == .standard,
+        let panel = usesNativeFader ? nativePanel(title: title, color: color, project: project) : nil
+        let meterWidth: CGFloat = showsTrackMeterScale ? 52 : 12
+        NativeTrackMixerControls(track: track.id, meterWidth: meterWidth, standard: track.kind == .standard,
             meter: StemAudioPlayback.shared.meter(for: track.id), hasFaderRail: showsFader,
             hasAudioMeter: !track.kind.isText && track.kind != .programChange,
             showScale: showsTrackMeterScale, foreground: meterTextColor, peakOnly: trackShowsMeterReadouts(track.kind), controls: {
                 continuousControlSlots(title: title, color: color, project: project)
-            }, nativePanel: usesNativeFader ? nativePanel(title: title, color: color, project: project) : nil)
+            }, nativePanel: panel)
+            .overlay {
+                MixerTrackIdentityMarks(number: number, icon: track.kind.showsInstrumentIcon ? TrackIconCatalog.displayID(track.instrumentIcon) : nil,
+                    foreground: Color(hex: color), numberForeground: usesStripe ? MixerTrackStyle.numberInk(track.color ?? JarasTheme.roleHex(track.role)) : nil, controlsBottom: compactMixerControls ? 30 : 51,
+                    canEnlarge: showsFader && (track.kind == .standard || track.kind == .click),
+                    adjacentFader: { size in
+                        guard let panel else { return .null }
+                        let layout = panel.controlLayout(in: CGRect(origin: .zero, size: size), meterWidth: meterWidth)
+                        let fader = panel.faderLayout(in: layout.frames[4]).fader
+                        return CGRect(x: min(fader.minX, layout.frames[3].minX), y: fader.minY,
+                                      width: 0, height: fader.height)
+                    })
+            }
     }
     private func continuousButtons(project: UUID, compact: Bool = false, compactSize: CGSize? = nil) -> some View {
         let width = compactSize?.width ?? 22
@@ -1999,8 +2018,8 @@ struct TrackMixerRow: View, Equatable {
                 TrackFXButton(show: show, track: track.id, settings: track.fx ?? NativeFXSettings()).jarasHelp("Track")
                     .frame(width: 22).trackControlSelectionExclusion().jarasPlaced(at: 2)
                 }
-                let showsRecord = showsComponent(.rec)
-                let showsInput = track.role.rawValue != "vinhetas" && showsComponent(.inputMonitor)
+                let showsRecord = !compact && showsComponent(.rec)
+                let showsInput = !compact && track.role.rawValue != "vinhetas" && showsComponent(.inputMonitor)
                 if showsRecord || showsInput {
                     HStack(spacing: spacing) {
                         if showsRecord { TrackRecordButton(show: show, track: track, fillsRow: compact, compactSize: compactSize) }
@@ -2082,7 +2101,7 @@ struct TrackMixerRow: View, Equatable {
         case .timecode: width = 158
         default: width = widths.reduce(0, +) + CGFloat(max(0, widths.filter { $0 > 0 }.count - 1)) * 3
         }
-        let compactCount = draggable ? [TrackMixerComponent.rec, .inputMonitor, .mute, .solo].filter { showsComponent($0) && (!vinhetas || $0 != .inputMonitor) }.count : 2
+        let compactCount = draggable ? [TrackMixerComponent.mute, .solo].filter { showsComponent($0) }.count : 2
         let compactWidth = teleprompter ? 172 : CGFloat(max(0, compactCount * 25 - 3))
         let fullHeightCompactButtons = draggable || track.kind == .click
         let compactButtons = fullHeightCompactButtons ? AnyView(GeometryReader { geometry in
@@ -2107,7 +2126,7 @@ struct TrackMixerRow: View, Equatable {
             mapVolume: { guard show.snapshot.project.id == project else { return }; ControlMappings.shared.begin(track: id, command: "volume") },
             customComponents: mixerComponentMask != 0,
             compactComponents: compactMixerControls,
-            fitsButtonsToAvailableWidth: teleprompter,
+            isTeleprompter: teleprompter, showsTrackIcon: track.kind.showsInstrumentIcon,
             buttonContentKey: TrackMixerButtonContentKey(controller: ObjectIdentifier(show), project: project,
                 session: show.projectSessionID, track: track, componentMask: mixerComponentMask, theme: interfaceTheme))
     }
@@ -2125,7 +2144,7 @@ struct TrackMixerRow: View, Equatable {
                             .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .jarasPlaced(at: 2)
+                .padding(.leading, MixerTrackIdentityLayout.nameLeading(rowHeight: 0, canEnlarge: false, showsIcon: track.kind.showsInstrumentIcon) - 4).jarasPlaced(at: 2)
                 continuousButtons(project: project).jarasPlaced(at: 3)
                 Group {
                     if showsFader && lowerTitle {
@@ -2139,6 +2158,165 @@ struct TrackMixerRow: View, Equatable {
     #endif
 
 }
+// Every row shares the same origin. Only the group's connecting lines vary by depth.
+struct MixerGroupColumn: Equatable {
+    struct Branch: Equatable {
+        let color: UInt32
+        let continues: Bool
+    }
+    var width: CGFloat = 0
+    var branches: [Branch] = []
+    var childColor: UInt32?
+
+    static func rows(ids: [UUID], ancestors: [UUID: [UUID]], colors: [UUID: UInt32]) -> [UUID: Self] {
+        let levels = min(5, ancestors.values.map(\.count).max() ?? 0)
+        guard levels > 0 else { return [:] }
+        let width = CGFloat(16 + 8 * (levels - 1))
+        var result: [UUID: Self] = [:]
+        result.reserveCapacity(ids.count)
+        for (i, id) in ids.enumerated() {
+            let following = i + 1 < ids.count ? ancestors[ids[i + 1]] ?? [] : []
+            let parents = (ancestors[id] ?? []).suffix(5)
+            result[id] = Self(width: width, branches: parents.map {
+                Branch(color: colors[$0] ?? 0x66ed97, continues: following.contains($0))
+            }, childColor: following.contains(id) ? colors[id] ?? 0x66ed97 : nil)
+        }
+        return result
+    }
+}
+
+struct MixerGroupGutter: View {
+    let column: MixerGroupColumn
+    var body: some View {
+        Canvas { context, size in
+            for (level, branch) in column.branches.enumerated() {
+                let isParent = level == column.branches.count - 1
+                guard isParent || branch.continues else { continue }
+                let x = CGFloat(level) * 8 + 5
+                let y = min(17, size.height * 0.5)
+                var path = Path()
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: branch.continues ? size.height : y))
+                if isParent {
+                    path.move(to: CGPoint(x: x, y: y))
+                    path.addLine(to: CGPoint(x: size.width, y: y))
+                }
+                context.stroke(path, with: .color(Color(hex: branch.color)), lineWidth: 1)
+            }
+            if let color = column.childColor {
+                let x = CGFloat(min(4, column.branches.count)) * 8 + 5
+                let y = min(17, size.height * 0.5)
+                var path = Path()
+                path.move(to: CGPoint(x: size.width, y: y))
+                path.addLine(to: CGPoint(x: x, y: y))
+                path.addLine(to: CGPoint(x: x, y: size.height))
+                context.stroke(path, with: .color(Color(hex: color)), lineWidth: 1)
+            }
+        }.frame(width: column.width).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct MixerTrackNumberDivider: View {
+    let gutterWidth: CGFloat
+    var body: some View {
+        Rectangle().fill(Color.black).frame(width: 1)
+            .offset(x: gutterWidth + MixerTrackIdentityLayout.dividerX)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+enum MixerTrackIdentityLayout {
+    static let dividerX: CGFloat = 27
+    static let numberWidth: CGFloat = 24
+    static let iconSide: CGFloat = 16
+    static let iconLeft: CGFloat = dividerX + 6
+    static let inlineNameLeft = iconLeft + iconSide + 4
+    private static let iconPadding: CGFloat = 2
+    static let maximumTrackFaderWidth: CGFloat = 162
+    static func iconIsInline(rowHeight: CGFloat, canEnlarge: Bool) -> Bool {
+        !canEnlarge || rowHeight < height + 1 + 2 * iconPadding + iconSide
+    }
+    static func nameLeading(rowHeight: CGFloat, canEnlarge: Bool, showsIcon: Bool = true) -> CGFloat {
+        showsIcon && iconIsInline(rowHeight: rowHeight, canEnlarge: canEnlarge) ? inlineNameLeft : dividerX + 3
+    }
+    static let height: CGFloat = 20
+
+    static func iconFrame(in size: CGSize, controlsBottom: CGFloat, canEnlarge: Bool, adjacentFader: () -> CGRect = { .null }) -> CGRect {
+        let side = min(iconSide, max(0, size.height - 2))
+        let bottom = max(0, size.height - 1 - min(height, size.height))
+        let inline = CGRect(x: iconLeft, y: bottom + (min(height, size.height) - side) / 2, width: side, height: side)
+        guard !iconIsInline(rowHeight: size.height, canEnlarge: canEnlarge) else { return inline }
+        if size.height < TrackHeightGeometry.compactControlHeight {
+            let side = max(0, min(bottom - 2 * iconPadding, size.width / 2 - iconLeft))
+            return CGRect(x: iconLeft, y: bottom - iconPadding - side, width: side, height: side)
+        }
+        let top = controlsBottom + 2
+        let belowSide = max(0, min(bottom - top - iconPadding, size.width - iconLeft - iconPadding))
+        let fader = adjacentFader()
+        let middle = fader.isNull ? controlsBottom - 13 : fader.midY
+        let leading = fader.isNull ? 49 : fader.minX
+        let besideSide = max(0, min(2 * min(middle - iconPadding, bottom - iconPadding - middle),
+                                    leading - 3 - iconLeft))
+        if besideSide >= belowSide {
+            return CGRect(x: iconLeft, y: middle - besideSide / 2, width: besideSide, height: besideSide)
+        }
+        return CGRect(x: iconLeft, y: top, width: belowSide, height: belowSide)
+    }
+}
+
+struct MixerTrackIdentityMarks: View {
+    let number: Int
+    let icon: String?
+    let foreground: Color
+    var numberForeground: Color? = nil
+    var controlsBottom: CGFloat = 51
+    var canEnlarge = true
+    var faderAnchor: Anchor<CGRect>? = nil
+    var buttonsAnchor: Anchor<CGRect>? = nil
+    var adjacentFader: ((CGSize) -> CGRect)? = nil
+    var body: some View {
+        GeometryReader { geometry in
+            let size = geometry.size
+            let h = min(MixerTrackIdentityLayout.height, max(0, size.height - 1))
+            let midY = max(0, size.height - h / 2 - 1)
+            let frame = MixerTrackIdentityLayout.iconFrame(in: size, controlsBottom: controlsBottom, canEnlarge: canEnlarge) {
+                if let faderAnchor {
+                    let fader = geometry[faderAnchor]
+                    let left = buttonsAnchor.map { min(fader.minX, geometry[$0].minX) } ?? fader.minX
+                    return CGRect(x: left, y: fader.minY, width: 0, height: fader.height)
+                }
+                return adjacentFader?(size) ?? .null
+            }
+            MixerTrackIdentityFace(number: number, numberColor: numberForeground ?? foreground,
+                numberHeight: h, numberCenterY: midY, icon: icon, frame: frame).equatable()
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+// Resolving an anchor again as its scroll view moves need not rebuild the text
+// and artwork when their geometry relative to the row is unchanged.
+private struct MixerTrackIdentityFace: View, Equatable {
+    let number: Int
+    let numberColor: Color
+    let numberHeight, numberCenterY: CGFloat
+    let icon: String?
+    let frame: CGRect
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Text(verbatim: String(format: "%02d", number))
+                .font(.jarasSystem(size: 11, weight: .semibold)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.72).foregroundStyle(numberColor)
+                .frame(width: MixerTrackIdentityLayout.numberWidth, height: numberHeight, alignment: .leading)
+                .position(x: 4 + MixerTrackIdentityLayout.numberWidth / 2, y: numberCenterY)
+            if let icon {
+                TrackIconDisplay(id: icon).foregroundStyle(.white)
+                    .frame(width: frame.width, height: frame.height).position(x: frame.midX, y: frame.midY)
+            }
+        }.transaction { $0.animation = nil }
+    }
+}
+
 struct GroupTrackConnector: Shape {
     let last: Bool
     func path(in rect: CGRect) -> Path {
@@ -2345,8 +2523,17 @@ struct PatchOutputControls: View {
             ForEach(Array(outputs.enumerated()), id: \.offset) { entry in
                 let slot = entry.offset
                 HStack {
-                    Picker("Output", selection: Binding(get: { outputs.indices.contains(slot) ? outputs[slot] : .none }, set: { value in edit { if $0.indices.contains(slot) { $0[slot] = value } } })) {
-                        if !outputChoices.contains(entry.element) { Text(entry.element.title + " — " + JarasLocalization.string("Unavailable")).tag(entry.element) }
+                    Button(entry.element.sourceChannel.title) {
+                        let next = entry.element.sourceChannel.next
+                        edit { if $0.indices.contains(slot) { $0[slot].sourceChannel = next } }
+                    }
+                    .frame(minWidth: 36)
+                    .accessibilityIdentifier("patch-source-\(slot)")
+                    let destination = entry.element.destination
+                    Picker("Output", selection: Binding(get: { destination }, set: { value in
+                        edit { if $0.indices.contains(slot) { $0[slot] = $0[slot].routed(to: value) } }
+                    })) {
+                        if !outputChoices.contains(destination) { Text(destination.title + " — " + JarasLocalization.string("Unavailable")).tag(destination) }
                         ForEach(outputChoices, id: \.self) { Text($0.title).tag($0) }
                     }.labelsHidden()
                     Button { edit { if $0.indices.contains(slot) { $0.remove(at: slot) } } } label: { Image(systemName: "minus.circle") }
@@ -2521,6 +2708,11 @@ struct PatchEditor: View {
                         #else
                         .frame(maxWidth: .infinity)
                         #endif
+                        TrackMIDIDevicePicker(selection: Binding(get: { settings.midiOutputDevice },
+                            set: { show.setTrackMIDIOutput(Set(targets.compactMap { $0 }), device: $0, channel: settings.midiOutputChannel ?? 0) }),
+                            channel: Binding(get: { settings.midiOutputChannel ?? 0 },
+                            set: { show.setTrackMIDIOutput(Set(targets.compactMap { $0 }), device: settings.midiOutputDevice, channel: $0) }))
+
                     }
                     VStack(alignment: .leading, spacing: 12) {
                         PatchOutputControls(outputs: outputs, outputChoices: outputChoices, edit: editOutputs)
@@ -2587,6 +2779,7 @@ struct PatchEditor: View {
 }
 
 struct CompactTrackButtonStyle: ButtonStyle {
+    @WorkspacePreference(JarasInterfaceTheme.preferenceKey) private var theme = JarasInterfaceTheme.defaultTheme
     var activeColor: Color? = nil
     var width: CGFloat = 22
     var idleColor: Color? = nil
@@ -2600,7 +2793,7 @@ struct CompactTrackButtonStyle: ButtonStyle {
             .frame(width: width, height: fillsRow ? nil : 21)
             .frame(maxHeight: fillsRow ? .infinity : nil)
             .background((activeColor ?? idleColor).map { $0.opacity(configuration.isPressed ? 0.75 : 1) }
-                ?? (configuration.isPressed ? Color(hex: 0x282828) : TrackMixerButtonAppearance.trackControl))
+                ?? TrackMixerButtonAppearance.rowSurface(theme).opacity(configuration.isPressed ? 0.75 : 1))
             .clipShape(RoundedRectangle(cornerRadius: TrackMixerButtonAppearance.radius)).contentShape(Rectangle())
     }
 }
@@ -2623,6 +2816,7 @@ struct TrackControlButtonStyle: ButtonStyle {
 }
 
 struct TeleprompterTrackButtons: View {
+    @WorkspacePreference(JarasInterfaceTheme.preferenceKey) private var theme = JarasInterfaceTheme.defaultTheme
     static let textTitle = "Add Text"
     static let lyricsTitle = "Add Lyrics"
     static func addTextLabel(for kind: TrackKind) -> Text {
@@ -2635,26 +2829,32 @@ struct TeleprompterTrackButtons: View {
     var body: some View {
         GeometryReader { bounds in
             let count = (addText == nil ? 0 : 1) + (addLyrics == nil ? 0 : 1)
-            let patchWidth: CGFloat = openPatch == nil ? 0 : 34
+            let patchWidth: CGFloat = openPatch == nil ? 0 : min(34, bounds.size.width)
             let spacing = CGFloat(max(0, count + (openPatch == nil ? 0 : 1) - 1)) * 3
-            let labelWidth = min(100, max(0, (bounds.size.width - patchWidth - spacing) / CGFloat(max(1, count))))
+            let width = min(100, max(0, (bounds.size.width - patchWidth - spacing) / CGFloat(max(1, count))))
+            let height = min(22, bounds.size.height)
             HStack(spacing: 3) {
-                if let openPatch {
-                    Button(action: openPatch) { Text("Patch").lineLimit(1).minimumScaleFactor(0.8) }
-                        .buttonStyle(CompactTrackButtonStyle(width: patchWidth))
-                        .layoutPriority(1)
-                }
-                if let addText { textButton(Self.textTitle, width: labelWidth, action: addText) }
-                if let addLyrics { textButton(Self.lyricsTitle, width: labelWidth, action: addLyrics) }
-            }.frame(width: bounds.size.width, height: bounds.size.height, alignment: .trailing)
-        }.frame(height: 22)
+                if let openPatch { button("Patch", width: patchWidth, height: height, action: openPatch) }
+                if let addText { button(Self.textTitle, width: width, height: height, action: addText) }
+                if let addLyrics { button(Self.lyricsTitle, width: width, height: height, action: addLyrics) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        }.frame(maxHeight: 22)
     }
 
-    private func textButton(_ title: String, width: CGFloat, action: @escaping () -> Void) -> some View {
+    private func button(_ title: String, width: CGFloat, height: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(verbatim: title).lineLimit(1).minimumScaleFactor(0.58)
-        }.buttonStyle(TrackControlButtonStyle(height: 22, width: width))
-            .frame(width: width).clipped()
+            Text(verbatim: title)
+                .font(.jarasSystem(size: title == "Patch" ? 10 : 12, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.58)
+                .frame(width: width, height: height)
+                .background(title == "Patch" ? TrackMixerButtonAppearance.rowSurface(theme) : JarasTheme.text.opacity(0.12))
+                .overlay {
+                    if title != "Patch" { RoundedRectangle(cornerRadius: 5).strokeBorder(JarasTheme.text.opacity(0.18)) }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: title == "Patch" ? TrackMixerButtonAppearance.radius : 5))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 }
 
@@ -2728,7 +2928,7 @@ struct MixerFaderThumb: View {
         let shape = Path(MixerFaderThumbStyle.outline(in: CGRect(origin: .zero, size: size), vertical: vertical))
         let faceTop = selected ? JarasTheme.yellow : Color(hex: matte ? MixerFaderThumbStyle.matteFace : MixerFaderThumbStyle.faceTop)
         let faceBottom = matte ? faceTop : selected ? Color(hex: 0xc99622) : Color(hex: MixerFaderThumbStyle.faceBottom)
-        shape.fill(LinearGradient(colors: [faceTop, faceBottom], startPoint: .top, endPoint: .bottom))
+        shape.fill(JarasInterfaceTheme.surface(faceTop, shadedTo: faceBottom))
             .overlay(shape.stroke(selected ? Color(hex: 0xffec9c) : Color(hex: matte ? MixerFaderThumbStyle.matteRim : MixerFaderThumbStyle.rim),
                                   style: StrokeStyle(lineWidth: MixerFaderThumbStyle.outlineWidth, lineJoin: .round)))
             .overlay {
@@ -2786,10 +2986,11 @@ private struct TrackVolumeFader: View {
                 .frame(height: compact ? 20 : 27)
                 .modifier(MappingRightClick(track: track, command: "volume", hitHeight: max(16, railThickness)))
                 .frame(maxWidth: .infinity)
-                .jarasHelp("Double-click to reset to 0 dB")
                 .accessibilityLabel(track == nil ? "Main volume" : "Track volume")
                 .accessibilityValue(displayedDB <= -60 ? "−∞ dB" : String(format: "%.1f dB", displayedDB))
-            if track != nil && showsValue { gainReadout }
+            if track != nil && showsValue {
+                Color.clear.frame(width: compact ? 34 : 40).allowsHitTesting(false).accessibilityHidden(true)
+            }
             if let track, showsPhase { PhaseInvertButton(show: show, track: track, inverted: phaseInverted).trackControlSelectionExclusion() }
         }.frame(height: compact ? 20 : 27).padding(.horizontal, 4)
             .onAppear { synchronize() }
@@ -2803,7 +3004,7 @@ private struct TrackVolumeFader: View {
             .font(.jarasSystem(size: compact ? 9 : 10, weight: .medium, design: .monospaced))
             .foregroundStyle(JarasTheme.text).frame(width: compact ? 34 : 40, alignment: .leading)
             .contentShape(Rectangle()).onTapGesture(count: 2) { decibels = 0; show.sendMixerControl(.volume, target: track, value: 1) }
-            .jarasHelp("Double-click to reset to 0 dB").trackControlSelectionExclusion(selectsTrack: true)
+            .trackControlSelectionExclusion(selectsTrack: true)
     }
     private var volumeBinding: Binding<Double> {
         Binding(get: { displayedDB }, set: {
@@ -2836,8 +3037,16 @@ private struct TrackVolumeFader: View {
             }
         })
         #else
-        NativeTrackVolumeSlider(value: volumeBinding, editingChanged: editingChanged)
-            .simultaneousGesture(TapGesture(count: 2).onEnded { decibels = 0; show.sendMixerControl(.volume, target: track, value: 1) })
+        if let track {
+            RemoteNativeSlider(value: displayedDB, range: -60...12, height: compact ? 20 : 27,
+                locksScrolling: true, trackID: track, meter: meter, mixerFader: true,
+                selectionScope: controlIdentity.project, showsValueTooltip: true,
+                preview: { value in show.sendMixerControl(.volume, target: track, value: value <= -60 ? 0 : pow(10, value / 20), preview: true) }
+            ) { value in show.sendMixerControl(.volume, target: track, value: value <= -60 ? 0 : pow(10, value / 20)) }
+        } else {
+            NativeTrackVolumeSlider(value: volumeBinding, editingChanged: editingChanged)
+                .simultaneousGesture(TapGesture(count: 2).onEnded { decibels = 0; show.sendMixerControl(.volume, target: nil, value: 1) })
+        }
         #endif
     }
     private func synchronize() { decibels = volume <= 0 ? -60 : min(12, max(-59.9, 20 * log10(volume))) }
@@ -2875,28 +3084,62 @@ private struct NativeTrackVolumeSlider: UIViewRepresentable {
 #endif
 
 enum MixerPanFace {
-    static func draw(value: Double, in bounds: CGRect, context: CGContext) {
-        let diameter = max(1, min(18, min(bounds.width, bounds.height) - 2))
-        let center = CGPoint(x: bounds.midX, y: bounds.midY)
-        let circle = CGRect(x: center.x - diameter / 2, y: center.y - diameter / 2,
-                            width: diameter, height: diameter)
-        let angle = (min(1, max(-1, value)) * 135 - 90) * .pi / 180
-        let length = diameter * 0.4
+    private static let face = CGGradient(colorsSpace: CGColorSpaceCreateDeviceGray(),
+        colors: [CGColor(gray: 0.32, alpha: 1), CGColor(gray: 0.15, alpha: 1)] as CFArray, locations: [0, 1])!
+    private static let green = CGColor(srgbRed: 105/255, green: 237/255, blue: 145/255, alpha: 1)
 
+    static func draw(value: Double, in bounds: CGRect, context: CGContext) {
+        let side = min(24, bounds.width, bounds.height)
+        guard side > 0 else { return }
+        let radius = side / 2, center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let start = CGFloat.pi * 0.75, sweep = CGFloat.pi * 1.5
+        let position = CGFloat(min(1, max(0, (value + 1) / 2)))
+        func point(_ angle: CGFloat, _ distance: CGFloat) -> CGPoint {
+            CGPoint(x: center.x + cos(angle) * distance, y: center.y + sin(angle) * distance)
+        }
         context.saveGState()
+        defer { context.restoreGState() }
         context.setShouldAntialias(true)
-        context.setFillColor(gray: 0.18, alpha: 1)
-        context.fillEllipse(in: circle)
-        context.setStrokeColor(gray: 1, alpha: 0.35)
         context.setLineWidth(1)
-        context.strokeEllipse(in: circle)
-        context.setStrokeColor(red: 0.20, green: 0.78, blue: 0.35, alpha: 1)
-        context.setLineWidth(2)
-        context.move(to: center)
-        context.addLine(to: CGPoint(x: center.x + cos(angle) * length,
-                                    y: center.y + sin(angle) * length))
+        context.setStrokeColor(gray: 1, alpha: 0.50)
+        for tick in 0...10 {
+            let angle = start + sweep * CGFloat(tick)/10
+            context.move(to: point(angle, radius - (tick.isMultiple(of: 5) ? 4 : 2.5)))
+            context.addLine(to: point(angle, radius - 1))
+        }
         context.strokePath()
+        context.setLineCap(.round)
+        context.setLineWidth(3)
+        context.setStrokeColor(gray: 1, alpha: 0.12)
+        context.addArc(center: center, radius: side * 0.4, startAngle: start, endAngle: start + sweep, clockwise: false)
+        context.strokePath()
+        let angle = start + sweep * position
+        if position > 0 {
+            context.setStrokeColor(green)
+            context.addArc(center: center, radius: side * 0.4, startAngle: start, endAngle: angle, clockwise: false)
+            context.strokePath()
+        }
+        let inner = CGRect(x: center.x - side * 0.33, y: center.y - side * 0.33, width: side * 0.66, height: side * 0.66)
+        context.saveGState()
+        context.addEllipse(in: inner)
+        context.clip()
+        #if os(iOS)
+        context.setFillColor(gray: 0.24, alpha: 1)
+        context.fill(inner)
+        #else
+        context.drawLinearGradient(face, start: CGPoint(x: center.x, y: inner.minY), end: CGPoint(x: center.x, y: inner.maxY), options: [])
+        #endif
         context.restoreGState()
+        context.setLineWidth(1)
+        context.setStrokeColor(gray: 1, alpha: 0.17)
+        context.strokeEllipse(in: inner.insetBy(dx: 0.5, dy: 0.5))
+        context.setFillColor(green)
+        let pip = point(angle, side * 0.21)
+        context.translateBy(x: pip.x, y: pip.y)
+        context.rotate(by: angle)
+        let pipRect = CGRect(x: -side * 0.08, y: -1.5, width: side * 0.16, height: 3)
+        context.addPath(CGPath(roundedRect: pipRect, cornerWidth: 1.5, cornerHeight: 1.5, transform: nil))
+        context.fillPath()
     }
 }
 
@@ -3105,6 +3348,8 @@ private final class DirectVolumeSliderView: NSView {
     private var gainReduction = 0.0
     private var levels = SIMD2<Double>.zero
     private lazy var fader = RetainedFaderLayers()
+    private var consoleFader: MixerConsoleFaderLayers?
+    private var gripOffset: CGFloat = 0
 
     func bindMeter(_ next: TrackMeterLevel?) {
         let observesReduction = vertical && next != nil
@@ -3120,31 +3365,45 @@ private final class DirectVolumeSliderView: NSView {
         meterSubscription = next?.$levels.sink { [weak self] levels in
             guard let self else { return }
             self.levels = levels
-            self.fader.updateLevels(levels)
+            if self.usesConsoleHorizontal { self.consoleFader?.updateLevels(levels) }
+            else { self.fader.updateLevels(levels) }
         }
         updateFaderLayers()
     }
 
-    private var usesFixedUpperSpan: Bool {
-        boundTrack != nil && !vertical && !mini && !rotary && minValue == -60 && maxValue == 12
-    }
+    private var usesConsoleHorizontal: Bool { !vertical && !mini && !rotary && minValue == -60 && maxValue == 12 }
+    private var usesFixedUpperSpan: Bool { usesConsoleHorizontal && boundTrack != nil }
     fileprivate func updateFaderLayers() {
         guard let layer else { return }
-        guard !mini, !rotary else { fader.root.removeFromSuperlayer(); return }
+        guard !mini, !rotary else { fader.root.removeFromSuperlayer(); consoleFader?.root.removeFromSuperlayer(); return }
         guard bounds.width > 0, bounds.height > 0 else { return }
-        if fader.root.superlayer !== layer { layer.addSublayer(fader.root) }
-        let thickness = railThickness
         let split = vertical && matteThumb
+        let normalized = CGFloat(min(1, max(0, (doubleValue - minValue) / (maxValue - minValue))))
+        if usesConsoleHorizontal || split {
+            let skin = consoleFader ?? MixerConsoleFaderLayers()
+            consoleFader = skin
+            if skin.root.superlayer !== layer { layer.addSublayer(skin.root) }
+            let cross = min(bounds.height, MixerConsoleFaderGeometry.horizontalHeight)
+            let width = FooterMixerMetrics.faderRailWidth(for: bounds.width)
+            let frame = split ? CGRect(x: FooterMixerMetrics.faderCenter(for: bounds.width) - width / 2, y: 0, width: width, height: bounds.height)
+                              : CGRect(x: 0, y: bounds.midY - cross / 2, width: bounds.width, height: cross)
+            let travel = MixerConsoleFaderGeometry.travel(frame.width, vertical: false)
+            skin.update(frame: frame, vertical: split,
+                        fraction: usesFixedUpperSpan ? HorizontalTrackFaderScale.fraction(decibels: doubleValue, travel: travel) : normalized,
+                        linked: linkedTrack != nil, levels: levels, theme: railTheme, fixedUpperSpan: usesFixedUpperSpan)
+            if !split { fader.root.removeFromSuperlayer(); return }
+        } else { consoleFader?.root.removeFromSuperlayer() }
+        if fader.root.superlayer !== layer { layer.insertSublayer(fader.root, at: 0) }
+        let thickness = railThickness
+        let inset: CGFloat = split ? MixerConsoleFaderGeometry.inset(bounds.height, vertical: true) : 8
         let rail = vertical
-            ? NSRect(x: (split ? FooterMixerMetrics.meterCenter : bounds.midX) - thickness / 2,
-                     y: 8, width: thickness, height: max(1, bounds.height - 16))
+            ? NSRect(x: (split ? FooterMixerMetrics.meterCenter(for: bounds.width) : bounds.midX) - thickness / 2,
+                     y: inset, width: thickness, height: max(1, bounds.height - inset * 2))
             : NSRect(x: 8, y: bounds.midY - thickness / 2, width: max(1, bounds.width - 16), height: thickness)
         let aligned = backingAlignedRect(rail, options: .alignAllEdgesNearest)
-        let normalized = CGFloat(min(1, max(0, (doubleValue - minValue) / (maxValue - minValue))))
-        let fraction = usesFixedUpperSpan
-            ? HorizontalTrackFaderScale.fraction(decibels: doubleValue, travel: aligned.width) : normalized
+        let fraction = normalized
         let point = vertical
-            ? CGPoint(x: split ? FooterMixerMetrics.faderCenter : aligned.midX, y: aligned.maxY - fraction * aligned.height)
+            ? CGPoint(x: split ? FooterMixerMetrics.faderCenter(for: bounds.width) : aligned.midX, y: aligned.maxY - fraction * aligned.height)
             : CGPoint(x: aligned.minX + fraction * aligned.width, y: aligned.midY)
         let thumb = MixerFaderThumbStyle.size(vertical: vertical, matte: matteThumb)
         let alignment: AlignmentOptions = .alignAllEdgesNearest
@@ -3163,7 +3422,6 @@ private final class DirectVolumeSliderView: NSView {
     private final class RetainedFaderLayers {
         let root = CALayer()
         private let rail = MixerRailLayers(flipped: true)
-        private let faderTrack = CALayer()
         private let reductionRail = CALayer()
         private let reductionFill = CALayer()
         private let rim = CAShapeLayer()
@@ -3173,10 +3431,6 @@ private final class DirectVolumeSliderView: NSView {
         private var matteAppearance = false
         init() {
             root.addSublayer(rail.layer)
-            faderTrack.backgroundColor = MixerMeterStyle.cgColor(0x141318)
-            faderTrack.cornerRadius = 2
-            faderTrack.isHidden = true
-            root.addSublayer(faderTrack)
             reductionRail.backgroundColor = CGColor(gray: 0, alpha: 0.6)
             reductionRail.cornerRadius = 1
             reductionRail.masksToBounds = true
@@ -3216,13 +3470,7 @@ private final class DirectVolumeSliderView: NSView {
             if rail.layer.frame != frame { rail.layer.frame = frame }
             let border = 1 / scale
             rail.layer.borderWidth = border
-            faderTrack.isHidden = !matte
-            if matte {
-                let width = FooterMixerMetrics.faderRailWidth
-                let track = CGRect(x: FooterMixerMetrics.faderCenter - width / 2, y: frame.minY,
-                                   width: width, height: frame.height)
-                if faderTrack.frame != track { faderTrack.frame = track }
-            }
+            face.isHidden = matte; rim.isHidden = matte; markLayer.isHidden = matte
             reductionRail.isHidden = !vertical
             if vertical {
                 let rect = MixerMeterStyle.gainReductionRail(in: bounds, near: frame, vertical: true)
@@ -3459,8 +3707,8 @@ private final class DirectVolumeSliderView: NSView {
         let value: String
         if mini && showsPanTooltip {
             value = mixerPanText(doubleValue)
-        } else if boundTrack == nil && !vertical && !mini && !rotary {
-            value = doubleValue <= -60 ? "−∞ dB" : String(format: "%+.1f dB", doubleValue)
+        } else if !vertical && !mini && !rotary {
+            value = mixerVolumeTooltip(doubleValue)
         } else { return }
         CompactTrackValueTooltip.shared.show(value, owner: self, event: event, dragging: trackingPointer)
     }
@@ -3478,6 +3726,20 @@ private final class DirectVolumeSliderView: NSView {
         } else {
             beginPointerEditing()
             rotaryOrigin = convert(event.locationInWindow, from: nil); rotaryValue = doubleValue
+            gripOffset = 0
+            if usesConsoleHorizontal || (vertical && matteThumb) {
+                let length = vertical ? bounds.height : bounds.width
+                let travel = MixerConsoleFaderGeometry.travel(length, vertical: vertical)
+                let normalized = CGFloat((doubleValue - minValue) / (maxValue - minValue))
+                let f = vertical ? 1 - normalized : usesFixedUpperSpan
+                    ? HorizontalTrackFaderScale.fraction(decibels: doubleValue, travel: travel) : normalized
+                let centre = MixerConsoleFaderGeometry.inset(length, vertical: vertical) + f * travel
+                let coordinate = vertical ? rotaryOrigin.y : rotaryOrigin.x
+                let grip = MixerConsoleFaderGeometry.gripCenter(centre, length: length, vertical: vertical)
+                if abs(coordinate - grip) <= MixerConsoleFaderGeometry.gripLength(length, vertical: vertical) / 2 {
+                    gripOffset = coordinate - centre
+                }
+            }
             move(to: event)
         }
         showControlValue(event)
@@ -3495,15 +3757,17 @@ private final class DirectVolumeSliderView: NSView {
     }
     private func move(to event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        let knobWidth: CGFloat = mini ? 10 : 16
-        let inset = knobWidth / 2
+        let length = vertical ? bounds.height : bounds.width
+        let inset: CGFloat = usesConsoleHorizontal || (vertical && matteThumb)
+            ? MixerConsoleFaderGeometry.inset(length, vertical: vertical) : (mini ? 5 : 8)
+        let knobWidth = inset * 2
         if rotary {
             doubleValue = min(maxValue, max(minValue, rotaryValue + Double(rotaryOrigin.y - point.y + point.x - rotaryOrigin.x) * (maxValue - minValue) / 160))
             publishPointerValue(); return
         }
         let fraction = vertical
-            ? min(1, max(0, 1 - (point.y - inset) / max(1, bounds.height - knobWidth)))
-            : min(1, max(0, (point.x - inset) / max(1, bounds.width - knobWidth)))
+            ? min(1, max(0, 1 - (point.y - gripOffset - inset) / max(1, bounds.height - knobWidth)))
+            : min(1, max(0, (point.x - gripOffset - inset) / max(1, bounds.width - knobWidth)))
         doubleValue = usesFixedUpperSpan
             ? HorizontalTrackFaderScale.decibels(fraction: fraction, travel: bounds.width - knobWidth)
             : minValue + Double(fraction) * (maxValue - minValue)
@@ -4409,9 +4673,21 @@ private enum FooterMixerMetrics {
     static let masterWidth: CGFloat = width * 1.25
     static let toolbarHeight: CGFloat = 30
     static let faderControlWidth: CGFloat = 66
-    static let faderRailWidth: CGFloat = 6
-    static let faderCenter: CGFloat = 14
+    static let faderScaleWidth: CGFloat = 24
+    static let focusScaleInset = faderScaleWidth + 2
+    static let focusSliderWidth: CGFloat = 43
+    static let faderRailWidth = MixerConsoleFaderGeometry.verticalWidth
+    static let faderCenter: CGFloat = faderRailWidth / 2
     static let meterCenter: CGFloat = 52
+    static func faderRailWidth(for width: CGFloat) -> CGFloat {
+        guard width < faderControlWidth else { return faderRailWidth }
+        let meterLeft = meterCenter(for: width) - MixerMeterStyle.railThickness / 2
+        return max(1, min(faderRailWidth, meterLeft - 1))
+    }
+    static func faderCenter(for width: CGFloat) -> CGFloat { faderRailWidth(for: width) / 2 }
+    static func meterCenter(for width: CGFloat) -> CGFloat {
+        width < faderControlWidth ? width - MixerMeterStyle.railThickness / 2 - 6 : meterCenter
+    }
     static let scaleRight = meterCenter - MixerMeterStyle.railThickness / 2 - 2
 }
 
@@ -4444,17 +4720,22 @@ private enum HozMixerComponent: Int, CaseIterable {
 }
 
 private struct FooterMixerStripLayout {
+    static let outerInset: CGFloat = 5
     static let contentInset: CGFloat = 4
     static let labelHeight: CGFloat = 40
+    static let standardControlsHeight: CGFloat = 205
+    // Keep three insert rows, bypass and routing above the fixed fader section.
+    static let focusedMinimumHeight = 2 * contentInset + standardControlsHeight + labelHeight
+        + 2 * (3 * 21) + FooterSlotSectionsLayout.bypassRowHeight
     static let titleHeight: CGFloat = 22
     static let numberHeight: CGFloat = 13
-    static let stripeTitleInset: CGFloat = 2
-    static let colorFooterHeight = labelHeight - titleHeight - numberHeight - stripeTitleInset - 1 + contentInset
+    static let titleInset: CGFloat = 4
+    static let colorFooterHeight = labelHeight - titleHeight - titleInset - 1 + contentInset
     let controlsHeight: CGFloat
     let slotsHeight: CGFloat
     init(height: CGFloat, iconHeight: CGFloat = 0, expandsRails: Bool = false) {
         let available = max(0, height - 2 * Self.contentInset - iconHeight - Self.labelHeight)
-        let baseControls = min(205, max(100, available))
+        let baseControls = min(Self.standardControlsHeight, max(100, available))
         // Keep the FX slot, bypass, clipboard, and Sends visible when extending the rails.
         let extra = expandsRails ? min(50, max(0, available - baseControls - 96)) : 0
         controlsHeight = baseControls + extra
@@ -4469,8 +4750,11 @@ private struct FooterSlotSectionsLayout {
     static let bypassRowHeight: CGFloat = 26
     static let secondRowHeight: CGFloat = 21
     static let routingDividerHeight: CGFloat = 9
+    static func effectSlotCount(height: CGFloat, focused: Bool) -> Int {
+        focused ? 3 : max(6, Int((max(0, height) + 2) / 21))
+    }
 
-    init(height: CGFloat, hasRouting: Bool, secondRow: Bool, separatedRouting: Bool) {
+    init(height: CGFloat, hasRouting: Bool, secondRow: Bool, separatedRouting: Bool, routingContentHeight: CGFloat? = nil, routingBottomInset: CGFloat = 8) {
         let available = max(0, height)
         let rowHeight = Self.bypassRowHeight
         guard available >= rowHeight + 19 else {
@@ -4484,13 +4768,49 @@ private struct FooterSlotSectionsLayout {
         let midpoint = max(19, ((available - rowHeight) / 2).rounded(.down) - extra)
         let preferredRouting = separatedRouting ? 21 + extra + 19 : 19
         let minimumRouting = afterBypass >= 19 + preferredRouting ? preferredRouting : 19
-        pluginsHeight = afterBypass >= 38 ? min(midpoint, afterBypass - minimumRouting) : midpoint
-        let spaceBelow = available - pluginsHeight - rowHeight
+        let split = afterBypass >= 38 ? min(midpoint, afterBypass - minimumRouting) : midpoint
+        let spaceBelow = available - split - rowHeight
         let reserved = spaceBelow >= Self.secondRowHeight ? Self.secondRowHeight : 0
         dividerHeight = rowHeight + (secondRow ? reserved : 0)
         // Reserve the second row in every column so Sends shares one baseline.
         let routingSpace = max(0, spaceBelow - reserved)
-        outputsHeight = hasRouting ? routingSpace : 0
+        if separatedRouting, let routingContentHeight {
+            outputsHeight = hasRouting ? min(routingSpace, routingContentHeight + routingBottomInset) : 0
+            pluginsHeight = split + routingSpace - outputsHeight
+        } else {
+            outputsHeight = hasRouting ? routingSpace : 0
+            pluginsHeight = split
+        }
+    }
+}
+
+// The routing list contains both actionable slots and ordinary mixer buttons.
+private enum FooterSlotWheelContent {
+    case effects(Int)
+    case routing(sends: Int, receives: Int, hasBus: Bool, endDivider: Bool, hardware: [Bool])
+
+    func owns(y: CGFloat, viewport: CGFloat, document: CGFloat) -> Bool {
+        guard viewport > 0, document > viewport + 1, y >= 0, y < document else { return false }
+        let stride: CGFloat = 21
+        let rowHeight: CGFloat = 19
+        switch self {
+        case .effects(let count):
+            // Empty insert placeholders can fill the strip, but never trap the wheel.
+            return CGFloat(count) * stride - 2 > viewport + 1
+        case let .routing(sends, receives, hasBus, endDivider, hardware):
+            func row(at offset: CGFloat, count: Int) -> Int? {
+                guard offset >= 0, offset < CGFloat(count) * stride,
+                      offset.truncatingRemainder(dividingBy: stride) < rowHeight else { return nil }
+                return Int(offset / stride)
+            }
+            if row(at: y, count: sends) != nil { return true }
+            let afterSends = CGFloat(sends) * stride
+            let receivesTop = afterSends + (hasBus ? FooterSlotSectionsLayout.routingDividerHeight + stride : 0)
+            if row(at: y - receivesTop, count: receives) != nil { return true }
+            let outputsTop = receivesTop + CGFloat(receives) * stride + (endDivider ? FooterSlotSectionsLayout.routingDividerHeight : 0)
+            guard let index = row(at: y - outputsTop, count: hardware.count) else { return false }
+            return hardware[index]
+        }
     }
 }
 
@@ -4523,7 +4843,8 @@ private struct FooterMixerRenderState: Equatable {
     var componentOverrides: [UUID: Int] = [:]
     var busSources: [UUID: [FooterRoutingChannel]] = [:]
     var sendTargets: [UUID: [UUID: FooterRoutingChannel]] = [:]
-    var showsInstrumentIcons: Bool { tracks.contains { TrackIconCatalog.contains($0.instrumentIcon) } }
+    var showsInstrumentIcons: Bool { !tracks.isEmpty }
+    var showsMasterIcon: Bool { hiddenComponents & HozMixerComponent.icon.bit == 0 }
 }
 @MainActor extension ShowController {
     func addDefaultMixerTrack() -> UUID? {
@@ -4541,17 +4862,28 @@ private struct FooterMixerRenderState: Equatable {
     }
 }
 
+func mixerVolumeTooltip(_ decibels: Double) -> String {
+    let value = decibels <= -60 ? "−∞" : String(format: "%+.1f", locale: Locale.current, decibels)
+    return "Volume " + value + " dB"
+}
+
 func mixerPanText(_ value: Double) -> String {
     let percent = Int((min(1, abs(value.isFinite ? value : 0)) * 100).rounded())
     return percent == 0 ? "Center" : "\(percent)%\(value < 0 ? "L" : "R")"
 }
 
-struct FooterHorizontalMixer: View {
+struct FooterHorizontalMixer: View, Equatable {
+    // Keep the channel strips at full height and clip them to the dock viewport.
+    static let unclippedHeight: CGFloat = 650
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.show === rhs.show && lhs.active == rhs.active && lhs.focused == rhs.focused && lhs.retainedHeight == rhs.retainedHeight
+    }
     @WorkspacePreference(JarasInterfaceTheme.preferenceKey) private var interfaceTheme = JarasInterfaceTheme.defaultTheme
     @WorkspacePreference("catlive.barMixer.masterRight") private var masterRight = false
     @WorkspacePreference("catlive.barMixer.wideTracks") private var wideTracks = false
+    @WorkspacePreference("catlive.barMixer.verticalPinned") private var verticallyPinned = true
     @WorkspacePreference("catlive.barMixer.trackScope") private var scope = HozMixerTrackScope.all
-    @WorkspacePreference("catlive.barMixer.signalFilters") private var signalFilters = 0
+    @WorkspacePreference(HozMixerSignal.visibilityKey) private var savedSignal = HozMixerSignal.all.rawValue
     @WorkspacePreference(HozMixerComponent.globalKey) private var hiddenComponents = 0
     @WorkspacePreference(HozMixerComponent.tracksKey) private var componentOverrides = Data()
     #if os(macOS)
@@ -4575,6 +4907,9 @@ struct FooterHorizontalMixer: View {
     @ObservedObject private var trackVisibility = TrackVisibilityPreferences.shared
     let active: Bool
     let focused: Bool
+    #if os(macOS)
+    @State private var largestMixerViewport: CGFloat = 0
+    #endif
     private let retainedHeight: CGFloat?
     init(show: ShowController, active: Bool = true, focused: Bool = false, retainedHeight: CGFloat? = nil) {
         self.show = show; self.active = active; self.focused = focused
@@ -4588,24 +4923,24 @@ struct FooterHorizontalMixer: View {
         let available = show.current?.tracks ?? []
         let channels = focused ? available.first { $0.id == show.selectedTrackForActions }.map { [$0] } ?? []
             : visibility.visibleTracks(in: available, area: .barMixer).filter { $0.kind == .standard || $0.kind == .click }
-        let signals = Set(HozMixerSignal.allCases.enumerated().compactMap { index, signal in signalFilters & (1 << index) == 0 ? nil : signal })
-        let displayed = focused ? channels : show.current?.hozMixerTracks(channels, scope: scope, signals: signals) ?? channels
+        let signal = HozMixerSignal(savedValue: savedSignal)
+        let displayed = focused ? channels : show.current?.hozMixerTracks(channels, scope: scope, signal: signal) ?? channels
         let tracks = displayed.map { track in
             var presentation = track; presentation.clips = []; return presentation
         }
         let receivers = available.filter(\.receivesMain).sorted {
             ($0.routing?.mainSendOrder ?? -1) < ($1.routing?.mainSendOrder ?? -1)
         }
-        let (trackNumbers, routingChannels) = routingLabels(in: available, selected: tracks.first)
+        let incoming = show.current?.hozMixerBusSources ?? [:]
+        let selectedSources = tracks.first.flatMap { incoming[$0.id] } ?? []
+        let (trackNumbers, routingChannels) = routingLabels(in: available, selected: tracks.first, sources: selectedSources)
         let sendTargets = Dictionary(uniqueKeysWithValues: tracks.compactMap { track -> (UUID, [UUID: FooterRoutingChannel])? in
             let destinations = track.routing?.transmitters.compactMap { $0 } ?? []
             let channels = destinations.compactMap { id in routingChannels[id].map { (id, $0) } }
             guard !channels.isEmpty else { return nil }
             return (track.id, Dictionary(channels, uniquingKeysWith: { first, _ in first }))
         })
-        let incoming = focused ? [:] : show.current?.hozMixerBusSources ?? [:]
         let busSources = Dictionary(uniqueKeysWithValues: tracks.compactMap { track -> (UUID, [FooterRoutingChannel])? in
-            guard !focused else { return nil }
             var sources = (incoming[track.id] ?? []).compactMap { routingChannels[$0] }
             if track.receivesMain { sources.insert(FooterRoutingChannel(id: nil, number: nil, name: "Main"), at: 0) }
             return sources.isEmpty ? nil : (track.id, sources)
@@ -4623,18 +4958,23 @@ struct FooterHorizontalMixer: View {
             if focused { FocusMixerStrips(show: show, state: state) }
             else {
                 VStack(spacing: 0) {
-                    toolbar
-                    if let retainedHeight {
-                        GeometryReader { geometry in
-                            FooterMixerContent(show: show, active: active, state: state).equatable()
-                                .frame(height: max(retainedHeight - FooterMixerMetrics.toolbarHeight, geometry.size.height))
-                                .frame(height: geometry.size.height, alignment: .bottom)
-                                .clipped()
-                                .contentShape(Rectangle())
-                        }
-                    } else {
+                    toolbar.zIndex(1)
+                    #if os(macOS)
+                    GeometryReader { geometry in
+                        let height = geometry.size.height
+                        let retained = max((retainedHeight ?? Self.unclippedHeight) - FooterMixerMetrics.toolbarHeight,
+                                           largestMixerViewport)
+                        FooterMixerContent(show: show, active: active, state: state, verticallyPinned: verticallyPinned,
+                                           overflow: max(0, retained - height)).equatable()
+                            .onAppear { largestMixerViewport = max(largestMixerViewport, height) }
+                            .onChange(of: height) { if $0 > largestMixerViewport { largestMixerViewport = $0 } }
+                    }.clipped()
+                    #else
+                    IpadHozStripViewport(retainedHeight: (retainedHeight ?? Self.unclippedHeight) - FooterMixerMetrics.toolbarHeight,
+                                         verticallyPinned: verticallyPinned) {
                         FooterMixerContent(show: show, active: active, state: state).equatable()
                     }
+                    #endif
                 }
                     #if os(macOS)
                     .background(EditorSelectionArea(scope: .tracks) {
@@ -4647,10 +4987,9 @@ struct FooterHorizontalMixer: View {
         }
     }
 
-    private func routingLabels(in available: [Track], selected: Track?) -> ([UUID: Int], [UUID: FooterRoutingChannel]) {
-        // The inspector renders the selected channel and Main. Only their send
-        // destinations need labels, including Main receivers on hidden tracks.
-        let focusedDestinations = focused ? Set((selected?.routing?.transmitters ?? []).compactMap { $0 }) : []
+    private func routingLabels(in available: [Track], selected: Track?, sources: [UUID]) -> ([UUID: Int], [UUID: FooterRoutingChannel]) {
+        // The inspector needs labels for both ends of the selected channel’s routes.
+        let focusedDestinations = focused ? Set((selected?.routing?.transmitters ?? []).compactMap { $0 }).union(sources) : []
         var trackNumbers: [UUID: Int] = [:]
         var routingChannels: [UUID: FooterRoutingChannel] = [:]
         for (index, track) in available.enumerated() {
@@ -4668,7 +5007,9 @@ struct FooterHorizontalMixer: View {
         return HStack(spacing: 6) {
             #if os(iOS)
             componentsSelector(background: buttonBackground).padding(.trailing, 14)
-            #endif
+            IpadHozFilterBar(scope: $scope, signal: $savedSignal, groupColor: UIColor(buttonBackground))
+                .frame(maxWidth: .infinity)
+            #else
             GeometryReader { geometry in
                 ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
@@ -4684,10 +5025,11 @@ struct FooterHorizontalMixer: View {
                     }.padding(2).background(buttonBackground, in: RoundedRectangle(cornerRadius: 6))
                     Spacer(minLength: 16)
                     HStack(spacing: 2) {
-                        ForEach(Array(HozMixerSignal.allCases.enumerated()), id: \.element) { index, signal in
-                            let bit = 1 << index
-                            toolbarButton(selected: signalFilters & bit != 0, action: { signalFilters ^= bit }) {
-                                Text(LocalizedStringKey(signal.rawValue)).padding(.horizontal, 8)
+                        ForEach(HozMixerSignal.allCases, id: \.self) { signal in
+                            toolbarButton(selected: HozMixerSignal(savedValue: savedSignal) == signal,
+                                          action: { savedSignal = signal.rawValue }) {
+                                Text(LocalizedStringKey(signal.localizationKey))
+                                    .padding(.horizontal, 8)
                             }
                         }
                     }.padding(2).background(buttonBackground, in: RoundedRectangle(cornerRadius: 6))
@@ -4695,10 +5037,16 @@ struct FooterHorizontalMixer: View {
                 .frame(minWidth: geometry.size.width, minHeight: geometry.size.height)
                 }
             }
+            #endif
             HStack(spacing: 2) {
                 widthButton(wide: false)
                 widthButton(wide: true)
             }.padding(2).background(buttonBackground, in: RoundedRectangle(cornerRadius: 6))
+            toolbarButton(selected: verticallyPinned, action: { verticallyPinned.toggle() }) {
+                Image(systemName: "pin.fill").frame(width: 28)
+            }
+            .accessibilityLabel("Pin mixer")
+            .padding(2).background(buttonBackground, in: RoundedRectangle(cornerRadius: 6))
         }.font(.jarasSystem(size: 11, weight: .semibold))
             .padding(.horizontal, 6).frame(height: FooterMixerMetrics.toolbarHeight)
             .background(toolbarBackground)
@@ -4739,6 +5087,227 @@ struct FooterHorizontalMixer: View {
     }
 }
 
+#if os(iOS)
+/// The strip document can extend above the dock while collapsed. UIKit must clip
+/// touch delivery to the visible viewport as well as clipping the drawing.
+private struct IpadHozStripViewport<Content: View>: UIViewControllerRepresentable {
+    let retainedHeight: CGFloat
+    let verticallyPinned: Bool
+    @ViewBuilder var content: () -> Content
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.loadViewIfNeeded()
+        // Forward app actions and appearance. The child host owns its own
+        // accessibility tree and geometry for the visible effect slots.
+        let environment = context.environment
+        controller.host.rootView = AnyView(content()
+            .environment(\.openFX, environment.openFX)
+            .environment(\.editTrackDetails, environment.editTrackDetails)
+            .environment(\.ipadMixerDialogs, environment.ipadMixerDialogs)
+            .environment(\.jarasNativePalette, environment.jarasNativePalette)
+            .environment(\.locale, environment.locale)
+            .environment(\.colorScheme, environment.colorScheme)
+            .environment(\.layoutDirection, environment.layoutDirection)
+            .disabled(!environment.isEnabled)
+            .accessibilityElement(children: .contain))
+        if controller.retainedHeight != retainedHeight || controller.viewport.isScrollEnabled == verticallyPinned {
+            controller.retainedHeight = retainedHeight
+            controller.viewport.isScrollEnabled = !verticallyPinned
+            controller.view.setNeedsLayout()
+        }
+    }
+
+    final class Controller: UIViewController {
+        let host = UIHostingController(rootView: AnyView(EmptyView()))
+        let viewport = IpadHozMixerScrollView()
+        var retainedHeight: CGFloat = 0
+        private var previousRange: CGFloat = 0
+
+        override func loadView() {
+            view = viewport
+            viewport.contentInsetAdjustmentBehavior = .never
+            viewport.bounces = false
+            viewport.scrollsToTop = false
+            viewport.showsVerticalScrollIndicator = false
+            viewport.delaysContentTouches = false
+            viewport.isScrollEnabled = false
+            view.clipsToBounds = true
+            addChild(host)
+            host.view.backgroundColor = .clear
+            if #available(iOS 16.4, *) { host.safeAreaRegions = [] }
+            view.addSubview(host.view)
+            host.didMove(toParent: self)
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            let bounds = view.bounds
+            let height = max(retainedHeight, bounds.height)
+            let range = height - bounds.height
+            let fromBottom = viewport.isScrollEnabled ? max(0, previousRange - viewport.contentOffset.y) : 0
+            let frame = CGRect(x: 0, y: 0, width: bounds.width, height: height)
+            if host.view.frame != frame { host.view.frame = frame }
+            if viewport.contentSize != frame.size { viewport.contentSize = frame.size }
+            let y = max(0, range - fromBottom)
+            if abs(viewport.contentOffset.y - y) > 0.01 { viewport.contentOffset.y = y }
+            previousRange = range
+        }
+    }
+
+}
+
+private final class IpadHozMixerScrollView: UIScrollView {
+    override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        if gesture === panGestureRecognizer {
+            let point = gesture.location(in: self)
+            let translation = panGestureRecognizer.translation(in: self)
+            let start = CGPoint(x: point.x - translation.x, y: point.y - translation.y)
+            if FooterSlotWheelArea.contains(start, in: self) { return false }
+            let velocity = panGestureRecognizer.velocity(in: self)
+            if abs(velocity.x) > abs(velocity.y) { return false }
+        }
+        return super.gestureRecognizerShouldBegin(gesture)
+    }
+}
+
+private struct FooterSlotWheelArea: UIViewRepresentable {
+    let content: FooterSlotWheelContent
+    let viewportHeight: CGFloat
+    let documentHeight: CGFloat
+
+    final class Marker: UIView {
+        var content: FooterSlotWheelContent?
+        var viewportHeight: CGFloat = 0
+        var documentHeight: CGFloat = 0
+        private weak var boundScroll: UIScrollView?
+        private weak var boundMixer: UIScrollView?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            bindGestures()
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            bindGestures()
+        }
+        private func bindGestures() {
+            var inner: UIScrollView?
+            var ancestor = superview
+            while let view = ancestor {
+                if let mixer = view as? IpadHozMixerScrollView, let inner {
+                    if boundScroll !== inner || boundMixer !== mixer {
+                        inner.panGestureRecognizer.require(toFail: mixer.panGestureRecognizer)
+                        boundScroll = inner
+                        boundMixer = mixer
+                    }
+                    return
+                }
+                if inner == nil { inner = view as? UIScrollView }
+                ancestor = view.superview
+            }
+        }
+    }
+    func makeUIView(context: Context) -> Marker {
+        let marker = Marker()
+        marker.isUserInteractionEnabled = false
+        return marker
+    }
+    func updateUIView(_ view: Marker, context: Context) {
+        view.content = content
+        view.viewportHeight = viewportHeight
+        view.documentHeight = documentHeight
+    }
+    static func contains(_ point: CGPoint, in view: UIView) -> Bool {
+        guard !view.isHidden, view.alpha > 0.01 else { return false }
+        let inside = view.bounds.contains(point)
+        if let marker = view as? Marker {
+            return inside && marker.content?.owns(y: point.y, viewport: marker.viewportHeight, document: marker.documentHeight) == true
+        }
+        if !inside && view.clipsToBounds { return false }
+        return view.subviews.contains { child in contains(child.convert(point, from: view), in: child) }
+    }
+}
+
+private struct IpadHozFilterBar: UIViewRepresentable {
+    @Binding var scope: HozMixerTrackScope
+    @Binding var signal: Int
+    let groupColor: UIColor
+
+    func makeUIView(context: Context) -> FilterScroll { FilterScroll() }
+    func updateUIView(_ view: FilterScroll, context: Context) {
+        view.chooseScope = { scope = $0 }
+        view.chooseSignal = { signal = $0.rawValue }
+        view.update(scope: scope, signal: HozMixerSignal(savedValue: signal), groupColor: groupColor)
+    }
+
+    final class FilterScroll: UIScrollView {
+        var chooseScope: (HozMixerTrackScope) -> Void = { _ in }
+        var chooseSignal: (HozMixerSignal) -> Void = { _ in }
+        private let scopes = UIStackView(), signals = UIStackView()
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            showsHorizontalScrollIndicator = false
+            delaysContentTouches = false
+            contentInsetAdjustmentBehavior = .never
+            for group in [scopes, signals] {
+                group.spacing = 2
+                group.isLayoutMarginsRelativeArrangement = true
+                group.layoutMargins = UIEdgeInsets(top: 2, left: 2, bottom: 2, right: 2)
+                group.layer.cornerRadius = 6
+                addSubview(group)
+            }
+            for value in HozMixerTrackScope.allCases {
+                addButton(to: scopes, key: value.label) { [weak self] in self?.chooseScope(value) }
+            }
+            for value in HozMixerSignal.allCases {
+                addButton(to: signals, key: value.localizationKey) { [weak self] in self?.chooseSignal(value) }
+            }
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        override func touchesShouldCancel(in view: UIView) -> Bool { view is UIButton || super.touchesShouldCancel(in: view) }
+
+        private func addButton(to group: UIStackView, key: String, action: @escaping () -> Void) {
+            let button = UIButton(type: .custom)
+            button.accessibilityIdentifier = "hoz.filter." + key
+            button.titleLabel?.font = .systemFont(ofSize: 11, weight: .semibold)
+            button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
+            button.setTitleColor(.white, for: .normal)
+            button.setTitleColor(.black, for: .selected)
+            button.layer.cornerRadius = 4
+            button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+            group.addArrangedSubview(button)
+        }
+        func update(scope: HozMixerTrackScope, signal: HozMixerSignal, groupColor: UIColor) {
+            func updateButtons(_ group: UIStackView, _ options: [(String, Bool)]) {
+                group.backgroundColor = groupColor
+                for (view, option) in zip(group.arrangedSubviews, options) {
+                    guard let button = view as? UIButton else { continue }
+                    let title = JarasLocalization.string(option.0)
+                    if button.title(for: .normal) != title { button.setTitle(title, for: .normal); setNeedsLayout() }
+                    button.isSelected = option.1
+                    button.backgroundColor = option.1 ? UIColor(JarasTheme.green) : .clear
+                }
+            }
+            updateButtons(scopes, HozMixerTrackScope.allCases.map { ($0.label, $0 == scope) })
+            updateButtons(signals, HozMixerSignal.allCases.map { ($0.localizationKey, $0 == signal) })
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let height = min(bounds.height, 27)
+            let y = (bounds.height - height) / 2
+            let scopeWidth = scopes.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width.rounded(.up)
+            let signalWidth = signals.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width.rounded(.up)
+            scopes.frame = CGRect(x: 0, y: y, width: scopeWidth, height: height)
+            signals.frame = CGRect(x: max(scopeWidth + 16, bounds.width - signalWidth), y: y, width: signalWidth, height: height)
+            let size = CGSize(width: signals.frame.maxX, height: bounds.height)
+            if contentSize != size { contentSize = size }
+        }
+    }
+}
+#endif
+
 private struct HozMixerComponentsPicker: View {
     @Binding var hiddenComponents: Int
     #if os(macOS)
@@ -4747,8 +5316,19 @@ private struct HozMixerComponentsPicker: View {
 
     var body: some View {
         #if os(iOS)
-        label.frame(width: 104).accessibilityHidden(true)
-            .overlay { HozMixerNativeComponentsButton(hiddenComponents: $hiddenComponents) }
+        Menu {
+            ForEach(HozMixerComponent.visibleOptions, id: \.self) { component in
+                if #available(iOS 16.4, *) {
+                    componentToggle(component).menuActionDismissBehavior(.disabled)
+                } else {
+                    componentToggle(component)
+                }
+            }
+        } label: {
+            label.frame(width: 104)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("hoz-mixer-components")
         #else
         Button { presented.toggle() } label: { label }
             .buttonStyle(.plain)
@@ -4765,7 +5345,16 @@ private struct HozMixerComponentsPicker: View {
         .padding(.horizontal, 8).frame(height: 23).contentShape(Rectangle())
     }
 
-    #if os(macOS)
+    #if os(iOS)
+    private func componentToggle(_ component: HozMixerComponent) -> some View {
+        Toggle(LocalizedStringKey(component.title), isOn: Binding(
+            get: { hiddenComponents & component.bit == 0 },
+            set: { visible in
+                hiddenComponents = visible ? hiddenComponents & ~component.bit : hiddenComponents | component.bit
+            }
+        ))
+    }
+    #else
     private var componentOptions: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(HozMixerComponent.visibleOptions, id: \.self) { component in
@@ -4786,55 +5375,12 @@ private struct HozMixerComponentsPicker: View {
     #endif
 }
 
-#if os(iOS)
-private struct HozMixerNativeComponentsButton: UIViewRepresentable {
-    @Binding var hiddenComponents: Int
-
-    func makeCoordinator() -> Coordinator { Coordinator(mask: $hiddenComponents) }
-
-    func makeUIView(context: Context) -> UIButton {
-        let button = UIButton(type: .system)
-        button.accessibilityLabel = "Components"
-        button.accessibilityIdentifier = "hoz-mixer-components"
-        button.showsMenuAsPrimaryAction = true
-        button.preferredMenuElementOrder = .fixed
-        let coordinator = context.coordinator
-        button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak button, weak coordinator] completion in
-            guard let button, let coordinator else { completion([]); return }
-            completion(coordinator.actions(for: button))
-        }])
-        return button
-    }
-
-    func updateUIView(_ button: UIButton, context: Context) {
-        context.coordinator.mask = $hiddenComponents
-    }
-
-    @MainActor final class Coordinator {
-        var mask: Binding<Int>
-        init(mask: Binding<Int>) { self.mask = mask }
-
-        func actions(for button: UIButton) -> [UIAction] {
-            HozMixerComponent.visibleOptions.map { component in
-                UIAction(title: JarasLocalization.string(component.title), attributes: .keepsMenuPresented,
-                         state: mask.wrappedValue & component.bit == 0 ? .on : .off) { [weak self, weak button] _ in
-                    guard let self, let button else { return }
-                    self.mask.wrappedValue ^= component.bit
-                    button.contextMenuInteraction?.updateVisibleMenu { menu in
-                        menu.replacingChildren(self.actions(for: button))
-                    }
-                }
-            }
-        }
-    }
-}
-#endif
-
 private struct TrackInspectorItemControls: View {
     let show: ShowController
     @Environment(\.openClipFXChain) private var openFX
     let selection: Set<UUID>
-    private enum Field: Hashable { case volume, pan, tuner, channels }
+    private enum Field: Hashable { case volume, pan, tuner, channels, bpm }
+    @State private var expanded = true
     @State private var adjusted: Set<Field> = []
     @State private var field: Field?
     @State private var input = ""
@@ -4849,32 +5395,20 @@ private struct TrackInspectorItemControls: View {
     }
 
     var body: some View {
-        #if os(iOS)
-        let rowSpacing: CGFloat = 7
-        #else
-        let rowSpacing: CGFloat = 4
-        #endif
-        Group {
-            let entries = (show.current?.tracks ?? []).flatMap { track in
-                track.clips.filter { selection.contains($0.id) }.map { (track, $0) }
-            }
-            if let (_, clip) = entries.first {
-                let ids = Set(entries.map { $0.1.id })
-                let multiple = entries.count > 1
-                let gainDB = entries.map { max(-60, min(AudioClip.maximumGainDecibels, 20 * log10(max(0.001, $0.1.gain ?? 1)))) }.max() ?? 0
-                let pan = entries.map { ($0.1.pan ?? 0) * 100 }.max() ?? 0
-                let editable = entries.allSatisfy { $0.0.kind == .standard || (!multiple && $0.1.isProjectionMedia) }
-                let setGain: (Double) -> Void = { db in
-                    let gain = db <= -60 ? 0 : pow(10, min(AudioClip.maximumGainDecibels, db) / 20)
-                    if multiple { show.setItemsMix(ids, gain: gain) } else { show.setItemGain(clip.id, gain: gain) }
-                    adjusted.insert(.volume)
+        VStack(alignment: .leading, spacing: 4) {
+            itemSettingsHeader
+            if expanded {
+                let entries = selection.isEmpty ? [] : (show.current?.tracks ?? []).flatMap { track in
+                    track.clips.filter { selection.contains($0.id) }.map { (track, $0) }
                 }
-                let setPan: (Double) -> Void = { percent in
-                    let value = min(100, max(-100, percent)) / 100
-                    if multiple { show.setItemsMix(ids, pan: value) } else { show.setItemPan(clip.id, pan: value) }
-                    adjusted.insert(.pan)
-                }
-                VStack(alignment: .leading, spacing: rowSpacing) {
+                if let song = show.current, let (_, clip) = entries.first {
+                    let ids = Set(entries.map { $0.1.id })
+                    let multiple = entries.count > 1
+                    let gainDB = entries.map { max(-60, min(AudioClip.maximumGainDecibels, 20 * log10(max(0.001, $0.1.gain ?? 1)))) }.max() ?? 0
+                    let pan = entries.map { ($0.1.pan ?? 0) * 100 }.max() ?? 0
+                    let editable = entries.allSatisfy { $0.0.kind == .standard || (!multiple && $0.1.isProjectionMedia) }
+                    let clips = entries.map(\.1)
+                    itemDivider
                     Text(verbatim: multiple ? "\(entries.count) " + JarasLocalization.string("Items") : clip.name).lineLimit(1)
                         .font(.jarasSystem(size: 11, weight: .semibold))
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -4884,11 +5418,24 @@ private struct TrackInspectorItemControls: View {
                         let muted = Binding(get: { entries.allSatisfy { $0.1.muted == true } },
                                             set: { show.setItemsMix(ids, muted: $0) })
                         #if os(iOS)
-                        Toggle(isOn: muted) {
-                            Text("Mute").font(.jarasSystem(size: 10, weight: .medium))
-                                .frame(minHeight: 24)
+                        Button { muted.wrappedValue.toggle() } label: {
+                            HStack(spacing: 5) {
+                                Text("Mute").font(.jarasSystem(size: 10, weight: .medium))
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(muted.wrappedValue ? JarasTheme.green : Color.white.opacity(0.18))
+                                    .overlay {
+                                        if muted.wrappedValue {
+                                            Image(systemName: "checkmark").font(.system(size: 8, weight: .bold))
+                                                .foregroundStyle(.black)
+                                        }
+                                    }
+                                    .frame(width: 12, height: 12).accessibilityHidden(true)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
-                        .toggleStyle(TrackVisibilityCheckboxStyle())
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(muted.wrappedValue ? .isSelected : [])
                         .disabled(!editable || show.timelineItemMuteLocked)
                         #else
                         Text("Mute").font(.jarasSystem(size: 10, weight: .medium))
@@ -4902,14 +5449,10 @@ private struct TrackInspectorItemControls: View {
                         }.disabled(!editable || multiple)
                     }.padding(.horizontal, 3)
                     itemDivider
-                    readout("Volume", value: multiple && !adjusted.contains(.volume) ? "-" : String(format: "%+.2f dB", gainDB),
-                            field: .volume, initial: gainDB, commit: setGain,
-                            decrease: { setGain(gainDB - 1) }, increase: { setGain(gainDB + 1) })
+                    itemMixRow(.volume, initial: gainDB, clips: clips, ids: ids)
                         .disabled(!editable || show.timelineItemVolumeLocked)
                     itemDivider
-                    readout("Pan", value: multiple && !adjusted.contains(.pan) ? "-" : pan == 0 ? "Center" : "\(pan < 0 ? "L" : "R") \(abs(pan).formatted(.number.precision(.fractionLength(0...2))))%",
-                            field: .pan, initial: pan, commit: setPan,
-                            decrease: { setPan(pan - 5) }, increase: { setPan(pan + 5) })
+                    itemMixRow(.pan, initial: pan, clips: clips, ids: ids)
                         .disabled(!editable || show.timelineItemPanLocked)
                     if entries.allSatisfy({ $0.0.kind == .standard && $0.1.audioMedia(on: $0.0) != nil }) {
                         itemDivider
@@ -4926,19 +5469,64 @@ private struct TrackInspectorItemControls: View {
                             adjusted.insert(.tuner)
                         }).disabled(!show.tunerInputAllowed)
                     }
+                    if let (track, item) = entries.first(where: { $0.1.supportsRate(on: $0.0) }) {
+                        itemDivider
+                        bpmReadout(ItemRateSettings(song: song, track: track, clip: item), items: ids, multiple: multiple)
+                            .disabled(show.timelineItemsLocked)
+                    }
+                } else {
+                    itemDivider
+                    Text("Select an item")
+                        .font(.jarasSystem(size: 10, weight: .medium))
+                        .foregroundStyle(JarasTheme.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+                        .padding(.horizontal, 3)
                 }
-                .padding(5)
-                .background(JarasTheme.panel, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.black.opacity(0.72)).allowsHitTesting(false))
             }
         }
+        .padding(5)
+        .background(JarasTheme.panel, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.black.opacity(0.72)).allowsHitTesting(false))
         .onChange(of: selection) { _ in
             field = nil
             adjusted.removeAll()
         }
     }
+    private var itemSettingsHeader: some View {
+        Button {
+            focusedField = nil
+            field = nil
+            expanded.toggle()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.jarasSystem(size: 9, weight: .semibold)).frame(width: 12)
+                    .accessibilityHidden(true)
+                Text(verbatim: "Item Settings").font(.jarasSystem(size: 11, weight: .semibold))
+            }
+            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+            .padding(.horizontal, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(expanded ? Text("Expanded") : Text("Collapsed"))
+        .accessibilityIdentifier("track-inspector-item-settings")
+    }
+
+    private func bpmReadout(_ settings: ItemRateSettings, items: Set<UUID>, multiple: Bool) -> some View {
+        let apply: (Double) -> Void = { offset in
+            var next = settings
+            next.bpmOffset = offset
+            if next.isValid, show.configureItemsRate(items, rate: next.rate) { adjusted.insert(.bpm) }
+        }
+        return readout("BPM", value: multiple && !adjusted.contains(.bpm) ? "-" : settings.bpmOffsetText,
+                       field: .bpm, initial: settings.bpmOffset, commit: apply,
+                       canDecrease: settings.canStepBPM(-1), canIncrease: settings.canStepBPM(1),
+                       decrease: { apply(settings.bpmOffset - 1) }, increase: { apply(settings.bpmOffset + 1) })
+    }
+
     private func channelMenu(items: Set<UUID>, mode: Int?) -> some View {
-        let labels = ["Convert Stereo", "L", "R", "L+R", "Swap - LR"]
+        let labels = ["Stereo", "L", "R", "L+R", "Swap - LR"]
         let summaries = ["Stereo", "L", "R", "L+R", "R/L"]
         return HStack(spacing: 3) {
             Text("Channels").font(.jarasSystem(size: 10, weight: .medium))
@@ -4977,43 +5565,116 @@ private struct TrackInspectorItemControls: View {
         }.buttonStyle(.plain).accessibilityLabel(Text(label))
     }
 
+    private func itemMixRow(_ key: Field, initial: Double, clips: [AudioClip], ids: Set<UUID>) -> some View {
+        let isPan = key == .pan
+        let title = isPan ? "Pan" : "Volume"
+        let maximum = AudioClip.maximumGainDecibels
+        let range: ClosedRange<Double> = isPan ? -100...100 : -60...maximum
+        let session = show.projectSessionID
+        let convert: (Double) -> Double = { value in
+            if isPan { return min(100, max(-100, value)) / 100 }
+            return value <= -60 ? 0 : pow(10, min(maximum, value) / 20)
+        }
+        let preview: (Double) -> Void = { value in
+            guard show.projectSessionID == session else { return }
+            let next = convert(value)
+            if !isPan, let clip = clips.first {
+                show.publishItemGainPreview(clip.id, items: ids, gain: next, fromInspector: true)
+            }
+            for id in ids {
+                if isPan { show.previewItemPan(id, pan: next) }
+                else { show.previewItemGain(id, gain: next) }
+            }
+        }
+        let restore = {
+            guard show.projectSessionID == session else { return }
+            if !isPan { show.clearItemGainPreview(fromInspector: true) }
+            for clip in clips {
+                if isPan { show.previewItemPan(clip.id, pan: clip.pan ?? 0) }
+                else { show.previewItemGain(clip.id, gain: clip.gain ?? 1) }
+            }
+        }
+        let apply: (Double) -> Void = { value in
+            guard show.projectSessionID == session, let clip = clips.first else { return }
+            let next = convert(value)
+            if isPan {
+                if ids.count > 1 { show.setItemsMix(ids, pan: next) }
+                else { show.setItemPan(clip.id, pan: next) }
+            } else {
+                if ids.count > 1 { show.setItemsMix(ids, gain: next) }
+                else { show.setItemGain(clip.id, gain: next) }
+            }
+            if !isPan { show.finishItemGainPreview(clip.id, items: ids, gain: next, fromInspector: true) }
+            adjusted.insert(key)
+        }
+        let otherGain = show.itemGainPreview.map { preview -> Double? in
+            guard !isPan, let preview, (!preview.fromInspector || preview.committedRevision != nil), ids.isSubset(of: preview.items) else { return nil }
+            return preview.gain <= 0 ? -60 : min(maximum, max(-60, 20 * log10(preview.gain)))
+        }.removeDuplicates().eraseToAnyPublisher()
+        return HStack(spacing: 3) {
+            valueLabel(LocalizedStringKey(title))
+            ItemInspectorMixKnob(title: JarasLocalization.string(title), value: initial, range: range,
+                                 unit: isPan ? "%" : "dB", incoming: otherGain, preview: preview, restore: restore, apply: apply) { value, dragging in
+                let text = ids.count > 1 && !dragging && !adjusted.contains(key) ? "-" : itemMixText(value, pan: isPan)
+                valueField(LocalizedStringKey(title), value: text, key: key, initial: value, commit: apply, width: 62)
+            }.id(ids)
+        }
+    }
+
+    private func itemMixText(_ value: Double, pan: Bool) -> String {
+        if !pan { return String(format: "%+.2f dB", value) }
+        guard value != 0 else { return JarasLocalization.string("Center") }
+        let percent = abs(value).formatted(.number.precision(.fractionLength(0...2)))
+        return "\(value < 0 ? "L" : "R") \(percent)%"
+    }
+
+    private func valueLabel(_ title: LocalizedStringKey) -> some View {
+        Text(title).font(.jarasSystem(size: 10, weight: .medium))
+            .foregroundStyle(JarasTheme.secondary)
+            .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func readout(_ title: LocalizedStringKey, value: String, field key: Field? = nil,
                          initial: Double = 0, commit: ((Double) -> Void)? = nil,
+                         canDecrease: Bool = true, canIncrease: Bool = true,
                          decrease: @escaping () -> Void, increase: @escaping () -> Void) -> some View {
         HStack(spacing: 3) {
-            Text(title).font(.jarasSystem(size: 10, weight: .medium))
-                .foregroundStyle(JarasTheme.secondary)
-                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            chip("−", label: "Decrease", active: false, color: JarasTheme.text, action: decrease)
-            if let key, field == key {
-                let finish: () -> Void = {
-                    guard field == key else { return }
-                    if let value = typedValue(input, field: key) { commit?(value) }
-                    focusedField = nil
-                    field = nil
-                }
-                TextField(title, text: $input)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 10, design: .monospaced))
-                    .frame(width: 46)
-                    .focused($focusedField, equals: key)
-                    .onSubmit { finish() }
-                    #if os(iOS)
-                    .background(RemoteKeyboardDismissal(active: true, onTouchDown: true, dismiss: finish))
-                    #endif
-            } else {
-                Text(verbatim: value).font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .lineLimit(1).minimumScaleFactor(0.75).frame(width: 46, height: 22)
-                    .accessibilityLabel(Text(title))
-                    .accessibilityValue(Text(verbatim: value))
-                    .immediateRightClick {
-                        guard let key else { return }
-                        input = initial.formatted(.number.precision(.fractionLength(0...3)).grouping(.never))
-                        field = key
-                        focusedField = key
-                    }
+            valueLabel(title)
+            chip("−", label: "Decrease", active: false, color: JarasTheme.text, action: decrease).disabled(!canDecrease)
+            valueField(title, value: value, key: key, initial: initial, commit: commit)
+            chip("+", label: "Increase", active: false, color: JarasTheme.text, action: increase).disabled(!canIncrease)
+        }
+    }
+
+    @ViewBuilder private func valueField(_ title: LocalizedStringKey, value: String, key: Field?,
+                                         initial: Double, commit: ((Double) -> Void)?, width: CGFloat = 46) -> some View {
+        if let key, field == key {
+            let finish: () -> Void = {
+                guard field == key else { return }
+                if let value = typedValue(input, field: key) { commit?(value) }
+                focusedField = nil
+                field = nil
             }
-            chip("+", label: "Increase", active: false, color: JarasTheme.text, action: increase)
+            TextField(title, text: $input)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 10, design: .monospaced))
+                .frame(width: width)
+                .focused($focusedField, equals: key)
+                .onSubmit { finish() }
+                #if os(iOS)
+                .background(RemoteKeyboardDismissal(active: true, onTouchDown: true, dismiss: finish))
+                #endif
+        } else {
+            Text(verbatim: value).font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .lineLimit(1).minimumScaleFactor(0.75).frame(width: width, height: 22)
+                .accessibilityLabel(Text(title))
+                .accessibilityValue(Text(verbatim: value))
+                .immediateRightClick {
+                    guard let key else { return }
+                    input = initial.formatted(.number.precision(.fractionLength(0...3)).grouping(.never))
+                    field = key
+                    focusedField = key
+                }
         }
     }
 
@@ -5030,12 +5691,55 @@ private struct TrackInspectorItemControls: View {
                 value.removeLast()
             }
         }
-        let unit = field == .volume ? "db" : "%"
+        let unit = field == .volume ? "db" : field == .bpm ? "bpm" : "%"
         if value.hasSuffix(unit) { value.removeLast(unit.count) }
         guard let numeric = Double(value), numeric.isFinite else { return nil }
         return direction.map { abs(numeric) * $0 } ?? numeric
     }
 
+}
+
+private struct ItemInspectorMixKnob<Readout: View>: View {
+    let title: String
+    let value: Double
+    let range: ClosedRange<Double>
+    let unit: String
+    let incoming: AnyPublisher<Double?, Never>
+    let preview: (Double) -> Void
+    let restore: () -> Void
+    let apply: (Double) -> Void
+    @ViewBuilder let readout: (Double, Bool) -> Readout
+    @State private var editing = false
+    @State private var draft: Double?
+    @State private var external: Double?
+    @State private var adjustedExternally = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            readout(draft ?? external ?? value, draft != nil || external != nil || adjustedExternally)
+            FXKnob(title, value: Binding(get: { draft ?? external ?? value }, set: { next in
+                let rounded = min(range.upperBound, max(range.lowerBound, (next * 100).rounded() / 100))
+                guard rounded != (draft ?? value) else { return }
+                if editing {
+                    draft = rounded
+                    preview(rounded)
+                } else { apply(rounded) }
+            }), range: range, unit: unit, reset: 0, dialOnly: true, mixerFace: true, editingChanged: { active in
+                editing = active
+                if !active, let final = draft {
+                    apply(final)
+                    draft = nil
+                }
+            })
+            .environment(\.fxKnobDiameter, 24)
+            .environment(\.fxDialAccent, JarasTheme.green)
+        }
+        .onReceive(incoming) { next in
+            external = next
+            if next != nil { adjustedExternally = true }
+        }
+        .onDisappear { if draft != nil { restore(); draft = nil; editing = false } }
+    }
 }
 
 private struct FocusMixerStrips: View {
@@ -5045,22 +5749,18 @@ private struct FocusMixerStrips: View {
     @State private var itemSelection: Set<UUID> = []
 
     var body: some View {
-        #if os(iOS)
-        let hidesChannelSlots = !itemSelection.isEmpty
-        #else
-        let hidesChannelSlots = false
-        #endif
         VStack(spacing: 0) {
             TrackInspectorItemControls(show: show, selection: itemSelection)
                 .padding(.horizontal, 6)
             GeometryReader { geometry in
+                let viewportHeight = max(0, geometry.size.height - 12)
                 ScrollView(.vertical) {
                     HStack(spacing: 0) {
                         if let track = state.tracks.first {
                             FooterMixerStrip(show: show, track: track, selection: state.selection,
                                 active: true, number: state.trackNumbers[track.id], focused: true,
-                                hidesUpperControls: hidesChannelSlots,
-                                sendTargets: state.sendTargets[track.id] ?? [:])
+                                busSources: state.busSources[track.id] ?? [], sendTargets: state.sendTargets[track.id] ?? [:])
+                                .equatable()
                                 .id(track.id)
                         } else {
                             #if os(macOS)
@@ -5073,9 +5773,9 @@ private struct FocusMixerStrips: View {
                             #endif
                         }
                         FooterMixerStrip(masterState: state, show: show, track: nil, selection: [],
-                            active: true, focused: true, hidesUpperControls: hidesChannelSlots)
+                            active: true, focused: true).equatable()
                     }
-                    .frame(height: max(hidesChannelSlots ? 205 : 352, geometry.size.height - 12))
+                    .frame(height: max(FooterMixerStripLayout.focusedMinimumHeight, viewportHeight))
                     .padding(6)
                 }
                 .jarasHideScrollIndicators()
@@ -5104,7 +5804,7 @@ private final class FooterMixerStripVersions {
             previous?.masterPan != state.masterPan || previous?.masterMute != state.masterMute ||
             previous?.masterSolo != state.masterSolo || previous?.masterMono != state.masterMono ||
             previous?.mainSends != state.mainSends || previous?.mainSendTargets != state.mainSendTargets ||
-            previous?.masterOutputs != state.masterOutputs || previous?.masterRight != state.masterRight || previous?.showsInstrumentIcons != state.showsInstrumentIcons {
+            previous?.masterOutputs != state.masterOutputs || previous?.masterRight != state.masterRight || previous?.showsMasterIcon != state.showsMasterIcon {
             counter &+= 1; masterVersion = counter
         }
         let previousIndices = Dictionary(uniqueKeysWithValues: (previous?.tracks ?? []).enumerated().map { ($0.element.id, $0.offset) })
@@ -5128,10 +5828,12 @@ private struct FooterMixerContent: View, Equatable {
     let show: ShowController
     let active: Bool
     let state: FooterMixerRenderState
+    var verticallyPinned = true
+    var overflow: CGFloat = 0
     @Environment(\.openFX) private var openFX
     @Environment(\.locale) private var locale
     @Environment(\.editTrackDetails) private var editTrackDetails
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.show === rhs.show && lhs.active == rhs.active && lhs.state == rhs.state }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.show === rhs.show && lhs.active == rhs.active && lhs.state == rhs.state && lhs.verticallyPinned == rhs.verticallyPinned && lhs.overflow == rhs.overflow }
     @State private var stripVersions = FooterMixerStripVersions()
     private var count: Int { state.tracks.count }
     private var stride: CGFloat { (state.wideTracks ? FooterMixerMetrics.masterWidth : FooterMixerMetrics.width) + 3 }
@@ -5147,13 +5849,13 @@ private struct FooterMixerContent: View, Equatable {
             HStack(spacing: 3) {
                 ForEach(range.map { order[$0] }) { track in strip(track) }
             }
-        }.padding(5)
+        }.padding([.horizontal, .top], FooterMixerStripLayout.outerInset)
             .environment(\.openFX, openFX).environment(\.locale, locale).environment(\.editTrackDetails, editTrackDetails)
     }
     private var masterStrip: some View {
         FooterMixerStrip(masterState: state, show: show, track: nil, selection: [], active: active,
-            showsInstrumentIcons: state.showsInstrumentIcons)
-            .padding(5)
+            showsInstrumentIcons: state.showsMasterIcon)
+            .padding([.horizontal, .top], FooterMixerStripLayout.outerInset)
     }
     var body: some View {
         scrollingMixer.background(interfaceTheme.mixerPanelBackground).overlay(alignment: .top) { Divider() }
@@ -5171,10 +5873,10 @@ private struct FooterMixerContent: View, Equatable {
             let ordered = state.tracks
             let versions = stripVersions.update(state, active: active, locale: locale.identifier + "/" + interfaceTheme.rawValue)
             let occupiedWidth = CGFloat(count) * stride + 7
-            FooterMixerScroll(usesChannelGeometry: true, contentWidth: occupiedWidth + stride * 1.5,
+            FooterMixerScroll(usesChannelGeometry: true, verticallyPinned: verticallyPinned, overflow: overflow, contentWidth: occupiedWidth + stride * 1.5,
                 occupiedWidth: occupiedWidth, scrollRailHex: interfaceTheme.scrollRailHex, stride: stride, count: count, active: active,
                 masterWidth: FooterMixerMetrics.masterWidth, masterRight: state.masterRight, masterVersion: stripVersions.masterVersion,
-                masterContent: AnyView(FooterMixerStrip(masterState: state, show: show, track: nil, selection: [], active: active, showsInstrumentIcons: state.showsInstrumentIcons).equatable().padding(5)
+                masterContent: AnyView(FooterMixerStrip(masterState: state, show: show, track: nil, selection: [], active: active, showsInstrumentIcons: state.showsMasterIcon).equatable().padding([.horizontal, .top], FooterMixerStripLayout.outerInset)
                     .environment(\.openFX, openFX).environment(\.locale, locale).environment(\.editTrackDetails, editTrackDetails)),
                 versions: versions, identifiers: ordered.map(\.id), project: state.project,
                 trackExists: { state.trackNumbers[$0] != nil }, revealTrack: state.revealTrack, revealRequest: state.revealRequest, retainStrip: { index in
@@ -5189,10 +5891,10 @@ private struct FooterMixerContent: View, Equatable {
                             LazyHStack(spacing: 3) {
                                 ForEach(state.tracks) { track in strip(track).id(track.id) }
                                 let emptyWidth = max(stride * 1.5, geometry.size.width - CGFloat(count) * stride - 10)
-                                Color.clear.frame(width: emptyWidth, height: max(0, geometry.size.height - 10))
+                                Color.clear.frame(width: emptyWidth, height: max(0, geometry.size.height - FooterMixerStripLayout.outerInset))
                                     .contentShape(Rectangle())
                                     .onTapGesture(count: 2, perform: addTrackInEmptySpace)
-                            }.padding(5)
+                            }.padding([.horizontal, .top], FooterMixerStripLayout.outerInset)
                         }.scrollIndicators(.visible)
                         .onChange(of: state.revealRequest) { _ in
                             if active, let id = state.revealTrack, state.tracks.contains(where: { $0.id == id }) {
@@ -5211,6 +5913,8 @@ private struct FooterMixerContent: View, Equatable {
 #if os(macOS)
 private struct FooterMixerScroll: NSViewRepresentable {
     var usesChannelGeometry = false
+    var verticallyPinned = true
+    var overflow: CGFloat = 0
     let contentWidth: CGFloat
     var occupiedWidth: CGFloat? = nil
     var scrollRailHex: UInt32 = 0x1f1f1f
@@ -5241,6 +5945,7 @@ private struct FooterMixerScroll: NSViewRepresentable {
     }
     func updateNSView(_ view: FooterMixerScrollView, context: Context) {
         if view.isHidden == active { view.isHidden = !active }
+        view.configureVerticalScroll(pinned: verticallyPinned, overflow: overflow)
         view.configureEmptyArea(trackWidth: occupiedWidth ?? contentWidth, addTrack: addTrack)
         view.setScrollRailColor(NSColor(Color(hex: scrollRailHex)))
         view.updateMaster(content: masterContent, width: masterWidth, version: masterVersion, right: masterRight)
@@ -5278,7 +5983,7 @@ private final class FooterMixerHostingView: NSHostingView<AnyView> {
     }
     func registerChannelGeometry(_ geometry: FooterMixerStripGeometryView) {
         channelGeometry = geometry
-        if let channelViewport { geometry.setViewportHeight(max(0, channelViewport.height - 10)) }
+        if let channelViewport { geometry.setViewportHeight(max(0, channelViewport.height - FooterMixerStripLayout.outerInset)) }
     }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -5300,7 +6005,7 @@ private final class FooterMixerHostingView: NSHostingView<AnyView> {
             // SwiftUI decorations at one proposal instead of re-laying out its
             // context menus, sheets and overlays on every vertical pixel.
             hosted.size.height = max(724, viewport.height)
-            channelGeometry?.setViewportHeight(max(0, viewport.height - 10))
+            channelGeometry?.setViewportHeight(max(0, viewport.height - FooterMixerStripLayout.outerInset))
         }
         let changedProposal = frame.size != hosted.size
         if changedProposal { channelRootNeedsLayout = true; channelPrepared = false }
@@ -5409,6 +6114,7 @@ private final class FooterMixerStripGeometryView: NSView {
         registerForDraggedTypes(NativeLibraryTrackDrop.types)
         wantsLayer = true
         footerBand.name = "track-color-footer"
+        footerBand.zPosition = -1
         footerBand.cornerRadius = 5
         footerBand.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         footerBand.isHidden = true
@@ -5528,6 +6234,12 @@ private final class FooterEffectSlotsViewport: NSView {
     private let host = FooterMixerHostingView(rootView: AnyView(EmptyView()))
     private let track = CALayer(), thumb = CALayer()
     private var contentHeight: CGFloat = 0
+    var wheelContent: FooterSlotWheelContent?
+    func ownsFreeWheel(at point: NSPoint) -> Bool {
+        guard let wheelContent else { return contentHeight > scroll.contentView.bounds.height + 1 }
+        return wheelContent.owns(y: document.convert(point, from: nil).y,
+                                 viewport: scroll.contentView.bounds.height, document: contentHeight)
+    }
     private var boundsObserver: NSObjectProtocol?
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
@@ -5578,13 +6290,16 @@ private struct FooterSlotSectionsNative: NSViewRepresentable {
     let outputs: AnyView
     let header: AnyView?
     let outputsHeight: CGFloat
+    let effectCount: Int
+    let routingWheelContent: FooterSlotWheelContent
     let bypass: AnyView
     let secondRow: Bool
     let separatedRouting: Bool
     func makeNSView(context: Context) -> FooterSlotSectionsView { FooterSlotSectionsView() }
     func updateNSView(_ view: FooterSlotSectionsView, context: Context) {
         view.update(plugins: plugins, pluginsHeight: pluginsHeight, outputs: outputs, outputsHeight: outputsHeight,
-                    bypass: bypass, secondRow: secondRow, header: header, separatedRouting: separatedRouting)
+                    bypass: bypass, secondRow: secondRow, header: header, separatedRouting: separatedRouting,
+                    effectCount: effectCount, routingWheelContent: routingWheelContent)
     }
     @available(macOS 13, *)
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: FooterSlotSectionsView, context: Context) -> CGSize? {
@@ -5600,6 +6315,7 @@ private final class FooterSlotSectionsView: NSView {
     private var pendingHeader: AnyView?
     private var pendingBypass: AnyView?
     private var hasHeader = false
+    private var routingWheelContent: FooterSlotWheelContent?
     private var secondRow = false
     private var outputsHeight: CGFloat = 0
     private var separatedRouting = false
@@ -5612,7 +6328,10 @@ private final class FooterSlotSectionsView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
     func update(plugins: AnyView, pluginsHeight: CGFloat, outputs: AnyView, outputsHeight: CGFloat,
-                bypass: AnyView, secondRow: Bool, header: AnyView?, separatedRouting: Bool) {
+                bypass: AnyView, secondRow: Bool, header: AnyView?, separatedRouting: Bool,
+                effectCount: Int = 0, routingWheelContent: FooterSlotWheelContent? = nil) {
+        self.plugins.wheelContent = .effects(effectCount)
+        self.routingWheelContent = routingWheelContent
         hasHeader = header != nil
         pendingHeader = header; pendingBypass = bypass
         pendingOutputs = outputsHeight > 0 ? outputs : nil
@@ -5658,6 +6377,7 @@ private final class FooterSlotSectionsView: NSView {
         if outputsHeight > 0 && !outputsFrame.isEmpty {
             if outputs == nil { let view = FooterEffectSlotsViewport(); addSubview(view); outputs = view }
             if let outputs {
+                outputs.wheelContent = routingWheelContent
                 if let pendingOutputs { outputs.update(content: pendingOutputs, height: outputsHeight); self.pendingOutputs = nil }
                 if outputs.frame != outputsFrame { outputs.frame = outputsFrame }
                 if outputs.isHidden { outputs.isHidden = false }
@@ -5667,6 +6387,17 @@ private final class FooterSlotSectionsView: NSView {
 }
 private final class FooterMixerScrollView: NSView {
     var usesChannelGeometry = false
+    private var verticallyPinned = true
+    private var verticalOverflow: CGFloat = 0
+    private var scrollAboveBottom: CGFloat = 0
+
+    func configureVerticalScroll(pinned: Bool, overflow: CGFloat) {
+        guard pinned != verticallyPinned || overflow != verticalOverflow else { return }
+        verticallyPinned = pinned
+        verticalOverflow = max(0, overflow)
+        scrollAboveBottom = pinned ? 0 : min(scrollAboveBottom, verticalOverflow)
+        needsLayout = true
+    }
     private var lastRevealRequest: UUID?
     private var pendingReveal: (track: UUID, request: UUID)?
     private var wheelVelocity = NativeMixerScrollVelocity()
@@ -5959,11 +6690,12 @@ private final class FooterMixerScrollView: NSView {
         let reserved = master == nil ? 0 : masterWidth + 3
         let trackStart = masterRight ? 0 : reserved
         let trackWidth = max(0, bounds.width - reserved)
-        let barFrame = NSRect(x: trackStart + 4, y: 1, width: max(0, trackWidth - 8), height: 14)
-        let scrollFrame = NSRect(x: trackStart, y: 16, width: trackWidth, height: max(0, bounds.height - 16))
+        let top = scrollAboveBottom - verticalOverflow
+        let barFrame = NSRect(x: trackStart + 4, y: top + 1, width: max(0, trackWidth - 8), height: 14)
+        let scrollFrame = NSRect(x: trackStart, y: top + 16, width: trackWidth, height: max(0, bounds.height + verticalOverflow - 16))
         if let master {
             let frame = NSRect(x: masterRight ? max(0, bounds.width - masterWidth - 10) : 0,
-                               y: 16, width: masterWidth + 10, height: scrollFrame.height)
+                               y: scrollFrame.minY, width: masterWidth + 10, height: scrollFrame.height)
             master.setChannelFrame(frame)
         }
         if bar.frame != barFrame { bar.frame = barFrame }
@@ -6092,6 +6824,10 @@ private final class FooterMixerScrollView: NSView {
             if let candidate = view as? NSScrollView, candidate !== scroll,
                candidate.contentView.bounds.contains(candidate.contentView.convert(point, from: nil)),
                candidate.contentView.documentRect.height > candidate.contentView.bounds.height + 1 {
+                if !verticallyPinned {
+                    guard let slots = candidate.superview as? FooterEffectSlotsViewport,
+                          slots.ownsFreeWheel(at: point) else { return nil }
+                }
                 return candidate
             }
             for child in view.subviews { if let found = find(in: child) { return found } }
@@ -6113,14 +6849,21 @@ private final class FooterMixerScrollView: NSView {
         // Native input remains ordered; drawing coalesces in the normal loop.
         let horizontal = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
         let delta = horizontal ? event.scrollingDeltaX : event.scrollingDeltaY
-        if !horizontal, let target = effectScroll(at: event.locationInWindow) {
+        if (!verticallyPinned || !horizontal), let target = effectScroll(at: event.locationInWindow) {
             // A slot list only owns vertical scrolling inside its clipped viewport.
             // Consume the event here so AppKit never pans its document sideways.
             wheelVelocity.reset()
             target.horizontalScrollElasticity = .none
+            if horizontal { stopCoast(); return true }
             if event.hasPreciseScrollingDeltas {
                 stopCoast(); scrollBy(delta, target: target, horizontal: false)
             } else { smoothWheel(delta * 16, target: target, horizontal: false) }
+        } else if !verticallyPinned && !event.modifierFlags.contains(.shift) {
+            stopCoast()
+            let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 16
+            let next = min(verticalOverflow, max(0, scrollAboveBottom + event.scrollingDeltaY * scale))
+            if next != scrollAboveBottom { scrollAboveBottom = next; needsLayout = true }
+            if event.scrollingDeltaX != 0 { move(to: scroll.contentView.bounds.minX - event.scrollingDeltaX * scale) }
         } else if event.hasPreciseScrollingDeltas {
             stopCoast()
             let movement = wheelVelocity.limit(delta, timestamp: event.timestamp, viewport: scroll.contentSize.width, precise: true)
@@ -6142,7 +6885,7 @@ private struct FooterMixerStrip: View, Equatable {
         let sameSelection = lhs.selection == rhs.selection ||
             (lhs.track.map { !lhs.selection.contains($0.id) } ?? true) &&
             (rhs.track.map { !rhs.selection.contains($0.id) } ?? true)
-        return lhs.show === rhs.show && lhs.track == rhs.track && sameSelection && lhs.active == rhs.active && lhs.masterState == rhs.masterState && lhs.showsInstrumentIcons == rhs.showsInstrumentIcons && lhs.number == rhs.number && lhs.focused == rhs.focused && lhs.hidesUpperControls == rhs.hidesUpperControls && lhs.wide == rhs.wide && lhs.componentMask == rhs.componentMask && lhs.busSources == rhs.busSources && lhs.sendTargets == rhs.sendTargets
+        return lhs.show === rhs.show && lhs.track == rhs.track && sameSelection && lhs.active == rhs.active && lhs.masterState == rhs.masterState && lhs.showsInstrumentIcons == rhs.showsInstrumentIcons && lhs.number == rhs.number && lhs.focused == rhs.focused && lhs.wide == rhs.wide && lhs.componentMask == rhs.componentMask && lhs.busSources == rhs.busSources && lhs.sendTargets == rhs.sendTargets
     }
     let show: ShowController
     let track: Track?
@@ -6151,7 +6894,6 @@ private struct FooterMixerStrip: View, Equatable {
     var showsInstrumentIcons = false
     var number: Int? = nil
     var focused = false
-    var hidesUpperControls = false
     var wide = false
     var componentMask = 0
     var busSources: [FooterRoutingChannel] = []
@@ -6182,7 +6924,11 @@ private struct FooterMixerStrip: View, Equatable {
     @WorkspacePreference(MixerTrackStyle.hozMixerKey) private var trackStyle = MixerTrackStyle.defaultStyle
     private var usesStripe: Bool { track != nil && trackStyle == .stripeOnly }
     private var usesNeutralSurface: Bool { track == nil || usesStripe }
-    private var nameInk: UInt32 { usesNeutralSurface ? MixerTrackStyle.surfaceTextHex : 0xffffff }
+    private var nameInk: UInt32 {
+        guard selected, !usesNeutralSurface else { return MixerTrackStyle.surfaceTextHex }
+        return TrackNameContrast.foreground(colorHex, opacity: 0.38, background: JarasTheme.panelHex,
+                                            whiteOverlay: MixerTrackStyle.selectionOpacity)
+    }
     @Environment(\.locale) private var locale
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.editTrackDetails) private var editTrackDetails
@@ -6285,7 +7031,8 @@ private struct FooterMixerStrip: View, Equatable {
     @Environment(\.openFX) private var openFX
     private var id: UUID? { track?.id }
     private var settings: NativeFXSettings { track?.fx ?? masterState?.masterFX ?? NativeFXSettings() }
-    private var color: Color { Color(hex: track.map { $0.color ?? JarasTheme.roleHex($0.role) } ?? Project.defaultMasterColor) }
+    private var colorHex: UInt32 { track.map { $0.color ?? JarasTheme.roleHex($0.role) } ?? Project.defaultMasterColor }
+    private var color: Color { Color(hex: colorHex) }
     private func toggleMixerSwitch(_ command: ShowCommand) {
         show.sendTrackMixerButton(command, target: id)
     }
@@ -6294,13 +7041,13 @@ private struct FooterMixerStrip: View, Equatable {
     private var showsPhase: Bool { track?.kind == .standard && track?.role.rawValue != "vinhetas" && shows(.phase) }
     private var vuHeight: CGFloat { !focused && shows(.vu) ? TrackMixerVU.stripHeight + 2 : 0 }
     @ViewBuilder private var muteSoloButtons: some View {
-        if trackShowsMuteSolo(track?.kind) {
+        if trackShowsMuteSolo(track?.kind) || track?.kind == .programChange {
             if shows(.mute) {
                 Button("M") { toggleMixerSwitch(.mute) }
                     .buttonStyle(CompactTrackButtonStyle(activeColor: (track?.mute ?? (show.snapshot.project.masterMute == true)) ? .red : nil))
                     .modifier(MappingRightClick(track: id, command: "mute")).jarasHelp("Mute")
             }
-            if shows(.solo) {
+            if track?.kind != .programChange && shows(.solo) {
                 Button("S") { toggleMixerSwitch(.solo) }
                     .buttonStyle(CompactTrackButtonStyle(activeColor: (track?.solo ?? (show.snapshot.project.masterSolo == true)) ? JarasTheme.yellow : nil))
                     .modifier(MappingRightClick(track: id, command: "solo")).jarasHelp("Solo")
@@ -6351,26 +7098,35 @@ private struct FooterMixerStrip: View, Equatable {
         TrackPeakReadout(peak: id.map { StemAudioPlayback.shared.meter(for: $0).peakHold } ?? StemAudioPlayback.shared.masterMeter.peakHold,
                          compact: true, foreground: .white)
     }
+    private func effectSlotHeight(minimum: Int) -> CGFloat {
+        CGFloat(max(minimum, settings.effectKeys.count + 1)) * 21 - 2
+    }
     @ViewBuilder private var slots: some View {
         let outputs = shows(.outputs) ? (track?.outputPatches ?? masterState?.masterOutputs ?? show.snapshot.project.masterOutputPatches) : []
         let destinations = shows(.sends) ? sendSlots : []
         let busRows = showsBus ? busSources.count + 1 : 0
         let rows = max(0, destinations.count - 1) + busRows + outputs.count
-        let outputsHeight = max(0, CGFloat(rows) * 21 - 2) + (showsBus ? FooterSlotSectionsLayout.routingDividerHeight : 0)
+        let dividerCount = (showsBus ? 1 : 0) + (showsRoutingEndDivider ? 1 : 0)
+        let outputsHeight = max(0, CGFloat(rows) * 21 + CGFloat(dividerCount) * FooterSlotSectionsLayout.routingDividerHeight - 2)
         let hasRouting = rows > 0 || !destinations.isEmpty
+        let routingWheelContent = FooterSlotWheelContent.routing(sends: max(0, destinations.count - 1),
+            receives: showsBus ? busSources.count : 0, hasBus: showsBus, endDivider: showsRoutingEndDivider,
+            hardware: outputs.map { $0.firstChannel > 0 })
         #if os(macOS)
         GeometryReader { geometry in
             let height = geometry.size.height
             let sections = FooterSlotSectionsLayout(height: height, hasRouting: hasRouting,
-                                                   secondRow: track == nil || hasFXClipboard, separatedRouting: !focused)
-            let pluginsHeight = shows(.fx) ? CGFloat(max(3, settings.effectKeys.count + 1)) * 21 - 2 : 0
+                                                   secondRow: track == nil || hasFXClipboard, separatedRouting: !focused,
+                                                   routingContentHeight: outputsHeight + (destinations.isEmpty ? 0 : 21))
+            let slotCount = FooterSlotSectionsLayout.effectSlotCount(height: sections.pluginsHeight, focused: focused)
+            let pluginsHeight = shows(.fx) ? effectSlotHeight(minimum: slotCount) : 0
             let headerHeight = destinations.isEmpty ? CGFloat.zero : min(21, sections.outputsHeight)
             if height > 0 {
                 if pluginsHeight <= sections.pluginsHeight && outputsHeight <= sections.outputsHeight - headerHeight {
                     // All rows fit. Keep the channel in a single hosting tree;
                     // wheel input outside an overflowing slot list belongs to the mixer.
                     VStack(spacing: 0) {
-                        pluginSlotContent.frame(height: sections.pluginsHeight, alignment: .top)
+                        pluginSlotContent(minimum: slotCount).frame(height: sections.pluginsHeight, alignment: focused ? .top : .bottom)
                         if sections.dividerHeight > 0 { bypassControls.frame(height: sections.dividerHeight) }
                         Spacer(minLength: 0)
                         if let add = destinations.first, headerHeight >= 19 {
@@ -6380,11 +7136,12 @@ private struct FooterMixerStrip: View, Equatable {
                             .frame(height: max(0, sections.outputsHeight - headerHeight), alignment: .top)
                     }.frame(height: height, alignment: .top)
                 } else {
-                    FooterSlotSectionsNative(plugins: AnyView(pluginSlotContent.environment(\.openFX, openFX)
+                    FooterSlotSectionsNative(plugins: AnyView(pluginSlotContent(minimum: slotCount).environment(\.openFX, openFX)
                         .environment(\.locale, locale).environment(\.colorScheme, colorScheme)),
                         pluginsHeight: pluginsHeight,
                         outputs: AnyView(outputSlotContent(outputs, sends: destinations).environment(\.locale, locale).environment(\.colorScheme, colorScheme)),
                         header: destinations.first.map { AnyView(sendHeader(slot: $0.slot)) }, outputsHeight: outputsHeight,
+                        effectCount: settings.effectKeys.count, routingWheelContent: routingWheelContent,
                         bypass: AnyView(bypassControls), secondRow: track == nil || hasFXClipboard, separatedRouting: !focused)
                 }
             }
@@ -6392,10 +7149,11 @@ private struct FooterMixerStrip: View, Equatable {
         #else
         GeometryReader { geometry in
             let sections = FooterSlotSectionsLayout(height: geometry.size.height, hasRouting: hasRouting,
-                                                    secondRow: track == nil || hasFXClipboard, separatedRouting: !focused)
+                                                    secondRow: track == nil || hasFXClipboard, separatedRouting: !focused,
+                                                    routingContentHeight: outputsHeight + (destinations.isEmpty ? 0 : 21), routingBottomInset: 2)
             VStack(spacing: 0) {
                 if shows(.fx) && sections.pluginsHeight >= 19 {
-                    pluginSlots.frame(height: sections.pluginsHeight).clipped()
+                    pluginSlots(height: sections.pluginsHeight).clipped()
                 }
                 if sections.dividerHeight > 0 { bypassControls.frame(height: sections.dividerHeight) }
                 Spacer(minLength: 0)
@@ -6404,7 +7162,7 @@ private struct FooterMixerStrip: View, Equatable {
                     if let add = destinations.first, headerHeight >= 19 {
                         sendHeader(slot: add.slot).frame(height: headerHeight, alignment: .top)
                     }
-                    FooterEffectSlotsScroll(contentHeight: outputsHeight) {
+                    FooterEffectSlotsScroll(contentHeight: outputsHeight, wheelContent: routingWheelContent) {
                         outputSlotContent(outputs, sends: destinations)
                     }.frame(height: max(0, sections.outputsHeight - headerHeight)).clipped()
                 }
@@ -6453,17 +7211,18 @@ private struct FooterMixerStrip: View, Equatable {
             .buttonStyle(FooterSlotButtonStyle(tone: active ? .bypassActive : .routed))
             .accessibilityAddTraits(active ? .isSelected : [])
     }
-    private var pluginSlots: some View {
-        FooterEffectSlotsScroll(contentHeight: CGFloat(max(3, settings.effectKeys.count + 1)) * 21 - 2) {
-            pluginSlotContent
+    private func pluginSlots(height: CGFloat) -> some View {
+        let minimum = FooterSlotSectionsLayout.effectSlotCount(height: height, focused: focused)
+        return FooterEffectSlotsScroll(contentHeight: effectSlotHeight(minimum: minimum), wheelContent: .effects(settings.effectKeys.count)) {
+            pluginSlotContent(minimum: minimum)
         }
     }
-    @ViewBuilder private var pluginSlotContent: some View {
+    @ViewBuilder private func pluginSlotContent(minimum: Int) -> some View {
         if shows(.fx) { VStack(spacing: 2) {
             ForEach(settings.effectKeys, id: \.self) { effect in
                 FooterEffectSlot(show: show, track: id, effect: effect, settings: settings)
             }
-            ForEach(0..<max(1, 3 - settings.effectKeys.count), id: \.self) { _ in
+            ForEach(0..<max(1, minimum - settings.effectKeys.count), id: \.self) { _ in
                 FooterEffectSlot(show: show, track: id, effect: nil, settings: settings)
             }
         } }
@@ -6493,13 +7252,12 @@ private struct FooterMixerStrip: View, Equatable {
             }
         }
         Button("Remove send") {
-            if let track { show.setTrackRouting([track.id], receive: false, slot: slot, other: nil) }
-            else if !TrackRecording.shared.recording { show.setMainSend(from: destination, to: nil) }
+            removeRoutes(receive: false, peer: destination)
         }
         Button("Change destination") { showSendPicker(slot: slot, destination: destination) }
     }
     private var showsBus: Bool {
-        !focused && shows(.sends) && track?.kind == .standard && track?.role.rawValue != "vinhetas"
+        shows(.sends) && track?.kind == .standard && track?.role.rawValue != "vinhetas"
     }
     private func showSendPicker(slot: Int, destination: UUID?) {
         openRoutePicker(receive: false, slot: slot, current: destination)
@@ -6514,51 +7272,67 @@ private struct FooterMixerStrip: View, Equatable {
     }
     private func openRoutePicker(receive: Bool, slot: Int, current: UUID?) {
         guard let song = show.current, id != nil || !TrackRecording.shared.recording else { return }
-        let routed: Set<UUID>
-        if let id {
-            routed = Set(song.trackConnections.compactMap { edge in
-                if receive && edge.destination == id { return edge.source }
-                if !receive && edge.source == id { return edge.destination }
-                return nil
-            })
-        } else { routed = Set(song.tracks.filter(\.receivesMain).map(\.id)) }
+        let parentOutput = track.flatMap { $0.outputPatches.containsDestination(.masterGroup) ? $0.parentTrackID : nil }
+        var rows = song.tracks.map { candidate in
+            let isGroupOutput = receive
+                ? id != nil && candidate.parentTrackID == id && candidate.outputPatches.containsDestination(.masterGroup)
+                : candidate.id == parentOutput
+            return FooterSendPicker.Destination(id: candidate.id, name: candidate.name,
+                enabled: candidate.kind == .standard && candidate.id != id && !isGroupOutput)
+        }
+        if receive { rows.append(.init(id: MultiLoopTrack.masterID, name: "Main", enabled: true)) }
         let request = FooterSendPicker.Request(project: show.snapshot.project.id, song: song.id,
-            owner: id, receive: receive, slot: slot, current: current, rows: song.tracks.map { target in
-            .init(id: target.id, name: target.name, enabled: target.kind == .standard && target.id != id &&
-                  (!routed.contains(target.id) || target.id == current))
-        })
-        #if os(iOS)
+            owner: id, receive: receive, slot: slot, current: current, rows: rows)
+        #if os(macOS)
+        FooterRoutePopover.shared.open(show: show, request: request, anchor: (receive ? busPicker : sendPicker).anchor) { selectRoute($0, request: request) }
+        #else
         if let ipadMixerDialogs {
             ipadMixerDialogs.openSends(request) { selectRoute($0, request: request) }
-            return
+        } else {
+            (receive ? busPicker : sendPicker).request = request
         }
         #endif
-        (receive ? busPicker : sendPicker).request = request
     }
     private func selectRoute(_ other: UUID, request: FooterSendPicker.Request) {
-        (request.receive ? busPicker : sendPicker).request = nil
-        guard request.project == show.snapshot.project.id, let song = show.current, song.id == request.song,
-              song.tracks.contains(where: { $0.id == other && $0.kind == .standard }) else { return }
-        guard let owner = request.owner else {
-            if !TrackRecording.shared.recording { show.setMainSend(from: request.current, to: other) }
+        guard request.project == show.snapshot.project.id, let song = show.current, song.id == request.song else { return }
+        let receive = request.receive
+        let owner = request.owner
+        let main = MultiLoopTrack.masterID
+        guard other != owner, (other == main && receive) || song.tracks.contains(where: { $0.id == other && $0.kind == .standard }),
+              (owner != nil && other != main) || !TrackRecording.shared.recording else { return }
+        let peers = song.mixerRoutePeers(owner: owner, receive: receive)
+        if let previous = request.current {
+            guard previous != other, peers.contains(previous), !peers.contains(other) else { return }
+            if let owner {
+                guard let slots = song.tracks.first(where: { $0.id == owner })?.routing?.transmitters,
+                      let index = slots.firstIndex(of: previous) else { return }
+                show.setTrackRouting([owner], receive: false, slot: index, other: other)
+            } else { show.setMainSend(from: previous, to: other) }
             return
         }
-        guard let row = song.tracks.first(where: { $0.id == owner }), other != owner else { return }
-        let slots = (request.receive ? row.routing?.receives : row.routing?.transmitters) ?? []
-        let edge = TrackConnection(source: request.receive ? other : owner, destination: request.receive ? owner : other)
-        let current = slots.indices.contains(request.slot) ? slots[request.slot] : nil
-        guard current == request.current, current != other, !song.trackConnections.contains(edge),
-              !request.receive || row.routing?.mainReceiveSlot != request.slot else { return }
-        show.setTrackRouting([owner], receive: request.receive, slot: request.slot, other: other)
+        if peers.contains(other) {
+            show.removeMixerRoutes(owner: owner, receive: receive, peer: other)
+        } else if let owner {
+            guard let row = song.tracks.first(where: { $0.id == owner }) else { return }
+            if receive && other == main { show.setMainSend(from: nil, to: owner); return }
+            let slots = (receive ? row.routing?.receives : row.routing?.transmitters) ?? []
+            let free = slots.indices.first { slots[$0] == nil && (!receive || $0 != row.routing?.mainReceiveSlot) } ?? slots.count
+            show.setTrackRouting([owner], receive: receive, slot: free, other: other)
+        } else { show.setMainSend(from: nil, to: other) }
+    }
+    private func removeRoutes(receive: Bool, peer: UUID? = nil) {
+        if TrackRecording.shared.recording &&
+            (id == nil || receive && track?.receivesMain == true && (peer == nil || peer == MultiLoopTrack.masterID)) { return }
+        show.removeMixerRoutes(owner: id, receive: receive, peer: peer)
     }
     private func sendHeader(slot: Int) -> some View {
-        FooterRoutingHeader(picker: sendPicker, openPatch: openPatch,
+        FooterRoutingHeader(show: show, picker: sendPicker, openPatch: openPatch, clear: { removeRoutes(receive: false) },
                             chooseTrack: { showSendPicker(slot: slot, destination: nil) }, select: selectRoute) {
             sendSlotLabel("Sends", routed: false)
         }
     }
     private var busHeader: some View {
-        FooterRoutingHeader(picker: busPicker, openPatch: openPatch, chooseTrack: showBusPicker, select: selectRoute) {
+        FooterRoutingHeader(show: show, picker: busPicker, openPatch: openPatch, clear: { removeRoutes(receive: true) }, chooseTrack: showBusPicker, select: selectRoute) {
             sendSlotLabel("Bus", routed: false)
         }
     }
@@ -6568,26 +7342,42 @@ private struct FooterMixerStrip: View, Equatable {
             .background(RoundedRectangle(cornerRadius: 5).fill(routed ? Color.white.opacity(0.11) : Color.black.opacity(0.18)))
             .contentShape(Rectangle())
     }
+    private func routeButton<Label: View>(receive: Bool, peer: UUID, @ViewBuilder label: () -> Label) -> some View {
+        #if os(macOS)
+        Button {
+            if (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(.option) {
+                removeRoutes(receive: receive, peer: peer)
+            } else { openPatch() }
+        } label: { label() }.buttonStyle(.plain)
+        #else
+        Button(action: openPatch, label: label)
+            .buttonStyle(IpadModifiedClickButtonStyle(optionClick: { removeRoutes(receive: receive, peer: peer) }, shiftClick: openPatch))
+        #endif
+    }
+    private var showsRoutingEndDivider: Bool { showsBus || (track == nil && shows(.sends)) }
+    private var routingDivider: some View {
+        Rectangle().fill(Color.white.opacity(0.22)).frame(height: 1)
+            .frame(height: FooterSlotSectionsLayout.routingDividerHeight - 2)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
     private func outputSlotContent(_ outputs: [OutputPatch], sends: [(slot: Int, destination: UUID?)]) -> some View {
         VStack(spacing: 2) {
             ForEach(sends.dropFirst(), id: \.slot) { row in
                 if let destination = row.destination {
                     let channel = masterState?.mainSendTargets[destination] ?? sendTargets[destination]
-                    Button(action: openPatch) {
+                    routeButton(receive: false, peer: destination) {
                         sendSlotLabel(channel?.label ?? "—", routed: true)
-                    }.buttonStyle(.plain)
+                    }
                         .contextMenu { sendMenu(slot: row.slot, destination: destination) }
                         .accessibilityLabel(Text(verbatim: "Sends: " + (channel?.name ?? "—")))
                         .jarasHelp(channel?.name ?? "")
                 }
             }
             if showsBus {
-                Rectangle().fill(Color.white.opacity(0.22)).frame(height: 1)
-                    .frame(height: FooterSlotSectionsLayout.routingDividerHeight - 2)
-                    .allowsHitTesting(false).accessibilityHidden(true)
+                routingDivider
                 busHeader
                 ForEach(busSources) { source in
-                    Button(action: openPatch) {
+                    routeButton(receive: true, peer: source.id ?? MultiLoopTrack.masterID) {
                         HStack(spacing: 3) {
                             Text(verbatim: source.label).lineLimit(1).frame(maxWidth: .infinity)
                             Image(systemName: "arrow.turn.down.left").foregroundStyle(JarasTheme.green)
@@ -6595,11 +7385,12 @@ private struct FooterMixerStrip: View, Equatable {
                         }.font(.jarasSystem(size: 9, weight: .semibold))
                             .padding(.horizontal, 5).frame(height: 19)
                             .background(Color.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 5))
-                    }.buttonStyle(.plain)
+                    }
                         .accessibilityLabel(Text(verbatim: "Bus: " + source.name))
                         .jarasHelp("Bus: " + source.name)
                 }
             }
+            if showsRoutingEndDivider { routingDivider }
             ForEach(Array(outputs.enumerated()), id: \.offset) { _, output in
                 Button(action: openPatch) {
                     Text(verbatim: output.firstChannel == -2 ? "M-group" : output.title)
@@ -6613,20 +7404,15 @@ private struct FooterMixerStrip: View, Equatable {
             let pan = track?.pan ?? masterState?.masterPan ?? 0
             if hasStandardControls && shows(.pan) {
                 VStack(spacing: 1) {
-                    if focused {
-                        #if os(macOS)
-                        FooterMixerPanReadout(identity: TrackControlIdentity(project: show.snapshot.project.id, track: id),
-                                              pan: pan, linkedTrack: track?.stereoLink?.partner)
-                            .frame(width: 50, height: 10)
-                        #else
-                        Text(verbatim: mixerPanText(pan))
-                            .font(.jarasSystem(size: 8, weight: .medium, design: .monospaced)).foregroundStyle(.white)
-                            .frame(width: 50, height: 10)
-                        #endif
-                    } else {
-                        Text("Pan").font(.jarasSystem(size: 8, weight: .medium)).foregroundStyle(.white)
-                            .frame(width: 50, height: 10).accessibilityHidden(true)
-                    }
+                    #if os(macOS)
+                    FooterMixerPanReadout(identity: TrackControlIdentity(project: show.snapshot.project.id, track: id),
+                                          pan: pan, linkedTrack: track?.stereoLink?.partner)
+                        .frame(width: 50, height: 10)
+                    #else
+                    Text(verbatim: mixerPanText(pan))
+                        .font(.jarasSystem(size: 8, weight: .medium, design: .monospaced)).foregroundStyle(.white)
+                        .frame(width: 50, height: 10)
+                    #endif
                     FooterMixerControl(show: show, track: id, value: pan, pan: true, linked: track?.stereoLink?.partner)
                         .frame(width: 24, height: 24)
                 }
@@ -6634,7 +7420,7 @@ private struct FooterMixerStrip: View, Equatable {
             let gain = track?.volume ?? show.snapshot.project.masterVolume ?? 1
             let valueOffset: CGFloat = focused ? (hasStandardControls ? 7 : 2) : -19
             let peakOffset: CGFloat = focused ? valueOffset : 19
-            let sliderWidth: CGFloat = focused ? 29 : FooterMixerMetrics.faderControlWidth
+            let sliderWidth = focused ? FooterMixerMetrics.focusSliderWidth : FooterMixerMetrics.faderControlWidth
             let hasPeak = shows(.peak) && trackShowsMeterReadouts(track?.kind)
             if hasPeak || shows(.fader) {
                 if focused {
@@ -6650,19 +7436,18 @@ private struct FooterMixerStrip: View, Equatable {
             if shows(.fader) {
                 FooterMixerControl(show: show, track: id, value: gain, pan: false, linked: track?.stereoLink?.partner,
                     meter: active ? (id.map { StemAudioPlayback.shared.meter(for: $0) } ?? StemAudioPlayback.shared.masterMeter) : nil,
-                    matteThumb: !focused)
+                    matteThumb: true)
                     .frame(width: sliderWidth)
+                    .padding(.leading, focused ? FooterMixerMetrics.focusScaleInset : 0)
                     .background(alignment: .leading) {
-                        MixerFaderDecibelScale()
-                            .frame(width: 24)
-                            .offset(x: focused ? (sliderWidth - MixerMeterStyle.railThickness) / 2 - 25
-                                               : FooterMixerMetrics.scaleRight - 24)
+                        MixerFaderDecibelScale(inset: MixerConsoleFaderGeometry.verticalInset)
+                            .frame(width: FooterMixerMetrics.faderScaleWidth)
+                            .offset(x: focused ? 0 : FooterMixerMetrics.scaleRight - FooterMixerMetrics.faderScaleWidth)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
-                    .offset(x: focused ? valueOffset : 0)
                     .jarasHelp("Double-click to reset to 0 dB")
             }
-        }.frame(width: focused ? 50 : FooterMixerMetrics.faderControlWidth)
+        }.frame(width: focused ? FooterMixerMetrics.focusScaleInset + FooterMixerMetrics.focusSliderWidth : FooterMixerMetrics.faderControlWidth)
     }
     @ViewBuilder private func gainReadout(_ gain: Double) -> some View {
         #if os(macOS)
@@ -6677,7 +7462,7 @@ private struct FooterMixerStrip: View, Equatable {
         #endif
     }
     @ViewBuilder private func fixedFooter(controlsHeight: CGFloat) -> some View {
-        let icon = showsInstrumentIcons && shows(.icon) ? track?.instrumentIcon : nil
+        let icon = showsInstrumentIcons && shows(.icon) && track?.kind.showsInstrumentIcon != false ? TrackIconCatalog.displayID(track?.instrumentIcon) : nil
         let spacing: CGFloat = showsPhase && icon != nil ? 2 : 5
         let maxIconSide: CGFloat = focused ? 40 : 24
         let iconLeading: CGFloat = focused ? 6 : 2
@@ -6691,7 +7476,7 @@ private struct FooterMixerStrip: View, Equatable {
             if focused {
                 ZStack(alignment: .topLeading) {
                     VStack(spacing: 4) {
-                        if !hidesUpperControls, let track, track.kind == .click {
+                        if let track, track.kind == .click {
                             HStack(spacing: 3) {
                                 Button("Patch", action: openPatch).buttonStyle(CompactTrackButtonStyle(width: 34))
                                 Button("Insert") { show.insertClickItems(track: track.id) }
@@ -6755,20 +7540,15 @@ private struct FooterMixerStrip: View, Equatable {
                 }
                 #endif
             }.frame(maxWidth: .infinity).frame(height: FooterMixerStripLayout.titleHeight)
-                .padding(.top, usesStripe ? FooterMixerStripLayout.stripeTitleInset : 4)
+                .padding(.top, FooterMixerStripLayout.titleInset)
                 .foregroundStyle(Color(hex: nameInk)).accessibilityHint(Text(verbatim: track?.name ?? "Main"))
             Rectangle().fill(Color.white.opacity(0.22)).frame(height: 1).allowsHitTesting(false)
             Text(verbatim: number.map { String(format: "%02d", $0) } ?? "")
                 .font(.jarasSystem(size: 11, weight: .semibold))
-                .foregroundStyle(usesStripe ? MixerTrackStyle.surfaceText : .white.opacity(0.8))
+                .foregroundStyle(usesStripe ? MixerTrackStyle.numberInk(colorHex) : .white.opacity(0.8))
                 .frame(maxWidth: .infinity).frame(height: FooterMixerStripLayout.numberHeight)
+                .offset(y: focused ? 0 : FooterMixerStripLayout.contentInset / 2)
                 .accessibilityLabel("Track number")
-            if usesStripe {
-                Group {
-                    if focused { Capsule().fill(color) }
-                    else { Color.clear }
-                }.frame(height: MixerTrackStyle.hozStripeHeight).allowsHitTesting(false)
-            }
         }
     }
     var body: some View {
@@ -6777,7 +7557,7 @@ private struct FooterMixerStrip: View, Equatable {
         Group {
             #if os(macOS)
             FooterMixerStripGeometry(iconHeight: vuHeight, expandsRails: !focused, selected: selected,
-                footerStripe: usesStripe && !focused ? NSColor(color) : nil,
+                footerStripe: usesStripe ? NSColor(color) : nil,
                 slots: AnyView(Group {
                     if hasStandardControls { slots.trackControlSelectionExclusion() }
                     else { Color.clear }
@@ -6794,22 +7574,29 @@ private struct FooterMixerStrip: View, Equatable {
             GeometryReader { geometry in
                 let layout = FooterMixerStripLayout(height: geometry.size.height, iconHeight: vuHeight, expandsRails: !focused)
                 VStack(spacing: 0) {
-                    if !hidesUpperControls {
-                        if hasStandardControls && layout.slotsHeight >= 19 {
-                            slots.frame(height: layout.slotsHeight).clipped()
-                                .trackControlSelectionExclusion()
-                        } else { Color.clear.frame(height: layout.slotsHeight) }
-                    }
-                    fixedFooter(controlsHeight: layout.controlsHeight + (hidesUpperControls ? layout.slotsHeight : 0))
+                    if hasStandardControls && layout.slotsHeight >= 19 {
+                        slots.frame(height: layout.slotsHeight).clipped()
+                            .trackControlSelectionExclusion()
+                    } else { Color.clear.frame(height: layout.slotsHeight) }
+                    fixedFooter(controlsHeight: layout.controlsHeight)
                 }.padding(FooterMixerStripLayout.contentInset).frame(height: geometry.size.height, alignment: .top).clipped()
             }.clipped()
             #endif
         }.frame(width: stripWidth).frame(maxHeight: .infinity)
             .background {
                 if usesNeutralSurface {
-                    MixerTrackSurface(selected: selected).clipShape(RoundedRectangle(cornerRadius: 5))
+                    MixerTrackSurface(selected: selected)
+                        #if !os(macOS)
+                        .overlay(alignment: .bottom) {
+                            if usesStripe { color.frame(height: FooterMixerStripLayout.colorFooterHeight) }
+                        }
+                        #endif
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
                 } else {
                     RoundedRectangle(cornerRadius: 5).fill(color.opacity(selected ? 0.38 : 0.24))
+                        .overlay {
+                            if selected { RoundedRectangle(cornerRadius: 5).fill(MixerTrackStyle.selectionTint) }
+                        }
                 }
             }
             .overlay(alignment: .top) {
@@ -6817,23 +7604,12 @@ private struct FooterMixerStrip: View, Equatable {
                     Capsule().fill(color).frame(height: 2).padding(.horizontal, 2).allowsHitTesting(false)
                 }
             }
-            #if !os(macOS)
-            .overlay {
-                if usesStripe && !focused {
-                    RoundedRectangle(cornerRadius: 5).fill(color)
-                        .mask(alignment: .bottom) {
-                            Rectangle().frame(height: FooterMixerStripLayout.colorFooterHeight)
-                        }
-                        .allowsHitTesting(false)
-                }
-            }
-            #endif
             .modifier(MasterMuteIndicator(muted: track == nil && (masterState?.masterMute ?? (show.snapshot.project.masterMute == true))))
             #if os(macOS)
             .overlay {
                 if let track {
                     TrackRightClickInput(project: show.snapshot.project.id, track: track.id, kind: track.kind, dragName: track.name, selected: selected, select: select,
-                        patch: openPatch, fx: { openFX(id, "Chain") }, edit: edit, randomColor: randomizeColors, icon: editIcon,
+                        patch: openPatch, fx: { openFX(id, "Chain") }, edit: edit, randomColor: randomizeColors, icon: track.kind.showsInstrumentIcon ? editIcon : nil,
                         group: canGroup ? { show.createTrackGroup(track.id) } : nil,
                         ungroup: isFolder ? { show.ungroupTrack(track.id) } : nil, removeFromGroup: track.parentTrackID != nil ? { show.removeTrackFromGroup(track.id) } : nil,
                         link: canLink ? link : nil, unlink: track.stereoLink != nil ? { show.unlinkTracks(track.id) } : nil,
@@ -6857,7 +7633,7 @@ private struct FooterMixerStrip: View, Equatable {
                     if hasStandardControls { Button("FX") { openFX(id, "Chain") } }
                     Button("Set Track Color", action: edit)
                     Button("Set Random Color", action: randomizeColors)
-                    Button("Set Track Icon", action: editIcon)
+                    if track?.kind.showsInstrumentIcon != false { Button("Set Track Icon", action: editIcon) }
                     if let duplicateSelection {
                         Button(LocalizedStringKey(deleteIDs.count > 1 ? "Duplicate tracks" : "Duplicate track"), action: duplicateSelection)
                     }
@@ -6902,25 +7678,30 @@ private struct FooterMixerStrip: View, Equatable {
 }
 
 private final class FooterSendPresentation: ObservableObject {
+    #if os(macOS)
+    weak var anchor: NSView?
+    #endif
     @Published var request: FooterSendPicker.Request?
 }
 
 private struct FooterRoutingHeader<Content: View>: View {
+    let show: ShowController
     @ObservedObject var picker: FooterSendPresentation
     let openPatch: () -> Void
+    let clear: () -> Void
     let chooseTrack: () -> Void
     let select: (UUID, FooterSendPicker.Request) -> Void
     @ViewBuilder let label: () -> Content
     var body: some View {
         Button(action: openPatch, label: label).buttonStyle(.plain)
         #if os(macOS)
-            .overlay(FooterSendRightClick(open: chooseTrack))
+            .overlay(FooterSendRightClick(open: chooseTrack, clear: clear, picker: picker))
         #else
-            .overlay { IpadTapHoldTouchSurface(tap: openPatch, hold: chooseTrack) }
+            .overlay { IpadTapHoldTouchSurface(tap: openPatch, hold: chooseTrack, optionTap: clear) }
         #endif
             .accessibilityAction(named: Text("Choose track"), chooseTrack)
             .popover(item: $picker.request) { request in
-                let content = FooterSendPicker(request: request, select: { select($0, request) })
+                let content = FooterSendPicker(show: show, request: request, select: { select($0, request); if request.current != nil { picker.request = nil } })
                     .frame(width: request.size.width, height: request.size.height)
                 if #available(iOS 16.4, macOS 13.3, *) {
                     content.presentationCompactAdaptation(.popover).presentationBackground(JarasInterfaceTheme.lightDark.panel)
@@ -6975,9 +7756,18 @@ struct FooterSendPicker: View {
             return size
         }
     }
+    let show: ShowController
     let request: Request
     let select: (UUID) -> Void
+    @ObservedObject private var updates: ShowProjectPresentation
+    init(show: ShowController, request: Request, select: @escaping (UUID) -> Void) {
+        self.show = show; self.request = request; self.select = select
+        _updates = ObservedObject(wrappedValue: show.projectPresentation)
+    }
     var body: some View {
+        let song = show.snapshot.project.id == request.project && show.current?.id == request.song ? show.current : nil
+        let peers = song?.mixerRoutePeers(owner: request.owner, receive: request.receive) ?? []
+        let ids = Set(song?.tracks.map(\.id) ?? [])
         VStack(spacing: 10) {
             GeometryReader { geometry in
                 let columns = max(1, min(3, request.count, Int((geometry.size.width + 8) / 180)))
@@ -6991,15 +7781,21 @@ struct FooterSendPicker: View {
                                     .padding(.horizontal, 8).frame(height: 26)
                                 ForEach(start..<end, id: \.self) { index in
                                     let target = request.rows[index]
+                                    let checked = peers.contains(target.id)
+                                    let enabled = target.enabled && (request.owner.map { ids.contains($0) } ?? true) &&
+                                        (ids.contains(target.id) || target.id == MultiLoopTrack.masterID) &&
+                                        (request.current == nil || !checked || target.id == request.current)
                                     Button { select(target.id) } label: {
-                                        HStack(spacing: 8) {
-                                            Text(verbatim: String(format: "%02d", index + 1)).monospacedDigit().foregroundStyle(JarasTheme.secondary)
+                                        HStack(spacing: 6) {
+                                            Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                                .foregroundStyle(checked ? JarasTheme.green : JarasTheme.secondary)
+                                            Text(verbatim: target.id == MultiLoopTrack.masterID ? "—" : String(format: "%02d", index + 1)).monospacedDigit().foregroundStyle(JarasTheme.secondary)
                                             Text(verbatim: target.name).lineLimit(1)
                                             Spacer(minLength: 0)
-                                            if target.id == request.current { Image(systemName: "checkmark") }
                                         }.font(.jarasSystem(size: 11, weight: .medium)).padding(.horizontal, 8)
                                             .frame(height: 21).contentShape(Rectangle())
-                                    }.buttonStyle(.plain).disabled(!target.enabled)
+                                    }.buttonStyle(.plain).disabled(!enabled)
+                                        .accessibilityAddTraits(checked ? .isSelected : [])
                                         .background(index.isMultiple(of: 2) ? JarasInterfaceTheme.lightDark.panel : Color.clear)
                                 }
                             }.frame(width: max(1, width), alignment: .leading)
@@ -7014,11 +7810,44 @@ struct FooterSendPicker: View {
 }
 
 #if os(macOS)
+@MainActor private final class FooterRoutePopover: NSObject, NSPopoverDelegate {
+    static let shared = FooterRoutePopover()
+    private var visible: NSPopover?
+
+    func open(show: ShowController, request: FooterSendPicker.Request, anchor: NSView?, select: @escaping (UUID) -> Void) {
+        guard let window = anchor?.window ?? NSApp.currentEvent?.window ?? NSApp.keyWindow ?? NSApp.mainWindow, let host = window.contentView else { return }
+        visible?.close()
+        let popover = NSPopover()
+        let size = request.size
+        let picker = FooterSendPicker(show: show, request: request) { [weak popover] id in
+            select(id)
+            if request.current != nil { popover?.performClose(nil) }
+        }.frame(width: size.width, height: size.height)
+        popover.contentViewController = NSHostingController(rootView: picker)
+        popover.contentSize = size
+        popover.behavior = .transient
+        popover.animates = false
+        popover.delegate = self
+        visible = popover
+        let bounds = anchor.map { host.convert($0.bounds, from: $0) } ??
+            CGRect(origin: host.convert(window.mouseLocationOutsideOfEventStream, from: nil), size: CGSize(width: 1, height: 1))
+        popover.show(relativeTo: bounds, of: host, preferredEdge: .maxY)
+    }
+    func popoverDidClose(_ notification: Notification) {
+        if let closed = notification.object as? NSPopover, closed === visible { visible = nil }
+    }
+}
 private struct FooterSendRightClick: NSViewRepresentable {
     let open: () -> Void
+    var clear: (() -> Void)? = nil
+    var picker: FooterSendPresentation? = nil
     final class Target: RightClickTargetView { override var priority: Int { 3 } }
     func makeNSView(context: Context) -> Target { Target() }
-    func updateNSView(_ view: Target, context: Context) { view.action = open }
+    func updateNSView(_ view: Target, context: Context) {
+        view.action = open
+        view.optionClick = clear
+        picker?.anchor = view
+    }
 }
 #endif
 
@@ -7138,6 +7967,7 @@ private struct FooterEffectScrollBounds: PreferenceKey {
 }
 private struct FooterEffectSlotsScroll<Content: View>: View {
     let contentHeight: CGFloat
+    let wheelContent: FooterSlotWheelContent
     #if os(macOS)
     @Environment(\.openFX) private var openFX
     @Environment(\.locale) private var locale
@@ -7148,11 +7978,14 @@ private struct FooterEffectSlotsScroll<Content: View>: View {
     var body: some View {
         #if os(macOS)
         FooterEffectSlotsNative(content: AnyView(content().environment(\.openFX, openFX)
-            .environment(\.locale, locale).environment(\.colorScheme, colorScheme)), height: contentHeight)
+            .environment(\.locale, locale).environment(\.colorScheme, colorScheme)), height: contentHeight, wheelContent: wheelContent)
         #else
         GeometryReader { viewport in
             ScrollView(.vertical, showsIndicators: false) {
-                content().frame(width: viewport.size.width, height: contentHeight, alignment: .top).background(GeometryReader { geometry in
+                content().frame(width: viewport.size.width, height: contentHeight, alignment: .top)
+                    .background(FooterSlotWheelArea(content: wheelContent, viewportHeight: viewport.size.height,
+                                                    documentHeight: contentHeight).allowsHitTesting(false))
+                    .background(GeometryReader { geometry in
                     Color.clear.preference(key: FooterEffectScrollBounds.self,
                         value: geometry.frame(in: .named("footerFXSlots")))
                 })
@@ -7179,8 +8012,12 @@ private struct FooterEffectSlotsScroll<Content: View>: View {
 private struct FooterEffectSlotsNative: NSViewRepresentable {
     let content: AnyView
     let height: CGFloat
+    let wheelContent: FooterSlotWheelContent
     func makeNSView(context: Context) -> FooterEffectSlotsViewport { FooterEffectSlotsViewport() }
-    func updateNSView(_ view: FooterEffectSlotsViewport, context: Context) { view.update(content: content, height: height) }
+    func updateNSView(_ view: FooterEffectSlotsViewport, context: Context) {
+        view.wheelContent = wheelContent
+        view.update(content: content, height: height)
+    }
     @available(macOS 13, *)
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: FooterEffectSlotsViewport, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? nsView.frame.width, height: proposal.height ?? nsView.frame.height)
@@ -7198,7 +8035,7 @@ private struct FooterSlotSurface: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Self.radius)
         let colors = palette
-        shape.fill(LinearGradient(colors: [colors.top, colors.bottom], startPoint: .top, endPoint: .bottom))
+        shape.fill(JarasInterfaceTheme.surface(colors.top, shadedTo: colors.bottom))
             .overlay(shape.strokeBorder(colors.border, lineWidth: 0.75))
     }
 
@@ -7251,26 +8088,60 @@ private struct FooterEffectSlot: View {
         FooterEffectTransfer(project: show.snapshot.project.id, source: nil, effect: identity, library: true)
             .apply(to: track, before: effect, show: show)
     }
-    #if !os(macOS)
-    @ViewBuilder private var slotMenu: some View {
-        let groups = WorkspaceLibrary.mixerPluginGroups()
-        ForEach(groups, id: \.title) { group in
-            Menu(LocalizedStringKey(group.title)) {
-                if group.entries.isEmpty { Text("No plugins found") }
-                ForEach(group.entries, id: \.identity) { plugin in
-                    Button(plugin.name) { insertPlugin(plugin.identity) }
-                }
+    #if os(iOS)
+    private func slotMenu() -> [UIMenuElement] {
+        var items: [UIMenuElement] = WorkspaceLibrary.mixerPluginGroups().map { group in
+            let entries = group.entries.map { plugin in UIAction(title: plugin.name) { _ in insertPlugin(plugin.identity) } }
+            if entries.isEmpty {
+                let empty = UIAction(title: JarasLocalization.string("No plugins found"), attributes: .disabled) { _ in }
+                return UIMenu(title: JarasLocalization.string(group.title), children: [empty])
             }
+            return UIMenu(title: JarasLocalization.string(group.title), children: entries)
         }
         if let effect {
-            Divider()
-            Button("Bypass") { show.toggleFXBypass(track, effect: effect) }
-            Button("Remove") { show.removeFX(track, effect: effect) }
+            items.append(UIMenu(options: .displayInline, children: [
+                UIAction(title: JarasLocalization.string("Bypass")) { _ in show.toggleFXBypass(track, effect: effect) },
+                UIAction(title: JarasLocalization.string("Remove"), attributes: .destructive) { _ in show.removeFX(track, effect: effect) }
+            ]))
+        }
+        return items
+    }
+    @ViewBuilder private var touchSlot: some View {
+        if let effect {
+            let enabled = settings.isEnabled(effect)
+            HStack(spacing: 0) {
+                Image(systemName: "power").font(.jarasSystem(size: 9, weight: .semibold))
+                    .frame(width: 13, height: 15).background(.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 3))
+                    .frame(width: FooterSlotSurface.powerWidth, height: FooterSlotSurface.height)
+                    .accessibilityHidden(true)
+                    .overlay {
+                        IpadPluginSlotButton(label: JarasLocalization.string(enabled ? "Bypass effect" : "Enable effect") + " " + title,
+                            value: JarasLocalization.string(enabled ? "Enabled" : "Bypass"),
+                            primary: { show.toggleFXBypass(track, effect: effect) }, menu: slotMenu)
+                    }
+                Text(verbatim: title).font(.jarasSystem(size: 10, weight: .semibold)).lineLimit(1)
+                    .padding(.horizontal, 3).frame(maxWidth: .infinity).frame(height: FooterSlotSurface.height)
+                    .accessibilityHidden(true)
+                    .overlay {
+                        IpadPluginSlotButton(label: title, primary: { openFX(track, effect) },
+                            option: { show.removeFX(track, effect: effect) }, shift: { show.toggleFXBypass(track, effect: effect) },
+                            menu: slotMenu)
+                            .onDrag { FooterEffectTransfer(project: show.snapshot.project.id, source: track, effect: effect).provider }
+                    }
+            }
+            .foregroundStyle(Color(hex: 0xf4f4f4))
+            .background { FooterSlotSurface(tone: enabled ? .effectEnabled : .effectBypassed) }
+        } else {
+            FooterSlotSurface(tone: .empty).frame(maxWidth: .infinity).frame(height: FooterSlotSurface.height)
+                .overlay { IpadPluginSlotButton(label: JarasLocalization.string("Library"), primary: { openFX(track, "Library") }, menu: slotMenu) }
         }
     }
     #endif
     var body: some View {
         Group {
+            #if os(iOS)
+            touchSlot
+            #else
             if let effect {
                 let enabled = settings.isEnabled(effect)
                 HStack(spacing: 0) {
@@ -7287,10 +8158,8 @@ private struct FooterEffectSlot: View {
                         Text(verbatim: title).font(.jarasSystem(size: 10, weight: .semibold))
                             .lineLimit(1).padding(.horizontal, 3).frame(maxWidth: .infinity)
                             .frame(height: FooterSlotSurface.height).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    #if !os(macOS)
-                    .onDrag { FooterEffectTransfer(project: show.snapshot.project.id, source: track, effect: effect).provider }
-                    #endif
+                    }
+                    .buttonStyle(.plain)
                 }.foregroundStyle(Color(hex: 0xf4f4f4))
                     .background { FooterSlotSurface(tone: enabled ? .effectEnabled : .effectBypassed) }
             } else {
@@ -7298,6 +8167,7 @@ private struct FooterEffectSlot: View {
                     Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
                 }.buttonStyle(FooterSlotButtonStyle(tone: .empty)).accessibilityLabel("Library")
             }
+            #endif
         }
             #if !os(macOS)
             .overlay {
@@ -7320,13 +8190,56 @@ private struct FooterEffectSlot: View {
                     transfer.apply(to: track, before: effect, show: show)
                 }))
             #else
-            .contextMenu { slotMenu }
             .onDrop(of: [FooterEffectTransfer.type, FooterEffectTransfer.libraryType], delegate: FooterEffectDrop(show: show, track: track,
                 effect: effect, targeted: $targeted))
             #endif
             .trackControlSelectionExclusion()
     }
 }
+#if os(iOS)
+/// On iPadOS 16 a SwiftUI context menu builds its complete contents during
+/// layout. Ask for the catalogue only when the musician holds a specific slot.
+private struct IpadPluginSlotButton: UIViewRepresentable {
+    let label: String
+    var value: String? = nil
+    let primary: () -> Void
+    var option: (() -> Void)? = nil
+    var shift: (() -> Void)? = nil
+    let menu: () -> [UIMenuElement]
+    @Environment(\.isEnabled) private var enabled
+
+    func makeUIView(context: Context) -> Control {
+        let button = Control(type: .custom)
+        button.showsMenuAsPrimaryAction = false
+        button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak button] complete in
+            complete(button?.entries?() ?? [])
+        }])
+        button.addTarget(button, action: #selector(Control.activate(_:event:)), for: .primaryActionTriggered)
+        return button
+    }
+    func updateUIView(_ view: Control, context: Context) {
+        view.isEnabled = enabled
+        view.accessibilityLabel = label; view.accessibilityValue = value
+        view.primary = primary; view.option = option; view.shift = shift; view.entries = menu
+    }
+    final class Control: UIButton {
+        var primary: (() -> Void)?
+        var option: (() -> Void)?
+        var shift: (() -> Void)?
+        var entries: (() -> [UIMenuElement])?
+        @objc func activate(_ sender: UIButton, event: UIEvent?) {
+            let flags = event?.modifierFlags ?? []
+            let keyboard = GCKeyboard.coalesced?.keyboardInput
+            if let option, flags.contains(.alternate) || keyboard?.button(forKeyCode: .leftAlt)?.isPressed == true ||
+                keyboard?.button(forKeyCode: .rightAlt)?.isPressed == true { option() }
+            else if let shift, flags.contains(.shift) || keyboard?.button(forKeyCode: .leftShift)?.isPressed == true ||
+                keyboard?.button(forKeyCode: .rightShift)?.isPressed == true { shift() }
+            else { primary?() }
+        }
+    }
+}
+#endif
+
 private struct FooterEffectDrop: DropDelegate {
     let show: ShowController
     let track: UUID?
@@ -7380,6 +8293,7 @@ private struct MixerPlaybackGain<Content: View>: View {
 
 // The thumb travels linearly in decibels, from +12 to the mute end at −60.
 struct MixerFaderDecibelScale: View {
+    var inset: CGFloat = 8
     var showsNegativeSigns = false
     static let labelPriority = [0, -60, 12, -24, -40, -12, -6, -18, -30, -50, 6, -3, -9, -15, -21, -35, -45]
     static func fraction(_ db: Int) -> CGFloat { 1 - MixerMeterStyle.fraction(decibels: Double(db)) }
@@ -7394,14 +8308,14 @@ struct MixerFaderDecibelScale: View {
 
     var body: some View {
         Canvas { context, size in
-            let travel = size.height - 16
+            let travel = size.height - 2 * inset
             guard travel >= 12 else { return }
             let visible = Self.labels(travel: travel)
             let minorStep = travel >= 216 ? 1 : travel >= 72 ? 3 : 6
             for db in -60...12 {
                 let labelled = visible.contains(db)
                 guard labelled || db.isMultiple(of: minorStep) else { continue }
-                let y = 8 + Self.fraction(db) * travel
+                let y = inset + Self.fraction(db) * travel
                 let length: CGFloat = db == 0 ? 6 : (labelled ? 4 : 2)
                 context.fill(Path(CGRect(x: size.width - length, y: y - 0.5, width: length, height: 1)),
                              with: .color(.white.opacity(labelled ? 0.63 : 0.32)))
@@ -7460,12 +8374,12 @@ private struct FooterMixerControl: View {
     #if os(iOS)
     private func touchFader(position: Double) -> some View {
         GeometryReader { geometry in
-            let inset: CGFloat = 8
+            let inset: CGFloat = matteThumb ? MixerConsoleFaderGeometry.inset(geometry.size.height, vertical: true) : 8
             let travel = max(1, geometry.size.height - 2 * inset)
             let fraction = ((pointerPosition ?? position) + 60) / 72
             let thumbY = (1 - fraction) * travel + inset
-            let thumbX = matteThumb ? FooterMixerMetrics.faderCenter : geometry.size.width / 2
-            let meterX = matteThumb ? FooterMixerMetrics.meterCenter : thumbX
+            let thumbX = matteThumb ? FooterMixerMetrics.faderCenter(for: geometry.size.width) : geometry.size.width / 2
+            let meterX = matteThumb ? FooterMixerMetrics.meterCenter(for: geometry.size.width) : thumbX
             let positionAt: (CGFloat) -> Double = { y in -60 + 72 * Double(min(1, max(0, 1 - (y - inset) / travel))) }
             ZStack {
                 if let meter {
@@ -7473,17 +8387,23 @@ private struct FooterMixerControl: View {
                         .frame(width: MixerMeterStyle.railThickness, height: travel)
                         .position(x: meterX, y: geometry.size.height / 2)
                 }
-                if matteThumb || meter == nil {
-                    RoundedRectangle(cornerRadius: 2).fill(Color(hex: 0x141318))
-                        .frame(width: matteThumb ? FooterMixerMetrics.faderRailWidth : 5, height: travel)
+                if matteThumb {
+                    NativeConsoleFaderFace(fraction: fraction, vertical: true, linked: linked != nil, selected: faderSelected)
+                        .frame(width: FooterMixerMetrics.faderRailWidth(for: geometry.size.width))
                         .position(x: thumbX, y: geometry.size.height / 2)
+                } else {
+                    if meter == nil {
+                        RoundedRectangle(cornerRadius: 2).fill(Color(hex: 0x141318))
+                            .frame(width: 5, height: travel).position(x: thumbX, y: geometry.size.height / 2)
+                    }
+                    MixerFaderThumb(vertical: true, selected: faderSelected).position(x: thumbX, y: thumbY)
                 }
-                MixerFaderThumb(vertical: true, selected: faderSelected, matte: matteThumb)
-                    .position(x: thumbX, y: thumbY)
             }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
                 .overlay(alignment: .leading) {
                     RemoteSliderTouchInput(locksScrolling: true, trackID: track, axis: .vertical,
-                    selectionScope: show.current?.id, nativeFader: true, thumbPosition: thumbY, selectionChanged: { faderSelected = $0 },
+                    selectionScope: show.current?.id, nativeFader: true, thumbPosition: thumbY,
+                    thumbHitRadius: matteThumb ? max(12, MixerConsoleFaderGeometry.gripLength(geometry.size.height, vertical: true) / 2) : 12,
+                    selectionChanged: { faderSelected = $0 },
                     changed: { y in
                         let next = positionAt(y)
                         pointerPosition = next
@@ -7772,6 +8692,39 @@ private struct DetachedMixerContent: View {
 
 /// Batch routing deliberately changes only the selected category; untouched
 /// audio/MIDI inputs and output routes retain their individual settings.
+private struct TrackMIDIDevicePicker: View {
+    @ObservedObject private var audio = AudioDeviceSettings.shared
+    @Binding var selection: TrackMIDIDevice?
+    @Binding var channel: Int
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("MIDI output")
+                Picker("MIDI output", selection: Binding(get: {
+                    guard let saved = selection else { return nil as TrackMIDIDevice? }
+                    return audio.trackMIDIDevices.first(where: { $0.identifier == saved.identifier }) ?? saved
+                }, set: { selection = $0 })) {
+                    Text("None").tag(Optional<TrackMIDIDevice>.none)
+                    if let saved = selection, !audio.trackMIDIDevices.contains(where: { $0.identifier == saved.identifier }) {
+                        Text(verbatim: saved.name + (audio.trackMIDIEndpoint(saved) == nil ? " — " + JarasLocalization.string("Disconnected") : ""))
+                            .tag(Optional(saved))
+                    }
+                    ForEach(audio.trackMIDIDevices, id: \.identifier) { device in
+                        Text(verbatim: device.name).tag(Optional(device))
+                    }
+                }.labelsHidden()
+            }.frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("MIDI channel")
+                Picker("MIDI channel", selection: $channel) {
+                    Text("All channels").tag(0)
+                    ForEach(1...16, id: \.self) { Text(verbatim: String($0)).tag($0) }
+                }.labelsHidden()
+            }.frame(width: 90)
+        }
+    }
+}
+
 private struct BatchPatchEditor: View {
     let show: ShowController
     @ObservedObject private var project: ShowProjectPresentation
@@ -7781,8 +8734,11 @@ private struct BatchPatchEditor: View {
     @State private var category = 0
     @State private var input = OutputPatch.stereo
     @State private var output = OutputPatch.master
+    @State private var outputSource = OutputPatch.SourceChannel.stereo
     @State private var midi = 0
     @State private var midiChannel = 0
+    @State private var midiOutputDevice: TrackMIDIDevice?
+    @State private var midiOutputChannel = 0
     @State private var applied = false
     init(show: ShowController, targets: [UUID]) {
         self.show = show
@@ -7813,6 +8769,7 @@ private struct BatchPatchEditor: View {
                     Text("MIDI input").tag(1)
                     #endif
                     Text("MIDI channel").tag(3)
+                    Text("MIDI output").tag(4)
                 }
                 Text("Output").tag(2)
             }.pickerStyle(.segmented)
@@ -7827,21 +8784,34 @@ private struct BatchPatchEditor: View {
                     Text("All").tag(0)
                     ForEach(1...16, id: \.self) { Text(verbatim: String($0)).tag($0) }
                 }
+            } else if category == 4 && !outputOnly {
+                TrackMIDIDevicePicker(selection: $midiOutputDevice, channel: $midiOutputChannel)
             } else if category == 3 && !outputOnly {
                 Picker("MIDI channel", selection: $midiChannel) {
                     Text("All").tag(0)
                     ForEach(1...16, id: \.self) { Text(verbatim: String($0)).tag($0) }
                 }
             } else {
-                Picker("Output", selection: $output) { ForEach(outputs, id: \.self) { Text($0.title).tag($0) } }
+                HStack {
+                    Button(outputSource.title) { outputSource = outputSource.next; applied = false }
+                    Picker("Output", selection: $output) { ForEach(outputs, id: \.self) { Text($0.title).tag($0) } }
+                }
             }
             Button("Apply to selected tracks") {
+                if category == 4 && !outputOnly {
+                    show.setTrackMIDIOutput(Set(tracks.map(\.id)), device: midiOutputDevice, channel: midiOutputChannel)
+                    applied = true
+                    return
+                }
                 for track in tracks {
                     switch outputOnly ? 2 : category {
                     case 0: show.setRecordingInput(track.id, input: input)
                     case 1: show.setMIDIInput(track.id, slot: midi); show.setMIDIChannel(track.id, channel: midiChannel)
                     case 3: show.setMIDIChannel(track.id, channel: midiChannel)
-                    default: show.setOutputPatches(track: track.id, patches: [output])
+                    default:
+                        var patch = output
+                        patch.sourceChannel = outputSource
+                        show.setOutputPatches(track: track.id, patches: [patch])
                     }
                 }
                 applied = true
@@ -7855,6 +8825,8 @@ private struct BatchPatchEditor: View {
             .onChange(of: output) { _ in applied = false }
             .onChange(of: midi) { _ in applied = false }
             .onChange(of: midiChannel) { _ in applied = false }
+            .onChange(of: midiOutputDevice) { _ in applied = false }
+            .onChange(of: midiOutputChannel) { _ in applied = false }
     }
 }
 
@@ -8047,6 +9019,7 @@ struct ProgramChangeTrackRow: View {
     var randomColor: (() -> Void)?
     var deleteTrack: (() -> Void)?
     @ObservedObject private var mappings = ControlMappings.shared
+    @WorkspacePreference(JarasInterfaceTheme.preferenceKey) private var theme = JarasInterfaceTheme.defaultTheme
     @AppStorage(MixerTrackStyle.trackMixerKey) private var trackStyle = MixerTrackStyle.defaultStyle
     private var usesStripe: Bool { trackStyle == .stripeOnly }
     @State private var patch = false
@@ -8056,40 +9029,39 @@ struct ProgramChangeTrackRow: View {
     private var copyReady: Bool { show.programChangePasteReady || show.selectedProgramChange != nil }
     private var controls: some View {
         HStack(spacing: 3) {
-            Button("Patch") { patch = true }.buttonStyle(CompactTrackButtonStyle(width: 36))
+            Button("Patch") { patch = true }.buttonStyle(CompactTrackButtonStyle(width: 36, idleColor: TrackMixerButtonAppearance.rowSurface(theme)))
             Button(LocalizedStringKey(show.programChangePasteReady ? "Paste" : "Copy")) {
                 if show.programChangePasteReady { show.pasteProgramChange() }
                 else { show.copyProgramChange() }
-            }.buttonStyle(CompactTrackButtonStyle(activeColor: copyReady ? JarasTheme.green : nil, width: 46))
+            }.buttonStyle(CompactTrackButtonStyle(activeColor: copyReady ? JarasTheme.green : nil, width: 46, idleColor: TrackMixerButtonAppearance.rowSurface(theme)))
                 .disabled(!copyReady)
                 .opacity(copyReady ? 1 : 0.4)
-            TimelineView(.periodic(from: .now, by: 0.45)) { context in
-                Button(LocalizedStringKey(scanning ? "Apply" : "Scan")) {
-                    if let value = mappings.scanProgramChange(track.id) {
-                        pending = (value.program, value.channel, show.snapshot.transport.editPosition ?? 0, show.snapshot.project.id, track.midiOutput ?? 0)
-                        naming = true
-                    }
-                }
-                    .buttonStyle(CompactTrackButtonStyle(activeColor: scanning ? JarasTheme.green : nil, width: 50))
-                    .opacity(scanning && Int(context.date.timeIntervalSinceReferenceDate / 0.45) % 2 == 0 ? 0.5 : 1)
-            }.fixedSize()
+            Button(LocalizedStringKey(scanning ? "Cancel" : "Scan")) {
+                mappings.toggleProgramChangeScan(track.id)
+            }.buttonStyle(CompactTrackButtonStyle(activeColor: scanning ? JarasTheme.green : nil, width: 54, idleColor: TrackMixerButtonAppearance.rowSurface(theme)))
+            Button("Apply") {
+                guard let value = mappings.latestProgramChange(for: track.id) else { return }
+                pending = (value.program, value.channel, show.snapshot.transport.editPosition ?? 0, show.snapshot.project.id, track.midiOutput ?? 0)
+                naming = true
+            }.buttonStyle(CompactTrackButtonStyle(width: 48, idleColor: TrackMixerButtonAppearance.rowSurface(theme)))
+                .disabled(mappings.latestProgramChange(for: track.id) == nil)
             Button("M") { show.sendTrackMixerButton(.mute, target: track.id) }
-                .buttonStyle(CompactTrackButtonStyle(activeColor: track.mute ? .red : nil))
-            Button("S") { show.sendTrackMixerButton(.solo, target: track.id) }
-                .buttonStyle(CompactTrackButtonStyle(activeColor: track.solo ? JarasTheme.yellow : nil))
+                .buttonStyle(CompactTrackButtonStyle(activeColor: track.mute ? .red : nil, idleColor: TrackMixerButtonAppearance.rowSurface(theme)))
         }.trackControlSelectionExclusion()
     }
 
     private var title: some View {
-        let prefix = number.map { String(format: "%02d  ", $0) } ?? ""
-        return (Text(verbatim: prefix) + Text("Program Change"))
-            .font(.jarasSystem(size: 11, weight: .semibold))
-            .foregroundStyle(usesStripe ? MixerTrackStyle.surfaceText : .white)
-            .lineLimit(1).minimumScaleFactor(0.75)
+        HStack(spacing: 0) {
+            if let number {
+                MixerTrackIdentityMarks(number: number, icon: nil,
+                    foreground: usesStripe ? MixerTrackStyle.surfaceText : .white, numberForeground: usesStripe ? MixerTrackStyle.numberInk(track.color ?? track.kind.defaultColor ?? 0x91a8ff) : nil, canEnlarge: false)
+                    .frame(width: MixerTrackIdentityLayout.dividerX + 3, height: 18)
+            }
+            Text("Program Change").font(.jarasSystem(size: 11, weight: .semibold)).lineLimit(1)
+        }.foregroundStyle(usesStripe ? MixerTrackStyle.surfaceText : .white)
     }
 
     var body: some View {
-        let stripe = usesStripe ? MixerTrackStyle.trackStripeWidth : 0
         GeometryReader { geometry in
             if geometry.size.height < 40 {
                 HStack(spacing: 3) {
@@ -8109,16 +9081,18 @@ struct ProgramChangeTrackRow: View {
                     }.lineLimit(1)
                 }.padding(.top, 2)
             }
-        }.padding(.horizontal, 5).padding(.leading, stripe).padding(.bottom, 1)
+        }.padding(.trailing, 5).padding(.bottom, 1)
             .foregroundStyle(.white)
             .background {
                 let color = Color(hex: track.color ?? track.kind.defaultColor ?? 0x91a8ff)
                 if usesStripe {
                     MixerTrackSurface(selected: selected).overlay(alignment: .leading) {
-                        color.frame(width: MixerTrackStyle.trackStripeWidth)
+                        color.frame(width: MixerTrackIdentityLayout.dividerX)
                     }
                 } else {
-                    color.opacity(track.mute ? 0.15 : selected ? 0.65 : 0.45)
+                    MixerTrackStyle.fill(track.color ?? track.kind.defaultColor ?? 0x91a8ff,
+                                             opacity: track.mute ? 0.15 : selected ? 0.65 : 0.45)
+                        .overlay { if selected { MixerTrackStyle.selectionTint } }
                 }
             }
             .overlay(alignment: .bottom) { JarasTheme.line.frame(height: 1) }
@@ -8148,7 +9122,7 @@ struct ProgramChangeTrackRow: View {
         ProgramChangeNameEditor(cancel: { naming = false }, apply: { name in
             guard let value = pending, value.project == show.snapshot.project.id else { naming = false; return }
             if show.applyProgramChange(track.id, program: value.program, channel: value.channel, name: name, position: value.position, output: value.output) {
-                naming = false; pending = nil; mappings.cancelProgramChangeScan()
+                naming = false; pending = nil
             }
         })
     }

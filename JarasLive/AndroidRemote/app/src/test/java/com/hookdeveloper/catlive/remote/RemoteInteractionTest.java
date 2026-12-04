@@ -35,10 +35,17 @@ public class RemoteInteractionTest {
  }
  @Test public void cyclicParentMetadataCannotHangHierarchy()throws Exception{JSONArray tracks=new JSONArray("[{\"id\":\"A\",\"parentTrack\":\"B\"},{\"id\":\"B\",\"parentTrack\":\"A\"}]");assertEquals(Arrays.asList("B"),RemoteGroupGuide.ancestors(tracks,"A"));}
 
+ private int stripColor(android.view.View view) {
+  android.graphics.Bitmap sample=android.graphics.Bitmap.createBitmap(16,16,android.graphics.Bitmap.Config.ARGB_8888);
+  android.graphics.drawable.Drawable background=view.getBackground();
+  android.graphics.Rect previous=new android.graphics.Rect(background.getBounds());
+  background.setBounds(0,0,16,16);background.draw(new android.graphics.Canvas(sample));background.setBounds(previous);
+  return sample.getPixel(8,8);
+ }
  @Test public void trackAndGridTurnGrayTogetherWithoutDesktopSnapshot()throws Exception{
-  app.choose("mixer");MainActivity.TrackRow row=app.trackRows.values().stream().filter(r->r.id!=null).findFirst().get();int color=((android.graphics.drawable.ColorDrawable)row.strip.getBackground()).getColor();
-  row.mute.performClick();int gray=((android.graphics.drawable.ColorDrawable)row.strip.getBackground()).getColor();assertEquals(android.graphics.Color.red(gray),android.graphics.Color.green(gray));assertEquals(android.graphics.Color.green(gray),android.graphics.Color.blue(gray));assertTrue(app.layout.entries.get(row.id).track.getBoolean("silenced"));
-  row.mute.performClick();assertEquals(color,((android.graphics.drawable.ColorDrawable)row.strip.getBackground()).getColor());assertFalse(app.layout.entries.get(row.id).track.getBoolean("silenced"));
+  app.choose("mixer");MainActivity.TrackRow row=app.trackRows.values().stream().filter(r->r.id!=null).findFirst().get();int color=stripColor(row.strip);
+  row.mute.performClick();int gray=stripColor(row.strip);assertEquals(android.graphics.Color.red(gray),android.graphics.Color.green(gray));assertEquals(android.graphics.Color.green(gray),android.graphics.Color.blue(gray));assertTrue(app.layout.entries.get(row.id).track.getBoolean("silenced"));
+  row.mute.performClick();assertEquals(color,stripColor(row.strip));assertFalse(app.layout.entries.get(row.id).track.getBoolean("silenced"));
  }
  @Test public void tappingBelowRulerMovesNeedleImmediatelyAndOldSnapshotCannotUndoIt()throws Exception{
   app.choose("grid");RemoteGrid grid=app.grid;grid.layout(0,0,393,600);grid.onDraw(new android.graphics.Canvas());

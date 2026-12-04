@@ -197,3 +197,13 @@ precondition(shrunkAnchor.offset(heights: heightRows) == 175, "A reverse zoom mu
 precondition(TrackHeightGeometry.ScrollAnchor(heights: heightRows, offset: 175, selected: 1)!.row == 2)
 precondition(TrackHeightGeometry.ScrollAnchor(heights: [], offset: 0, selected: nil) == nil)
 print("TRACK_HEIGHT_SCROLL_ANCHOR_SELECTED_VISIBLE_HIDDEN_AND_REVERSE_OK")
+
+for height in [96.0, 78, 64, 48, 47, 24, 48, 96] {
+    let rail = TrackHeightGeometry.teleprompterFaderHeight(rowHeight: height)
+    precondition((rail > 0) == (height >= 48))
+    if rail > 0 {
+        precondition(TrackHeightGeometry.teleprompterFaderTop ==
+                     TrackHeightGeometry.teleprompterButtonsTop + TrackHeightGeometry.teleprompterButtonHeight + 6)
+        precondition(TrackHeightGeometry.teleprompterFaderTop + rail <= height - 2)
+    }
+}

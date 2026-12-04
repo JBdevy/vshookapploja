@@ -393,15 +393,10 @@ private struct NativeTrialSession: ViewModifier {
     let show: ShowController
     @ObservedObject var purchases: NativePurchaseStore
     let expired: () -> Void
-    @StateObject private var updates: ShowPresentationObserver
-    init(show: ShowController, purchases: NativePurchaseStore, expired: @escaping () -> Void) {
-        self.show = show; self.purchases = purchases; self.expired = expired
-        _updates = StateObject(wrappedValue: show.presentationObserver)
-    }
     func body(content: Content) -> some View {
         content.onChange(of: purchases.canAccessNative) { allowed in
             if !allowed && !show.isPlaying { expired() }
-        }.onChange(of: show.isPlaying) { playing in
+        }.onReceive(show.$snapshot.map { $0.transport.playing || $0.transport.subPlay.playing }.removeDuplicates().dropFirst()) { playing in
             if !playing && !purchases.canAccessNative { expired() }
         }
     }

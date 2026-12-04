@@ -3216,7 +3216,7 @@ class Workspace::Timeline final : public Component, private ScrollBar::Listener,
                 e.mods.isLeftButtonDown() && !e.mods.isAltDown()) {
                 mainDrag = true;
                 subDrag = false;
-                t.w.perform([&] { t.w.session.command(jaras::CommandKind::editSeek, {}, pointerPosition(startTime, e.mods, false)); });
+                t.w.perform([&] { t.w.syncCursorTracking=true; t.w.session.command(jaras::CommandKind::editSeek, {}, pointerPosition(startTime, e.mods, false)); });
                 return;
             }
             if (e.y < headerHeight() && !t.inRegionRows(e.position.y)) {
@@ -3571,7 +3571,7 @@ class Workspace::Timeline final : public Component, private ScrollBar::Listener,
                     if (!dragRegion.empty()) {
                         t.w.session.command(t.w.session.transport().playing ? jaras::CommandKind::queueRegion : jaras::CommandKind::selectRegion, dragRegion);
                     } else if (!dragMarker.empty()) {
-                        t.w.session.command(jaras::CommandKind::editSeek, {}, originalStart);
+                        t.w.syncCursorTracking=true; t.w.session.command(jaras::CommandKind::editSeek, {}, originalStart);
                     }
                 });
                 dragClip.clear(); dragRegion.clear(); dragMarker.clear();
@@ -3596,7 +3596,7 @@ class Workspace::Timeline final : public Component, private ScrollBar::Listener,
                     if (!region.empty()) {
                         t.w.session.command(t.w.session.transport().playing ? jaras::CommandKind::queueRegion : jaras::CommandKind::selectRegion, region);
                     } else {
-                        t.w.session.command(jaras::CommandKind::editSeek, {}, originalStart);
+                        t.w.syncCursorTracking=true; t.w.session.command(jaras::CommandKind::editSeek, {}, originalStart);
                     }
                 });
                 t.setRegionPreview(std::nullopt); t.previewMarker(std::nullopt);

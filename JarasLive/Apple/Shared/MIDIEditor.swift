@@ -759,6 +759,17 @@ private struct MIDIEditor: View {
         return !t.playing && t.paused != true && !t.subPlay.playing && row?.id == show.selectedTrackForActions && clip.startTime <= pos && pos < clip.startTime + clip.duration
     }
     @State private var selected = Set<UUID>()
+    private func transposeNotes(_ semitones: Int) {
+        guard editable, let clip, var midi = clip.midi, midi.transposeNotes(by: semitones, selection: selected) else { return }
+        show.setMIDIItem(clip.id, midi: midi)
+    }
+    private func pitchControl(_ title: LocalizedStringKey, amount: Int) -> some View {
+        HStack(spacing: 3) {
+            Text(title)
+            Button(amount == 1 ? "−" : "−12") { transposeNotes(-amount) }
+            Button(amount == 1 ? "+" : "+12") { transposeNotes(amount) }
+        }.fixedSize().accessibilityElement(children: .contain).accessibilityLabel(Text(title))
+    }
     private var viewport: Binding<MIDIPianoViewport> { sharedViewport ?? $localViewport }
     private var scale: Double {
         get { viewport.wrappedValue.scale }
@@ -953,7 +964,7 @@ private struct MIDIEditor: View {
                 }
                 HStack(spacing:10) {
                     #if os(macOS)
-                    Text("Shift: mover e redimensionar sem encaixe").foregroundStyle(JarasTheme.secondary)
+                    Text("Shift: mover e redimensionar sem encaixe").foregroundStyle(JarasTheme.secondary).lineLimit(1).layoutPriority(-1)
                     #endif
                     Spacer()
                     Picker(selection: $channel) {
@@ -973,7 +984,9 @@ private struct MIDIEditor: View {
                         .accessibilityIdentifier(followsGrid ? "midi-preview-snap" : "piano-roll-snap")
                         .accessibilityValue(snapEnabled ? "On" : "Off")
                         .jarasHelp(snapEnabled ? "Snap on — Shift temporarily disables snapping" : "Snap off — free positioning")
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        pitchControl("Transpose", amount: 1)
+                        pitchControl("Octave", amount: 12)
                         Text("Velocity")
                         SelectedVelocityControl(notes: visibleNotes, selection: visibleSelection) { value in
                             guard editable, var next = self.clip?.midi, !visibleSelection.isEmpty else { return }
@@ -1931,19 +1944,23 @@ struct IpadWorkspaceFloatingPanel<Content: View>: View {
     var preferredSize: CGSize? = nil
     var placementOffset: CGFloat = 0
     var activate: (() -> Void)? = nil
+    var resizesWidth = false
     @ViewBuilder let content: () -> Content
     @State private var position = CGPoint(x: 24, y: 82)
+    @State private var width: CGFloat?
     @State private var height: CGFloat?
     @State private var placed = false
     @GestureState private var movement = CGSize.zero
-    @GestureState private var resize: CGFloat = 0
+    @GestureState private var resize = CGSize.zero
 
     var body: some View {
         GeometryReader { viewport in
-            let width = min(preferredSize?.width ?? 920, viewport.size.width)
+            let minimumWidth = min(preferredSize?.width ?? 920, viewport.size.width)
+            let baseWidth = width ?? minimumWidth
+            let currentWidth = min(viewport.size.width, max(minimumWidth, baseWidth + resize.width))
             let baseHeight = height ?? preferredSize?.height ?? 340
-            let currentHeight = min(viewport.size.height, max(minimumHeight, baseHeight + resize))
-            let xLimit = max(0, viewport.size.width - width)
+            let currentHeight = min(viewport.size.height, max(minimumHeight, baseHeight + resize.height))
+            let xLimit = max(0, viewport.size.width - currentWidth)
             let yLimit = max(0, viewport.size.height - currentHeight)
             VStack(spacing: 0) {
                 HStack {
@@ -1963,13 +1980,25 @@ struct IpadWorkspaceFloatingPanel<Content: View>: View {
                         })
                 Divider()
                 content().frame(maxWidth: .infinity, maxHeight: .infinity)
-                Capsule().fill(JarasTheme.secondary).frame(width: 48, height: 3)
-                    .frame(maxWidth: .infinity).frame(height: 16).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: coordinateSpace)
-                        .updating($resize) { drag, value, _ in value = drag.translation.height }
-                        .onEnded { drag in height = min(viewport.size.height, max(minimumHeight, baseHeight + drag.translation.height)) })
-                    .accessibilityLabel(Text("Resize \(title)"))
-            }.frame(width: width, height: currentHeight)
+                ZStack(alignment: .trailing) {
+                    Capsule().fill(JarasTheme.secondary).frame(width: 48, height: 3)
+                        .frame(maxWidth: .infinity).frame(height: resizesWidth ? 24 : 16)
+                        .contentShape(Rectangle())
+                        .gesture(resizeGesture(horizontal: false, base: CGSize(width: baseWidth, height: baseHeight),
+                                               minimumWidth: minimumWidth, viewport: viewport.size))
+                        .accessibilityLabel(Text("Resize \(title)"))
+                    if resizesWidth {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.jarasSystem(size: 11, weight: .semibold))
+                            .foregroundStyle(JarasTheme.secondary)
+                            .frame(width: 34, height: 24)
+                            .contentShape(Rectangle())
+                            .gesture(resizeGesture(horizontal: true, base: CGSize(width: baseWidth, height: baseHeight),
+                                                   minimumWidth: minimumWidth, viewport: viewport.size))
+                            .accessibilityLabel("Resize plugin window")
+                    }
+                }
+            }.frame(width: currentWidth, height: currentHeight)
                 .background(JarasTheme.panel)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .shadow(color: .black.opacity(0.4), radius: 10)
@@ -1986,6 +2015,18 @@ struct IpadWorkspaceFloatingPanel<Content: View>: View {
                 .offset(x: min(xLimit, max(0, position.x + movement.width)),
                         y: min(yLimit, max(0, position.y + movement.height)))
         }
+    }
+
+    private func resizeGesture(horizontal: Bool, base: CGSize, minimumWidth: CGFloat, viewport: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: coordinateSpace)
+            .updating($resize) { drag, value, _ in
+                value = CGSize(width: horizontal ? drag.translation.width : 0, height: drag.translation.height)
+            }
+            .onChanged { _ in activate?() }
+            .onEnded { drag in
+                if horizontal { width = min(viewport.width, max(minimumWidth, base.width + drag.translation.width)) }
+                height = min(viewport.height, max(minimumHeight, base.height + drag.translation.height))
+            }
     }
 }
 #endif

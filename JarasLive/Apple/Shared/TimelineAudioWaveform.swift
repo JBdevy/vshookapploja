@@ -1,5 +1,6 @@
 import SwiftUI
 import AudioToolbox
+import Combine
 
 /// Display both non-destructive item gain stages without rewriting source peaks.
 enum WaveformAmplitude {
@@ -98,6 +99,19 @@ final class TimelineAudioWaveform: ObservableObject {
     static func hasCurrentPeakFile(_ url: URL) -> Bool { WaveformSource.hasCurrentPeakFile(url) }
     @Published private(set) var revision: UInt64 = 0
     @Published private(set) var preparingSourcePaths = Set<String>()
+    enum SourceChanges {
+        case all
+        case paths(Set<String>)
+
+        func affects(_ sources: Set<String>) -> Bool {
+            switch self {
+            case .all: return !sources.isEmpty
+            case .paths(let paths): return !paths.isDisjoint(with: sources)
+            }
+        }
+    }
+    private let sourceChangePublisher = PassthroughSubject<SourceChanges, Never>()
+    var sourceChanges: AnyPublisher<SourceChanges, Never> { sourceChangePublisher.eraseToAnyPublisher() }
     private var failedSourceKeys: [String: TimeInterval] = [:]
 
     /// Hash the (often long, Unicode) source path/version once per header.
@@ -711,6 +725,7 @@ final class TimelineAudioWaveform: ObservableObject {
         guard !cancelled() else { return }
         installProjectCache(headers: prepared.0, overviews: prepared.1, sources: prepared.2)
         revision &+= 1
+        sourceChangePublisher.send(.all)
     }
     private let sources = NSCache<NSString, WaveformSource>()
     private let sourceWorker = DispatchQueue(label: "jaras.waveform.prepare", qos: .utility)
@@ -735,6 +750,8 @@ final class TimelineAudioWaveform: ObservableObject {
     private var acceptingWork = true
     private var projectGeneration: UInt64 = 0
     private var notificationPending = false
+    private var updatedSourcePaths = Set<String>()
+    private var deferredSourcePaths = Set<String>()
     private var readyLevels: [String: Set<Int>] = [:]
     // Decoder handles, unlike sample pages, are cheap to retain. Evict only the
     // least recently used handle; clearing the pool at the ninth visible stem
@@ -768,6 +785,7 @@ final class TimelineAudioWaveform: ObservableObject {
         releaseProjectCaches()
         preparingSourcePaths.removeAll()
         revision &+= 1
+        sourceChangePublisher.send(.all)
     }
     private func releaseProjectCaches() {
         installProjectCache(headers: [:], overviews: [:], sources: [:])
@@ -780,6 +798,7 @@ final class TimelineAudioWaveform: ObservableObject {
         presentationIndexLock.lock(); presentationIndex.removeAll(); presentationIndexLock.unlock()
         lock.lock()
         pending.removeAll(); fileVersions.removeAll(); readyLevels.removeAll(); failedSourceKeys.removeAll()
+        updatedSourcePaths.removeAll(); deferredSourcePaths.removeAll()
         lock.unlock()
     }
 
@@ -1653,25 +1672,44 @@ final class TimelineAudioWaveform: ObservableObject {
     private func enqueue(_ key: PendingKey, url: URL, queue: DispatchQueue? = nil, maximumPending: Int = 64, preparingSource: Bool = false,
                          work: @escaping () -> Bool) {
         lock.lock()
-        guard acceptingWork, pending.count < maximumPending, pending.insert(key).inserted else { lock.unlock(); return }
+        guard acceptingWork, !pending.contains(key) else { lock.unlock(); return }
+        let path = url.path
+        guard pending.count < maximumPending else {
+            deferredSourcePaths.insert(path)
+            lock.unlock()
+            return
+        }
+        pending.insert(key)
         let generation = projectGeneration
         lock.unlock()
-        if preparingSource { DispatchQueue.main.async { [self] in preparingSourcePaths.insert(url.path) } }
+        if preparingSource { DispatchQueue.main.async { [self] in preparingSourcePaths.insert(path) } }
         (queue ?? worker).async { [self] in
             let changed = acceptsProjectWork(generation) && autoreleasepool { work() }
             lock.lock()
             pending.remove(key)
-            if changed { fileVersions[url.path, default: 0] &+= 1 }
+            if changed, acceptingWork, generation == projectGeneration {
+                fileVersions[path, default: 0] &+= 1
+                updatedSourcePaths.insert(path)
+            }
+            // A row whose work was rejected at the queue limit also needs a
+            // chance to retry when the current readers free up a slot.
+            let publish = acceptingWork && !notificationPending &&
+                (!updatedSourcePaths.isEmpty || !deferredSourcePaths.isEmpty)
+            if publish { notificationPending = true }
             lock.unlock()
-            if preparingSource { DispatchQueue.main.async { [self] in preparingSourcePaths.remove(url.path) } }
-            guard changed else { return }
-            DispatchQueue.main.async { [self] in
-                guard !notificationPending else { return }
-                notificationPending = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [self] in
-                    notificationPending = false
-                    revision &+= 1
-                }
+            if preparingSource { DispatchQueue.main.async { [self] in preparingSourcePaths.remove(path) } }
+            guard publish else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [self] in
+                lock.lock()
+                notificationPending = false
+                let paths = updatedSourcePaths.union(deferredSourcePaths)
+                updatedSourcePaths.removeAll(keepingCapacity: true)
+                deferredSourcePaths.removeAll(keepingCapacity: true)
+                let active = acceptingWork
+                lock.unlock()
+                guard active, !paths.isEmpty else { return }
+                revision &+= 1
+                sourceChangePublisher.send(.paths(paths))
             }
         }
     }

@@ -5,16 +5,13 @@ import Combine
 import UIKit
 #endif
 enum SidebarWidthLimits {
-    #if os(macOS)
-    static let trackMixer: CGFloat = 283.3671875
-    static let trackMixerDefault = trackMixer
-    #else
-    static let trackMixer: CGFloat = 277.921875
-    static let nativeTrackMixer: CGFloat = 327.921875
-    static let nativeTrackMixerMinimum: CGFloat = nativeTrackMixer - 69
-    static let nativeTrackMixerPatchThreshold: CGFloat = nativeTrackMixer - 14
-    static let nativeTrackMixerEnvelopeThreshold: CGFloat = nativeTrackMixer - 28
-    static let trackMixerDefault = trackMixer
+    static let trackMixer: CGFloat = 1
+    static let trackMixerDefault: CGFloat = 364.0625
+    #if os(iOS)
+    static let nativeTrackMixerMinimum = trackMixer
+    static let nativeTrackMixer = trackMixerDefault + 69
+    static let nativeTrackMixerPatchThreshold: CGFloat = 313.921875
+    static let nativeTrackMixerEnvelopeThreshold: CGFloat = 299.921875
     #endif
     static let setlistDefault: CGFloat = 335.63671875
     #if os(macOS)
@@ -403,6 +400,7 @@ struct MainView: View {
             DetachedSetlistContent(show: show, mediaDirectory: documents.currentURL?.deletingLastPathComponent(),
                                    partsOpen: Binding(get: { partsRightOpen }, set: setRightPartsOpen))
                 .environment(\.multitrackAction, documents.openMultitrackExport)
+                .modifier(RegionImageConversionHost(show: show, documents: documents))
         }
     }
     private func showDetachedMixer(activate: Bool = true) {
@@ -775,6 +773,7 @@ struct MainView: View {
 
             .environment(\.multitrackAction, documents.openMultitrackExport)
             .modifier(MultitrackSheet(presentation: documents.multitrack))
+            .modifier(RegionImageConversionHost(show: show, documents: documents))
             .environment(\.openFX, { track, effect in
                 #if os(macOS)
                 openDesktopFX(track, effect)
@@ -1115,7 +1114,7 @@ struct MainView: View {
             Button(action: toggleMixer) {
                 toolbarLabel("Track Mixer", "trackMixer", active: width > 0, showsTitle: showsTitle)
             }
-            .accessibilityLabel(width <= 0 ? "Expandir Track-Mixer" : "Recolher Track-Mixer").help(Text("Track Mixer"))
+            .accessibilityLabel(width <= 0 ? "Expandir Track-Mixer" : "Recolher Track-Mixer")
         }
     }
     private var desktopMasterFooterButtons: some View {
@@ -1150,7 +1149,7 @@ struct MainView: View {
                 desktopTrackMixerButton(showsTitle: true)
                 Button(action: toggleBarMixer) {
                     toolbarLabel("Hoz Mixer", "hozMixer", active: indicators.mixer || detachedMixer.isVisible, showsTitle: true)
-                }.accessibilityLabel("Hoz-Mixer").help(Text("Hoz Mixer"))
+                }.accessibilityLabel("Hoz-Mixer")
                     .contextMenu {
                         Button(LocalizedStringKey(detachedMixer.isDetached ? "Dock mixer" : "Undock mixer")) {
                             if detachedMixer.isDetached {
@@ -1246,6 +1245,7 @@ struct MainView: View {
     }
     private var desktopEditingLiveButtons: some View {
         HStack(spacing: 10) {
+            TimelineItemViewMenu()
             TimelineAlignmentMenu(show: show)
                 .overlay(alignment: .trailing) {
                     Rectangle().fill(.white.opacity(0.17)).frame(width: 1, height: 22)

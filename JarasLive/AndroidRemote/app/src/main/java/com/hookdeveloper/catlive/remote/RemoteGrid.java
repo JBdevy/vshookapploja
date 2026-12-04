@@ -51,7 +51,9 @@ final class RemoteGrid extends View {
         if(!needleDragging&&Double.isFinite(needlePreview)&&(android.os.SystemClock.uptimeMillis()>needlePreviewUntil||Math.abs(s.optDouble("editPosition",s.optDouble("position"))-needlePreview)<.001))needlePreview=Double.NaN;
         canvas.drawColor(rgb(s.optLong("gridBackgroundColor",0x161616)));hits.clear();float width=getWidth(),height=getHeight();
         android.graphics.drawable.GradientDrawable header=panel(0);header.setBounds(0,0,(int)width,dp(HEADER_HEIGHT));header.draw(canvas);
-        paint.setColor(region==null?0xff282828:rgb(region.optLong("color",0x705264)));canvas.drawRect(0,0,width,dp(REGION_HEIGHT),paint);
+        int regionHeight = dp(REGION_HEIGHT);
+        paint.setColor(region == null ? 0xff282828 : rgb(region.optLong("color", 0x705264)));
+        canvas.drawRect(0,0,width,regionHeight,paint);
         paint.setTypeface(bold);paint.setTextSize(9*density);paint.setColor(region==null?SECONDARY:rgb(region.optLong("nameColor",0xffffff)));
         String name=region==null?"":region.optString("name");canvas.save();canvas.clipRect(dp(4),0,width-dp(4),dp(REGION_HEIGHT));canvas.drawText(name,dp(4),dp(REGION_HEIGHT)/2f-(paint.ascent()+paint.descent())/2,paint);canvas.restore();
         double pos=app.displayPosition();
@@ -146,7 +148,7 @@ final class RemoteGrid extends View {
     void cursor(Canvas c,double time,int color,float h,boolean glowing){
         float at=x(time);if(!Float.isFinite(at)||at<0||at>getWidth())return;
         float line=(glowing?3:2)*density,y=dp(HEADER_HEIGHT);at=Math.max(0,Math.min(getWidth()-line,at));
-        if(glowing){float trail=Math.min(at,38*density);if(trail>0){paint.setColor(Color.WHITE);paint.setShader(new LinearGradient(at-trail,0,at,0,new int[]{RemoteItemDrawing.alpha(color,0),RemoteItemDrawing.alpha(color,.16f),RemoteItemDrawing.alpha(color,.65f)},new float[]{0,.5f,1},Shader.TileMode.CLAMP));c.drawRect(at-trail,y,at,h,paint);paint.setShader(null);}}
+        if(glowing){float trail=Math.min(at,38*density);if(trail>0){paint.setColor(RemoteItemDrawing.alpha(color,.16f));c.drawRect(at-trail,y,at,h,paint);}}
         paint.setColor(RemoteItemDrawing.alpha(color,glowing?.18f:.08f));c.drawRect(at-2*density,y,at+line+2*density,h,paint);
         paint.setColor(color);c.drawRect(at,y,at+line,h,paint);
         if(glowing){paint.setColor(0xccffffff);c.drawRect(at+density,y,at+2*density,h,paint);}
@@ -188,7 +190,7 @@ final class RemoteGrid extends View {
         app.closeDialog();editingClip=RemoteModel.id(clip,"id");Dialog dialog=new Dialog(getContext());app.activeDialog=dialog;dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout body=column(getContext());pad(body,14,14);body.setBackground(panel(0));LinearLayout header=row(getContext());
         int color=YELLOW;for(JSONObject track:RemoteModel.list(RemoteModel.array(app.state,"tracks")))if(RemoteModel.find(RemoteModel.array(track,"clips"),editingClip)!=null){color=rgb(track.optLong("color",0xffdc52));break;}
-        View stripe=new View(getContext());stripe.setBackground(surface(color,color,Color.TRANSPARENT,2));header.addView(stripe,new LinearLayout.LayoutParams(dp(3),dp(32)));
+        View stripe=new View(getContext());stripe.setBackground(surface(color,Color.TRANSPARENT,2));header.addView(stripe,new LinearLayout.LayoutParams(dp(3),dp(32)));
         LinearLayout names=column(getContext());TextView title=label(getContext(),"Volume do item",10,SECONDARY);names.addView(title);app.space(names,3);itemName=label(getContext(),clip.optString("name"),13,TEXT);itemName.setTypeface(bold);itemName.setMaxLines(2);itemName.setEllipsize(android.text.TextUtils.TruncateAt.END);names.addView(itemName);LinearLayout.LayoutParams namesLp=new LinearLayout.LayoutParams(0,-2,1);namesLp.setMargins(dp(9),0,dp(4),0);header.addView(names,namesLp);
         Button close=new Button(getContext(),"×",dialog::dismiss);close.setTextSize(20);close.setTextColor(SECONDARY);close.setContentDescription("Fechar");close.setPadding(0,0,0,0);close.setMinHeight(0);close.setBackground(display(5));header.addView(close,new LinearLayout.LayoutParams(dp(28),dp(28)));body.addView(header);app.space(body,14);
         LinearLayout controls=row(getContext());itemDecibels=label(getContext(),"",11,GREEN);itemDecibels.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);itemDecibels.setGravity(Gravity.CENTER);itemDecibels.setBackground(display(5));controls.addView(itemDecibels,new LinearLayout.LayoutParams(dp(67),dp(34)));
@@ -199,7 +201,7 @@ final class RemoteGrid extends View {
     static String gainText(double gain){return gain<=0?"−∞ dB":String.format(Locale.US,"%+.1f dB",20*Math.log10(gain));}
     void refreshItemEditor(){
         if(itemFader==null||editingClip.isEmpty())return;
-        for(JSONObject track:RemoteModel.list(RemoteModel.array(app.state,"tracks"))){JSONObject clip=RemoteModel.find(RemoteModel.array(track,"clips"),editingClip);if(clip==null)continue;itemName.setText(clip.optString("name"));double gain=clip.optDouble("gain",1);itemFader.update(gain);if(!itemFader.dragging)itemDecibels.setText(gainText(gain));itemMute.style(TEXT,false);if(clip.optBoolean("muted")){itemMute.setBackground(surface(0xffd52d2d,0xffab2424,RED,5));}return;}
+        for(JSONObject track:RemoteModel.list(RemoteModel.array(app.state,"tracks"))){JSONObject clip=RemoteModel.find(RemoteModel.array(track,"clips"),editingClip);if(clip==null)continue;itemName.setText(clip.optString("name"));double gain=clip.optDouble("gain",1);itemFader.update(gain);if(!itemFader.dragging)itemDecibels.setText(gainText(gain));itemMute.style(TEXT,false);if(clip.optBoolean("muted")){itemMute.setBackground(surface(0xffd52d2d,RED,5));}return;}
         app.closeDialog();
     }
 }

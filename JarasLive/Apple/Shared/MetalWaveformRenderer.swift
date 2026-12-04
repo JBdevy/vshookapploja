@@ -90,9 +90,13 @@ struct MetalWaveformView: NSViewRepresentable {
 struct MetalWaveformView: UIViewRepresentable {
     let frame: MetalWaveformFrame
     var didPresent: ((MetalWaveformFrame) -> Void)? = nil
+    var allowsAsyncPan: Bool = false
     static var supportsMetal: Bool { MetalWaveformRenderer.isSupported }
     func makeUIView(context: Context) -> MetalWaveformSurface { MetalWaveformSurface() }
-    func updateUIView(_ view: MetalWaveformSurface, context: Context) { view.didPresent = didPresent; view.submit(frame) }
+    func updateUIView(_ view: MetalWaveformSurface, context: Context) {
+        view.didPresent = didPresent
+        view.submit(frame, allowsAsyncPan: allowsAsyncPan)
+    }
 }
 #endif
 
@@ -103,8 +107,8 @@ typealias MetalWaveformContainerBase = UIView
 #endif
 
 /// Each zoom frame draws source peak vertices at the current scale. The child
-/// always uses the viewport's native pixel size; a previous bitmap is never
-/// enlarged or translated to impersonate a waveform at another scale.
+/// always uses the viewport's native pixel size. An iPad row can retain its
+/// overlapping pixels during a pan at the same scale.
 final class MetalWaveformSurface: MetalWaveformContainerBase {
     var didPresent: ((MetalWaveformFrame) -> Void)?
     private let renderer = MetalWaveformRenderView()
@@ -127,6 +131,9 @@ final class MetalWaveformSurface: MetalWaveformContainerBase {
         addSubview(renderer)
         renderer.didPresent = { [weak self] frame in
             guard let self else { return }
+            #if os(iOS)
+            self.placeRetainedPeaks(at: 0)
+            #endif
             self.presented = frame
             self.didPresent?(frame)
         }
@@ -138,19 +145,48 @@ final class MetalWaveformSurface: MetalWaveformContainerBase {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     #endif
 
-    func submit(_ frame: MetalWaveformFrame) {
-        // Only source-detail replacements with identical geometry may wait for
-        // a free slot. Zoom, pan and edits present their new vertices in the
-        // same transaction as the items and ruler, without bitmap reprojection.
+    func submit(_ frame: MetalWaveformFrame, allowsAsyncPan: Bool = false) {
         let sameGeometry = presented.map {
             $0.coordinateSpace != nil && $0.coordinateSpace == frame.coordinateSpace && $0.size == frame.size
         } ?? false
-        renderer.submit(frame, allowCoalescing: sameGeometry) {
+        // Native rows appear independently as the user scrolls. Let new rows
+        // and fixed-scale viewport shifts share bounded asynchronous draws.
+        // A zoom still presents its new scale with its item geometry.
+        let asynchronous = allowsAsyncPan && (presented.map {
+            $0.size.height == frame.size.height &&
+            $0.coordinateSpace?.pixelsPerSecond == frame.coordinateSpace?.pixelsPerSecond
+        } ?? true)
+        renderer.submit(frame, allowCoalescing: sameGeometry, asynchronous: asynchronous) {
             // A queued drawable can outlive its projection. Install the new
             // clip before drawing, and retain it through duplicate submissions.
             updateItemClip(frame)
+            #if os(iOS)
+            if allowsAsyncPan, !frame.isEmpty, let previous = presented, !previous.isEmpty,
+               previous.size == frame.size, let old = previous.coordinateSpace, let new = frame.coordinateSpace,
+               old.contentRevision == new.contentRevision, old.pixelsPerSecond == new.pixelsPerSecond,
+               old.documentOrigin.y == new.documentOrigin.y {
+                let offset = old.documentOrigin.x - new.documentOrigin.x
+                if abs(offset) < frame.size.width {
+                    // Translate from the last presented origin, even if several
+                    // intermediate scroll requests have already been superseded.
+                    placeRetainedPeaks(at: offset)
+                    return true
+                }
+            }
+            placeRetainedPeaks(at: 0)
+            #endif
+            return false
         }
     }
+    #if os(iOS)
+    private func placeRetainedPeaks(at offset: CGFloat) {
+        guard layer.sublayerTransform.m41 != offset else { return }
+        let disabled = CATransaction.disableActions()
+        CATransaction.setDisableActions(true)
+        layer.sublayerTransform = CATransform3DMakeTranslation(offset, 0, 0)
+        CATransaction.setDisableActions(disabled)
+    }
+    #endif
     #if os(macOS)
     func deferOpeningUntilVisible() { renderer.defersOpeningUntilVisible = true }
 
@@ -208,6 +244,7 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
     }
     private var scheduledPresentations: [UInt64: ScheduledPresentation] = [:]
     private var requiresImmediateSubmission = false
+    private var asynchronousSubmission = false
     private let engine = MetalWaveformEngine.shared
     private var latestFrame: MetalWaveformFrame?
     private var pending: MetalWaveformFrame?
@@ -334,7 +371,8 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
     }
     #endif
 
-    func submit(_ frame: MetalWaveformFrame, allowCoalescing: Bool, updateClip: () -> Void) {
+    func submit(_ frame: MetalWaveformFrame, allowCoalescing: Bool, asynchronous: Bool, updateClip: () -> Bool) {
+        asynchronousSubmission = asynchronous
         // Playback meters and unrelated controls can invalidate their SwiftUI
         // ancestors. Identical source/transforms must not cause another GPU pass.
         if let latestFrame, latestFrame.hasSameContent(as: frame) {
@@ -344,7 +382,7 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
             retryPendingContent()
             return
         }
-        updateClip()
+        let retainsPresentedPeaks = updateClip()
         let replacesContent = latestFrame.map {
             !$0.isEmpty && ($0.coordinateSpace != frame.coordinateSpace || $0.size != frame.size)
         } ?? false
@@ -382,8 +420,8 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
         let previousSequence = submittedFrameCount
         if replacesContent { lastPresentedSequence = previousSequence }
         drawableRetryUsed = false
-        requiresImmediateSubmission = replacesContent || !allowCoalescing
-        if requiresImmediateSubmission {
+        requiresImmediateSubmission = !asynchronous && (replacesContent || !allowCoalescing)
+        if requiresImmediateSubmission || replacesContent {
             // Do not hold every drawable in main-queue presentation callbacks
             // while a non-affine edit synchronously requests another one.
             // Those superseded textures may finish on the GPU and return to
@@ -407,10 +445,9 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
         }
         renderLatest()
         if replacesContent && previousSequence > 0 && lastPresentedSequence == previousSequence {
-            // The new viewport must never display the old viewport's pixels
-            // if Metal could not present the replacement during this update.
-            // Before the first submission there are no old pixels to hide.
-            setContentVisible(false)
+            // While UIKit awaits its display pass, only pixels registered to
+            // the new viewport may remain visible.
+            setContentVisible(retainsPresentedPeaks)
         }
     }
 
@@ -568,9 +605,10 @@ private final class MetalWaveformRenderView: MTKView, MTKViewDelegate {
         // notification is a request to restore pixels, not a new model submit.
         // Keep the retained scene available even after pending was consumed.
         if pending == nil, let latestFrame, !latestFrame.isEmpty {
+            if asynchronousSubmission && !scheduledPresentations.isEmpty { return }
             pending = latestFrame
             pendingRequestedAt = TimelineRenderDiagnostics.enabled ? CACurrentMediaTime() : 0
-            requiresImmediateSubmission = true
+            requiresImmediateSubmission = !asynchronousSubmission
             drawableRetryUsed = false
         }
         guard let frame = pending, !frame.isEmpty,
@@ -1138,6 +1176,14 @@ final class MetalWaveformEngine {
         return start..<max(start, end)
     }
 
+    #if os(iOS)
+    private static let itemFillShader = "float4 fill = u.top;"
+    #else
+    private static let itemFillShader = """
+        float t = saturate((in.screen.y - u.rect.y) / max(1.0, extent.y));
+        float4 fill = mix(u.top, u.bottom, t);
+    """
+    #endif
     private static let shader = """
     #include <metal_stdlib>
     using namespace metal;
@@ -1185,8 +1231,7 @@ final class MetalWaveformEngine {
             }
         }
         float fillCoverage = saturate(0.5 - distance * screen.z);
-        float t = saturate((in.screen.y - u.rect.y) / max(1.0, extent.y));
-        float4 fill = mix(u.top, u.bottom, t);
+        \(itemFillShader)
         float alpha = fill.a * fillCoverage;
         float3 rgb = fill.rgb * alpha;
         if (u.style.z > 0 && in.screen.y < u.rect.y + u.style.z) {

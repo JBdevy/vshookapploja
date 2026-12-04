@@ -32,5 +32,5 @@ sample_transfer = pads[pads.index('enum LibrarySamplerTransfer'):pads.index('enu
 Path(sys.argv[1]).write_text('import SwiftUI\nimport UniformTypeIdentifiers\n' + typography + '\n' + sample_transfer + controls + router + '\n' + head_source + '\n' + diagnostics + '\n' + native_class('GridNativeScrollView') + '\n' + native_class('NativeTimelinePinnedView') + '\n' + Path('Tests/Apple/GridSelectionTests.swift').read_text())
 PY
 python3 scripts/track-height-test-geometry.py "$test_dir/TrackHeightGeometry.swift"
-swiftc "$test_dir/TrackHeightGeometry.swift" Application/Project/ItemFadeCurve.swift -swift-version 5 Apple/Shared/NativeTooltips.swift Apple/Shared/NativeTimelineInputGate.swift Apple/Shared/GridSelectionInput.swift "$test_dir/main.swift" -o "$test_dir/test"
+swiftc "$test_dir/TrackHeightGeometry.swift" Application/Project/ItemFadeCurve.swift Application/Project/TimelinePointerSelection.swift -swift-version 5 Apple/Shared/NativeTooltips.swift Apple/Shared/NativeTimelineInputGate.swift Apple/Shared/GridSelectionInput.swift "$test_dir/main.swift" -o "$test_dir/test"
 "$test_dir/test"

@@ -13,6 +13,48 @@ public class RemoteDialogLayoutTest {
   JSONObject parent=new JSONObject().put("id","P").put("name","Música"),child=new JSONObject().put("id","C").put("parentRegion","P").put("start",10),ordinary=new JSONObject().put("id","N");app.state.put("timelineRegions",new JSONArray().put(parent).put(child).put(ordinary));
   for(String playlist:new String[]{"SET",""}){app.state.put("selectedPlaylist",playlist);app.expanded.clear();assertEquals(Collections.singletonList("Abrir gaveta"),app.regionMenuChoices(parent));app.expanded.add("P");assertEquals(Collections.singletonList("Fechar gaveta"),app.regionMenuChoices(parent));assertTrue(app.regionMenuChoices(child).isEmpty());assertTrue(app.regionMenuChoices(ordinary).isEmpty());app.regionMenu(new View(app),ordinary);assertNull(app.activeDialog);}
  }
+ @Test public void teleprompterLocalSettingsSurviveReopenAndStayWithTheRoleAndOutput() throws Exception {
+     JSONObject host = new JSONObject().put("lyricsDisplayMode", "page");
+     RemoteTPPreferences preferences = new RemoteTPPreferences(app);
+     boolean[] updated = {false};
+     preferences.edit("director", 1, host, () -> updated[0] = true);
+     android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+     ArrayList<View> matches = new ArrayList<>();
+     dialog.getWindow().getDecorView().findViewsWithText(matches, RemoteText.ui("Lyrics display mode"),
+             View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+     assertEquals(1, matches.size());
+     ((Spinner) matches.get(0)).setSelection(1);
+     dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+     assertTrue(updated[0]);
+     assertFalse(dialog.isShowing());
+     RemoteTPPreferences reopened = new RemoteTPPreferences(app);
+     assertEquals("verticalScroll", reopened.current("director", 1, host).getString("lyricsDisplayMode"));
+     assertSame(host, reopened.current("observer", 1, host));
+     assertSame(host, reopened.current("director", 2, host));
+ }
+
+ @Test public void autoCanChooseTheGeneratedClickWhenTheRemoteMixerOmitsIt() throws Exception {
+     app.state.put("subplayLead", 1).put("automaticSubplay", true).put("prepareOnly", false);
+     app.state.put("tracks", new JSONArray());
+     app.state.put("subplayChoices", new JSONArray().put(new JSONObject().put("id", "metronome").put("name", "Click")));
+     app.state.put("subplayTracks", new JSONArray().put("metronome"));
+     RemoteQueueSettings.show(app);
+     android.app.AlertDialog queue = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+     View choose = RemotePartsTest.findText(queue.getWindow().getDecorView(), RemoteText.ui("Choose tracks"));
+     assertNotNull(choose);
+     assertTrue(choose.isEnabled());
+     choose.performClick();
+     android.app.AlertDialog tracks = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+     ListView list = tracks.getListView();
+     list.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+             View.MeasureSpec.makeMeasureSpec(420, View.MeasureSpec.AT_MOST));
+     list.layout(0, 0, list.getMeasuredWidth(), list.getMeasuredHeight());
+     assertEquals(1, list.getCount());
+     assertEquals("Click", list.getItemAtPosition(0));
+     assertTrue(list.isItemChecked(0));
+     tracks.dismiss();
+     queue.dismiss();
+ }
  @Test public void completeStartupArtworkFitsInsideSystemSplashMask(){android.graphics.drawable.LayerDrawable startup=(android.graphics.drawable.LayerDrawable)app.getDrawable(R.drawable.catlive_startup);int size=RemoteWidgets.dp(288);startup.setBounds(0,0,size,size);android.graphics.Rect art=startup.getDrawable(1).getBounds();double radius=RemoteWidgets.dp(192)/2.0,cx=size/2.0,cy=size/2.0;for(int x:new int[]{art.left,art.right})for(int y:new int[]{art.top,art.bottom})assertTrue("Logo corner outside Android splash mask",Math.hypot(x-cx,y-cy)<=radius);assertEquals(art.width(),art.height());}
  void verifyWelcomeLogo(){app.showWelcome();ImageView logo=app.root.findViewWithTag("welcome-logo");assertEquals(ImageView.ScaleType.FIT_CENTER,logo.getScaleType());int width=app.getResources().getDisplayMetrics().widthPixels,height=app.getResources().getDisplayMetrics().heightPixels;app.root.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));app.root.layout(0,0,width,height);android.graphics.RectF mapped=new android.graphics.RectF(0,0,logo.getDrawable().getIntrinsicWidth(),logo.getDrawable().getIntrinsicHeight());logo.getImageMatrix().mapRect(mapped);assertTrue(mapped.left>=-.01&&mapped.top>=-.01);assertTrue(mapped.right<=logo.getWidth()+.01&&mapped.bottom<=logo.getHeight()+.01);}
  @Test public void welcomeLogoFitsPhone(){verifyWelcomeLogo();}

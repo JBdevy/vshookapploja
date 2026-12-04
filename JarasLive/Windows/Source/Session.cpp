@@ -2336,6 +2336,7 @@ bool Session::rejectOverCapacity(std::optional<double> position, bool assumingPl
     return true;
 }
 void Session::setTempo(double value) {
+    if(jaras::projectSync::paired && (transport().playing || transport().subPlay.playing))return;
     if (jaras::projectSync::readOnly()) return;
     if (busy || !song() || !std::isfinite(value)) return;
     if (audio.isRecording()) throw std::runtime_error("Conclua a gravação antes de alterar o andamento.");
@@ -3085,7 +3086,16 @@ void Session::applyProjectSync(const jaras::projectSync::Frame &frame, double el
     if(oldSong!=transport().songId || oldRegion!=transport().regionId) {
         if(selectionChanged) selectionChanged();
     }
-    if(mixerChanged || focusChanged || first) notify();
+    const bool displayEdited = !frame.heights.empty() || !frame.tunings.empty();
+    if (displayEdited) {
+        dirty = true;
+        ++revision;
+        if (!frame.tunings.empty() && song()) {
+            if (graphCancellation) prepareLiveGraph();
+            else for (const auto& t : frame.tunings) audio.refreshRegionPitch(*song(), t.id);
+        }
+    }
+    if(mixerChanged || focusChanged || displayEdited || first) notify();
     if(playbackUpdate) playbackUpdate(transport());
     if(tick) tick();
 }

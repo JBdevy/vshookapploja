@@ -113,8 +113,11 @@ struct MultitrackRegionData: Codable, Sendable {
               lyricsFiles.allSatisfy(Self.isFilename),
               (midiFiles ?? []).allSatisfy(Self.isFilename),
               arrangement.tracks.flatMap(\.clips).allSatisfy({ clip in
-                  if let file = clip.audioFile { return file.path.hasPrefix("Videos/") && Self.isFilename(String(file.path.dropFirst(7))) }
-                  return clip.text != nil || clip.midi != nil
+                  func isPackagedMedia(_ path: String) -> Bool {
+                      path.hasPrefix("Videos/") && Self.isFilename(String(path.dropFirst(7)))
+                  }
+                  if let file = clip.audioFile { return isPackagedMedia(file.path) }
+                  return clip.adjustedVideo.map { isPackagedMedia($0.path) } == true || clip.text != nil || clip.midi != nil
               }) else { throw ProjectError.invalid("Invalid Multitrack region data.") }
     }
 
@@ -204,7 +207,7 @@ struct MultitrackRegionData: Codable, Sendable {
                 return marker
             }
             if track.parentTrackID.map({ !trackIDs.contains($0) }) == true {
-                let outputs = track.outputPatches.filter { $0 != .masterGroup }
+                let outputs = track.outputPatches.filter { $0.destination != .masterGroup }
                 track.parentTrackID = nil; track.outputs = outputs.isEmpty ? [.master] : outputs
                 track.patch = nil; track.secondaryPatch = nil
             }
@@ -873,6 +876,17 @@ enum StemProjectImporter {
                     }
                     item.audioFile = copiedAssets[filename].map { AudioFile(path: $0) }
                 }
+                if var visual = item.adjustedVideo, visual.path.hasPrefix("Videos/") {
+                    let filename = String(visual.path.dropFirst(7))
+                    if copiedAssets[filename] == nil, MultitrackRegionData.isFilename(filename) {
+                        do { copiedAssets[filename] = try importedVideo(filename) }
+                        catch { onUnreadable?(folder.appendingPathComponent(filename).path, error) }
+                    }
+                    if let path = copiedAssets[filename] {
+                        visual.path = path
+                        item.adjustedVideo = visual
+                    }
+                }
                 item.id = UUID(); item.startTime += origin; item.regionOwnerID = regionID
                 item.fadeTimelineStart = item.fadeTimelineStart.map { $0 + origin }
                 item.tempoRateReferences = item.tempoRateReferences?.compactMap { reference in
@@ -907,8 +921,8 @@ enum StemProjectImporter {
                     var track = source
                     track.id = id; track.clips = clips; track.parentTrackID = nil
                     track.programChanges = programChanges
-                    if source.outputPatches.contains(.masterGroup) {
-                        let outputs = source.outputPatches.filter { $0 != .masterGroup }
+                    if source.outputPatches.containsDestination(.masterGroup) {
+                        let outputs = source.outputPatches.filter { $0.destination != .masterGroup }
                         track.outputs = outputs.isEmpty ? [.master] : outputs
                         track.patch = nil; track.secondaryPatch = nil
                     }

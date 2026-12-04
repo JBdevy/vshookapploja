@@ -21,7 +21,9 @@ folder = pathlib.Path(tempfile.mkdtemp(prefix='catlive-ipad-header-'))
 installed = False
 try:
     source = pathlib.Path('Apple/Shared/GridSelectionInput.swift').read_text()
-    geometry = source[source.index('struct GridSelectionItem {'):source.index('/// Immutable item metadata')]
+    models = pathlib.Path('Application/Project/ProjectModels.swift').read_text()
+    elastic = models[models.index('public struct ElasticPoint:'):models.index('public struct AudioClip:')]
+    geometry = elastic + source[source.index('struct ElasticOverlayGeometry {'):source.index('/// Immutable item metadata')]
     buttons = source[source.index('enum TrackMixerButtonAppearance {'):source.index('#if CATLIVE_RENDER_DIAGNOSTICS')]
     theme = pathlib.Path('Apple/Shared/Theme.swift').read_text()
     start = theme.index('    init(hex: UInt32)')
@@ -47,7 +49,11 @@ try:
     mixer = pathlib.Path('Apple/Shared/TrackMixerRow.swift').read_text()
     head = mixer[mixer.index('final class ProgramChangeHeadAnchorView:'):mixer.index('\n#endif', mixer.index('final class ProgramChangeHeadAnchorView:'))]
     (folder/'ProgramHead.swift').write_text('import UIKit\n'+head)
-    sources = [str(folder/'ProgramHead.swift'), 'Application/Controls/ControlInput.swift', 'Application/Controls/HardwareKeyboardInput.swift',
+    library = pathlib.Path('Apple/Shared/WorkspaceLibrary.swift').read_text()
+    start = library.index('@MainActor final class LibraryKeyboardTarget {')
+    target = library[start:library.index('\n}', start) + 2]
+    (folder/'LibraryKeyboardTarget.swift').write_text('import UIKit\n' + target)
+    sources = [str(folder/'LibraryKeyboardTarget.swift'), str(folder/'ProgramHead.swift'), 'Application/Controls/ControlInput.swift', 'Application/Controls/HardwareKeyboardInput.swift',
                'Apple/Shared/IpadHardwareKeyboard.swift', 'Apple/Shared/IpadTimelinePointer.swift',
                'Application/Project/ItemFadeCurve.swift', 'Application/Project/TimelinePointerSelection.swift',
                'Apple/Shared/IpadItemHeader.swift', str(folder/'HeaderGeometry.swift'), str(folder/'ResizeControl.swift'), str(folder/'HeaderFixture.swift')]

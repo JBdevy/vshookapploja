@@ -92,8 +92,8 @@ struct NativeStemImportReview: View {
         focusedField = nil
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
-    private var importPanel: LinearGradient {
-        LinearGradient(colors: [Color(white: 0.19), Color(white: 0.13)], startPoint: .top, endPoint: .bottom)
+    private var importPanel: Color {
+        Color(white: 0.16)
     }
     private var terms: [String] { documents.removal.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } }
     private func toggle(_ text: String) {

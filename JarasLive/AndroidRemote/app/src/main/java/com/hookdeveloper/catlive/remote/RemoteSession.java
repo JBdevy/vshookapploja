@@ -103,9 +103,9 @@ final class RemoteSession {
         if(resolving||resolves.isEmpty()||token!=discoveryGeneration)return;
         resolving=true;NsdServiceInfo service=resolves.removeFirst();
         nsd.resolveService(service,new NsdManager.ResolveListener(){
-            public void onResolveFailed(NsdServiceInfo s,int error){main.post(()->{resolving=false;resolveNext(token);});}
+            public void onResolveFailed(NsdServiceInfo s,int error){main.post(()->{if(token!=discoveryGeneration)return;resolving=false;resolveNext(token);});}
             public void onServiceResolved(NsdServiceInfo s){main.post(()->{
-                resolving=false;if(token!=discoveryGeneration)return;
+                if(token!=discoveryGeneration)return;resolving=false;
                 if(s.getHost()!=null)resolvedPeer(new Peer(s.getServiceName(),s.getHost().getHostAddress(),s.getPort()));
                 resolveNext(token);
             });}
@@ -117,7 +117,7 @@ final class RemoteSession {
         if(active&&!closed&&!connected&&selected!=null&&selected.name.equals(peer.name)){
             // A restarted host publishes a new port. Cancel only the stale
             // pending attempt to that same service; keep live sessions intact.
-            if(connecting&&selected.port!=peer.port){generation++;disconnectSocket();connecting=false;}
+            if(connecting&&(selected.port!=peer.port||!selected.host.equals(peer.host))){generation++;disconnectSocket();connecting=false;}
             if(!connecting)connect(peer);
         }
         changed();
@@ -129,6 +129,14 @@ final class RemoteSession {
         disconnectSocket();connecting=true;connected=false;mode="";sequence=0;status="Conectando…";lastError="";changed();
         reader.execute(()->run(peer,token));
     }
+    private int presentationAttempt;
+    private void waitForPresentation(int token) {
+        final int ticket = ++presentationAttempt;
+        main.postDelayed(() -> {
+            if (ticket == presentationAttempt && token == generation && active && connected)
+                disconnectSocket();
+        }, 10000);
+    }
     private void run(Peer peer,int token){
         Socket connection=new Socket();
         try{
@@ -139,7 +147,7 @@ final class RemoteSession {
             RemoteWire.writeFrame(out,keys.hello());String name=keys.accept(RemoteWire.readFrame(in));
             RemoteWire.writeFrame(out,keys.seal(new byte[]{0}));RemoteCipher.check(Arrays.equals(keys.open(RemoteWire.readFrame(in)),new byte[]{0}));
             connection.setSoTimeout(0);
-            main.post(()->{if(token!=generation)return;connected=true;connecting=false;peerName=name;status="Conectado";stopDiscovery();changed();});
+            main.post(()->{if(token!=generation)return;connected=true;connecting=false;waitForPresentation(token);peerName=name;status="Conectado";stopDiscovery();changed();});
             while(!connection.isClosed()&&token==generation){byte[] payload=keys.open(RemoteWire.readFrame(in));RemoteCipher.check(payload.length>5&&payload[0]==1&&payload[1]==0x4a&&payload[2]==0x4c&&payload[3]==2);int kind=payload[4]&255;
                 if(kind==12){decodeWaveformPage(payload,token);continue;}
                 if(kind==10){if(token==generation)mainAudio.enqueue(payload);continue;}
@@ -214,6 +222,7 @@ final class RemoteSession {
 
     private void publishNext(int token){
         if(token!=generation)return;JSONObject value=nextState.getAndSet(null);if(value==null)return;
+        ++presentationAttempt;
         mainAudioAvailable = value.optBoolean("mainAudioAvailable");
         updateMainAudio();
         if(!RemoteModel.same(RemoteModel.id(value,"project"),RemoteModel.id(state,"project"))){images.evictAll();requestedImages.clear();}
@@ -225,7 +234,9 @@ final class RemoteSession {
         projectOpening.receive(value);confirmedState=value;state=feedback.receive(receiveBlockFeedback(value),SystemClock.elapsedRealtime());changed();
     }
     private void accessStatus(JSONObject value,int token){
-        if(token!=generation)return;
+        if (token != generation) return;
+        ++presentationAttempt;
+        if (!value.optString("mode","").isEmpty() && !value.isNull("mode") && sequence == 0) waitForPresentation(token);
         String newMode = RemoteModel.id(value,"mode");
         if (!mode.equals(newMode)) {
             resetMainAudio();
@@ -237,7 +248,7 @@ final class RemoteSession {
         else if(!lastError.isEmpty()){resumeMode="";resumePin="";}
         changed();
     }
-    private void lost(int token){if(token!=generation||closed)return;resetWaveforms("");resetMainAudio();cancelBlockFeedback();feedback.clear();if(confirmedState!=null)state=confirmedState;connected=false;connecting=false;mode="";status=selected==null?"Desconectado":"Reconectando a "+selected.name+"…";noticeRequests.clear();requestedImages.clear();nextState.set(null);changed();if(active){browse();main.postDelayed(()->{if(token==generation&&selected!=null&&!connected&&!connecting&&active)connect(selected);},2500);}}
+    private void lost(int token){if(token!=generation||closed)return;++presentationAttempt;resetWaveforms("");resetMainAudio();cancelBlockFeedback();feedback.clear();if(confirmedState!=null)state=confirmedState;connected=false;connecting=false;mode="";status=selected==null?"Desconectado":"Reconectando a "+selected.name+"…";noticeRequests.clear();requestedImages.clear();nextState.set(null);changed();if(active){browse();main.postDelayed(()->{if(token==generation&&selected!=null&&!connected&&!connecting&&active)connect(selected);},2500);}}
     private synchronized void disconnectSocket(){resetMainAudio();Socket s=socket;socket=null;if(s!=null)try{s.close();}catch(IOException ignored){}nextState.set(null);}
     boolean receivesMainAudio() { return receivesMainAudio; }
     void setReceivesMainAudio(boolean enabled) {
@@ -260,7 +271,7 @@ final class RemoteSession {
         mainAudioSubscription = null;
         mainAudio.setEnabled(false);
     }
-    void requestAccess(String mode,String pin){resumeMode=mode;resumePin=pin;try{sendPacket(5,new JSONObject().put("mode",mode).put("pin",pin),generation);}catch(JSONException e){message(e.getMessage());}}
+    void requestAccess(String mode,String pin){waitForPresentation(generation);resumeMode=mode;resumePin=pin;try{sendPacket(5,new JSONObject().put("mode",mode).put("pin",pin),generation);}catch(JSONException e){message(e.getMessage());}}
     void subscribe(int panel){subscription=panel;if(state!=null&&!mode.isEmpty())command("remotePanel",null,panel,null,null,null);}
     void action(String action){command(action,null,0,null,null,null);}
     void action(String action,String target,double value){command(action,target,value,null,null,null);}

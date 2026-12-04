@@ -15,6 +15,7 @@ import UIKit
     }
 
     static func setLandscapeOnly(_ locked: Bool) {
+        guard !ProcessInfo.processInfo.isiOSAppOnMac else { return }
         guard landscapeOnly != locked else { return }
         landscapeOnly = locked
         updateOrientations()
@@ -525,8 +526,7 @@ struct StartupView: View {
                         Text(verbatim: "CatLive").font(.jarasSystem(size: 54, weight: .bold))
                             .lineLimit(1).minimumScaleFactor(0.8)
                     }
-                    .foregroundStyle(LinearGradient(colors: [Color(hex: 0x72FFB3), Color(hex: 0x00CF64)],
-                                                    startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .foregroundStyle(JarasInterfaceTheme.surface(Color(hex: 0x72FFB3), shadedTo: Color(hex: 0x00CF64), from: .topLeading, to: .bottomTrailing))
                     #if os(macOS)
                     Text(verbatim: "Version " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""))
                         .font(.jarasSystem(size: 12)).foregroundStyle(JarasTheme.secondary).padding(.top, 8)
@@ -634,6 +634,10 @@ private final class FloatingStartupAnchor: NSView {
     private var closeApproved = false
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
+        ProjectCloseGuard.shared.requestWindowTermination = { [weak self] in
+            guard let self else { NSApp.terminate(nil); return }
+            if self.applicationShouldTerminate(NSApp) == .terminateNow { NSApp.terminate(nil) }
+        }
         MacShowMode.shared.refresh()
     }
     func applicationWillTerminate(_ notification: Notification) { MacShowLidBrightness.shared.stop() }
@@ -647,12 +651,11 @@ private final class FloatingStartupAnchor: NSView {
         let guardClose = ProjectCloseGuard.shared
         guard !guardClose.pending else { guardClose.focusCurrentDialog(); return .terminateCancel }
         guard guardClose.attached else { return .terminateNow }
-        Task { @MainActor [weak self] in
-            guardClose.request { [weak self] allowed in
-                guard allowed, let self else { return }
-                self.closeApproved = true
-                sender.terminate(nil)
-            }
+        guardClose.request { [weak self] allowed in
+            guard allowed, let self else { return }
+            self.closeApproved = true
+            // Leave the current AppKit termination request before entering it again.
+            DispatchQueue.main.async { sender.terminate(nil) }
         }
         // terminateLater enters AppKit's termination run loop. Playback timers
         // and main-queue audio scheduling must keep advancing while a save
@@ -704,13 +707,7 @@ private struct ClosingLogoView: View {
 /// Save confirmation shared visually with Windows, with an explicit app logo.
 /// AppKit can omit the app icon from NSAlert sheets, so own this small surface.
 @MainActor final class ProjectSaveAlert: NSObject {
-    static let appIcon: NSImage? = {
-        if let url = Bundle.main.url(forResource: "CatLiveIcon", withExtension: "icns"),
-           let image = NSImage(contentsOf: url) {
-            return image
-        }
-        return NSImage(named: "CatLiveLogo")
-    }()
+    static var appIcon: NSImage? { NSApp.applicationIconImage }
 
     private final class Panel: NSPanel {
         override var canBecomeKey: Bool { true }
@@ -745,6 +742,7 @@ private struct ClosingLogoView: View {
         super.init()
         panel.isReleasedWhenClosed = false; panel.isOpaque = false
         panel.backgroundColor = .clear; panel.hasShadow = true
+        panel.animationBehavior = .none
         panel.appearance = NSAppearance(named: .darkAqua)
     }
     @discardableResult func addButton(withTitle title: String) -> NSButton {
@@ -786,20 +784,36 @@ private struct ClosingLogoView: View {
         panel.setAccessibilityLabel(messageText)
     }
     @objc private func answer(_ sender: NSButton) {
-        guard !finishing else { return }; finishing = true
+        guard !finishing else { return }
+        finishing = true
         let response = NSApplication.ModalResponse(rawValue: sender.tag)
-        if let parent = panel.sheetParent { parent.endSheet(panel, returnCode: response) }
-        else { NSApp.stopModal(withCode: response) }
+        if let parent = panel.sheetParent {
+            parent.endSheet(panel, returnCode: response)
+        } else {
+            NSApp.stopModal(withCode: response)
+        }
     }
-    func beginSheetModal(for parent: NSWindow, completionHandler: @escaping (NSApplication.ModalResponse) -> Void) {
+    func present(for parent: NSWindow, completionHandler: @escaping (NSApplication.ModalResponse) -> Void) {
         prepare()
-        parent.makeKeyAndOrderFront(nil)
+        // AppKit routes input to the sheet while the workspace run loop keeps running.
+        // The completion retains the buttons' target until the sheet is dismissed.
         parent.beginSheet(panel) { [self] response in
             panel.orderOut(nil)
             ProjectionWindow.dismissWorkspaceConfirmation(panel)
             completionHandler(response)
         }
         ProjectionWindow.presentWorkspaceConfirmation(panel)
+    }
+    static func decision(_ message: String, discard: String) async -> NSApplication.ModalResponse {
+        let alert = ProjectSaveAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: JarasLocalization.string("Save")).keyEquivalent = "\r"
+        alert.addButton(withTitle: JarasLocalization.string(discard))
+        alert.addButton(withTitle: JarasLocalization.string("Cancel")).keyEquivalent = "\u{1b}"
+        guard let owner = NSApp.mainWindow ?? NSApp.keyWindow else { return alert.runModal() }
+        return await withCheckedContinuation { continuation in
+            alert.present(for: owner) { continuation.resume(returning: $0) }
+        }
     }
     func runModal() -> NSApplication.ModalResponse {
         prepare(); panel.center()
@@ -816,6 +830,7 @@ private struct ClosingLogoView: View {
     private(set) var pending = false
     private var closeKeyMonitor: Any?
     private let closingLogo = ClosingLogo()
+    var requestWindowTermination: () -> Void = { NSApp.terminate(nil) }
 
     var attached: Bool { documents != nil }
     var needsConfirmation: Bool {
@@ -855,11 +870,12 @@ private struct ClosingLogoView: View {
         if sender is NSMenuItem, let key = NSApp.keyWindow, key !== window, key.sheetParent !== window { key.performClose(sender); return }
         guard !pending else { focusCurrentDialog(); return }
         guard window != nil else { return }
-        NSApp.terminate(nil)
+        requestWindowTermination()
     }
     func focusCurrentDialog() {
         NSApp.activate(ignoringOtherApps: true)
         if closingLogo.focus() { return }
+        if let modal = NSApp.modalWindow { modal.makeKeyAndOrderFront(nil); return }
         if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
         var sheet = window?.attachedSheet
@@ -891,7 +907,7 @@ private struct ClosingLogoView: View {
             }
             return
         }
-        documents.closeNotice = ""
+        if !documents.closeNotice.isEmpty { documents.closeNotice = "" }
         pending = true
         if confirmPlayback && (documents.show.isPlaying || DesktopProjectTabs.shared.anyPlaying) {
             let alert = NSAlert()
@@ -931,7 +947,7 @@ private struct ClosingLogoView: View {
                 self.pending = false; completion(false)
             }
         }
-        if let window { alert.beginSheetModal(for: window, completionHandler: answer) }
+        if let window { alert.present(for: window, completionHandler: answer) }
         else { answer(alert.runModal()) }
     }
     private func presentCloseAlert(_ alert: NSAlert, completion: ((NSApplication.ModalResponse) -> Void)? = nil) {

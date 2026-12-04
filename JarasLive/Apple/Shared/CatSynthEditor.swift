@@ -105,7 +105,7 @@ struct CatSynthEditor: View {
         .environment(\.fxKnobDiameter, 31)
         .foregroundStyle(Color(hex: 0xf2eaff))
         .background {
-            RoundedRectangle(cornerRadius: 12).fill(LinearGradient(colors: [Color(hex: 0x25143c), Color(hex: 0x100a21)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            RoundedRectangle(cornerRadius: 12).fill(JarasInterfaceTheme.surface(Color(hex: 0x25143c), shadedTo: Color(hex: 0x100a21), from: .topLeading, to: .bottomTrailing))
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(accent.opacity(0.42)) }
         }
         .onDisappear { press(nil) }

@@ -189,7 +189,7 @@ extension NativePurchaseStore {
                     Text(LocalizedStringKey(primaryActionTitle)).font(.jarasSystem(size: 16, weight: .bold))
                     Spacer()
                 }.frame(height: 44).foregroundStyle(.black)
-                    .background(LinearGradient(colors: [green, Color(red: 0.22, green: 0.77, blue: 0.42)], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 12))
+                    .background(green, in: RoundedRectangle(cornerRadius: 12))
                     .contentShape(RoundedRectangle(cornerRadius: 12))
             }.buttonStyle(.plain).disabled(!store.primaryActionAvailable)
                 .opacity(store.primaryActionAvailable ? 1 : 0.45)

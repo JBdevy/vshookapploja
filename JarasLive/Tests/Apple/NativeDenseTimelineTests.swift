@@ -5,7 +5,7 @@ let clips = (0..<2000).map { AudioClip(startTime: Double($0 * 10), duration: $0 
 var song = Song(parts: parts, tracks: [Track(clips: clips)])
 let project = UUID()
 private var key = IpadTimelineContentCache.Key(project: project, song: song.id, revision: 1,
-    region: nil, markerID: nil, markerPosition: nil, move: nil, mix: nil)
+    region: nil, markerID: nil, markerPosition: nil, move: nil)
 var builds = 0
 private func get() -> IpadTimelineContent { cache.value(key) { builds += 1; return song }! }
 private let initial = get(), track = initial.track(song.tracks[0].id)!
@@ -25,18 +25,33 @@ for frame in 0..<1000 {
 }
 check(builds == 1, "The pinch path rebuilt document data")
 for revision in 2...3 {
-    key = .init(project: project, song: song.id, revision: UInt64(revision), region: nil, markerID: nil, markerPosition: nil, move: nil, mix: nil)
+    key = .init(project: project, song: song.id, revision: UInt64(revision), region: nil, markerID: nil, markerPosition: nil, move: nil)
     check(get() !== initial, "Document edits retained stale geometry")
 }
-key = .init(project: project, song: song.id, revision: 3, region: .init(id: parts[0].id, start: 7), markerID: nil, markerPosition: nil, move: nil, mix: nil)
+key = .init(project: project, song: song.id, revision: 3, region: .init(id: parts[0].id, start: 7), markerID: nil, markerPosition: nil, move: nil)
 private let preview = get()
-key = .init(project: project, song: song.id, revision: 3, region: nil, markerID: nil, markerPosition: nil, move: nil, mix: nil)
+key = .init(project: project, song: song.id, revision: 3, region: nil, markerID: nil, markerPosition: nil, move: nil)
 check(get() !== preview, "Cancelling a drag retained the preview")
-key = .init(project: project, song: song.id, revision: 3, region: nil, markerID: UUID(), markerPosition: 17, move: .init(start: 6), mix: .init(value: 0.5))
+key = .init(project: project, song: song.id, revision: 3, region: nil, markerID: UUID(), markerPosition: 17, move: .init(start: 6))
 private let edited = get()
-key = .init(project: UUID(), song: song.id, revision: 3, region: nil, markerID: nil, markerPosition: nil, move: nil, mix: nil)
+key = .init(project: UUID(), song: song.id, revision: 3, region: nil, markerID: nil, markerPosition: nil, move: nil)
 check(get() !== edited, "Project switch retained live edits")
 song = Song(parts: [], tracks: [])
-key = .init(project: project, song: song.id, revision: 3, region: nil, markerID: nil, markerPosition: nil, move: nil, mix: nil)
+key = .init(project: project, song: song.id, revision: 3, region: nil, markerID: nil, markerPosition: nil, move: nil)
 check(get().roots.isEmpty && get().tracks.isEmpty, "Empty project kept old content")
 print("NATIVE_6000_REGIONS_2000_ITEMS_1000_ZOOM_FRAMES_REUSE_AND_EDIT_INVALIDATION_OK \(Int(Date().timeIntervalSince(begin) * 1000))ms")
+
+private let header = IpadTimelineRegionRows()
+let denseSong = Song(parts: parts, tracks: [])
+let layoutStart = ProcessInfo.processInfo.systemUptime
+for _ in 0..<1000 { check(RegionLanes(parts: denseSong.parts).count == 2, "Expected two lanes") }
+let priorWork = ProcessInfo.processInfo.systemUptime - layoutStart
+let cachedStart = ProcessInfo.processInfo.systemUptime
+for _ in 0..<1000 { check(header.count(song: denseSong, session: project, revision: 1, moving: nil) == 2, "Cached lane count differed") }
+let cachedWork = ProcessInfo.processInfo.systemUptime - cachedStart
+print(String(format: "NATIVE_REGION_ROWS_1000_REFRESHES_UNCACHED_%.2fms_CACHED_%.2fms", priorWork * 1000, cachedWork * 1000))
+let smallSong = Song(parts: [Part(startTime: 0, endTime: 10), Part(startTime: 10, endTime: 20)], tracks: [])
+private let move = IpadRegionMovePreview(id: smallSong.parts[1].id, start: 5)
+check(header.count(song: smallSong, session: project, revision: 1, moving: nil) == 1, "Separate regions need one row")
+check(header.count(song: smallSong, session: project, revision: 1, moving: move) == 2, "Dragging overlapping regions adds a row")
+check(header.count(song: smallSong, session: project, revision: 1, moving: nil) == 1, "Cancelling restores the prior row count")

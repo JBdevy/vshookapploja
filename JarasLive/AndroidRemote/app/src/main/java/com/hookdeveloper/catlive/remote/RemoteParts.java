@@ -112,7 +112,7 @@ final class RemoteParts extends LinearLayout {
             setOnClickListener(v->{secondary=second;refresh();});
         }
         void update(JSONObject region){boolean selected=secondary==second;title.setText(RemoteText.ui(second?"Queued":app.state.optBoolean("playing")?"Now playing":"Selected song"));name.setText(region==null?"—":region.optString("name"));
-            title.setTextColor(selected?TEXT:SECONDARY);name.setTextColor(selected?TEXT:SECONDARY);setBackground(selected?surface(blend(0xff171717,second?0xffff9500:GREEN,.55f),blend(0xff171717,second?0xffff9500:GREEN,.48f),0x2affffff,5):display(5));setSelected(selected);setContentDescription(title.getText());}
+            title.setTextColor(selected?TEXT:SECONDARY);name.setTextColor(selected?TEXT:SECONDARY);setBackground(selected?surface(blend(0xff171717,second?0xffff9500:GREEN,.55f),0x2affffff,5):display(5));setSelected(selected);setContentDescription(title.getText());}
     }
     final class SectionRow extends FrameLayout {
         final String id,name;final double start;final boolean first;final TextView title;final Paint paint=new Paint(3);boolean armed,playing;

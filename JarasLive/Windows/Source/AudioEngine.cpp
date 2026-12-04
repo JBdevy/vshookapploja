@@ -1798,7 +1798,6 @@ void AudioEngine::promotePlaybackHeads() {
         std::swap(latencyPlan->timeline[0],latencyPlan->timeline[1]);
     }
     std::swap(tailFrames[0],tailFrames[1]);std::swap(tailCursor[0],tailCursor[1]);
-    std::swap(playbackStartRamp[0],playbackStartRamp[1]);std::swap(playbackStartFrame[0],playbackStartFrame[1]);
     presentedPosition[0]=presentedPosition[1].load();presentedPlaying[0]=presentedPlaying[1].load();
 }
 void AudioEngine::transportAsync(const State &state) {
@@ -2234,13 +2233,12 @@ void AudioEngine::applyUpdates(size_t budget, TrackCapture* capture, bool fromCa
                 else if(incoming.playing||incoming.subPlaying)stopTransition.cancel();
             }
             if(u.resetElapsed)elapsedSamples=0;
-            const bool startingFromStop=!offlineMode&&!offlineRendering&&!current.playing&&!current.subPlaying&&(incoming.playing||incoming.subPlaying);
             bool changed[2]{};
             for(int h=0;h<2;h++) {
                 const bool before=h==0?current.playing:current.subPlaying,after=h==0?incoming.playing:incoming.subPlaying;
                 const double at=h==0?incoming.position:incoming.subPosition,old=h==0?current.position:current.subPosition;
                 changed[h]=!incoming.preserveLatency&&(before!=after||std::abs(at-old)>1.5/rate.load());
-                if(changed[h]){resetLatencyHead(h,at);playbackStartRamp[h]=startingFromStop&&after?at:-1;playbackStartFrame[h]=renderClock;}
+                if(changed[h]) resetLatencyHead(h,at);
                 else if(incoming.preserveLatency) {
                     if(before&&!after){tailFrames[h]=latencyPlan?latencyPlan->total:0;tailCursor[h]=at;}
                     else if(after)tailFrames[h]=0;
@@ -2400,9 +2398,7 @@ void AudioEngine::mixVoice(Voice &v, int head, double at, float *const *out, int
     }
     readProfile.finish();
     AudioCallbackMetrics::Detail gainProfile(callbackMetrics,1);
-    const bool startRamp=playbackStartRamp[head]>=0 && v.start<=playbackStartRamp[head]+1e-7 &&
-        double(renderClock+dest+begin-playbackStartFrame[head])<sr*.003;
-    if(v.automation.curves.empty() && v.fadeIn<=0 && v.fadeOut<=0 && !startRamp)
+    if(v.automation.curves.empty() && v.fadeIn<=0 && v.fadeOut<=0 )
         applyConstantItemGain(v.processed[head],end-begin,v.clipGain,v.clipPan,v.channelMode);
     else for (int i = begin; i < end; ++i) {
         float a = v.processed[head].getSample(0, i - begin),
@@ -2424,9 +2420,6 @@ void AudioEngine::mixVoice(Voice &v, int head, double at, float *const *out, int
         else
             right *= 1 + (float)values.pan;
         float fade = 1;
-        const double entry=playbackStartRamp[head];
-        if(entry>=0 && v.start<=entry+1e-7)
-            fade*=float(jlimit(0.,1.,double(renderClock+dest+i-playbackStartFrame[head])/(sr*.003)));
         if (v.fadeIn > 0)
             fade *= (float)v.fadeInShape.value(local / std::min(v.duration, v.fadeIn));
         if (v.fadeOut > 0)

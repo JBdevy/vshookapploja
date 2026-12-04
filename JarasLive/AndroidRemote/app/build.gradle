@@ -1,4 +1,8 @@
 plugins { id 'com.android.application' }
+def stageProfiles = tasks.register('stageRemoteTeleprompterAssets', Copy) {
+    from('../../Windows/Assets/Localization') { include 'StageFields.json', 'StageDefaults.json' }
+    into(layout.buildDirectory.dir('generated/remoteStageAssets'))
+}
 android {
     namespace 'com.hookdeveloper.catlive.remote'
     compileSdk 36
@@ -7,16 +11,20 @@ android {
         applicationId 'com.hookdeveloper.catlive.remote'
         minSdk 26
         targetSdk 36
-        versionCode providers.gradleProperty('catliveVersionCode').orElse('1422').get().toInteger()
-        versionName providers.gradleProperty('catliveVersionName').orElse('2.05').get()
+        versionCode providers.gradleProperty('catliveVersionCode').orElse('1492').get().toInteger()
+        versionName providers.gradleProperty('catliveVersionName').orElse('2.06').get()
     }
-    sourceSets { main.assets.srcDir '../../Resources/ControlIcons' }
+    sourceSets {
+        main.assets.srcDir '../../Resources/ControlIcons'
+        main.assets.srcDir layout.buildDirectory.dir('generated/remoteStageAssets')
+    }
     buildFeatures { buildConfig true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     buildTypes { release { minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro' } }
     testOptions { unitTests.includeAndroidResources = true }
     packaging { resources { excludes += ['META-INF/versions/**', 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA'] } }
 }
+tasks.named('preBuild').configure { dependsOn(stageProfiles) }
 dependencies {
     implementation 'org.bouncycastle:bcprov-jdk18on:1.86'
     testImplementation 'junit:junit:4.13.2'

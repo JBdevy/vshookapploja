@@ -123,7 +123,11 @@ struct RecordingGridOverlay: View {
                 guard rect.intersects(visibleRect) else { continue }
                 let shape = Path(roundedRect: rect, cornerRadius: 3)
                 let color = take.completedPass ? JarasTheme.track(tracks[index], emphasized: false) : Color(hex: 0xd53939)
+                #if os(macOS)
                 context.fill(shape, with: .linearGradient(Gradient(colors: [color, color.opacity(0.78)]), startPoint: rect.origin, endPoint: CGPoint(x: rect.minX, y: rect.maxY)))
+                #else
+                context.fill(shape, with: .color(color))
+                #endif
                 context.stroke(shape, with: .color(color.opacity(0.75)), lineWidth: 0.6)
                 var ink = context
                 ink.clip(to: shape)

@@ -3,6 +3,16 @@ import SwiftUI
 import Combine
 import Accelerate
 
+enum EQGraphDrag {
+    static func position(frequency: Double, gain: Double, translation: CGSize,
+                         size: CGSize) -> (frequency: Double, gain: Double) {
+        guard size.width > 0, size.height > 0 else { return (frequency, gain) }
+        let hz = frequency * pow(1000, Double(translation.width / size.width))
+        let db = gain - Double(translation.height / size.height) * 48
+        return (min(20_000, max(20, hz)), min(24, max(-24, db)))
+    }
+}
+
 /// The response editor prepares coefficients once per redraw. Rebuilding every
 /// band's biquads at every screen pixel made steep cuts expensive on Intel.
 struct EQResponseCurve {
@@ -42,22 +52,23 @@ struct EQSpectrum: Equatable, Sendable {
     static let maximumDB: Float = 12
     var input = [Float](repeating: minimumDB, count: binCount)
     var output = [Float](repeating: minimumDB, count: binCount)
+    private static let smoothingKernel: [Float] = [1, 6, 15, 20, 15, 6, 1].map { $0 / 64 }
     static func smoothedBins(_ bins: [Float]) -> [Float] {
         guard !bins.isEmpty else { return [] }
-        let weights: [Float] = [1, 6, 15, 20, 15, 6, 1]
-        var levels = bins.map { $0.isFinite ? min(EQSpectrum.maximumDB, max(EQSpectrum.minimumDB, $0)) : EQSpectrum.minimumDB }
+        var levels = bins.map { $0.isFinite ? min(maximumDB, max(minimumDB, $0)) : minimumDB }
+        var next = [Float](repeating: 0, count: levels.count)
+        var padded = [Float](repeating: 0, count: levels.count + 6)
         // Two short Gaussian passes produce rounded hills across frequency,
         // keeping flat spectra flat and every value within the measured range.
         for _ in 0..<2 {
-            var next = levels
-            for index in levels.indices {
-                var sum: Float = 0
-                for offset in weights.indices {
-                    sum += levels[min(levels.count - 1, max(0, index + offset - 3))] * weights[offset]
-                }
-                next[index] = sum / 64
+            padded.replaceSubrange(3..<levels.count + 3, with: levels)
+            for index in 0..<3 {
+                padded[index] = levels[0]
+                padded[levels.count + 3 + index] = levels[levels.count - 1]
             }
-            levels = next
+            vDSP_conv(padded, 1, smoothingKernel, 1, &next, 1,
+                      vDSP_Length(levels.count), vDSP_Length(smoothingKernel.count))
+            swap(&levels, &next)
         }
         return levels
     }
@@ -161,10 +172,13 @@ final class EQSpectrumAnalyzer: @unchecked Sendable {
             next.input = EQSpectrum.smoothedBins(next.input)
             next.output = EQSpectrum.smoothedBins(next.output)
             let rounded = next
-            DispatchQueue.main.async {
-                guard let self else { return }
-                if self.spectrum != rounded { self.spectrum = rounded }
-                self.busy = false
+            // Mouse tracking and sliders can run the main loop in a tracking mode.
+            RunLoop.main.perform(inModes: [.common]) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if self.spectrum != rounded { self.spectrum = rounded }
+                    self.busy = false
+                }
             }
         }
     }

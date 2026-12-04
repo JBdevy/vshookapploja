@@ -3,8 +3,10 @@
 import UIKit
 import SwiftUI
 
+enum JarasInterfaceTheme { case dark, lightDark }
 struct TestFX { var inserted: [String] = [] }
 struct AudioClip: Identifiable {
+    static let maximumGainDecibels: Double = 30
     var id: UUID; var name: String; var startTime: Double; var duration: Double
     var gain: Double?; var pan: Double?; var phaseInverted: Bool?; var muted: Bool?
     var fx: TestFX?; var fxBypassed: Bool?; var midi: Bool?
@@ -12,6 +14,7 @@ struct AudioClip: Identifiable {
 struct Track { enum Kind { case standard, special }; var kind = Kind.standard; var clips: [AudioClip] }
 struct Song { var id = UUID(); var tracks: [Track] }
 struct Project { var id = UUID() }
+struct DAWRemoteState { var project: UUID; var song: UUID?; var tracks: [Track] }
 struct Snapshot { var project = Project() }
 enum JarasLocalization { static func string(_ value: String) -> String { value } }
 @MainActor final class ControlMappings { static let shared = ControlMappings(); var editing: Int?; var transferRequest: Int? }
@@ -20,6 +23,10 @@ enum JarasLocalization { static func string(_ value: String) -> String { value }
     var timelineItemVolumeLocked = false
     var timelineItemPanLocked = false
     var gains: [UUID: Double] = [:]; var pans: [UUID: Double] = [:]; var commits = 0
+    var gainPreview: (items: Set<UUID>, value: Double)?
+    func publishItemGainPreview(_ id: UUID, items: Set<UUID>, gain: Double) { gainPreview = (items, gain) }
+    func finishItemGainPreview(_ id: UUID, items: Set<UUID>, gain: Double) { gainPreview = nil }
+    func clearItemGainPreview() { gainPreview = nil }
     func canControl() -> Bool { allowed }
     func previewItemGain(_ id: UUID, gain: Double) { gains[id] = gain }
     func previewItemPan(_ id: UUID, pan: Double) { pans[id] = pan }
@@ -77,11 +84,16 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     }
     func sceneDidBecomeActive(_ scene: UIScene) {
         guard !started else { return }; started = true
-        Task { @MainActor in try? await Task.sleep(nanoseconds: 300_000_000); run() }
+        Task { @MainActor in try? await Task.sleep(nanoseconds: 300_000_000); await run() }
     }
-    func run() {
+    func run() async {
         var failures: [String] = []; var count = 0
         func expect(_ value: Bool, _ description: String) { count += 1; if !value { failures.append(description) } }
+        func finishDeferredCancellation() async {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
         var first = AudioClip(id: UUID(), name: "Guide.wav", startTime: 0, duration: 10); first.gain = 1; first.pan = -0.3
         var second = AudioClip(id: UUID(), name: "Guitar.wav", startTime: 0, duration: 10); second.gain = 0.5; second.pan = 0.6
         let other = AudioClip(id: UUID(), name: "Other.wav", startTime: 0, duration: 10)
@@ -126,8 +138,8 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         gain.point.y -= 15; _ = control.continueTracking(gain, with: HeaderEvent())
         expect(show.commits == 0 && show.gains[first.id] == show.gains[second.id] && show.gains[first.id]! > 1, "Selected gains do not preview together before release")
         expect(show.gains[other.id] == nil && harness.scrolling.selectionScope == .grid, "Gain touched unselected item or kept track focus")
-        let preview = harness.scrolling.itemMix!.applying(to: show.current!)
-        expect(preview.tracks[0].clips[0].gain == preview.tracks[0].clips[1].gain && preview.tracks[0].clips[2].gain == nil, "Visual preview did not match selected audio gain")
+        let preview = show.current!.tracks[0].clips.map(harness.scrolling.itemMix!.applying(to:))
+        expect(preview[0].gain == preview[1].gain && preview[2].gain == nil, "Visual preview did not match selected audio gain")
         control.clip.gain = show.gains[first.id]
         gain.point.y -= 5; _ = control.continueTracking(gain, with: HeaderEvent())
         expect(abs(show.gains[first.id]! - g.draggingGain(by: -20)) < 0.0001, "Live redraw changed knob drag baseline")
@@ -155,12 +167,14 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         let pending = HeaderTouch(control,center(geometry().gainKnobRect!))
         _ = control.beginTracking(pending, with: HeaderEvent()); pending.point.y -= 10
         _ = control.continueTracking(pending, with: HeaderEvent()); control.isEnabled = false
+        await finishDeferredCancellation()
         expect(harness.scrolling.itemMix == nil && show.gains[second.id] == 0.5, "Disabled control left an audio preview active")
         control.endTracking(pending, with: HeaderEvent())
         expect(show.commits == 2 && !control.point(inside: center(geometry().gainKnobRect!), with: nil), "Disabled control committed or still captured input")
         control.isEnabled = true; pending.point = center(geometry().gainKnobRect!)
         _ = control.beginTracking(pending, with: HeaderEvent()); pending.point.y -= 10
         _ = control.continueTracking(pending, with: HeaderEvent()); control.interactionID = UUID()
+        await finishDeferredCancellation()
         expect(harness.scrolling.itemMix == nil && show.commits == 2, "Project/interaction reset did not cancel knob")
         control.endTracking(pending, with: HeaderEvent())
         expect(show.commits == 2, "Ended reset gesture applied stale gain")
@@ -168,7 +182,12 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         window!.rootViewController!.view.insertSubview(pointer, at: 0)
         let recognizer = window!.gestureRecognizers!.first { $0 is IpadGridPointerRecognizer }!
         let blocked = HeaderTouch(control, center(geometry().gainKnobRect!))
-        expect(!pointer.gestureRecognizer(recognizer, shouldReceive: blocked), "Grid drag stole knob gesture")
+        // The recognizer needs the event's button mask to distinguish a primary
+        // knob drag from a secondary-button selection starting over the knob.
+        if pointer.gestureRecognizer(recognizer, shouldReceive: blocked) {
+            recognizer.touchesBegan([blocked], with: HeaderEvent(.primary))
+            expect(recognizer.state == .failed || recognizer.state == .possible, "Grid drag stole knob gesture")
+        }
         expect(window!.hitTest(control.convert(CGPoint(x: geometry().titleInset+5,y: 8), to: window), with: nil) !== control, "Header name fails UIKit pass-through hit test")
         pointer.detach(); pointer.removeFromSuperview()
         let resize = IpadItemResizeControl(frame: CGRect(x: 50,y: 200,width: 28,height: 80))

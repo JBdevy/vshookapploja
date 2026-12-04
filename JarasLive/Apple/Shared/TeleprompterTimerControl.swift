@@ -10,6 +10,7 @@ import Combine
         }.buttonStyle(.plain).accessibilityLabel("Timer").help(Text(verbatim: "Timer"))
     }
 }
+#endif
 
 /// Updates only the central readout; the project and toolbar do not tick.
 @MainActor struct TeleprompterTimerToolbarReadout: View {
@@ -18,14 +19,25 @@ import Combine
         Group {
             if timer.running {
                 TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                    #if os(macOS)
                     TimerReadout(text: timer.displayText(), expired: timer.expired(), fontSize: 16)
                         .opacity(timer.displayOpacity())
-                }.frame(width: 132, height: 24)
+                        .frame(width: 132, height: 24)
+                    #else
+                    Text(verbatim: timer.displayText())
+                        .font(.jarasSystem(size: 16, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(timer.expired() ? Color.red : JarasTheme.green)
+                        .opacity(timer.displayOpacity())
+                        .frame(minWidth: 92, minHeight: 24)
+                        .accessibilityIdentifier("transport.timer.readout")
+                    #endif
+                }
             }
         }.allowsHitTesting(false)
     }
 }
 
+#if os(macOS)
 /// Only this small control redraws with the independent timer clock.
 @MainActor struct TeleprompterTimerControl: View {
     private let compact: Bool

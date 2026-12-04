@@ -91,14 +91,20 @@ final class RemoteWidgets {
     }
     static void init(Context c){RemoteText.init(c);density=c.getResources().getDisplayMetrics().density;tablet=c.getResources().getConfiguration().smallestScreenWidthDp>=600;regular=Typeface.createFromAsset(c.getAssets(),"fonts/Inter-Regular.ttf");bold=Typeface.createFromAsset(c.getAssets(),"fonts/Inter-SemiBold.ttf");loadControlIcons(c);}
     static int dp(float v){return Math.round(v*density);}
-    static GradientDrawable surface(int top,int bottom,int edge,float radius){GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{top,bottom});d.setCornerRadius(dp(radius));d.setStroke(dp(0.5f),edge);return d;}
-    static GradientDrawable trackButtonSurface(int color, boolean on) {
-        return on?surface(blend(color,Color.WHITE,.08f),blend(color,Color.BLACK,.08f),0x2affffff,3)
-                 :surface(0xff414141,0xff353535,0x2affffff,3);
+    static GradientDrawable surface(int color, int edge, float radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        shape.setStroke(dp(0.5f), edge);
+        return shape;
     }
-    static GradientDrawable panel(float radius){float b=tablet?.72f:1;return surface(gray(.16f*b),gray(.105f*b),0x2affffff,radius);}
-    static GradientDrawable background(float radius){float b=tablet?.72f:1;return surface(gray(.12f*b),gray(.075f*b),Color.TRANSPARENT,radius);}
-    static GradientDrawable display(float radius){float b=tablet?.72f:1;return surface(gray(.08f*b),gray(.05f*b),Color.TRANSPARENT,radius);}
+    static GradientDrawable trackButtonSurface(int color, boolean on) {
+        return on?surface(blend(color,Color.WHITE,.08f),0x2affffff,3)
+                 :surface(0xff414141,0x2affffff,3);
+    }
+    static GradientDrawable panel(float radius){float b=tablet?.72f:1;return surface(gray(.16f*b),0x2affffff,radius);}
+    static GradientDrawable background(float radius){float b=tablet?.72f:1;return surface(gray(.12f*b),Color.TRANSPARENT,radius);}
+    static GradientDrawable display(float radius){float b=tablet?.72f:1;return surface(gray(.08f*b),Color.TRANSPARENT,radius);}
     static class Icon extends View {
         final String key;final int color;final float size;
         Icon(Context c,String key,int color,float size){super(c);this.key=key;this.color=color;this.size=size;setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
@@ -122,10 +128,10 @@ final class RemoteWidgets {
     static class Button extends TextView {
         int tint=TEXT;boolean active=false,topToolbar=false;String icon="",caption="",leadingIcon="",trailingIcon="";
         Button(Context c,String text,Runnable run){super(c);setText(RemoteText.ui(text));setTextColor(TEXT);setTextSize(13);setTypeface(bold);setGravity(Gravity.CENTER);setIncludeFontPadding(false);setMinHeight(dp(32));setPadding(dp(8),dp(4),dp(8),dp(4));setFocusable(true);setClickable(true);setOnClickListener(v->run.run());setBackground(panel(5));}
-        void style(int color,boolean on){tint=color;active=on;setTextColor(color);setBackground(on?surface(blend(0xff282828,color,.35f),blend(0xff1b1b1b,color,.35f),0x3affffff,5):panel(5));invalidate();}
+        void style(int color,boolean on){tint=color;active=on;setTextColor(color);setBackground(on?surface(blend(0xff282828,color,.35f),0x3affffff,5):panel(5));invalidate();}
         void trackStyle(int color,boolean on){tint=color;active=on;setTextColor(on?Color.BLACK:Color.WHITE);setPadding(0,0,0,0);setBackground(new InsetDrawable(trackButtonSurface(color,on),dp(3),dp(3),dp(3),dp(3)));invalidate();}
-        void solid(int color){setTextColor(Color.BLACK);setBackground(surface(blend(color,Color.WHITE,.10f),blend(color,Color.BLACK,.12f),color,5));}
-        void transportStyle(int background,int foreground){tint=foreground;setTextColor(foreground);setBackground(surface(background,background,Color.TRANSPARENT,6));if(centeredTransportIcon!=null)centeredTransportIcon.invalidateSelf();invalidate();}
+        void solid(int color){setTextColor(Color.BLACK);setBackground(surface(blend(color,Color.WHITE,.10f),color,5));}
+        void transportStyle(int background,int foreground){tint=foreground;setTextColor(foreground);setBackground(surface(background,Color.TRANSPARENT,6));if(centeredTransportIcon!=null)centeredTransportIcon.invalidateSelf();invalidate();}
         private boolean transportDrawing;
         private Drawable centeredTransportIcon;
         private int saveStatus = -1;
@@ -350,19 +356,23 @@ final class RemoteWidgets {
                 if(!isSelected()||!touch.dragged)return;
                 x=dragOrigin+(x-downX);
             }
-            float f=Math.max(0,Math.min(1,(x-dp(6))/Math.max(1,getWidth()-dp(12))));
+            float inset=inputInset();
+            float f=Math.max(0,Math.min(1,(x-inset)/Math.max(1,getWidth()-2*inset)));
             value=pan?f*2-1:RemoteModel.gain(f*(maximumDB+60)-60);
             invalidate();long now=android.os.SystemClock.elapsedRealtime();if(end||now-last>=25)commit(value);
         }
+        private float mixerGripWidth() { return Math.min(40*density,getWidth()*.24f); }
+        private float inputInset() { return selectVolume==null ? dp(6) : Math.min(getWidth()/2f,mixerGripWidth()/2+2*density); }
         private float thumbX() {
             double f=pan?(value+1)/2:(Math.min(maximumDB,value>0?20*Math.log10(value):-60)+60)/(maximumDB+60);
-            return dp(6)+Math.max(1,getWidth()-dp(12))*(float)Math.max(0,Math.min(1,f));
+            float inset=inputInset();
+            return inset+Math.max(1,getWidth()-2*inset)*(float)Math.max(0,Math.min(1,f));
         }
         @Override protected void onDraw(Canvas canvas){
             float w=getWidth(),h=getHeight(),left=dp(6),right=w-dp(6),y=pan?dp(8):h*(readout?.4f:.5f);
             float x=thumbX();
             if(selectVolume!=null) {
-                drawMixerFace(canvas,left,right,x,y);
+                drawMixerFace(canvas,x,y);
             } else {
                 paint.setColor(0x38ffffff);
                 canvas.drawRoundRect(left,y-dp(3),right,y+dp(3),dp(3),dp(3),paint);
@@ -374,62 +384,29 @@ final class RemoteWidgets {
                 canvas.drawText(read,w/2,h-dp(2),paint);
             }
         }
-        private final Path tabletFaderThumb = new Path();
-        private void drawMixerFace(Canvas canvas,float left,float right,float x,float y){
-            if (tablet) {
-                drawTabletFader(canvas,left,right,x,y);
-                return;
-            }
-            float railRadius=7*density, border=.75f*density;
-            paint.setColor(0xff2d3236);
-            canvas.drawRoundRect(left,y-railRadius,right,y+railRadius,railRadius,railRadius,paint);
-            paint.setColor(0xff242424);
-            canvas.drawRoundRect(left+border,y-railRadius+border,right-border,y+railRadius-border,railRadius-border,railRadius-border,paint);
-
-            boolean selected=isSelected();
-            float top=y-9*density,bottom=y+9*density,radius=2.5f*density,halfWidth=5*density;
-            paint.setShader(new LinearGradient(0,top,0,bottom,selected?0xffffec9c:0xffa0abb5,selected?0xff876413:0xff2c353d,Shader.TileMode.CLAMP));
-            canvas.drawRoundRect(x-halfWidth,top,x+halfWidth,bottom,radius,radius,paint);
-            paint.setShader(new LinearGradient(0,top,0,bottom,selected?YELLOW:0xff78848d,selected?0xffc99622:0xff4a555e,Shader.TileMode.CLAMP));
-            canvas.drawRoundRect(x-halfWidth+border,top+border,x+halfWidth-border,bottom-border,radius-border,radius-border,paint);
-            paint.setShader(null);
-            paint.setColor(selected?0xff42310b:0xffeff4f4);
-            canvas.drawRect(x-.75f*density,y-4.5f*density,x+.75f*density,y+4.5f*density,paint);
-        }
-        private static final float[] TABLET_THUMB = {
-            -.35f,-.5f, .35f,-.5f, .5f,-.39f, .29f,0, .5f,.39f,
-            .35f,.5f, -.35f,.5f, -.5f,.39f, -.29f,0, -.5f,-.39f
-        };
-        private void drawTabletFader(Canvas canvas,float left,float right,float x,float y) {
-            float halfRail=7*density, radius=3*density, border=.75f*density;
-            paint.setColor(0xff2d3236);
-            canvas.drawRoundRect(left,y-halfRail,right,y+halfRail,radius,radius,paint);
-            paint.setColor(0xff242424);
-            canvas.drawRoundRect(left+border,y-halfRail+border,right-border,y+halfRail-border,radius-border,radius-border,paint);
-            boolean selected=isSelected();
-            tabletFaderThumb.rewind();
-            float width=(11-.85f)*density, height=(18-.85f)*density;
-            tabletFaderThumb.moveTo(x+TABLET_THUMB[0]*width,y+TABLET_THUMB[1]*height);
-            for(int i=2;i<TABLET_THUMB.length;i+=2)
-                tabletFaderThumb.lineTo(x+TABLET_THUMB[i]*width,y+TABLET_THUMB[i+1]*height);
-            tabletFaderThumb.close();
-            paint.setShader(new LinearGradient(0,y-height/2,0,y+height/2,selected?YELLOW:0xff513553,
-                    selected?0xffc99622:0xff402346,Shader.TileMode.CLAMP));
-            canvas.drawPath(tabletFaderThumb,paint);
-            paint.setShader(null);
-            paint.setColor(selected?0xffffec9c:0xff9565a0);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(.85f*density);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            canvas.drawPath(tabletFaderThumb,paint);
+        private void drawMixerFace(Canvas canvas,float x,float y){
+            final float w=getWidth(), height=Math.min(18*density,getHeight()), radius=height/2f;
+            final float gripWidth=mixerGripWidth(), gripHeight=Math.max(1,Math.min(14.5f*density,height-2*density));
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(selected?0xff42310b:0xfffff9ff);
-            canvas.drawRect(x-.75f*density,y-4.5f*density,x+.75f*density,y+4.5f*density,paint);
+            paint.setColor(0xff191919);
+            canvas.drawRoundRect(0,y-radius,w,y+radius,radius,radius,paint);
+            paint.setStrokeWidth(density);paint.setColor(0xff655034);
+            canvas.drawLine(5*density,y,w-5*density,y,paint);
+            paint.setColor(0xffba7c22);canvas.drawLine(5*density,y,x,y,paint);
+            final float left=x-gripWidth/2,right=x+gripWidth/2,top=y-gripHeight/2,bottom=y+gripHeight/2;
+            final float rounding=Math.min(5*density,gripHeight/2);
+            paint.setColor(0xff303031);
+            canvas.drawRoundRect(left,top,right,bottom,rounding,rounding,paint);
+            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(.8f*density);
+            paint.setColor(isSelected()?0xffffb848:0xff151516);
+            canvas.drawRoundRect(left,top,right,bottom,rounding,rounding,paint);
+            paint.setStyle(Paint.Style.FILL);paint.setColor(0xffffba45);
+            final float stripe=Math.min(9*density,Math.max(density,gripHeight-4*density))/2;
+            canvas.drawRoundRect(x-density,y-stripe,x+density,y+stripe,density,density,paint);
         }
         private void drawPlainThumb(Canvas canvas,float x,float y){
-            int[] colors=isSelected()?new int[]{0xffffec9c,YELLOW,0xffc99622}:new int[]{0xffe3e3e3,0xffe0e0e0,0xffc5c5c5};
-            paint.setColor(Color.WHITE);paint.setShader(new LinearGradient(0,y-dp(9),0,y+dp(9),colors,new float[]{0,.5f,1},Shader.TileMode.CLAMP));
-            canvas.drawRoundRect(x-dp(6),y-dp(9),x+dp(6),y+dp(9),dp(2),dp(2),paint);paint.setShader(null);
+            paint.setColor(isSelected() ? YELLOW : 0xffe0e0e0);
+            canvas.drawRoundRect(x-dp(6),y-dp(9),x+dp(6),y+dp(9),dp(2),dp(2),paint);
             paint.setColor(isSelected()?0xff42310b:0xff555555);canvas.drawRect(x-dp(.5f),y-dp(6),x+dp(.5f),y+dp(6),paint);
         }
         @Override public boolean onTouchEvent(MotionEvent event){

@@ -19,7 +19,8 @@ MainActor.assumeIsolated {
                              rows: [.init(id: UUID(), name: "Primeira música",
                                           color: settings.previewNameColor(region: 0x44ff88, setlist: 0xffffff), duration: 123),
                                     .init(id: UUID(), name: "Segunda música",
-                                          color: settings.previewNameColor(region: 0xff4488, setlist: 0xffffff), duration: 234)])], settings: settings)
+                                          color: settings.previewNameColor(region: 0xff4488, setlist: 0xffffff), duration: 234)])], settings: settings,
+              lyricScroll: .init(id: UUID(), duration: 6, elapsed: 3, playing: false))
     }
     func pixels(_ content: DAWRemoteTeleprompter, expired: Bool = false,
                 size: CGSize = CGSize(width: 800, height: 600), inspect: (NSBitmapImageRep) -> Void = { _ in }) -> Data {

@@ -28,7 +28,7 @@ try:
         'UIApplicationSupportsIndirectInputEvents':production_info['UIApplicationSupportsIndirectInputEvents'],
         'UIApplicationSceneManifest':{'UIApplicationSupportsMultipleScenes':False}, 'UILaunchScreen':{}}))
     sources = ['Application/Controls/ControlInput.swift', 'Application/Controls/HardwareKeyboardInput.swift',
-               'Apple/Shared/IpadHardwareKeyboard.swift', 'Apple/Shared/IpadTimelinePointer.swift',
+               'Apple/Shared/IpadHardwareKeyboard.swift', 'Apple/Shared/IpadTimelinePointer.swift', 'Apple/Shared/TimelineWheelInput.swift',
                'Tests/Apple/IpadTimelinePointerFixture.swift']
     subprocess.run(['swiftc','-swift-version','5','-target',os.uname().machine+'-apple-ios16.0-simulator',
                     '-sdk',command('xcrun','--sdk','iphonesimulator','--show-sdk-path'),'-parse-as-library',
