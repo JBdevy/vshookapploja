@@ -12,7 +12,10 @@ stubs = '''
 enum JarasLocalization { static func string(_ key: String) -> String { key } }
 enum ProjectError: Error { case invalid(String) }
 '''
-folder.joinpath('iOS.swift').write_text(source + stubs)
+models = Path('Application/Project/ProjectModels.swift').read_text()
+start = models.index('public struct TrackMIDIDevice:')
+end = models.index('\n}', start) + 2
+folder.joinpath('iOS.swift').write_text(source + stubs + models[start:end] + '\n')
 start = source.index('    private func configureMobileOutputChannels(')
 method = source[start:source.index('    func requireLocalInput(', start)]
 folder.joinpath('main.swift').write_text('import Foundation\n' + '''
