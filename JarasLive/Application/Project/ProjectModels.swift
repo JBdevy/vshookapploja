@@ -269,7 +269,7 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
     public var supportsMixerComponents: Bool { kind == .standard && role.rawValue != "vinhetas" }
     public var allowsCompactMixerHeight: Bool { kind == .standard || kind == .programChange || kind == .click || kind.isTeleprompter }
     public var availableMixerComponents: [TrackMixerComponent] {
-        supportsMixerComponents ? TrackMixerComponent.allCases : [.vuMeter]
+        supportsMixerComponents ? TrackMixerComponent.allCases.filter { $0 != .vuMeter } : []
     }
     public func applicableMixerComponentMask(_ mask: Int) -> Int {
         supportsMixerComponents ? mask : mask & TrackMixerComponent.vuMeter.rawValue

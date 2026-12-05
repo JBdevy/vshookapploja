@@ -2152,7 +2152,7 @@ struct IpadMixerRowsRevision: Equatable {
     let session, song: UUID?
     let model, mixer: UInt64
     let selected: Set<UUID>
-    let editing, inputEnabled, vu, stripe, playing, recording: Bool
+    let editing, inputEnabled, stripe, playing, recording: Bool
     let previewTrack: UUID?
     let theme: JarasInterfaceTheme
 }

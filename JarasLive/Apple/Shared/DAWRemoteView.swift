@@ -1633,7 +1633,6 @@ private struct IpadSongProgress: UIViewRepresentable {
     @State private var nativeBPMEditing = false
     @State private var nativeBPMDraft = NativeTransportNumberDraft()
     @AppStorage(TransportPanelColor.key) private var panelColor = ""
-    @AppStorage(TrackMixerVU.preferenceKey) private var showsTrackVU = false
     @AppStorage(TransportTitleMode.preferenceKey) private var nativeTitleMode = TransportTitleMode.region
     @AppStorage("jaras.setlist.allRegionsOrder") private var nativeSetlistOrder = 0
     @State private var nativeProDock: Bool?
@@ -2926,7 +2925,6 @@ private struct IpadSongProgress: UIViewRepresentable {
             let referenceSpace = max(1, contentWidth - (local ? trackResizeWidth : 10))
             let fixedTrackWidth = Double(local
                 ? clampedNativeTrackMixerWidth(CGFloat(nativeTrackMixerWidth) + nativeTrackMixerResize)
-                    + (showsTrackVU ? TrackMixerVU.columnWidth : 0)
                 : RemoteTabletMixerMetrics.width)
             // Keep a real timeline viewport when all three left panels are open.
             // The scaled workspace passes logical points throughout this layout.
@@ -4480,21 +4478,18 @@ private struct IpadSongProgress: UIViewRepresentable {
             let revision = IpadMixerRowsRevision(project: state.project, session: show?.projectSessionID, song: state.song,
                 model: show?.projectRevision ?? 0, mixer: show?.mixerPlaybackRevision ?? 0,
                 selected: selectedTracks, editing: editingTracks, inputEnabled: nativeInputEnabled,
-                vu: showsTrackVU, stripe: state.trackMixerStripeOnly ?? true,
+                stripe: state.trackMixerStripeOnly ?? true,
                 playing: state.playing || state.subPlaying, recording: state.recording == true,
                 previewTrack: trackHeightPreview?.track, theme: nativeInterfaceTheme)
             return AnyView(IpadRecycledTrackRows(ids: rows.map(\.id), heights: heights, mixerRevision: revision,
                 retained: { trackReordering.retainedTrack }) { index in
                 let track = sourceTracks[rows[index].id]
-                TrackMixerVURow(meter: showsTrackVU ? StemAudioPlayback.shared.meter(for: rows[index].id) : nil,
-                                visible: showsTrackVU, showsMeter: track?.showsMixerComponent(.vuMeter) ?? true) {
-                    let audioHeight = DAWRemoteItemLayout.audioRowHeight(rows[index], scale: trackScrolling.heightScale, minimum: RemoteNativeGridMetrics.minimumTrackHeight(local: true))
-                    VStack(spacing: 0) {
-                        mixerRow(rows, index: index, height: audioHeight,
-                                 sourceTracks: sourceTracks, columns: columns, folders: folders)
-                        if let show, let track, track.automation?.visibleEnvelopes.isEmpty == false {
-                            TrackAutomationLaneHeaders(show: show, track: track, height: DAWRemoteItemLayout.envelopeHeight(audio: audioHeight))
-                        }
+                let audioHeight = DAWRemoteItemLayout.audioRowHeight(rows[index], scale: trackScrolling.heightScale, minimum: RemoteNativeGridMetrics.minimumTrackHeight(local: true))
+                VStack(spacing: 0) {
+                    mixerRow(rows, index: index, height: audioHeight,
+                             sourceTracks: sourceTracks, columns: columns, folders: folders)
+                    if let show, let track, track.automation?.visibleEnvelopes.isEmpty == false {
+                        TrackAutomationLaneHeaders(show: show, track: track, height: DAWRemoteItemLayout.envelopeHeight(audio: audioHeight))
                     }
                 }.frame(height: heights[index])
                     .overlay(alignment: .bottom) {

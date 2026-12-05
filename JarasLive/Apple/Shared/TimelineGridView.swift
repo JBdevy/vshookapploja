@@ -530,7 +530,6 @@ private struct TimelineGridContent: View, Equatable {
     #endif
     @State private var resizeStart: CGFloat?
     @State private var mixerResizeState = SidebarResizeState()
-    @WorkspacePreference(TrackMixerVU.preferenceKey) private var showsTrackVU = false
     @State private var rowHeightState = TimelineRowHeight()
     #if os(macOS)
     #endif
@@ -597,8 +596,7 @@ private struct TimelineGridContent: View, Equatable {
                     let renderMetadata = renderMetadataCache.metadata(song: song, key: renderKey,
                         audibilityTracks: show.current?.tracks)
                     let regionLanes = rowLayoutCache.regionLanes(song.parts, key: renderKey)
-                    let vuWidth = showsTrackVU && !remotePresentation ? TrackMixerVU.columnWidth : 0
-                    let maximumLabelWidth = max(161, min(486.5 - vuWidth, gridViewportWidth - minimumTimelineBodyWidth - vuWidth))
+                    let maximumLabelWidth = max(161, min(486.5, gridViewportWidth - minimumTimelineBodyWidth))
                     let groupColumns = mixerContentRevision.groupColumns
                     // Item positions change on every drag sample, but row/lane
                     // geometry should stay anchored until the item is dropped.
@@ -624,10 +622,10 @@ private struct TimelineGridContent: View, Equatable {
                     let requestedLabelWidth = liveLabelWidth ?? CGFloat(savedLabelWidth)
                     // The saved/divider width describes the controls. Icons extend
                     // the sidebar to the right without taking space from those controls.
-                    let mixerColumns = TrackMixerColumnGeometry(requestedWidth: requestedLabelWidth, maximum: maximumLabelWidth, showsIcons: false, extraWidth: vuWidth)
+                    let mixerColumns = TrackMixerColumnGeometry(requestedWidth: requestedLabelWidth, maximum: maximumLabelWidth, showsIcons: false)
                     let labelWidth = mixerColumns.totalWidth
                     let documentViewportWidth = max(0, gridViewportWidth - labelWidth - dividerWidth)
-                    let mountedLabelWidth = labelWidth > 0 ? labelWidth : TrackMixerColumnGeometry(requestedWidth: CGFloat(restoreLabelWidth), maximum: maximumLabelWidth, showsIcons: false, extraWidth: vuWidth).totalWidth
+                    let mountedLabelWidth = labelWidth > 0 ? labelWidth : TrackMixerColumnGeometry(requestedWidth: CGFloat(restoreLabelWidth), maximum: maximumLabelWidth, showsIcons: false).totalWidth
                     let resizeViewport = mixerResizeState.limitsWidthToVisibleRows
                         ? CGRect(x: 0, y: verticalScroll.offset, width: 0, height: geometry.size.height) : nil
                     let usesMetalWaveforms = metalRenderer.isAvailable
@@ -663,7 +661,7 @@ private struct TimelineGridContent: View, Equatable {
                                 project: show.snapshot.project.id,
                                 mixerIdentity: TimelineMixerIdentity(revision: controlsRevision, mixerRevision: mixerRevision, song: songID, width: mountedLabelWidth,
                                     viewportHeight: mixerViewportHeight, heights: rows.heights, selection: hostedTrackSelection,
-                                    documentHeight: contentHeight, rulerHeight: rulerHeight, widthViewport: resizeViewport, hiddenTracks: visibility.trackMixer, showsVU: vuWidth > 0), resizeState: mixerResizeState) {
+                                    documentHeight: contentHeight, rulerHeight: rulerHeight, widthViewport: resizeViewport, hiddenTracks: visibility.trackMixer), resizeState: mixerResizeState) {
                                 #if os(macOS)
                                 let trackIDs = song.tracks.map(\.id)
                                 // The native clip already moves and reveals retained rows.
@@ -674,7 +672,7 @@ private struct TimelineGridContent: View, Equatable {
                                 #else
                                 let mixerPosition = verticalScroll.tiles
                                 #endif
-                                TimelineMixerLayer(position: mixerPosition, identity: TimelineMixerIdentity(revision: controlsRevision, mixerRevision: mixerRevision, song: songID, width: mountedLabelWidth, viewportHeight: mixerViewportHeight, heights: rows.heights, selection: hostedTrackSelection, documentHeight: contentHeight, rulerHeight: rulerHeight, widthViewport: resizeViewport, hiddenTracks: visibility.trackMixer, showsVU: vuWidth > 0)) { visibleY in
+                                TimelineMixerLayer(position: mixerPosition, identity: TimelineMixerIdentity(revision: controlsRevision, mixerRevision: mixerRevision, song: songID, width: mountedLabelWidth, viewportHeight: mixerViewportHeight, heights: rows.heights, selection: hostedTrackSelection, documentHeight: contentHeight, rulerHeight: rulerHeight, widthViewport: resizeViewport, hiddenTracks: visibility.trackMixer)) { visibleY in
                                 Group {
                                 #if os(macOS)
                                 TimelineMixerSelection(show: show) { selectedTracks in
@@ -697,7 +695,7 @@ private struct TimelineGridContent: View, Equatable {
                                             silenced: renderMetadata.isSilenced(track), showsIcons: false,
                                             nextTrack: slot.index + 1 < song.tracks.count ? song.tracks[slot.index + 1].id : nil,
                                             groupColumn: groupColumns[track.id] ?? MixerGroupColumn(),
-                                            directory: mediaDirectory, showsVU: vuWidth > 0),
+                                            directory: mediaDirectory),
                                         retained: TrackSelectionRouter.shared.pinnedTracks.contains(track.id),
                                         libraryDrop: track.kind == .standard ? NativeLibraryTrackDrop(show: show, track: track.id) : nil)
                                 }, followsContainerWidth: true, limitsWidthToViewport: resizeViewport != nil,
@@ -713,10 +711,7 @@ private struct TimelineGridContent: View, Equatable {
                                         let envelopeHeight = rows.visibleEnvelopeHeight(at: index) * heightRatio
                                             let silenced = renderMetadata.isSilenced(track)
                                             let controls = TimelineLiveMixerRow(show: show, track: track, index: index) { liveTrack in
-                                                TrackMixerVURow(meter: vuWidth > 0 ? StemAudioPlayback.shared.meter(for: track.id) : nil,
-                                                               visible: vuWidth > 0, showsMeter: liveTrack.showsMixerComponent(.vuMeter)) {
-                                            TrackMixerRow(show: show, projectID: show.snapshot.project.id, track: mixerMetadata(liveTrack), trackSelection: selectedTracks, nextTrack: index + 1 < song.tracks.count ? song.tracks[index + 1].id : nil, number: index + 1, selected: selectedTracks.contains(track.id), silenced: silenced, showsMeterScale: true, showsFader: (slot.width ?? mountedLabelWidth) >= 180, compactHeight: audioHeight < 64, minimalHeight: audioHeight < 56, isFolder: index + 1 < song.tracks.count && song.tracks[index + 1].parentTrackID == track.id, groupColumn: groupColumns[track.id] ?? MixerGroupColumn(), groupSelection: selectedTracks.contains(track.id) && selectedTracks.count > 1 ? { show.groupTracks(selectedTracks) } : nil, select: { selectTrack(track.id, in: song) }, importVideo: { documents.chooseVideo(track: track.id) }, projectDirectory: mediaDirectory, deleteTracks: { requestTrackDeletion($0) }).equatable()
-                                            }
+                                                TrackMixerRow(show: show, projectID: show.snapshot.project.id, track: mixerMetadata(liveTrack), trackSelection: selectedTracks, nextTrack: index + 1 < song.tracks.count ? song.tracks[index + 1].id : nil, number: index + 1, selected: selectedTracks.contains(track.id), silenced: silenced, showsMeterScale: true, showsFader: (slot.width ?? mountedLabelWidth) >= 180, compactHeight: audioHeight < 64, minimalHeight: audioHeight < 56, isFolder: index + 1 < song.tracks.count && song.tracks[index + 1].parentTrackID == track.id, groupColumn: groupColumns[track.id] ?? MixerGroupColumn(), groupSelection: selectedTracks.contains(track.id) && selectedTracks.count > 1 ? { show.groupTracks(selectedTracks) } : nil, select: { selectTrack(track.id, in: song) }, importVideo: { documents.chooseVideo(track: track.id) }, projectDirectory: mediaDirectory, deleteTracks: { requestTrackDeletion($0) }).equatable()
                                             }
                                             if envelopeHeight > 0 {
                                                 VStack(spacing: 0) {
@@ -1122,7 +1117,6 @@ private struct TimelineGridContent: View, Equatable {
                                                 .jarasHelp(snapEnabled ? "Snap on — Shift temporarily disables snapping" : "Snap off — free positioning")
                                             #endif
 
-                                            TrackMixerVUButton()
                                             TrackMixerComponentsPresetButton()
                                             Button { showingTrackVisibility = true } label: {
                                                 ControlIcon(name: "eye", active: showingTrackVisibility)
@@ -6016,7 +6010,6 @@ private struct TimelineMixerIdentity: Equatable {
     var rulerHeight: CGFloat = 0
     var widthViewport: CGRect? = nil
     var hiddenTracks: Set<UUID> = []
-    var showsVU = false
     var nativeSizingIdentity: Self {
         var value = self
         // Native sibling frames and row proposals own pixel widths. The
@@ -6070,7 +6063,6 @@ private struct TimelineMixerRowVersion<Metadata: Equatable>: Equatable {
     let nextTrack: UUID?
     let groupColumn: MixerGroupColumn
     let directory: URL?
-    var showsVU = false
     private func hasSameHeightLayout(as other: Self) -> Bool {
         // The native panel changes its own control arrangement from its
         // bounds. Only envelope rows require a new SwiftUI height proposal.
@@ -6081,7 +6073,7 @@ private struct TimelineMixerRowVersion<Metadata: Equatable>: Equatable {
         lhs.project == rhs.project && lhs.song == rhs.song && lhs.track == rhs.track &&
         lhs.metadata == rhs.metadata && lhs.index == rhs.index && lhs.showsFader == rhs.showsFader &&
         lhs.hasSameHeightLayout(as: rhs) && lhs.selection == rhs.selection && lhs.silenced == rhs.silenced &&
-        lhs.showsIcons == rhs.showsIcons && lhs.nextTrack == rhs.nextTrack && lhs.groupColumn == rhs.groupColumn && lhs.directory == rhs.directory && lhs.showsVU == rhs.showsVU
+        lhs.showsIcons == rhs.showsIcons && lhs.nextTrack == rhs.nextTrack && lhs.groupColumn == rhs.groupColumn && lhs.directory == rhs.directory
     }
 }
 #endif

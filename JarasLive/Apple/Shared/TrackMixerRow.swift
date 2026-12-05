@@ -1333,58 +1333,9 @@ enum TrackMixerComponentsPreset {
     static let defaultMask = TrackMixerComponent.compactMask | TrackMixerComponent.phase.rawValue
 }
 
-enum TrackMixerVU {
-    static let preferenceKey = "jaras.trackMixer.vuVisible"
-    static let styleKey = "jaras.mixer.vuStyle"
-    static let columnWidth: CGFloat = 68
-    static let stripHeight: CGFloat = 38
-
-    enum Style: Int, CaseIterable {
-        case amber = 1, purple
-        var title: String { "VU \(rawValue)" }
-        var dialColors: [Color] {
-            self == .amber ? [Color(hex: 0xffde87), Color(hex: 0xe3a644)]
-                : [Color(hex: 0x512d72), Color(hex: 0x241632)]
-        }
-        var rim: Color { Color(hex: self == .amber ? 0x9b6934 : 0x80659a) }
-        var legend: Color { Color(hex: self == .amber ? 0x332318 : 0xd0b3eb) }
-        var needle: Color { Color(hex: self == .amber ? 0x261a12 : 0xf2e9ff) }
-        func tick(_ value: Int) -> Color {
-            self == .amber ? Color(hex: value > 0 ? 0xa52519 : 0x332318) : JarasTheme.green
-        }
-    }
-}
-
-struct TrackMixerVUButton: View {
-    var size: CGFloat = 24
-    @AppStorage(TrackMixerVU.preferenceKey) private var visible = false
-    @WorkspacePreference(TrackMixerVU.styleKey) private var style = TrackMixerVU.Style.purple
-
-    var body: some View {
-        Button { visible.toggle() } label: {
-            TransportControlIcon(name: "vuMeter", size: 16)
-                .frame(width: size, height: size).contentShape(Rectangle())
-                .foregroundStyle(visible ? JarasTheme.green : JarasTheme.secondary)
-        }.buttonStyle(.plain)
-            .accessibilityLabel("VU Meter")
-            .accessibilityIdentifier("track-mixer-vu")
-            .accessibilityAddTraits(visible ? .isSelected : [])
-            .contextMenu {
-                Picker("VU Meter", selection: $style) {
-                    ForEach(TrackMixerVU.Style.allCases, id: \.self) { choice in
-                        Text(verbatim: choice.title).tag(choice)
-                    }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            }
-            .jarasHelp("Show/hide track VU meters")
-    }
-}
-
 struct ClassicVUMeter: View {
     let meter: TrackMeterLevel?
-    @WorkspacePreference(TrackMixerVU.styleKey) private var style = TrackMixerVU.Style.purple
+    static let stripHeight: CGFloat = 38
     private static let marks = [-20, -10, -7, -5, -3, -2, -1, 0, 1, 2, 3]
     #if os(macOS)
     @State private var level = -20.0
@@ -1409,18 +1360,18 @@ struct ClassicVUMeter: View {
                 Canvas { context, _ in
                     #if os(macOS)
                     context.fill(Path(roundedRect: CGRect(x: 0.5, y: 0.5, width: 95, height: 44), cornerRadius: 5),
-                        with: .linearGradient(Gradient(colors: style.dialColors),
+                        with: .linearGradient(Gradient(colors: [Color(hex: 0xffde87), Color(hex: 0xe3a644)]),
                             startPoint: .zero, endPoint: CGPoint(x: 0, y: 45)))
                     #else
-                    context.fill(Path(roundedRect: CGRect(x: 0.5, y: 0.5, width: 95, height: 44), cornerRadius: 5), with: .color(Color(hex: style == .amber ? 0xf2c362 : 0x402455)))
+                    context.fill(Path(roundedRect: CGRect(x: 0.5, y: 0.5, width: 95, height: 44), cornerRadius: 5), with: .color(Color(hex: 0xf2c362)))
                     #endif
                     let casing = Path(roundedRect: CGRect(x: 0.5, y: 0.5, width: 95, height: 44), cornerRadius: 5)
-                    context.stroke(casing, with: .color(style.rim), lineWidth: 1)
+                    context.stroke(casing, with: .color(Color(hex: 0x9b6934)), lineWidth: 1)
                     for value in Self.marks {
                         var tick = Path()
                         tick.move(to: Self.dialPoint(Double(value), radius: 26))
                         tick.addLine(to: Self.dialPoint(Double(value), radius: 31))
-                        let ink = style.tick(value)
+                        let ink = Color(hex: value > 0 ? 0xa52519 : 0x332318)
                         context.stroke(tick, with: .color(ink), lineWidth: value == 0 ? 1.2 : 0.75)
                         if [-20, -10, -5, 0, 3].contains(value) {
                             context.draw(Text(verbatim: value > 0 ? "+\(value)" : "\(value)")
@@ -1429,17 +1380,17 @@ struct ClassicVUMeter: View {
                         }
                     }
                     context.draw(Text(verbatim: "VU").font(.system(size: 8, weight: .heavy, design: .monospaced))
-                        .foregroundColor(style.legend), at: CGPoint(x: 48, y: 29))
+                        .foregroundColor(Color(hex: 0x332318)), at: CGPoint(x: 48, y: 29))
                 }
                 #if os(iOS)
-                IpadClassicVUNeedle(meter: meter, ink: UIColor(style.needle))
+                IpadClassicVUNeedle(meter: meter, ink: UIColor(Color(hex: 0x261a12)))
                 #else
                 Path { path in
                     path.move(to: CGPoint(x: 48, y: 41))
                     path.addLine(to: Self.dialPoint(level, radius: 32))
-                }.stroke(style.needle, style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+                }.stroke(Color(hex: 0x261a12), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
                 #endif
-                Circle().fill(style.needle).frame(width: 4, height: 4).position(x: 48, y: 41)
+                Circle().fill(Color(hex: 0x261a12)).frame(width: 4, height: 4).position(x: 48, y: 41)
             }.frame(width: 96, height: 45)
                 .scaleEffect(scale).frame(width: size.width, height: size.height)
         }
@@ -1502,29 +1453,6 @@ private struct IpadClassicVUNeedle: UIViewRepresentable {
     }
 }
 #endif
-
-struct TrackMixerVURow<Content: View>: View {
-    let meter: TrackMeterLevel?
-    let visible: Bool
-    var showsMeter = true
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        HStack(spacing: 0) {
-            content.frame(maxWidth: .infinity)
-            if visible {
-                ZStack {
-                    if showsMeter {
-                        ClassicVUMeter(meter: meter).frame(maxHeight: 31).padding(.horizontal, 4)
-                    }
-                }
-                    .frame(width: TrackMixerVU.columnWidth, alignment: .center)
-                    .frame(maxHeight: .infinity)
-                    .background(JarasTheme.display)
-            }
-        }
-    }
-}
 
 struct TrackMixerComponentsPresetButton: View {
     var size: CGFloat = 24
@@ -7039,7 +6967,7 @@ private struct FooterMixerStrip: View, Equatable {
     private var hasStandardControls: Bool { track == nil || track?.kind == .standard }
     private var hasFXClipboard: Bool { !focused && track?.supportsMixerComponents == true }
     private var showsPhase: Bool { track?.kind == .standard && track?.role.rawValue != "vinhetas" && shows(.phase) }
-    private var vuHeight: CGFloat { !focused && shows(.vu) ? TrackMixerVU.stripHeight + 2 : 0 }
+    private var vuHeight: CGFloat { !focused && shows(.vu) ? ClassicVUMeter.stripHeight + 2 : 0 }
     @ViewBuilder private var muteSoloButtons: some View {
         if trackShowsMuteSolo(track?.kind) || track?.kind == .programChange {
             if shows(.mute) {
@@ -7471,7 +7399,7 @@ private struct FooterMixerStrip: View, Equatable {
         VStack(spacing: 0) {
             if vuHeight > 0 {
                 ClassicVUMeter(meter: active ? (id.map { StemAudioPlayback.shared.meter(for: $0) } ?? StemAudioPlayback.shared.masterMeter) : nil)
-                    .frame(height: TrackMixerVU.stripHeight).padding(.bottom, 2)
+                    .frame(height: ClassicVUMeter.stripHeight).padding(.bottom, 2)
             }
             if focused {
                 ZStack(alignment: .topLeading) {

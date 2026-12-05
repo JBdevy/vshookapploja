@@ -230,7 +230,6 @@ struct MainView: View {
     @SidebarPreference("jaras.trackColumnRestoreWidth", store: WorkspaceLayoutPreferences.storage) private var mixerRestoreWidth = Double(SidebarWidthLimits.trackMixerDefault)
     #if os(macOS)
     @State private var setlistScrollController = SidebarScrollController()
-    @WorkspacePreference(TrackMixerVU.preferenceKey) private var showsTrackVU = false
     #endif
     @SidebarPreference("jaras.setlistWidth", store: WorkspaceLayoutPreferences.storage) private var setlistWidth = Double(SidebarWidthLimits.setlistDefault)
     @SidebarPreference("jaras.setlistRestoreWidth", store: WorkspaceLayoutPreferences.storage) private var setlistRestoreWidth = 240.0
@@ -552,9 +551,8 @@ struct MainView: View {
                         DesktopSidebarWidths(mixer: _mixerWidth, setlist: _setlistWidth, restore: _setlistRestoreWidth, parts: _partsRightOpen) {
                             trackColumnWidth, listWidth, restoreWidth, rightPartsVisible in
                         DesktopRightPanelContent(selection: rightPanel) { panel in
-                        let vuWidth = showsTrackVU && desktopExtras ? TrackMixerVU.columnWidth : 0
                         let preferredMixer = TrackMixerColumnGeometry(requestedWidth: CGFloat(trackColumnWidth),
-                            maximum: 486.5 - vuWidth, showsIcons: false, extraWidth: vuWidth).totalWidth
+                            maximum: 486.5, showsIcons: false).totalWidth
                         let minimumGridWidth: CGFloat = desktopExtras ? 84 : 260
                         let gridReserve = minimumGridWidth + TimelineVerticalBar.width + 6
                         DesktopRightDockEditorWidth(enabled: desktopExtras, docks: performanceDockState,
