@@ -5,10 +5,10 @@ import Combine
 import UIKit
 #endif
 enum SidebarWidthLimits {
-    static let trackMixer: CGFloat = 1
+    static let trackMixer: CGFloat = 256.6328125
     static let trackMixerDefault: CGFloat = 364.0625
     #if os(iOS)
-    static let nativeTrackMixerMinimum = trackMixer
+    static let nativeTrackMixerMinimum: CGFloat = 350
     static let nativeTrackMixer = trackMixerDefault + 69
     static let nativeTrackMixerPatchThreshold: CGFloat = 313.921875
     static let nativeTrackMixerEnvelopeThreshold: CGFloat = 299.921875

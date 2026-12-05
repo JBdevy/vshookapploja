@@ -717,7 +717,7 @@ final class MixerConsoleFaderLayers {
 
     func update(frame: CGRect, vertical: Bool, fraction: CGFloat, linked: Bool = false,
                 selected: Bool = false, levels: SIMD2<Double> = .zero, theme: JarasInterfaceTheme = .defaultTheme,
-                fixedUpperSpan: Bool = true) {
+                fixedUpperSpan: Bool = true, horizontalGripThickness: CGFloat = 14.5) {
         let length = vertical ? frame.height : frame.width
         guard length > 0, frame.width > 0, frame.height > 0 else { return }
         let inset = MixerConsoleFaderGeometry.inset(length, vertical: vertical)
@@ -728,7 +728,7 @@ final class MixerConsoleFaderLayers {
         let gripPosition = MixerConsoleFaderGeometry.gripCenter(position, length: length, vertical: vertical)
         let center = vertical ? CGPoint(x: box.midX, y: gripPosition) : CGPoint(x: gripPosition, y: box.midY)
         let cross = vertical ? box.width : box.height
-        let thickness = max(1, min(vertical ? MixerConsoleFaderGeometry.verticalWidth - 2 : 14.5, cross - 2))
+        let thickness = max(1, min(vertical ? MixerConsoleFaderGeometry.verticalWidth - 2 : horizontalGripThickness, cross - 2))
         let thumb = vertical ? CGSize(width: thickness, height: gripLength) : CGSize(width: gripLength, height: thickness)
         let old = CATransaction.disableActions()
         CATransaction.setDisableActions(true)
@@ -3635,6 +3635,23 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         if let meter = meters[id] { return meter }
         let meter = TrackMeterLevel(); meters[id] = meter; return meter
     }
+    private func monitoredSignalPathAtStop() -> Set<UUID> {
+        #if os(iOS)
+        guard realtime, !inputMonitors.isEmpty else { return [] }
+        var pending = inputMonitors.compactMap { $0.value.gate.outputVolume > 0 ? $0.key : nil }
+        var visited = Set<UUID>()
+        while let track = pending.popLast() {
+            guard visited.insert(track).inserted else { continue }
+            if let group = groupConnections[track] { pending.append(group) }
+            for route in trackConnections.keys where route.source == track {
+                pending.append(route.destination)
+            }
+        }
+        return visited
+        #else
+        return []
+        #endif
+    }
     func stop() {
         #if os(macOS)
         // Gate queued output before any source/FX resets can reach the worker.
@@ -3642,7 +3659,12 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         bufferedOutput?.beginStop()
         defer { bufferedOutput?.endStop() }
         #endif
-        let stoppingRoutes = realtime ? masterRoutes + trackBuses.values.flatMap(\.hardware) + timecodeRoutes + (metronome == nil ? [] : [metronomeRoute]) : []
+        // Live input and file voices share the track and master after summing.
+        // Stop file voices individually on these routes so monitoring stays continuous.
+        let monitored = monitoredSignalPathAtStop()
+        let stoppingMaster = monitored.isEmpty ? masterRoutes : []
+        let stoppingTracks = trackBuses.filter { !monitored.contains($0.key) }.values.flatMap(\.hardware)
+        let stoppingRoutes = realtime ? stoppingMaster + stoppingTracks + timecodeRoutes + (metronome == nil ? [] : [metronomeRoute]) : []
         for route in stoppingRoutes { JarasChannelRouter.beginStop(route) }
         defer { for route in stoppingRoutes { JarasChannelRouter.endStop(route) } }
         failedPlaybackFiles.removeAll(keepingCapacity: true)
@@ -3685,13 +3707,19 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         for (voice, _) in boundaryTails { recycle(voice) }; boundaryTails.removeAll()
         // Clear the mixer-owned sample-rate converter once per affected input.
         // Keep nodes attached: rebuilding them here stalls Stop and the next Play.
+        for id in monitored {
+            guard let bus = trackBuses[id] else { continue }
+            stoppedConverterMixers.removeValue(forKey: ObjectIdentifier(bus.mix))
+            stoppedConverterMixers.removeValue(forKey: ObjectIdentifier(bus.processedMix))
+        }
         for mixer in stoppedConverterMixers.values { mixer.auAudioUnit.reset() }
-        resetEffectTails()
+        for (id, bus) in trackBuses where !monitored.contains(id) { bus.effects.resetTails() }
+        if monitored.isEmpty { masterEffects.resetTails() }
         instrumentRenderPending = !armedInstrumentTracks.isEmpty
         // Stop does not stop live input or pads. They can create fresh tails
         // immediately after this reset, including after their later removal.
         liveRenderPending = !inputMonitors.isEmpty || hasPadPlayback
-        setGraphRenderEnabled(instrumentRenderPending)
+        setGraphRenderEnabled(instrumentRenderPending || !monitored.isEmpty)
         if !realtime {
             // Stop releases the converters' render resources but retains the
             // manual sample counter. Reset it as well: the next Play's players
@@ -3742,10 +3770,6 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         suspendedEffectChains.removeAll { !$0.stemSeparatorWorkerRunning }
         if let deviceActivity { ProcessInfo.processInfo.endActivity(deviceActivity); self.deviceActivity = nil }
         if deviceSilenceAttached { engine.detach(deviceSilence); deviceSilenceAttached = false }
-    }
-    private func resetEffectTails() {
-        for bus in trackBuses.values { bus.effects.resetTails() }
-        masterEffects.resetTails()
     }
     private func cancelVoicePreparation() {
         #if os(macOS)

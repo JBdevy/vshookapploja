@@ -26,7 +26,9 @@ final class RemoteTimerPanel extends LinearLayout {
     final Dialog dialog;
     final TextView readout;
     final EditText[] fields = new EditText[3];
-    final Button toggle;
+    final Button toggle, progressive, countdown;
+    final LinearLayout duration;
+    private final View durationGap;
     Dialog confirmation;
     private final String project;
     private int lastTarget = -1;
@@ -71,8 +73,11 @@ final class RemoteTimerPanel extends LinearLayout {
                     int[] position = new int[2]; anchor.getLocationOnScreen(position);
                     WindowManager.LayoutParams parameters = window.getAttributes();
                     parameters.gravity = Gravity.TOP | Gravity.LEFT;
-                    parameters.x = Math.min(position[0] + anchor.getWidth() + dp(8), app.getResources().getDisplayMetrics().widthPixels - dp(308));
-                    parameters.y = Math.max(dp(16), Math.min(position[1] + anchor.getHeight()/2 - dp(115), app.getResources().getDisplayMetrics().heightPixels - dp(246)));
+                    android.graphics.Rect bounds=new android.graphics.Rect();
+                    anchor.getWindowVisibleDisplayFrame(bounds);
+                    int centered=position[0]+anchor.getWidth()/2-dp(150);
+                    parameters.x=Math.max(bounds.left+dp(4), Math.min(centered,bounds.right-dp(304)));
+                    parameters.y=Math.max(0,position[1]+anchor.getHeight()-bounds.top+dp(4));
                     window.setAttributes(parameters);
                 }
             } else {
@@ -87,8 +92,14 @@ final class RemoteTimerPanel extends LinearLayout {
     RemoteTimerPanel(MainActivity app, Dialog dialog) {
         super(app); this.app = app; this.dialog = dialog;
         project = RemoteModel.id(app.state, "project");
-        setOrientation(VERTICAL); pad(this,14,14); setMinimumHeight(dp(230));
+        setOrientation(VERTICAL); pad(this,14,14);
         setFocusableInTouchMode(true); setTag("timer-panel");
+        LinearLayout modes=row(app);
+        modes.setBackground(surface(0xff363636,Color.TRANSPARENT,7));
+        progressive=modeButton(modes,"Progressive",true);
+        countdown=modeButton(modes,"Countdown",false);
+        addView(modes,new LinearLayout.LayoutParams(-1,dp(32)));
+        gap(12);
         LinearLayout header = row(app);
         TextView title = label(app,"Timer",15,TEXT); title.setTypeface(bold);
         header.addView(title, new LinearLayout.LayoutParams(0,dp(30),1));
@@ -98,8 +109,9 @@ final class RemoteTimerPanel extends LinearLayout {
         header.addView(close,new LinearLayout.LayoutParams(dp(30),dp(30))); addView(header); gap(12);
         readout = label(app,"00:00:00",26,GREEN); readout.setTypeface(Typeface.create("monospace",Typeface.BOLD));
         readout.setGravity(Gravity.CENTER); readout.setBackground(display(5)); readout.setTag("timer-readout");
-        addView(readout,new LinearLayout.LayoutParams(-1,dp(42))); gap(12);
-        LinearLayout duration = row(app); String[] labels = {"Hours","Minutes","Seconds"};
+        addView(readout,new LinearLayout.LayoutParams(-1,dp(42)));
+        durationGap=new View(app);addView(durationGap,new LinearLayout.LayoutParams(1,dp(12)));
+        duration = row(app); String[] labels = {"Hours","Minutes","Seconds"};
         for (int index=0;index<3;index++) {
             if (index>0) { View gap = new View(app); duration.addView(gap,new LinearLayout.LayoutParams(dp(8),1)); }
             LinearLayout column = column(app);
@@ -134,6 +146,17 @@ final class RemoteTimerPanel extends LinearLayout {
         requestFocus();
     }
 
+    private Button modeButton(LinearLayout group,String title,boolean forward){
+        Button button=new Button(app,title,()->{
+            if(app.localTimer.running||app.localTimer.progressive==forward)return;
+            app.hideKeyboard(this);requestFocus();
+            app.remote.action("timerSetMode",null,forward?0:1);
+            refresh();
+        });
+        button.setTextSize(13);button.setPadding(0,0,0,0);
+        group.addView(button,new LinearLayout.LayoutParams(0,-1,1));
+        return button;
+    }
     private void gap(int height) { View gap = new View(app); addView(gap,new LinearLayout.LayoutParams(1,dp(height))); }
     void synchronizeFields() {
         int seconds = app.localTimer.targetSeconds;
@@ -146,21 +169,35 @@ final class RemoteTimerPanel extends LinearLayout {
         RemoteTimer timer = app.localTimer;
         if (timer.targetSeconds != lastTarget) synchronizeFields();
         if (timer.runID != lastRun) { lastRun=timer.runID; dismissConfirmation(); }
-        double seconds = timer.value(SystemClock.elapsedRealtime());
-        boolean expired = timer.running && seconds<=0;
-        readout.setText(RemoteTimer.formatted(seconds)); readout.setTextColor(expired?RED:GREEN);
+        long now=SystemClock.elapsedRealtime();
+        boolean expired=timer.expired(now);
+        boolean canControl=app.remote.connected&&app.remote.mode.equals("director")&&app.state.optJSONObject("timer")!=null;
+        int visibility=timer.progressive?GONE:VISIBLE;
+        duration.setVisibility(visibility); durationGap.setVisibility(visibility);
+        styleMode(progressive,timer.progressive,canControl&&!timer.running);
+        styleMode(countdown,!timer.progressive,canControl&&!timer.running);
+        readout.setText(RemoteTimer.formatted(timer.displaySeconds(now))); readout.setTextColor(expired?RED:GREEN);
         readout.setAlpha(expired && SystemClock.elapsedRealtime()%1000>=500?.25f:1);
         for (EditText field:fields) { field.setEnabled(!timer.running); field.setAlpha(timer.running?.35f:1); }
         toggle.setText(RemoteText.ui(timer.running?"Stop":"Start"));
         toggle.setTextColor(timer.running?TEXT:GREEN);
         toggle.setBackground(timer.running?surface(0xffa62525,RED,5):panel(5));
-        toggle.setEnabled(app.remote.connected && app.remote.mode.equals("director") && app.state != null && app.state.optJSONObject("timer")!=null);
+        toggle.setEnabled(canControl);
+    }
+    private void styleMode(Button button,boolean selected,boolean enabled){
+        if(button.getTag()==null||button.isSelected()!=selected){
+            button.setTag("timer-mode");
+            button.setSelected(selected);
+            button.setBackground(selected?surface(0xff626264,Color.TRANSPARENT,6):new ColorDrawable(Color.TRANSPARENT));
+        }
+        button.setEnabled(enabled);
     }
     void toggle() {
         for (EditText field:fields) if (field.hasFocus()) app.hideKeyboard(field);
         requestFocus();
         if (app.localTimer.running) { confirmStop(); return; }
-        app.remote.action("timerStart",null,targetSeconds(fields[0].getText().toString(),fields[1].getText().toString(),fields[2].getText().toString()));
+        if(app.localTimer.progressive)app.remote.action("timerStartProgressive",null,0);
+        else app.remote.action("timerStart",null,targetSeconds(fields[0].getText().toString(),fields[1].getText().toString(),fields[2].getText().toString()));
         synchronizeFields(); refresh();
     }
     static int targetSeconds(String hours,String minutes,String seconds) {

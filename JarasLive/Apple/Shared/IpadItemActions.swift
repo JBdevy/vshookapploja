@@ -16,6 +16,25 @@ import UniformTypeIdentifiers
 }
 @MainActor enum IpadItemContextMenu {
     static var commands: (UUID, Set<UUID>) -> [IpadItemMenuCommand] = { _, _ in [] }
+
+    static func presentTouchMenu(for item: UUID, selection: Set<UUID>, at point: CGPoint, in window: UIWindow) {
+        let actions = commands(item, selection)
+        guard !actions.isEmpty, var presenter = window.rootViewController else { return }
+        while let presented = presenter.presentedViewController { presenter = presented }
+        guard !presenter.isBeingDismissed, !(presenter is UIAlertController) else { return }
+        let menu = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        for command in actions {
+            let action = UIAlertAction(title: command.title, style: command.destructive ? .destructive : .default) { _ in command.action() }
+            action.isEnabled = command.enabled
+            menu.addAction(action)
+        }
+        menu.addAction(UIAlertAction(title: JarasLocalization.string("Cancel"), style: .cancel))
+        if let popover = menu.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(origin: presenter.view.convert(point, from: window), size: CGSize(width: 1, height: 1))
+        }
+        presenter.present(menu, animated: true)
+    }
 }
 @MainActor struct IpadItemMenuAnchor: UIViewRepresentable {
     let id: UUID
@@ -36,61 +55,20 @@ import UniformTypeIdentifiers
     final class WeakAnchor { weak var view: IpadItemMenuAnchorView?; init(_ view: IpadItemMenuAnchorView) { self.view = view } }
 }
 
-@MainActor final class IpadItemMenuAnchorView: UIView, UIContextMenuInteractionDelegate, UIEditMenuInteractionDelegate {
+@MainActor final class IpadItemMenuAnchorView: UIView, UIEditMenuInteractionDelegate {
     static var anchors: [UUID: IpadItemMenuAnchor.WeakAnchor] = [:]
     var item: UUID?
     var selection: Set<UUID> = []
     private lazy var editMenu = UIEditMenuInteraction(delegate: self)
     private var menuCommands: [IpadItemMenuCommand] = []
-    private let previewPoint = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        previewPoint.isUserInteractionEnabled = false
-        addSubview(previewPoint)
-        addInteraction(UIContextMenuInteraction(delegate: self))
-        let gate = IpadItemMenuDelay()
-        addGestureRecognizer(gate)
-        for recognizer in gestureRecognizers ?? [] where recognizer !== gate {
-            recognizer.require(toFail: gate)
-        }
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    // The header controls and secondary mouse gestures have their own input handlers.
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        point.y >= GridSelectionItem.headerHeight && event?.buttonMask.contains(.secondary) != true
-            && super.point(inside: point, with: event)
-    }
+    // Touches are resolved once by the timeline, including compact items and their headers.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
 
     func unregister() {
         if let item, Self.anchors[item]?.view === self { Self.anchors.removeValue(forKey: item) }
         item = nil
     }
 
-    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
-                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        guard let item else { return nil }
-        let actions = IpadItemContextMenu.commands(item, selection)
-        guard !actions.isEmpty else { return nil }
-        previewPoint.center = location
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in UIMenu(children: actions.map(\.menuAction)) }
-    }
-    private func touchPreview() -> UITargetedPreview {
-        let parameters = UIPreviewParameters()
-        parameters.backgroundColor = .clear
-        parameters.shadowPath = UIBezierPath()
-        return UITargetedPreview(view: previewPoint, parameters: parameters)
-    }
-    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
-                                highlightPreviewForItemWithIdentifier identifier: NSCopying) -> UITargetedPreview? { touchPreview() }
-    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
-                                dismissalPreviewForItemWithIdentifier identifier: NSCopying) -> UITargetedPreview? { touchPreview() }
-    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
-                                previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? { touchPreview() }
-    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
-                                previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? { touchPreview() }
     static func presentPointerMenu(for item: UUID, selection: Set<UUID>, windowPosition: CGPoint) -> Bool {
         guard let view = anchors[item]?.view, let window = view.window, window.isKeyWindow else { return false }
         return view.presentMenu(selection: selection, at: view.convert(windowPosition, from: window))
@@ -114,37 +92,6 @@ import UniformTypeIdentifiers
             return view.bounds.contains(touch.location(in: view))
         }
     }
-}
-
-/// Let UIKit present its standard vertical context menu only after a stationary hold.
-/// Ending or moving early rejects the menu for this touch without cancelling grid input.
-private final class IpadItemMenuDelay: UIGestureRecognizer {
-    private var timer: Timer?
-    private var start = CGPoint.zero
-    override init(target: Any?, action: Selector?) {
-        super.init(target: target, action: action)
-        allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.pencil.rawValue)]
-        cancelsTouchesInView = false
-        delaysTouchesBegan = false
-        delaysTouchesEnded = false
-    }
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let touch = touches.first, timer == nil else { state = .ended; return }
-        start = touch.location(in: view)
-        let timeout = Timer(timeInterval: 2.5, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { if let self, self.state == .possible { self.state = .failed } }
-        }
-        timer = timeout
-        RunLoop.main.add(timeout, forMode: .common)
-    }
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let point = touches.first?.location(in: view) else { return }
-        if hypot(point.x - start.x, point.y - start.y) > 8 { state = .ended }
-    }
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { state = .ended }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .cancelled }
-    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { other.view === view }
-    override func reset() { timer?.invalidate(); timer = nil; super.reset() }
 }
 
 /// Context actions use the same project mutations and offline rendering as macOS.

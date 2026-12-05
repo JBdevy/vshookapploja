@@ -30,8 +30,9 @@ public class RemoteVinhetasTest {
   assertTrue(master.pan instanceof RemoteWidgets.PanKnob);
   assertEquals(master.controls.indexOfChild(master.mute)-1,master.controls.indexOfChild(master.pan));
   assertEquals("",app.repeat.getText().toString());
-  assertNull(master.iconView.getParent());assertEquals("repeat",app.repeat.icon);assertTrue(app.railButtons.get("parts").getLayoutParams().width>RemoteWidgets.dp(34));
+  assertSame(master.volume,master.line.getChildAt(0));assertEquals("repeat",app.repeat.icon);assertTrue(app.railButtons.get("parts").getLayoutParams().width>RemoteWidgets.dp(34));
   LinearLayout transportPanel=(LinearLayout)app.transport.getChildAt(0);
+  assertEquals(RemoteWidgets.dp(52),transportPanel.getChildAt(1).getLayoutParams().height);
   assertTrue(transportPanel.getChildAt(transportPanel.getChildCount()-1).getClass().getSimpleName().equals("SongProgressView"));
  }
  static boolean isDescendant(View child,View ancestor){for(android.view.ViewParent p=child.getParent();p!=null;p=p.getParent())if(p==ancestor)return true;return false;}

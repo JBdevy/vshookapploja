@@ -6,11 +6,10 @@ import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.LruCache;
 import org.json.JSONObject;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import static com.hookdeveloper.catlive.remote.RemoteWidgets.*;
 
-/** Draws the host overview or the placeholder used while it is loading. */
+/** Draws decoded host peaks in the visible part of each clip. */
 final class RemoteItemDrawing {
  final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
  final GradientDrawable muteButton=trackButtonSurface(0xffff3b30,false);
@@ -23,19 +22,21 @@ final class RemoteItemDrawing {
   hostWaveforms=next;
   waves.evictAll();
  }
- static int seed(String id){int seed=0;for(byte c:id.toUpperCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8))seed=(seed+(c&255))%997;return seed;}
- static double amplitude(int seed,double fraction){double phase=fraction*300+seed;return .12+.78*Math.abs(Math.sin(phase*.37)*Math.cos(phase*.13));}
+ private final Path emptyWaveform = new Path();
  float headerHeight(RectF box){return Math.min(box.height(),36.4f*density);}
  RectF muteRect(RectF box){return new RectF(box.left+3*density,box.top,Math.min(box.right,box.left+39.4f*density),box.top+headerHeight(box));}
- Path waveform(String id,float width,float height,double sourceFraction,double visibleFraction){
-  String key=id.toUpperCase(Locale.ROOT)+"|"+width+"|"+height+"|"+density+"|"+sourceFraction+"|"+visibleFraction;
+ Path waveform(String id,float width,float height,double sourceFraction,double visibleFraction,double gain){
+  String item=id.toLowerCase(Locale.ROOT);
+  byte[] peaks=hostWaveforms.get(item);
+  if(peaks==null || peaks.length==0 || !(gain>0) || !Double.isFinite(gain))return emptyWaveform;
+  String key=item+"|"+width+"|"+height+"|"+density+"|"+sourceFraction+"|"+visibleFraction+"|"+gain;
   Path found=waves.get(key);if(found!=null)return found;
-  Path path=new Path();int count=Math.max(1,(int)(width/(3*density))),seed=seed(id);
-  byte[] peaks=hostWaveforms.get(id.toLowerCase(Locale.ROOT));
+  Path path=new Path();int count=Math.max(1,(int)(width/(3*density)));
   double span=visibleFraction/count;
   for(int i=0;i<count;i++){
    double fraction=sourceFraction+i*span;
-   double level=peaks==null?amplitude(seed,fraction):peakAmplitude(peaks,fraction,span);
+   double level=Math.min(1,gain*peakAmplitude(peaks,fraction,span));
+   if(level<=0)continue;
    float h=(float)(height*level),x=i*3*density;
    path.addRect(x,(height-h)/2,x+1.5f*density,(height+h)/2,Path.Direction.CW);
   }
@@ -70,7 +71,7 @@ final class RemoteItemDrawing {
   if(available>0){String title=TextUtils.ellipsize(clip.optString("name"),new TextPaint(paint),available,TextUtils.TruncateAt.END).toString();canvas.drawText(title,titleX,box.top+header/2-(paint.ascent()+paint.descent())/2,paint);}
   }
   float waveHeight=box.height()-header;
-  if(waveHeight>0){paint.setColor(silenced?0xff808080:inverted?color:alpha(name,.75f));canvas.save();canvas.translate(box.left,box.top+header);canvas.clipRect(0,0,box.width(),waveHeight);canvas.drawPath(waveform(RemoteModel.id(clip,"id"),box.width(),waveHeight,sourceFraction,visibleFraction),paint);canvas.restore();}
+  if(waveHeight>0){paint.setColor(silenced?0xff3b3b3b:inverted?color:alpha(name,.75f));canvas.save();canvas.translate(box.left,box.top+header);canvas.clipRect(0,0,box.width(),waveHeight);canvas.drawPath(waveform(RemoteModel.id(clip,"id"),box.width(),waveHeight,sourceFraction,visibleFraction,clip.optDouble("gain",1)),paint);canvas.restore();}
   canvas.restore();paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(.6f*density);paint.setColor(alpha(color,.75f));RectF border=new RectF(box);border.inset(.3f*density,.3f*density);canvas.drawRoundRect(border,radius,radius,paint);paint.setStyle(Paint.Style.FILL);
  }
 }

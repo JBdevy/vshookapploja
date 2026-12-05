@@ -3,6 +3,11 @@ import android.content.res.Configuration;import android.view.*;import android.wi
 @RunWith(RobolectricTestRunner.class) @Config(sdk=31,qualifiers="w393dp-h851dp-port")
 public class RemoteViewTest {
  ActivityController<MainActivity> controller;MainActivity app;
+ private static void assertInlineIcon(TextView view){
+  assertTrue(view.getText() instanceof android.text.Spanned);
+  android.text.Spanned text=(android.text.Spanned)view.getText();
+  assertEquals(1,text.getSpans(0,text.length(),android.text.style.ImageSpan.class).length);
+ }
  @Before public void start(){controller=Robolectric.buildActivity(MainActivity.class).setup();app=controller.get();}
  @After public void close(){controller.pause().stop().destroy();}
  JSONObject state()throws Exception{return new JSONObject(new String(getClass().getResourceAsStream("/remote-state.json").readAllBytes(),StandardCharsets.UTF_8));}
@@ -12,6 +17,7 @@ public class RemoteViewTest {
  public void tabletBpmTapsAndLongPressAreIndependent() throws Exception { checkTempoGestures(); }
  private void checkTempoGestures() throws Exception {
   connect("director");
+  View tempoTarget=app.tabletLayout()?(View)app.bpm.getParent():app.bpm;
   java.util.List<JSONObject> commands = new java.util.ArrayList<>();
   app.remote.listener = new RemoteSession.Listener() {
    public void onChanged() {}
@@ -19,11 +25,11 @@ public class RemoteViewTest {
    public void onLocalCommand(JSONObject command) { commands.add(command); }
   };
   app.state.put("playing", false).put("paused", false).put("subPlaying", false).put("recording", false);
-  app.bpm.performClick();
+  tempoTarget.performClick();
   Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500));
   app.state.put("paused", true);
   double beforeTap = android.os.SystemClock.elapsedRealtimeNanos() / 1_000_000_000.0;
-  app.bpm.performClick();
+  tempoTarget.performClick();
   double afterTap = android.os.SystemClock.elapsedRealtimeNanos() / 1_000_000_000.0;
   assertEquals(2, commands.size());
   assertEquals("tapTempo", commands.get(0).getString("action"));
@@ -35,15 +41,15 @@ public class RemoteViewTest {
   assertTrue(timestamp > commands.get(0).getDouble("value"));
   for (String field : new String[]{"playing", "subPlaying", "recording"}) {
    app.state.put(field, true);
-   app.bpm.performClick();
+   tempoTarget.performClick();
    app.state.put(field, false);
   }
-  assertTrue(app.bpm.performLongClick());
+  assertTrue(tempoTarget.performLongClick());
   assertTrue(app.activeDialog.isShowing());
   app.activeDialog.dismiss();
   assertEquals(2, commands.size());
-  ViewGroup group = (ViewGroup) app.bpm.getParent();
-  int middle = group.indexOfChild(app.bpm);
+  ViewGroup group = (ViewGroup) tempoTarget.getParent();
+  int middle = group.indexOfChild(tempoTarget);
   group.getChildAt(middle - 1).performClick();
   group.getChildAt(middle + 1).performClick();
   assertEquals(4, commands.size());
@@ -177,12 +183,14 @@ public class RemoteViewTest {
   app.choose("tp2");assertNotNull(app.tp);assertNotNull(app.setlistScroll);assertNull(app.play);assertNull(app.trackColumn);
   assertEquals(LinearLayout.HORIZONTAL,app.observerPanes.getOrientation());
   RemoteTeleprompter prompter=app.tp;ScrollView repertoire=app.setlistScroll;
-  assertEquals(.70f,((LinearLayout.LayoutParams)prompter.getLayoutParams()).weight,.001f);
+  View prompterPane = (View) prompter.getParent();
+  assertSame(app.observerPanes, prompterPane.getParent());
+  assertEquals(.70f,((LinearLayout.LayoutParams)prompterPane.getLayoutParams()).weight,.001f);
   Configuration portrait=new Configuration(app.getResources().getConfiguration());portrait.orientation=Configuration.ORIENTATION_PORTRAIT;portrait.screenWidthDp=800;portrait.screenHeightDp=1280;
   controller.configurationChange(portrait);
   assertEquals("tp2",app.panel);assertSame(prompter,app.tp);assertSame(repertoire,app.setlistScroll);
   assertEquals(LinearLayout.VERTICAL,app.observerPanes.getOrientation());assertEquals(LinearLayout.VERTICAL,app.observerHeaderDisplays.getOrientation());
-  assertEquals(.60f,((LinearLayout.LayoutParams)prompter.getLayoutParams()).weight,.001f);
+  assertEquals(.60f,((LinearLayout.LayoutParams)prompterPane.getLayoutParams()).weight,.001f);
   Configuration landscape=new Configuration(portrait);landscape.orientation=Configuration.ORIENTATION_LANDSCAPE;landscape.screenWidthDp=1280;landscape.screenHeightDp=800;
   controller.configurationChange(landscape);
   assertSame(prompter,app.tp);assertSame(repertoire,app.setlistScroll);assertEquals(LinearLayout.HORIZONTAL,app.observerPanes.getOrientation());
@@ -199,6 +207,7 @@ public class RemoteViewTest {
   assertSame(app.railButtons.get("mixer"),app.rail.getChildAt(0));
   assertSame(app.railButtons.get("parts"),app.rail.getChildAt(1));
   assertSame(app.railButtons.get("vinhetas"),app.rail.getChildAt(2));
+  assertFalse(app.railButtons.containsKey("grid"));
   assertEquals("Track Mixer",app.railButtons.get("mixer").getText().toString());
   assertEquals("Parts",app.railButtons.get("parts").getText().toString());
   assertEquals("Pads",app.railButtons.get("vinhetas").getText().toString());
@@ -228,21 +237,23 @@ public class RemoteViewTest {
   app.root.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
       View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
   app.root.layout(0,0,width,height);
-  View tempo=(View)app.bpm.getParent();
+  View tempo=(View)app.bpm.getParent().getParent();
   View tuner=(View)app.pitch.getParent();
-  assertEquals(RemoteWidgets.dp(200),tempo.getWidth(),2);
-  assertEquals(RemoteWidgets.dp(132),tuner.getWidth(),2);
+  assertEquals(RemoteWidgets.dp(208),tempo.getWidth(),2);
+  android.widget.TextView tunerLabel=(android.widget.TextView)((ViewGroup)tuner).getChildAt(0);
+  assertEquals(RemoteWidgets.dp(101)+(int)Math.ceil(tunerLabel.getPaint().measureText("Tuner")),tuner.getWidth(),2);
   assertEquals("play",app.play.icon);
-  assertNotNull("The icon-only Play button needs a centered foreground drawable", app.play.getForeground());
+  assertInlineIcon(app.play);
   assertEquals("Play", app.play.getContentDescription());
   app.state.put("playing",true);
   app.refresh();
   assertEquals("stop",app.play.icon);
-  assertNotNull(app.play.getForeground());
+  assertInlineIcon(app.play);
   app.state.put("playing",false);
   app.refresh();
   assertEquals("fadeout",app.fadeoutControl.icon);
   assertEquals("Fadeout",app.fadeoutControl.caption);
+  assertInlineIcon(app.fadeoutControl);
   assertEquals(RemoteWidgets.dp(44),((ViewGroup)tempo).getChildAt(0).getWidth());
   assertEquals(RemoteWidgets.dp(44),((ViewGroup)tempo).getChildAt(2).getWidth());
   assertTrue(app.bpm.getWidth()>=RemoteWidgets.dp(70));
@@ -302,13 +313,24 @@ public class RemoteViewTest {
   assertEquals(RemoteWidgets.dp((float)app.layout.height(id)),app.trackRows.get(id).getLayoutParams().height);
   double resized=app.layout.height(id);app.onChanged();assertEquals(resized,app.layout.height(id),.001);
   assertEquals(app.layout.heightScale,app.getPreferences(0).getFloat("trackHeightScale",0),.001);
-  app.resizeTrackHeight(.01);assertEquals(76,app.layout.height(id),0);assertEquals(View.VISIBLE,app.trackRows.get(id).controls.getVisibility());assertEquals(View.VISIBLE,app.trackRows.get(id).line.getVisibility());assertEquals(View.VISIBLE,app.trackRows.get(id).title.getVisibility());
+  app.resizeTrackHeight(.01);assertEquals(84,app.layout.height(id),0);assertEquals(View.VISIBLE,app.trackRows.get(id).controls.getVisibility());assertEquals(View.VISIBLE,app.trackRows.get(id).line.getVisibility());assertEquals(View.VISIBLE,app.trackRows.get(id).title.getVisibility());
   MainActivity.TrackRow row=app.trackRows.get(id);
   assertEquals(RemoteText.ui("Patch"),((TextView)row.controls.getChildAt(0)).getText().toString());
   assertSame(row.pan,row.controls.getChildAt(1));
   assertSame(row.mute,row.controls.getChildAt(2));
   assertSame(row.solo,row.controls.getChildAt(3));
+  assertEquals(RemoteWidgets.dp(32),row.controls.getLayoutParams().height);
+  assertEquals(RemoteWidgets.dp(28),row.volume.getLayoutParams().height);
+  assertTrue(row.line.getChildAt(0) instanceof android.widget.Space);
+  assertEquals(RemoteWidgets.dp(40),row.line.getChildAt(0).getLayoutParams().width);
+  assertSame(row.volume,row.line.getChildAt(1));
   app.resizeTrackHeight(100);assertEquals(3,app.layout.heightScale,0);assertEquals(View.VISIBLE,app.trackRows.get(id).controls.getVisibility());
+  row.measure(View.MeasureSpec.makeMeasureSpec(RemoteWidgets.dp(308),View.MeasureSpec.EXACTLY),
+      View.MeasureSpec.makeMeasureSpec(row.getLayoutParams().height,View.MeasureSpec.EXACTLY));
+  row.layout(0,0,row.getMeasuredWidth(),row.getMeasuredHeight());
+  assertEquals(row.strip.getPaddingTop(),row.controls.getTop());
+  assertEquals(row.controls.getBottom(),row.line.getTop());
+  assertEquals(row.strip.getHeight()-row.strip.getPaddingBottom(),row.title.getBottom());
   app.choose("mixer");assertTrue(app.mixerScroll instanceof RemoteTrackScrollView);assertEquals(3,app.layout.heightScale,0);
  }
 

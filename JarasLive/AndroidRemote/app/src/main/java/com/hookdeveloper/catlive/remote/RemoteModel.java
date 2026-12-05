@@ -99,7 +99,7 @@ final class RemoteModel {
     }
     static final class LayoutCache {
         double heightScale=1;
-        private static final double DEFAULT_LANE_HEIGHT=86,MINIMUM_ROW_HEIGHT=76;
+        private static final double DEFAULT_LANE_HEIGHT=86,MINIMUM_ROW_HEIGHT=84;
         static double boundedScale(double value){return Double.isFinite(value)?Math.max(MINIMUM_ROW_HEIGHT/DEFAULT_LANE_HEIGHT,Math.min(3,value)):1;}
         void resize(double value){heightScale=boundedScale(value);for(TrackLayout entry:ordered)updateHeight(entry);}
         void updateHeight(TrackLayout entry){

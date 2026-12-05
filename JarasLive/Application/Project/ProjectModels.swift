@@ -267,7 +267,7 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
     public var stackedStems: Bool? = nil
     public var hiddenMixerComponents: Int? = nil
     public var supportsMixerComponents: Bool { kind == .standard && role.rawValue != "vinhetas" }
-    public var allowsCompactMixerHeight: Bool { kind == .standard || kind == .programChange || kind == .click || kind.isTeleprompter }
+    public var allowsCompactMixerHeight: Bool { kind == .standard || kind == .programChange || kind == .click || kind == .chords || kind.isTeleprompter }
     public var availableMixerComponents: [TrackMixerComponent] {
         supportsMixerComponents ? TrackMixerComponent.allCases.filter { $0 != .vuMeter } : []
     }
@@ -404,9 +404,19 @@ public enum TrackHeightGeometry {
     public static let teleprompterButtonsTop = 2.0
     public static let teleprompterButtonHeight = 22.0
     public static let teleprompterFaderTop = teleprompterButtonsTop + teleprompterButtonHeight + 6
-    public static func teleprompterFaderHeight(rowHeight: Double) -> Double {
-        let space = rowHeight - teleprompterFaderTop - 2
-        return space >= 16 ? min(22, space) : 0
+    public static let specialTrackControlsHeight = 40.0
+    public static func teleprompterLayout(rowHeight: Double, extraButtonHeight: Double = 0)
+        -> (showsButtons: Bool, faderTop: Double, faderHeight: Double) {
+        let railHeight = 20.0
+        let railTop = teleprompterFaderTop + extraButtonHeight
+        let nameHeight = 20.0
+        if rowHeight >= railTop + railHeight + nameHeight + 3 {
+            return (true, railTop, railHeight)
+        }
+        if rowHeight >= 34 {
+            return (false, rowHeight - railHeight - 1, railHeight)
+        }
+        return (false, 0, 0)
     }
     public static func laneLimits(count: Int, allowsCompactHeight: Bool = false, desktop: Bool = false) -> ClosedRange<Double> {
         let regular = desktop ? desktopMinimumLaneHeight : minimumLaneHeight

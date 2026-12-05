@@ -7,11 +7,11 @@ on:
       version:
         description: 'Versão pública'
         required: true
-        default: '2.06'
+        default: '2.07'
       build_number:
         description: 'Número da build'
         required: true
-        default: '1492'
+        default: '1506'
       upload_to_store:
         description: 'Enviar o IPA ao App Store Connect'
         type: boolean

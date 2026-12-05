@@ -1265,7 +1265,7 @@ struct ClipFXChainEditor: View {
     let clip: UUID
     let close: () -> Void
     @State private var selected: String?
-    @State private var adding = false
+    @State private var libraryVisible = true
     @AppStorage(JarasInterfaceTheme.preferenceKey) private var theme = JarasInterfaceTheme.defaultTheme
     @State private var libraryWidth = 310.0
     private var settings: NativeFXSettings { show.clipFXSettings(clip) }
@@ -1284,10 +1284,11 @@ struct ClipFXChainEditor: View {
                     .buttonStyle(.plain).jarasHelp("Close")
             }
             HStack(spacing: 12) {
-                if adding {
-                    ResizableWorkspaceLibrary(theme: theme, show: show, width: libraryWidth, maximumWidth: 385,
-                                     preferredWidth: $libraryWidth).frame(width: libraryWidth)
-                }
+                ResizableWorkspaceLibrary(theme: theme, show: show, width: libraryWidth, maximumWidth: 385,
+                                          preferredWidth: $libraryWidth, pluginsOnly: true)
+                    .frame(width: libraryWidth)
+                    .frame(width: libraryVisible ? libraryWidth : 0, alignment: .leading)
+                    .clipped().allowsHitTesting(libraryVisible).accessibilityHidden(!libraryVisible)
                 VStack(spacing: 8) {
                     ScrollView {
                         LazyVStack(spacing: 3) {
@@ -1318,7 +1319,8 @@ struct ClipFXChainEditor: View {
                         }
                     }
                     HStack {
-                        Button("Add") { adding = true }.frame(maxWidth: .infinity)
+                        Button(libraryVisible ? LocalizedStringKey("Hide") : LocalizedStringKey("Show")) { libraryVisible.toggle() }
+                            .frame(maxWidth: .infinity).accessibilityIdentifier("item-fx-library-toggle")
                         Button("Remove") {
                             if let selected { show.removeClipFX(clip, effect: selected) }
                         }.disabled(selected == nil).frame(maxWidth: .infinity)

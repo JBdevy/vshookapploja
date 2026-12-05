@@ -530,10 +530,10 @@ private struct TrackMixerNativePanelContent {
         var frames = TrackMixerHeightGeometry.frames(width: bounds.width, height: layoutHeight,
             meterWidth: meterWidth, standard: true, lowerTitle: true, controlsWidth: fittedWidth)
         if isTeleprompter {
+            let layout = TrackHeightGeometry.teleprompterLayout(rowHeight: height)
             frames[3].origin.y = TrackHeightGeometry.teleprompterButtonsTop
-            frames[3].size.height = TrackHeightGeometry.teleprompterButtonHeight
-            frames[4].origin.y = TrackHeightGeometry.teleprompterFaderTop
-            frames[4].size.height = TrackHeightGeometry.teleprompterFaderHeight(rowHeight: height)
+            frames[3].size.height = layout.showsButtons ? TrackHeightGeometry.teleprompterButtonHeight : 0
+            frames[4] = CGRect(x: 0, y: layout.faderTop, width: bounds.width, height: layout.faderHeight)
         } else if (expanded || canCollapse) && compactComponents {
             let start = max(48, bounds.width - 227 - fittedWidth)
             let top = TrackMixerHeightGeometry.controlTop(height: layoutHeight, groupHeight: 22)
@@ -546,6 +546,10 @@ private struct TrackMixerNativePanelContent {
         return (frames, expandedWidth)
     }
     func faderLayout(in volume: CGRect) -> (fader: CGRect, gain: CGRect, reclaimsPeakSpace: Bool) {
+        if isTeleprompter {
+            let width = min(MixerTrackIdentityLayout.maximumTrackFaderWidth, max(0, volume.width - 118))
+            return (CGRect(x: volume.maxX - 4 - width, y: volume.minY, width: width, height: volume.height), .zero, false)
+        }
         TrackMixerHeightGeometry.volumeControls(volume, hasPhase: phase != nil,
             minimumFaderStart: compactComponents ? volume.minX : 49)
     }
@@ -714,8 +718,10 @@ private final class TrackMixerNativePanelView: NSView {
         let topInset: CGFloat = configuration.isTeleprompter ? TrackHeightGeometry.teleprompterButtonsTop : 4
         let compactTop = min(topInset, max(0, (height - compactSide) / 2))
         let compactFrame = CGRect(x: end - compactWidth, y: compactTop, width: compactWidth, height: compactSide)
-        let buttons = expanded ? frames[3] : compactFrame
-        if titleFrame.intersects(buttons) {
+        let expandedButtonsVisible = configuration.isTeleprompter ? frames[3].height > 0 : expanded
+        let compactButtonsVisible = !configuration.isTeleprompter && !expanded
+        let buttons = expandedButtonsVisible ? frames[3] : compactFrame
+        if (expandedButtonsVisible || compactButtonsVisible) && titleFrame.intersects(buttons) {
             titleFrame.size.width = max(0, buttons.minX - titleFrame.minX - 3)
         }
 
@@ -762,9 +768,9 @@ private final class TrackMixerNativePanelView: NSView {
             ? compactFrame.width / compactScale : canCollapse ? configuration.compactButtonsWidth : expandedWidth
         let compactSize = CGSize(width: compactNaturalWidth, height: compactFrame.height / compactScale)
         placeButtons(expandedButtonBox, expandedButtons, frame: frames[3], naturalSize: expandedSize,
-                     visible: expanded)
+                     visible: expandedButtonsVisible)
         placeButtons(compactButtonBox, compactButtons, frame: compactFrame, naturalSize: compactSize,
-                     visible: !expanded)
+                     visible: compactButtonsVisible)
 
         volumeBox.acceptsInput = volumeVisible
         place(volumeBox, fader, visible: volumeVisible)
@@ -1684,7 +1690,29 @@ struct TrackMixerRow: View, Equatable {
         let titleColor = nameColor
         HStack(spacing: 0) {
             #if os(macOS)
-            continuousControls(title: track.name, color: titleColor, project: project)
+            if track.kind == .chords {
+                GeometryReader { geometry in
+                    Text(verbatim: track.name)
+                        .font(.jarasSystem(size: 11, weight: .semibold)).lineLimit(1)
+                        .foregroundStyle(Color(hex: titleColor))
+                        .padding(.leading, MixerTrackIdentityLayout.dividerX + 3)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        .padding(.bottom, 3)
+                    if geometry.size.height >= TrackHeightGeometry.specialTrackControlsHeight {
+                        Button("Adicionar") { if let item = show.addTextItem(track: track.id) { editTextItem(item) } }
+                            .buttonStyle(CompactTrackButtonStyle(width: 62))
+                            .trackControlSelectionExclusion().padding(4)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                }
+                .overlay {
+                    MixerTrackIdentityMarks(number: number, icon: nil, foreground: Color(hex: titleColor),
+                        numberForeground: usesStripe ? MixerTrackStyle.numberInk(track.color ?? JarasTheme.roleHex(track.role)) : nil,
+                        canEnlarge: false)
+                }
+            } else {
+                continuousControls(title: track.name, color: titleColor, project: project)
+            }
             #else
             if minimalHeight {
                 HStack(spacing: 3) {
@@ -2146,16 +2174,24 @@ struct MixerGroupGutter: View {
 
 struct MixerTrackNumberDivider: View {
     let gutterWidth: CGFloat
+    var columnWidth = MixerTrackIdentityLayout.dividerX
     var body: some View {
         Rectangle().fill(Color.black).frame(width: 1)
-            .offset(x: gutterWidth + MixerTrackIdentityLayout.dividerX)
+            .offset(x: gutterWidth + columnWidth)
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
 enum MixerTrackIdentityLayout {
+    #if os(iOS)
+    static let dividerX: CGFloat = 23
+    #else
     static let dividerX: CGFloat = 27
-    static let numberWidth: CGFloat = 24
+    #endif
+    static func numberColumnWidth(highestNumber: Int) -> CGFloat {
+        guard highestNumber >= 100 else { return dividerX }
+        return max(dividerX, 7 + CGFloat(String(highestNumber).count) * 7)
+    }
     static let iconSide: CGFloat = 16
     static let iconLeft: CGFloat = dividerX + 6
     static let inlineNameLeft = iconLeft + iconSide + 4
@@ -2164,12 +2200,13 @@ enum MixerTrackIdentityLayout {
     static func iconIsInline(rowHeight: CGFloat, canEnlarge: Bool) -> Bool {
         !canEnlarge || rowHeight < height + 1 + 2 * iconPadding + iconSide
     }
-    static func nameLeading(rowHeight: CGFloat, canEnlarge: Bool, showsIcon: Bool = true) -> CGFloat {
-        showsIcon && iconIsInline(rowHeight: rowHeight, canEnlarge: canEnlarge) ? inlineNameLeft : dividerX + 3
+    static func nameLeading(rowHeight: CGFloat, canEnlarge: Bool, showsIcon: Bool = true, columnWidth: CGFloat = dividerX) -> CGFloat {
+        columnWidth + (showsIcon && iconIsInline(rowHeight: rowHeight, canEnlarge: canEnlarge) ? inlineNameLeft - dividerX : 3)
     }
     static let height: CGFloat = 20
 
-    static func iconFrame(in size: CGSize, controlsBottom: CGFloat, canEnlarge: Bool, adjacentFader: () -> CGRect = { .null }) -> CGRect {
+    static func iconFrame(in size: CGSize, controlsBottom: CGFloat, canEnlarge: Bool, columnWidth: CGFloat = dividerX, adjacentFader: () -> CGRect = { .null }) -> CGRect {
+        let iconLeft = columnWidth + (Self.iconLeft - dividerX)
         let side = min(iconSide, max(0, size.height - 2))
         let bottom = max(0, size.height - 1 - min(height, size.height))
         let inline = CGRect(x: iconLeft, y: bottom + (min(height, size.height) - side) / 2, width: side, height: side)
@@ -2194,6 +2231,7 @@ enum MixerTrackIdentityLayout {
 
 struct MixerTrackIdentityMarks: View {
     let number: Int
+    var columnWidth = MixerTrackIdentityLayout.dividerX
     let icon: String?
     let foreground: Color
     var numberForeground: Color? = nil
@@ -2207,7 +2245,7 @@ struct MixerTrackIdentityMarks: View {
             let size = geometry.size
             let h = min(MixerTrackIdentityLayout.height, max(0, size.height - 1))
             let midY = max(0, size.height - h / 2 - 1)
-            let frame = MixerTrackIdentityLayout.iconFrame(in: size, controlsBottom: controlsBottom, canEnlarge: canEnlarge) {
+            let frame = MixerTrackIdentityLayout.iconFrame(in: size, controlsBottom: controlsBottom, canEnlarge: canEnlarge, columnWidth: columnWidth) {
                 if let faderAnchor {
                     let fader = geometry[faderAnchor]
                     let left = buttonsAnchor.map { min(fader.minX, geometry[$0].minX) } ?? fader.minX
@@ -2215,7 +2253,7 @@ struct MixerTrackIdentityMarks: View {
                 }
                 return adjacentFader?(size) ?? .null
             }
-            MixerTrackIdentityFace(number: number, numberColor: numberForeground ?? foreground,
+            MixerTrackIdentityFace(number: number, numberWidth: columnWidth - 3, numberColor: numberForeground ?? foreground,
                 numberHeight: h, numberCenterY: midY, icon: icon, frame: frame).equatable()
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
@@ -2225,6 +2263,7 @@ struct MixerTrackIdentityMarks: View {
 // and artwork when their geometry relative to the row is unchanged.
 private struct MixerTrackIdentityFace: View, Equatable {
     let number: Int
+    let numberWidth: CGFloat
     let numberColor: Color
     let numberHeight, numberCenterY: CGFloat
     let icon: String?
@@ -2235,8 +2274,8 @@ private struct MixerTrackIdentityFace: View, Equatable {
             Text(verbatim: String(format: "%02d", number))
                 .font(.jarasSystem(size: 11, weight: .semibold)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.72).foregroundStyle(numberColor)
-                .frame(width: MixerTrackIdentityLayout.numberWidth, height: numberHeight, alignment: .leading)
-                .position(x: 4 + MixerTrackIdentityLayout.numberWidth / 2, y: numberCenterY)
+                .frame(width: numberWidth, height: numberHeight, alignment: .leading)
+                .position(x: 4 + numberWidth / 2, y: numberCenterY)
             if let icon {
                 TrackIconDisplay(id: icon).foregroundStyle(.white)
                     .frame(width: frame.width, height: frame.height).position(x: frame.midX, y: frame.midY)
@@ -2753,21 +2792,22 @@ struct TeleprompterTrackButtons: View {
     let openPatch: (() -> Void)?
     let addText: (() -> Void)?
     let addLyrics: (() -> Void)?
+    var patchScale: CGFloat = 1
 
     var body: some View {
         GeometryReader { bounds in
             let count = (addText == nil ? 0 : 1) + (addLyrics == nil ? 0 : 1)
-            let patchWidth: CGFloat = openPatch == nil ? 0 : min(34, bounds.size.width)
+            let patchWidth: CGFloat = openPatch == nil ? 0 : min(34 * patchScale, bounds.size.width)
             let spacing = CGFloat(max(0, count + (openPatch == nil ? 0 : 1) - 1)) * 3
             let width = min(100, max(0, (bounds.size.width - patchWidth - spacing) / CGFloat(max(1, count))))
             let height = min(22, bounds.size.height)
             HStack(spacing: 3) {
-                if let openPatch { button("Patch", width: patchWidth, height: height, action: openPatch) }
+                if let openPatch { button("Patch", width: patchWidth / patchScale, height: height, action: openPatch).nativeMixerButtonSize(patchScale) }
                 if let addText { button(Self.textTitle, width: width, height: height, action: addText) }
                 if let addLyrics { button(Self.lyricsTitle, width: width, height: height, action: addLyrics) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-        }.frame(maxHeight: 22)
+        }.frame(maxHeight: 22 * patchScale)
     }
 
     private func button(_ title: String, width: CGFloat, height: CGFloat, action: @escaping () -> Void) -> some View {
@@ -4596,8 +4636,48 @@ struct FooterMixerPanel: View {
     }
 }
 
+#if os(iOS)
+/// Scale the visible face and its actual layout and touch bounds together.
+private struct NativeMixerButtonLayout: Layout {
+    let scale: CGFloat
+    private func unscaled(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        ProposedViewSize(width: proposal.width.map { $0 / scale }, height: proposal.height.map { $0 / scale })
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let size = child.sizeThatFits(unscaled(proposal))
+        return CGSize(width: size.width * scale, height: size.height * scale)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: unscaled(ProposedViewSize(bounds.size)))
+    }
+}
+#endif
+enum NativeMixerSizing {
+    #if os(iOS)
+    static let controlScale: CGFloat = 1.275
+    #else
+    static let controlScale: CGFloat = 1
+    #endif
+}
+
+extension View {
+    @ViewBuilder func nativeMixerButtonSize(_ scale: CGFloat = NativeMixerSizing.controlScale) -> some View {
+        #if os(iOS)
+        if scale == 1 { self }
+        else { NativeMixerButtonLayout(scale: scale) { self.scaleEffect(scale, anchor: .topLeading) } }
+        #else
+        self
+        #endif
+    }
+}
+
 private enum FooterMixerMetrics {
+    #if os(iOS)
+    static let width: CGFloat = 2 * FooterMixerStripLayout.contentInset + (83 - 2 * FooterMixerStripLayout.contentInset) * NativeMixerSizing.controlScale
+    #else
     static let width: CGFloat = 83
+    #endif
     static let masterWidth: CGFloat = width * 1.25
     static let toolbarHeight: CGFloat = 30
     static let faderControlWidth: CGFloat = 66
@@ -5308,7 +5388,7 @@ private struct TrackInspectorItemControls: View {
     @Environment(\.openClipFXChain) private var openFX
     let selection: Set<UUID>
     private enum Field: Hashable { case volume, pan, tuner, channels, bpm }
-    @State private var expanded = true
+    @Binding var expanded: Bool
     @State private var adjusted: Set<Field> = []
     @State private var field: Field?
     @State private var input = ""
@@ -5316,7 +5396,8 @@ private struct TrackInspectorItemControls: View {
 
     @ObservedObject private var updates: ShowPresentationObserver
 
-    init(show: ShowController, selection: Set<UUID>) {
+    init(show: ShowController, selection: Set<UUID>, expanded: Binding<Bool>) {
+        _expanded = expanded
         self.show = show
         self.selection = selection
         _updates = ObservedObject(wrappedValue: show.presentationObserver)
@@ -5675,18 +5756,59 @@ private struct FocusMixerStrips: View {
     let show: ShowController
     let state: FooterMixerRenderState
     @State private var itemSelection: Set<UUID> = []
+    @State private var inspectorExpanded = true
+
+    #if os(iOS)
+    @State private var inspectorHeight: CGFloat = 48
+    private struct InspectorHeight: PreferenceKey {
+        static let defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+    }
+    #endif
+
+    private var inspector: some View {
+        TrackInspectorItemControls(show: show, selection: itemSelection, expanded: $inspectorExpanded)
+            .padding(.horizontal, 6)
+    }
 
     var body: some View {
+        GeometryReader { full in
+            content(totalHeight: full.size.height)
+        }
+        .onReceive(show.gridItemSelectionChanges) { itemSelection = $0 }
+        .padding(.top, 6)
+        .background(theme.panel)
+        .accessibilityIdentifier("focus-mixer")
+    }
+
+    private func content(totalHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
-            TrackInspectorItemControls(show: show, selection: itemSelection)
-                .padding(.horizontal, 6)
+            #if os(iOS)
+            ScrollView(.vertical) {
+                inspector.fixedSize(horizontal: false, vertical: true)
+                    .background { GeometryReader { proxy in
+                        Color.clear.preference(key: InspectorHeight.self, value: proxy.size.height)
+                    } }
+            }
+            .frame(height: min(inspectorHeight, max(32, totalHeight - 165)))
+            .onPreferenceChange(InspectorHeight.self) { height in
+                if height > 0 && height != inspectorHeight { inspectorHeight = height }
+            }
+            #else
+            inspector
+            #endif
             GeometryReader { geometry in
                 let viewportHeight = max(0, geometry.size.height - 12)
+                #if os(iOS)
+                let panOnly = inspectorExpanded && !itemSelection.isEmpty && viewportHeight < FooterMixerStripLayout.focusedMinimumHeight
+                #else
+                let panOnly = false
+                #endif
                 ScrollView(.vertical) {
                     HStack(spacing: 0) {
                         if let track = state.tracks.first {
                             FooterMixerStrip(show: show, track: track, selection: state.selection,
-                                active: true, number: state.trackNumbers[track.id], focused: true,
+                                active: true, number: state.trackNumbers[track.id], focused: true, focusPanOnly: panOnly,
                                 busSources: state.busSources[track.id] ?? [], sendTargets: state.sendTargets[track.id] ?? [:])
                                 .equatable()
                                 .id(track.id)
@@ -5701,18 +5823,14 @@ private struct FocusMixerStrips: View {
                             #endif
                         }
                         FooterMixerStrip(masterState: state, show: show, track: nil, selection: [],
-                            active: true, focused: true).equatable()
+                            active: true, focused: true, focusPanOnly: panOnly).equatable()
                     }
-                    .frame(height: max(FooterMixerStripLayout.focusedMinimumHeight, viewportHeight))
+                    .frame(height: panOnly ? viewportHeight : max(FooterMixerStripLayout.focusedMinimumHeight, viewportHeight))
                     .padding(6)
                 }
                 .jarasHideScrollIndicators()
             }
         }
-        .onReceive(show.gridItemSelectionChanges) { itemSelection = $0 }
-        .padding(.top, 6)
-        .background(theme.panel)
-        .accessibilityIdentifier("focus-mixer")
     }
 }
 /// Scalar edits replace only their own native hosting root. Track presentations
@@ -6813,7 +6931,7 @@ private struct FooterMixerStrip: View, Equatable {
         let sameSelection = lhs.selection == rhs.selection ||
             (lhs.track.map { !lhs.selection.contains($0.id) } ?? true) &&
             (rhs.track.map { !rhs.selection.contains($0.id) } ?? true)
-        return lhs.show === rhs.show && lhs.track == rhs.track && sameSelection && lhs.active == rhs.active && lhs.masterState == rhs.masterState && lhs.showsInstrumentIcons == rhs.showsInstrumentIcons && lhs.number == rhs.number && lhs.focused == rhs.focused && lhs.wide == rhs.wide && lhs.componentMask == rhs.componentMask && lhs.busSources == rhs.busSources && lhs.sendTargets == rhs.sendTargets
+        return lhs.show === rhs.show && lhs.track == rhs.track && sameSelection && lhs.active == rhs.active && lhs.masterState == rhs.masterState && lhs.showsInstrumentIcons == rhs.showsInstrumentIcons && lhs.number == rhs.number && lhs.focused == rhs.focused && lhs.focusPanOnly == rhs.focusPanOnly && lhs.wide == rhs.wide && lhs.componentMask == rhs.componentMask && lhs.busSources == rhs.busSources && lhs.sendTargets == rhs.sendTargets
     }
     let show: ShowController
     let track: Track?
@@ -6822,6 +6940,7 @@ private struct FooterMixerStrip: View, Equatable {
     var showsInstrumentIcons = false
     var number: Int? = nil
     var focused = false
+    var focusPanOnly = false
     var wide = false
     var componentMask = 0
     var busSources: [FooterRoutingChannel] = []
@@ -6973,31 +7092,31 @@ private struct FooterMixerStrip: View, Equatable {
             if shows(.mute) {
                 Button("M") { toggleMixerSwitch(.mute) }
                     .buttonStyle(CompactTrackButtonStyle(activeColor: (track?.mute ?? (show.snapshot.project.masterMute == true)) ? .red : nil))
-                    .modifier(MappingRightClick(track: id, command: "mute")).jarasHelp("Mute")
+                    .modifier(MappingRightClick(track: id, command: "mute")).jarasHelp("Mute").nativeMixerButtonSize()
             }
             if track?.kind != .programChange && shows(.solo) {
                 Button("S") { toggleMixerSwitch(.solo) }
                     .buttonStyle(CompactTrackButtonStyle(activeColor: (track?.solo ?? (show.snapshot.project.masterSolo == true)) ? JarasTheme.yellow : nil))
-                    .modifier(MappingRightClick(track: id, command: "solo")).jarasHelp("Solo")
+                    .modifier(MappingRightClick(track: id, command: "solo")).jarasHelp("Solo").nativeMixerButtonSize()
             }
         }
     }
     private func buttons(spacing: CGFloat) -> some View {
         VStack(spacing: spacing) {
             if hasStandardControls && shows(.fx) {
-                TrackFXButton(show: show, track: id, settings: settings).jarasHelp("Track")
+                TrackFXButton(show: show, track: id, settings: settings).jarasHelp("Track").nativeMixerButtonSize()
             }
             muteSoloButtons
             if track == nil { monoButton }
             if let track, track.kind == .standard {
-                if shows(.rec) { TrackRecordButton(show: show, track: track) }
-                if shows(.inputMonitor) { TrackInputMonitorButton(show: show, track: track) }
+                if shows(.rec) { TrackRecordButton(show: show, track: track).nativeMixerButtonSize() }
+                if shows(.inputMonitor) { TrackInputMonitorButton(show: show, track: track).nativeMixerButtonSize() }
                 if showsPhase {
                     PhaseInvertButton(show: show, track: track.id, inverted: track.phaseInverted == true)
                 }
             }
             Spacer(minLength: 0)
-        }.frame(width: 22).buttonStyle(CompactTrackButtonStyle()).font(.jarasSystem(size: 10, weight: .bold))
+        }.frame(width: 22 * NativeMixerSizing.controlScale).buttonStyle(CompactTrackButtonStyle()).font(.jarasSystem(size: 10, weight: .bold))
     }
     private var monoButton: some View {
         Button {
@@ -7342,7 +7461,7 @@ private struct FooterMixerStrip: View, Equatable {
                         .frame(width: 50, height: 10)
                     #endif
                     FooterMixerControl(show: show, track: id, value: pan, pan: true, linked: track?.stereoLink?.partner)
-                        .frame(width: 24, height: 24)
+                        .frame(width: 24, height: 24).nativeMixerButtonSize()
                 }
             }
             let gain = track?.volume ?? show.snapshot.project.masterVolume ?? 1
@@ -7401,7 +7520,9 @@ private struct FooterMixerStrip: View, Equatable {
                 ClassicVUMeter(meter: active ? (id.map { StemAudioPlayback.shared.meter(for: $0) } ?? StemAudioPlayback.shared.masterMeter) : nil)
                     .frame(height: ClassicVUMeter.stripHeight).padding(.bottom, 2)
             }
-            if focused {
+            if focusPanOnly {
+                panAndFader.frame(height: controlsHeight).trackControlSelectionExclusion()
+            } else if focused {
                 ZStack(alignment: .topLeading) {
                     VStack(spacing: 4) {
                         if let track, track.kind == .click {
@@ -7439,9 +7560,9 @@ private struct FooterMixerStrip: View, Equatable {
                         if track == nil { monoButton }
                         muteSoloButtons
                         if let track, track.kind == .standard, track.role.rawValue != "vinhetas", shows(.inputMonitor) {
-                            TrackInputMonitorButton(show: show, track: track)
+                            TrackInputMonitorButton(show: show, track: track).nativeMixerButtonSize()
                         }
-                    }.frame(height: 21)
+                    }.fixedSize(horizontal: true, vertical: false)
                 }
                 .frame(height: controlsHeight)
                 .trackControlSelectionExclusion()
@@ -7502,11 +7623,12 @@ private struct FooterMixerStrip: View, Equatable {
             GeometryReader { geometry in
                 let layout = FooterMixerStripLayout(height: geometry.size.height, iconHeight: vuHeight, expandsRails: !focused)
                 VStack(spacing: 0) {
-                    if hasStandardControls && layout.slotsHeight >= 19 {
+                    if focusPanOnly { Spacer(minLength: 0) }
+                    else if hasStandardControls && layout.slotsHeight >= 19 {
                         slots.frame(height: layout.slotsHeight).clipped()
                             .trackControlSelectionExclusion()
                     } else { Color.clear.frame(height: layout.slotsHeight) }
-                    fixedFooter(controlsHeight: layout.controlsHeight)
+                    fixedFooter(controlsHeight: focusPanOnly ? min(FooterMixerStripLayout.standardControlsHeight, max(0, geometry.size.height - 2 * FooterMixerStripLayout.contentInset - FooterMixerStripLayout.labelHeight - vuHeight)) : layout.controlsHeight)
                 }.padding(FooterMixerStripLayout.contentInset).frame(height: geometry.size.height, alignment: .top).clipped()
             }.clipped()
             #endif
@@ -8942,6 +9064,7 @@ struct ProgramChangeTrackRow: View {
     @ObservedObject var show: ShowController
     let track: Track
     var number: Int? = nil
+    var columnWidth = MixerTrackIdentityLayout.dividerX
     var selected = false
     var select: () -> Void = {}
     var randomColor: (() -> Void)?
@@ -8957,7 +9080,7 @@ struct ProgramChangeTrackRow: View {
     private var copyReady: Bool { show.programChangePasteReady || show.selectedProgramChange != nil }
     private var controls: some View {
         HStack(spacing: 3) {
-            Button("Patch") { patch = true }.buttonStyle(CompactTrackButtonStyle(width: 36, idleColor: TrackMixerButtonAppearance.rowSurface(theme)))
+            Button("Patch") { patch = true }.buttonStyle(CompactTrackButtonStyle(width: 36, idleColor: TrackMixerButtonAppearance.rowSurface(theme))).nativeMixerButtonSize()
             Button(LocalizedStringKey(show.programChangePasteReady ? "Paste" : "Copy")) {
                 if show.programChangePasteReady { show.pasteProgramChange() }
                 else { show.copyProgramChange() }
@@ -8974,16 +9097,16 @@ struct ProgramChangeTrackRow: View {
             }.buttonStyle(CompactTrackButtonStyle(width: 48, idleColor: TrackMixerButtonAppearance.rowSurface(theme)))
                 .disabled(mappings.latestProgramChange(for: track.id) == nil)
             Button("M") { show.sendTrackMixerButton(.mute, target: track.id) }
-                .buttonStyle(CompactTrackButtonStyle(activeColor: track.mute ? .red : nil, idleColor: TrackMixerButtonAppearance.rowSurface(theme)))
+                .buttonStyle(CompactTrackButtonStyle(activeColor: track.mute ? .red : nil, idleColor: TrackMixerButtonAppearance.rowSurface(theme))).nativeMixerButtonSize()
         }.trackControlSelectionExclusion()
     }
 
     private var title: some View {
         HStack(spacing: 0) {
             if let number {
-                MixerTrackIdentityMarks(number: number, icon: nil,
+                MixerTrackIdentityMarks(number: number, columnWidth: columnWidth, icon: nil,
                     foreground: usesStripe ? MixerTrackStyle.surfaceText : .white, numberForeground: usesStripe ? MixerTrackStyle.numberInk(track.color ?? track.kind.defaultColor ?? 0x91a8ff) : nil, canEnlarge: false)
-                    .frame(width: MixerTrackIdentityLayout.dividerX + 3, height: 18)
+                    .frame(width: columnWidth + 3, height: 18)
             }
             Text("Program Change").font(.jarasSystem(size: 11, weight: .semibold)).lineLimit(1)
         }.foregroundStyle(usesStripe ? MixerTrackStyle.surfaceText : .white)
@@ -8991,11 +9114,8 @@ struct ProgramChangeTrackRow: View {
 
     var body: some View {
         GeometryReader { geometry in
-            if geometry.size.height < 40 {
-                HStack(spacing: 3) {
-                    title.frame(maxWidth: .infinity, alignment: .leading)
-                    controls
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if geometry.size.height < TrackHeightGeometry.specialTrackControlsHeight {
+                title.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             } else {
                 VStack(spacing: 0) {
                     controls.frame(maxWidth: .infinity, alignment: .trailing)
@@ -9015,7 +9135,7 @@ struct ProgramChangeTrackRow: View {
                 let color = Color(hex: track.color ?? track.kind.defaultColor ?? 0x91a8ff)
                 if usesStripe {
                     MixerTrackSurface(selected: selected).overlay(alignment: .leading) {
-                        color.frame(width: MixerTrackIdentityLayout.dividerX)
+                        color.frame(width: columnWidth)
                     }
                 } else {
                     MixerTrackStyle.fill(track.color ?? track.kind.defaultColor ?? 0x91a8ff,

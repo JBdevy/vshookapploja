@@ -132,7 +132,8 @@ for hasPhase in [true, false] {
 }
 for width: CGFloat in [SidebarWidthLimits.trackMixer, 96, 224, 330] {
     let column = TrackMixerColumnGeometry(requestedWidth: width, maximum: 486, showsIcons: false)
-    precondition(column.bodyWidth == width)
+    precondition(column.bodyWidth == max(width, SidebarWidthLimits.trackMixer),
+                 "Restoring a narrow sidebar must respect the selected minimum")
     for height: CGFloat in [30, 38, 64, 80, 160] {
         let icon = MixerTrackIdentityLayout.iconFrame(in: CGSize(width: width, height: height), controlsBottom: 51, canEnlarge: true)
         let gap = icon.minX - (MixerTrackIdentityLayout.dividerX + 1)

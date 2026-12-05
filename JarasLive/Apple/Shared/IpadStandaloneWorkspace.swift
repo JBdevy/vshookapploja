@@ -609,7 +609,7 @@ import Combine
     let close: () -> Void
     @AppStorage(JarasInterfaceTheme.preferenceKey) private var theme = JarasInterfaceTheme.defaultTheme
     @State private var selected: String?
-    @State private var adding = true
+    @State private var libraryVisible = true
     @State private var libraryWidth = 310.0
     private var settings: NativeFXSettings { show.clipFXSettings(clip) }
     private var effects: [String] { settings.clipEffectKeys }
@@ -618,10 +618,11 @@ import Combine
         VStack(spacing: 12) {
             IpadModalHeader(title: "FX Manager", subtitle: targetName, close: close)
             HStack(spacing: 10) {
-                if adding {
-                    ResizableWorkspaceLibrary(theme: theme, show: show, width: libraryWidth, maximumWidth: 385,
-                                     preferredWidth: $libraryWidth, pluginsOnly: true).frame(width: libraryWidth)
-                }
+                ResizableWorkspaceLibrary(theme: theme, show: show, width: libraryWidth, maximumWidth: 385,
+                                          preferredWidth: $libraryWidth, pluginsOnly: true)
+                    .frame(width: libraryWidth)
+                    .frame(width: libraryVisible ? libraryWidth : 0, alignment: .leading)
+                    .clipped().allowsHitTesting(libraryVisible).accessibilityHidden(!libraryVisible)
                 VStack(spacing: 8) {
                     ScrollView {
                         LazyVStack(spacing: 4) {
@@ -652,9 +653,10 @@ import Combine
                         }
                     }
                     HStack(spacing: 6) {
-                        Button { adding.toggle() } label: {
-                            Text("Library").frame(maxWidth: .infinity, minHeight: 38).contentShape(Rectangle())
-                        }.buttonStyle(.borderedProminent).tint(JarasTheme.green)
+                        Button { libraryVisible.toggle() } label: {
+                            Text(libraryVisible ? LocalizedStringKey("Hide") : LocalizedStringKey("Show"))
+                                .frame(maxWidth: .infinity, minHeight: 38).contentShape(Rectangle())
+                        }.buttonStyle(.bordered).accessibilityIdentifier("item-fx-library-toggle")
                         Button {
                             if let selected { show.removeClipFX(clip, effect: selected) }
                         } label: {

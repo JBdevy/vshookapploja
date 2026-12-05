@@ -86,6 +86,12 @@ public class RemoteInteractionTest {
 
  @Test public void remoteMixerHasNoNumericPeakReadout()throws Exception{
   app.state.put("masterPeakDB",-1.23);for(JSONObject track:RemoteModel.list(RemoteModel.array(app.state,"tracks")))track.put("peakDB",-1.23);
-  app.choose("mixer");for(MainActivity.TrackRow row:app.trackRows.values())assertEquals("Only volume value and fader belong on this line",2,row.line.getChildCount());
+  app.choose("mixer");
+  for(MainActivity.TrackRow row:app.trackRows.values()){
+   int first=row.line.getChildAt(0) instanceof Space?1:0;
+   assertEquals("Only the fader and its volume value should follow the leading space",first+2,row.line.getChildCount());
+   assertSame(row.volume,row.line.getChildAt(first));
+   assertSame(row.volumeReadout,row.line.getChildAt(first+1));
+  }
  }
 }

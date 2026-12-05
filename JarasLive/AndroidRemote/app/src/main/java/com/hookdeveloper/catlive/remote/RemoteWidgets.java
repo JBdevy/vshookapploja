@@ -127,13 +127,14 @@ final class RemoteWidgets {
     static void pad(View v,int x,int y){v.setPadding(dp(x),dp(y),dp(x),dp(y));}
     static class Button extends TextView {
         int tint=TEXT;boolean active=false,topToolbar=false;String icon="",caption="",leadingIcon="",trailingIcon="";
-        Button(Context c,String text,Runnable run){super(c);setText(RemoteText.ui(text));setTextColor(TEXT);setTextSize(13);setTypeface(bold);setGravity(Gravity.CENTER);setIncludeFontPadding(false);setMinHeight(dp(32));setPadding(dp(8),dp(4),dp(8),dp(4));setFocusable(true);setClickable(true);setOnClickListener(v->run.run());setBackground(panel(5));}
+        Button(Context c,String text){super(c);setText(RemoteText.ui(text));setTextColor(TEXT);setTextSize(13);setTypeface(bold);setGravity(Gravity.CENTER);setIncludeFontPadding(false);setMinHeight(dp(32));setPadding(dp(8),dp(4),dp(8),dp(4));setFocusable(true);setClickable(true);setBackground(panel(5));}
+        Button(Context c,String text,Runnable run){this(c,text);setOnClickListener(v->run.run());}
         void style(int color,boolean on){tint=color;active=on;setTextColor(color);setBackground(on?surface(blend(0xff282828,color,.35f),0x3affffff,5):panel(5));invalidate();}
         void trackStyle(int color,boolean on){tint=color;active=on;setTextColor(on?Color.BLACK:Color.WHITE);setPadding(0,0,0,0);setBackground(new InsetDrawable(trackButtonSurface(color,on),dp(3),dp(3),dp(3),dp(3)));invalidate();}
         void solid(int color){setTextColor(Color.BLACK);setBackground(surface(blend(color,Color.WHITE,.10f),color,5));}
-        void transportStyle(int background,int foreground){tint=foreground;setTextColor(foreground);setBackground(surface(background,Color.TRANSPARENT,6));if(centeredTransportIcon!=null)centeredTransportIcon.invalidateSelf();invalidate();}
+        void transportStyle(int background,int foreground){tint=foreground;setTextColor(foreground);setBackground(surface(background,Color.TRANSPARENT,6));invalidate();}
         private boolean transportDrawing;
-        private Drawable centeredTransportIcon;
+        private boolean inlineTransportIcon;
         private int saveStatus = -1;
         void showSaveStatus(boolean pending, boolean saving) {
             int status = saving ? 2 : pending ? 1 : 0;
@@ -157,25 +158,21 @@ final class RemoteWidgets {
             transportDrawing = true;
             caption = label;
             icon(key, accessible);
-            if (label.isEmpty() && ("play".equals(key) || "stop".equals(key))) {
-                if (centeredTransportIcon == null) {
-                    centeredTransportIcon = new Drawable() {
-                        @Override public void draw(Canvas canvas) {
-                            Rect bounds = getBounds();
-                            float size = Math.min(dp(19), Math.min(bounds.width(), bounds.height()));
-                            drawVectorIcon(canvas, icon, bounds.exactCenterX(), bounds.exactCenterY(), size, tint);
-                        }
-                        @Override public void setAlpha(int alpha) {}
-                        @Override public void setColorFilter(ColorFilter filter) {}
-                        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
-                    };
-                    setForeground(centeredTransportIcon);
-                    setForegroundGravity(Gravity.FILL);
-                }
-                centeredTransportIcon.invalidateSelf();
-            } else if (centeredTransportIcon != null) {
-                setForeground(null);
-                centeredTransportIcon = null;
+            int resource = switch (key) {
+                case "play" -> label.isEmpty() ? R.drawable.transport_play : 0;
+                case "stop" -> label.isEmpty() ? R.drawable.transport_stop : 0;
+                case "fadeout" -> R.drawable.transport_fadeout;
+                default -> 0;
+            };
+            inlineTransportIcon = resource != 0;
+            if (inlineTransportIcon) {
+                Drawable glyph = getContext().getDrawable(resource).mutate();
+                glyph.setBounds(0, 0, glyph.getIntrinsicWidth(), glyph.getIntrinsicHeight());
+                android.text.SpannableString content = new android.text.SpannableString(
+                        label.isEmpty() ? "\uFFFC" : "\uFFFC " + RemoteText.ui(label));
+                content.setSpan(new android.text.style.ImageSpan(glyph, android.text.style.ImageSpan.ALIGN_CENTER),
+                        0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                setText(content);
             }
         }
         private void drawTransportGlyph(Canvas c) {
@@ -226,7 +223,7 @@ final class RemoteWidgets {
         }
         void trailingIcon(String key){trailingIcon=key;setPadding(dp(9),dp(4),dp(27),dp(4));setSingleLine(true);setEllipsize(android.text.TextUtils.TruncateAt.END);}
         @Override public void setEnabled(boolean on){super.setEnabled(on);setAlpha(on?1:.35f);}
-        @Override protected void onDraw(Canvas c){if(isPressed()){Paint p=new Paint();p.setColor(0x25ffffff);c.drawRoundRect(0,0,getWidth(),getHeight(),dp(5),dp(5),p);}super.onDraw(c);if(transportDrawing){if(centeredTransportIcon==null)drawTransportGlyph(c);return;}if(!tabletCompoundIcon&&!leadingIcon.isEmpty())drawIcon(c,leadingIcon,dp(17),getHeight()/2f,dp(17),getCurrentTextColor());if(!trailingIcon.isEmpty())drawIcon(c,trailingIcon,getWidth()-dp(14),getHeight()/2f,dp(12),getCurrentTextColor());if(!icon.isEmpty()){float size=dp(caption.isEmpty()?21:14);drawIcon(c,icon,getWidth()/2f,getHeight()/2f-(caption.isEmpty()?0:dp(6)),size,tint,topToolbar);if(!caption.isEmpty()){Paint p=new Paint(3);p.setColor(tint);p.setTypeface(bold);p.setTextSize(dp(9));p.setTextAlign(Paint.Align.CENTER);c.drawText(RemoteText.ui(caption),getWidth()/2f,getHeight()/2f+dp(12),p);}}}
+        @Override protected void onDraw(Canvas c){if(isPressed()){Paint p=new Paint();p.setColor(0x25ffffff);c.drawRoundRect(0,0,getWidth(),getHeight(),dp(5),dp(5),p);}super.onDraw(c);if(transportDrawing){if(!inlineTransportIcon)drawTransportGlyph(c);return;}if(!tabletCompoundIcon&&!leadingIcon.isEmpty())drawIcon(c,leadingIcon,dp(17),getHeight()/2f,dp(17),getCurrentTextColor());if(!trailingIcon.isEmpty())drawIcon(c,trailingIcon,getWidth()-dp(14),getHeight()/2f,dp(12),getCurrentTextColor());if(!icon.isEmpty()){float size=dp(caption.isEmpty()?21:14);drawIcon(c,icon,getWidth()/2f,getHeight()/2f-(caption.isEmpty()?0:dp(6)),size,tint,topToolbar);if(!caption.isEmpty()){Paint p=new Paint(3);p.setColor(tint);p.setTypeface(bold);p.setTextSize(dp(9));p.setTextAlign(Paint.Align.CENTER);c.drawText(RemoteText.ui(caption),getWidth()/2f,getHeight()/2f+dp(12),p);}}}
         @Override public boolean onTouchEvent(MotionEvent e){boolean r=super.onTouchEvent(e);invalidate();return r;}
     }
     static void drawIcon(Canvas canvas,String key,float cx,float cy,float size,int color){
@@ -247,6 +244,7 @@ final class RemoteWidgets {
         case "chevron":canvas.drawLine(9,6,15,12,p);canvas.drawLine(15,12,9,18,p);break;
         case "menu":for(int y=5;y<=19;y+=7)canvas.drawLine(3,y,21,y,p);break;
         case "mixer":for(int y=5;y<=19;y+=7){float x=y==12?8:16;canvas.drawLine(2,y,x-3,y,p);canvas.drawLine(x+3,y,22,y,p);canvas.drawRoundRect(x-3,y-2,x+3,y+2,2,2,p);}break;
+        case "sidebar.right": canvas.drawRoundRect(2,4,22,20,2,2,p);canvas.drawLine(15,5,15,19,p);break;
         case "setlist":
             for (int y=5;y<=19;y+=7) {
                 p.setStyle(Paint.Style.FILL);
@@ -328,6 +326,7 @@ final class RemoteWidgets {
         interface Changed {void value(double v);}
         double value=1,maximumDB=12;boolean pan=false,dragging=false,readout=true;final Changed changed;final Paint paint=new Paint(3);String label="";long last,pendingUntil;Double confirmed;final FaderTouch touch;
         Consumer<Fader> selectVolume;
+        float mixerRailHeight = 18, mixerGripHeight = 14.5f;
         private boolean selecting;
         private float downX, downY, dragOrigin;
         private final int touchSlop;
@@ -385,8 +384,8 @@ final class RemoteWidgets {
             }
         }
         private void drawMixerFace(Canvas canvas,float x,float y){
-            final float w=getWidth(), height=Math.min(18*density,getHeight()), radius=height/2f;
-            final float gripWidth=mixerGripWidth(), gripHeight=Math.max(1,Math.min(14.5f*density,height-2*density));
+            final float w=getWidth(), height=Math.min(mixerRailHeight*density,getHeight()), radius=height/2f;
+            final float gripWidth=mixerGripWidth(), gripHeight=Math.max(1,Math.min(mixerGripHeight*density,height-2*density));
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(0xff191919);
             canvas.drawRoundRect(0,y-radius,w,y+radius,radius,radius,paint);
@@ -429,6 +428,7 @@ final class RemoteWidgets {
     static final class PanKnob extends Fader {
         private float downX;
         private double startValue;
+        float knobRadius = 8;
         PanKnob(Context context, Changed changed) { super(context,true,changed); }
         @Override public boolean onTouchEvent(MotionEvent event) {
             if(event.getActionMasked()==MotionEvent.ACTION_DOWN) {
@@ -444,7 +444,7 @@ final class RemoteWidgets {
             if(end||android.os.SystemClock.elapsedRealtime()-last>=25)commit(value);
         }
         @Override protected void onDraw(Canvas canvas) {
-            final float x=getWidth()/2f,y=getHeight()/2f,r=dp(8);
+            final float x=getWidth()/2f,y=getHeight()/2f,r=dp(knobRadius);
             paint.setColor(0xff252525);
             canvas.drawCircle(x,y,r,paint);
             paint.setColor(isEnabled()?0xffb47aff:0xff69626e);
@@ -457,7 +457,7 @@ final class RemoteWidgets {
             paint.setColor(TEXT);
             paint.setStrokeWidth(dp(2));
             paint.setStrokeCap(Paint.Cap.ROUND);
-            canvas.drawLine(x+dx*dp(2),y+dy*dp(2),x+dx*dp(5),y+dy*dp(5),paint);
+            canvas.drawLine(x+dx*r*.25f,y+dy*r*.25f,x+dx*r*.625f,y+dy*r*.625f,paint);
             paint.setStrokeCap(Paint.Cap.BUTT);
         }
     }

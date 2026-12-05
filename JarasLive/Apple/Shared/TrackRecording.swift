@@ -1436,7 +1436,8 @@ struct TrackRecordButton: View {
                     Text(verbatim: "A").font(.jarasSystem(size: 11 * fontScale, weight: .bold))
                 } else { Image(systemName: "record.circle") }
             }.frame(width: width, height: height)
-        }.buttonStyle(RecordingButtonStyle(active: indicator.state.active, width: width, fontSize: 10 * fontScale, fillsRow: fillsRow))
+        }.buttonStyle(RecordingButtonStyle(active: indicator.state.active, width: width, height: compactSize?.height ?? 21,
+                                           fontSize: 10 * fontScale, fillsRow: fillsRow))
         #if os(macOS)
         .background(TrackControlSelectionExclusion())
         .immediateRightClick { editingMode = true }

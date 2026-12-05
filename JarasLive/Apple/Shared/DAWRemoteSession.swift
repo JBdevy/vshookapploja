@@ -1494,8 +1494,7 @@ final class DAWRemoteSession: NSObject, ObservableObject {
                 #endif
                 setImageProject(state.project)
                 #if os(iOS)
-                let revision = UIDevice.current.userInterfaceIdiom == .pad && accessMode == .director
-                    ? state.waveformRevision : nil
+                let revision = accessMode == .director ? state.waveformRevision : nil
                 if revision != gridWaveformTransfer.revision || (reconnecting && !gridWaveformTransfer.complete) {
                     resetGridWaveforms(revision)
                     requestGridWaveforms(from: source)

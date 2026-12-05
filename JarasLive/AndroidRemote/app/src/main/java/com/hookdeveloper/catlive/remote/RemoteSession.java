@@ -15,7 +15,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 
 final class RemoteSession {
-    interface Listener { void onChanged(); default void onLocalChanged(){onChanged();} default void onLocalCommand(JSONObject command){} void onMessage(String message); }
+    interface Listener { void onChanged(); default void onWaveformsChanged(){} default void onLocalChanged(){onChanged();} default void onLocalCommand(JSONObject command){} void onMessage(String message); }
     static final class Peer { final String name,host; final int port; Peer(String name,String host,int port){this.name=name;this.host=host;this.port=port;} }
     final Handler main=new Handler(Looper.getMainLooper());
     final List<Peer> peers=new ArrayList<>();
@@ -174,7 +174,7 @@ final class RemoteSession {
         waveformRevision = revision;
         waveformOffset = 0;
         stagedWaveforms = new HashMap<>();
-        gridWaveforms = Collections.emptyMap();
+        gridWaveforms = Collections.unmodifiableMap(stagedWaveforms);
     }
 
     private void requestWaveforms() {
@@ -193,17 +193,16 @@ final class RemoteSession {
                 !RemoteModel.same(waveformRevision,page.optString("revision")) || page.optInt("offset",-1) != waveformOffset) return;
         main.removeCallbacks(retryWaveforms);
         retryWaveforms = null;
-        stagedWaveforms.putAll(entries);
+        for (Map.Entry<String,byte[]> entry : entries.entrySet()) {
+            stagedWaveforms.putIfAbsent(entry.getKey(), entry.getValue());
+        }
+        if (!entries.isEmpty() && listener != null) listener.onWaveformsChanged();
         waveformOffset += WAVEFORM_PAGE_SIZE;
-        if (page.optBoolean("finished") || waveformOffset >= WAVEFORM_MAX_ITEMS) {
-            gridWaveforms = Collections.unmodifiableMap(stagedWaveforms);
-            stagedWaveforms = new HashMap<>();
-            changed();
-        } else requestWaveforms();
+        if (!page.optBoolean("finished") && waveformOffset < WAVEFORM_MAX_ITEMS) requestWaveforms();
     }
 
     private void decodeWaveformPage(byte[] payload,int token) {
-        if (payload.length > 32773 || !RemoteWidgets.tablet) return;
+        if (payload.length > 32773) return;
         try {
             JSONObject page = new JSONObject(new String(payload,5,payload.length-5,java.nio.charset.StandardCharsets.UTF_8));
             JSONArray rows = page.getJSONArray("entries");
@@ -226,7 +225,7 @@ final class RemoteSession {
         mainAudioAvailable = value.optBoolean("mainAudioAvailable");
         updateMainAudio();
         if(!RemoteModel.same(RemoteModel.id(value,"project"),RemoteModel.id(state,"project"))){images.evictAll();requestedImages.clear();}
-        String revision = RemoteWidgets.tablet && mode.equals("director") ? RemoteModel.id(value,"waveformRevision") : "";
+        String revision = mode.equals("director") ? RemoteModel.id(value,"waveformRevision") : "";
         if (!waveformRevision.equals(revision)) {
             resetWaveforms(revision);
             requestWaveforms();
@@ -243,6 +242,10 @@ final class RemoteSession {
             resetWaveforms("");
         }
         requiresPin=value.optBoolean("requiresPIN");noticesPin=value.optBoolean("noticesRequiresPIN");mode=newMode;lastError=value.optString("error","");
+        if (mode.equals("director") && waveformRevision.isEmpty()) {
+            resetWaveforms(RemoteModel.id(state,"waveformRevision"));
+            requestWaveforms();
+        }
         if(!mode.isEmpty()){status="Conectado";if(subscription!=0)subscribe(subscription);}
         else if(!resumeMode.isEmpty()&&lastError.isEmpty())requestAccess(resumeMode,resumePin);
         else if(!lastError.isEmpty()){resumeMode="";resumePin="";}

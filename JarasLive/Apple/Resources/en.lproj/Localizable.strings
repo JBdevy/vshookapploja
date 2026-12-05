@@ -677,6 +677,7 @@
 "VST3 plugins are available on desktop." = "VST3 plugins are available on desktop.";
 "Remove" = "Remove";
 "Add" = "Add";
+"Adicionar" = "Add";
 
 "Plugin settings are unavailable" = "Plugin settings are unavailable";
 "Audio track is not prepared" = "Audio track is not prepared";
@@ -2792,3 +2793,6 @@
 
 "Selected block and previous" = "Selected block and previous";
 "Selected block and next" = "Selected block and next";
+
+"Hide" = "Hide";
+"Show" = "Show";

@@ -22,30 +22,21 @@ import java.util.function.Consumer;
 import static com.hookdeveloper.catlive.remote.RemoteWidgets.*;
 
 public final class MainActivity extends Activity implements RemoteSession.Listener {
-    private static String visibleTrackIcon(JSONObject track) {
-        if (track == null) return "";
-        switch (track.optString("role")) {
-            case "teleprompt":
-            case "teleprompt2":
-            case "programChange":
-            case "chords":
-                return "";
-            default:
-                return track.optString("instrumentIcon", "");
-        }
-    }
     RemoteSession remote;
     private final String tempoTapSource = UUID.randomUUID().toString();
     JSONObject state;JSONObject visibleRegion;final RemoteModel.LayoutCache layout=new RemoteModel.LayoutCache();
     String renderedMode="";String panel="setlist",screen="",structure="",mixerStructure="",project="";
     boolean entering=false;boolean sidebarHidden=false,fullscreen=false,mixerShown=true,setlistShown=true,partsShown=false,horizontalPartsShown=false,vinhetasOpen=false;
     private static final int TRACK_ROW_PADDING = 6;
-    private static final int TRACK_ICON_WIDTH = 40;
+    private static final int TABLET_TRANSPORT_BUTTON_ROW_HEIGHT = 52;
+    private static final int TRACK_FADER_LEADING_SPACE = 40;
     private static final int TRACK_VOLUME_READOUT_WIDTH = 36;
     private static final int TABLET_FADER_WIDTH = 186;
     private static final int TABLET_MIXER_WIDTH =
-            2 * TRACK_ROW_PADDING + TRACK_ICON_WIDTH + TRACK_VOLUME_READOUT_WIDTH + TABLET_FADER_WIDTH - 12;
+            2 * TRACK_ROW_PADDING + TRACK_FADER_LEADING_SPACE + TRACK_VOLUME_READOUT_WIDTH + TABLET_FADER_WIDTH - 12;
     float tabletSetlist=.30f;
+    private boolean prompterSetlistShown=true;
+    private float prompterSetlistWidth=.30f;
     FrameLayout root,content;
     final RemoteFadeout fadeout=new RemoteFadeout();
     final RemoteBattery battery=new RemoteBattery();
@@ -137,6 +128,9 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         String id=command.optString("id");handler.postDelayed(()->{if(localTimer.pending.equals(id)){syncTimer();if(tp!=null)tp.invalidate();}},3001);
     }
     void syncTimer(){localTimer.receive(state==null?null:state.optJSONObject("timer"),SystemClock.elapsedRealtime());timerRunning=localTimer.running;}
+    @Override public void onWaveformsChanged(){
+        if (grid != null) grid.invalidate();
+    }
     @Override public void onChanged(){
         if(!remote.connected){battery.reset();mixerAdjustment.dismiss();if(batteryDialog!=null)batteryDialog.dismiss();}
         if(screen.equals("workspace")&&remote.state!=null&&(!remote.connected||(remote.mode.isEmpty()&&remote.lastError.isEmpty()))){showConnectionOverlay();return;}
@@ -228,8 +222,8 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         rail("menu","Menu",()->openFileMenu(railButtons.get("menu")));
         boolean director=remote.mode.equals("director"),notices=remote.mode.equals("notices");
         if(director)rail("mixer","Track Mixer",()->{if(tabletLayout()){if(!panel.equals("grid")){panel="grid";mixerShown=true;}else mixerShown=!mixerShown;buildWorkspace();}else choose("mixer");});
-        if(!notices)rail("setlist","Setlist",()->{if(tabletLayout()&&(director||panel.startsWith("tp"))){setlistShown=!setlistShown;buildWorkspace();}else choose("setlist");});
-        if(director)rail("grid","Grid",()->choose("grid"));
+        if(!notices)rail("setlist","Setlist",()->{if(tabletLayout()&&(director||panel.startsWith("tp"))){toggleTabletSetlist();}else choose("setlist");});
+        if(director&&!horizontalToolbar())rail("grid","Grid",()->choose("grid"));
         if(director){
             Button partsButton=rail("parts","Parts",this::toggleParts);
             if(RemoteWidgets.tablet){
@@ -291,7 +285,18 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         }else if(panel.equals("mixer")){content.addView(buildMixer());}
         else if(panel.equals("setlist")){content.addView(buildSetlist());}
         else if(panel.equals("parts")){content.addView(buildParts());}
-        else if(panel.startsWith("tp")){tp=new RemoteTeleprompter(this,this,panel.equals("tp1")?1:2);content.addView(tp);}
+        else if(panel.startsWith("tp")){
+            if(tabletLayout()&&director){
+                TabletGridPanes panes=new TabletGridPanes();
+                content.addView(panes,new FrameLayout.LayoutParams(-1,-1));
+                panes.addView(prompterPanel(),new LinearLayout.LayoutParams(0,-1,1));
+                if(!fullscreen&&prompterSetlistShown){
+                    addSetlistResize(panes);
+                    panes.setlist=buildSetlist();
+                    panes.addView(panes.setlist,new LinearLayout.LayoutParams(0,-1));
+                }
+            }else content.addView(prompterPanel());
+        }
         else if(panel.equals("notices")){content.addView(buildNotices());}
         else {grid=new RemoteGrid(this,this);content.addView(grid);}
         if(tabletLayout()&&director&&horizontalPartsShown&&!fullscreen&&panel.equals("grid")){
@@ -337,7 +342,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
                 remaining -= width;
             }
             if (setlist != null) {
-                setlist.getLayoutParams().width = Math.min(remaining, Math.round(available * tabletSetlist));
+                setlist.getLayoutParams().width = Math.min(remaining, Math.round(available * (panel.startsWith("tp") ? prompterSetlistWidth : tabletSetlist)));
             }
             super.onMeasure(widthSpec, heightSpec);
         }
@@ -350,10 +355,11 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         handle.setOnTouchListener(new View.OnTouchListener(){
             float x,start;
             public boolean onTouch(View view,MotionEvent event){
-                if(event.getAction()==MotionEvent.ACTION_DOWN){x=event.getRawX();start=tabletSetlist;}
+                if(event.getAction()==MotionEvent.ACTION_DOWN){x=event.getRawX();start=panel.startsWith("tp")?prompterSetlistWidth:tabletSetlist;}
                 if(event.getAction()==MotionEvent.ACTION_UP){
                     float translation=(event.getRawX()-x)/Math.max(1,panes.getWidth());
-                    tabletSetlist=Math.max(.18f,Math.min(.50f,start-translation));
+                    if(panel.startsWith("tp"))prompterSetlistWidth=Math.max(.18f,Math.min(.85f,start-translation));
+                    else tabletSetlist=Math.max(.18f,Math.min(.50f,start-translation));
                     buildWorkspace();
                 }
                 return true;
@@ -413,7 +419,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         LinearLayout.LayoutParams numbersLayout=new LinearLayout.LayoutParams(-1,dp(32));
         numbersLayout.topMargin=dp(6);
         transport.addView(numbers,numbersLayout);
-        if (remote.mode.equals("director") && !tabletLayout()) {
+        if (remote.mode.equals("director") && !tabletLayout() && panel.equals("setlist")) {
             auto = autoButton();
             transport.addView(auto, new LinearLayout.LayoutParams(-1, dp(34)));
         }
@@ -423,7 +429,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         songProgress = new SongProgressView();
         panel.addView(songProgress, new LinearLayout.LayoutParams(-1, dp(4)));
     }
-    private void configureTempoField(TextView field) {
+    private void configureTempoField(View field) {
         field.setOnClickListener(v -> {
             if (state != null && !state.optBoolean("playing") && !state.optBoolean("subPlaying") && !state.optBoolean("recording")) {
                 remote.action("tapTempo", tempoTapSource, SystemClock.elapsedRealtimeNanos() / 1_000_000_000.0);
@@ -477,10 +483,42 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         transport.addView(display,size);
     }
 
+    private void toggleTabletSetlist(){
+        if(panel.startsWith("tp"))prompterSetlistShown=!prompterSetlistShown;
+        else setlistShown=!setlistShown;
+        buildWorkspace();
+    }
+
+    private View prompterPanel(){
+        int index=panel.equals("tp1")?1:2;
+        tp=new RemoteTeleprompter(this,this,index);
+        if(!tabletLayout()||fullscreen)return tp;
+        LinearLayout body=column(this);
+        body.setBackgroundColor(Color.BLACK);
+        LinearLayout header=row(this);
+        header.setPadding(dp(16),dp(8),dp(16),0);
+        TextView title=label(this,"TP-"+index,15,GREEN);
+        title.setTypeface(bold);
+        header.addView(title,new LinearLayout.LayoutParams(0,dp(30),1));
+        Button settings=new Button(this,"",()->showLyricSettings(index));
+        settings.icon("settings",RemoteText.ui("Teleprompter settings")+" · TP-"+index);
+        settings.setBackgroundColor(Color.TRANSPARENT);
+        header.addView(settings,new LinearLayout.LayoutParams(dp(36),dp(30)));
+        Button list=new Button(this,"",this::toggleTabletSetlist);
+        list.icon("sidebar.right",RemoteText.ui(prompterSetlistShown?"Recolher Setlist":"Expandir Setlist"));
+        list.tint=prompterSetlistShown?GREEN:SECONDARY;
+        list.setSelected(prompterSetlistShown);
+        list.setBackgroundColor(Color.TRANSPARENT);
+        header.addView(list,new LinearLayout.LayoutParams(dp(36),dp(30)));
+        body.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        body.addView(tp,new LinearLayout.LayoutParams(-1,0,1));
+        return body;
+    }
+
     void buildTabletObserverContent(){
         observerPanes=column(this);observerPanes.setGravity(Gravity.TOP);content.addView(observerPanes,new FrameLayout.LayoutParams(-1,-1));
-        if(panel.startsWith("tp")){tp=new RemoteTeleprompter(this,this,panel.equals("tp1")?1:2);observerPrompterPane=tp;observerPanes.addView(tp);}
-        if(observerPrompterPane==null||(!fullscreen&&setlistShown)){observerListPane=buildSetlist();observerPanes.addView(observerListPane);}
+        if(panel.startsWith("tp")){observerPrompterPane=prompterPanel();observerPanes.addView(observerPrompterPane);}
+        if(observerPrompterPane==null||(!fullscreen&&prompterSetlistShown)){observerListPane=buildSetlist();observerPanes.addView(observerListPane);}
         layoutTabletObserver();
     }
     void layoutTabletObserver(){
@@ -536,7 +574,6 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
     private Button autoButton() {
         Button button = new Button(this,"AUTO",() -> remote.action("toggleRegionAuto"));
         button.setSingleLine();
-        button.setOnLongClickListener(view -> { RemoteQueueSettings.show(this); return true; });
         return button;
     }
     View buildSetlist(){setlistColumn=column(this);pad(setlistColumn,10,8);playlistButton=new Button(this,"",this::playlists);playlistButton.setOnLongClickListener(v->{playlistContext(v);return true;});playlistButton.setTextSize(12);playlistButton.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);playlistButton.trailingIcon("chevron.down");playlistButton.setContentDescription("Selecionar playlist");GradientDrawable playlistSurface=RemoteWidgets.panel(4);playlistSurface.setStroke(dp(.5f),0x73ffffff);playlistButton.setBackground(playlistSurface);setlistColumn.addView(playlistButton,new LinearLayout.LayoutParams(-1,dp(30)));space(setlistColumn,8);
@@ -572,7 +609,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
             repeat.transportStyle(loop ? YELLOW : 0xff454545, loop ? Color.BLACK : Color.WHITE);
             if(horizontalToolbar()&&!loop) repeat.transportStyle(Color.TRANSPARENT,Color.WHITE);
         }
-        if(bpm!=null){bpm.setText(String.format(Locale.US,"%s BPM",number(state.optDouble("bpm"))));bpm.setTextColor(state.optBoolean("tempoNeedsRender")?YELLOW:TEXT);}if(pitch!=null)pitch.setText(String.format(Locale.US,tabletLayout()?"%+d st":"Tuner\n%+dst",state.optInt("pitchSemitones")));
+        if(bpm!=null){String tempo=horizontalToolbar()?String.format(Locale.US,"%.0f",state.optDouble("bpm")):number(state.optDouble("bpm"))+" BPM";if(!tempo.contentEquals(bpm.getText()))bpm.setText(tempo);bpm.setTextColor(state.optBoolean("tempoNeedsRender")?YELLOW:TEXT);}if(pitch!=null)pitch.setText(String.format(Locale.US,tabletLayout()?"%+dst":"Tuner\n%+dst",state.optInt("pitchSemitones")));
         if (save != null) {
             boolean saving = state.optBoolean("saving");
             boolean pending = state.optBoolean("pendingSave");
@@ -602,7 +639,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
             if (key.equals("save")) continue;
             boolean selected = switch (key) {
                 case "mixer" -> tabletLayout() ? panel.equals("grid") && mixerShown : panel.equals("mixer");
-                case "setlist" -> tabletLayout() ? setlistShown : panel.equals("setlist");
+                case "setlist" -> tabletLayout() ? (panel.startsWith("tp")?prompterSetlistShown:setlistShown) : panel.equals("setlist");
                 case "parts" -> panel.equals("parts") || partsShown || horizontalPartsShown;
                 case "vinhetas" -> tabletLayout() ? vinhetasOpen : panel.equals("vinhetas");
                 case "TP1" -> panel.equals("tp1");
@@ -657,7 +694,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         // Mixer touch views must survive unrelated setlist/marker packets and
         // equivalent JSON objects emitted with a different key order.
         StringBuilder mixerKey=new StringBuilder(project+"|"+panel);
-        for(JSONObject t:RemoteModel.list(RemoteModel.array(state,"tracks")))mixerKey.append(t.optString("id")).append(t.optString("name")).append(t.optString("color")).append(visibleTrackIcon(t)).append(layout.height(RemoteModel.id(t,"id")));
+        for(JSONObject t:RemoteModel.list(RemoteModel.array(state,"tracks")))mixerKey.append(t.optString("id")).append(t.optString("name")).append(t.optString("color")).append(layout.height(RemoteModel.id(t,"id")));
         if(!mixerStructure.equals(mixerKey.toString())&&trackColumn!=null&&trackColumn.isAttachedToWindow()){
             mixerStructure=mixerKey.toString();trackColumn.removeAllViews();trackRows.entrySet().removeIf(e->!e.getKey().equals("master"));int index=0;
             for(JSONObject t:RemoteModel.list(RemoteModel.array(state,"tracks"))){TrackRow row=new TrackRow(RemoteModel.id(t,"id"),++index);trackRows.put(row.id,row);trackColumn.addView(row,new LinearLayout.LayoutParams(-1,dp((float)layout.height(row.id))));}
@@ -731,7 +768,6 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         addTabletTool(strip,"parts","parts","Parts");
         addTabletTool(strip,"vinhetas","vinhetas","Pads");
         strip.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
-        addTabletTool(strip,"grid","grid","Grid");
         addTabletTool(strip,"notices","notices",RemoteText.ui("Recados"));
         addTabletTool(strip,"clock","clock","Timer");
         addTabletTool(strip,"TP1","teleprompter1","TP-1");
@@ -786,11 +822,14 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         display.addView(current,title);
 
         LinearLayout status=column(this);
-        status.setGravity(Gravity.RIGHT);
+        status.setGravity(Gravity.END);
         LinearLayout device=row(this);
-        device.addView(batteryBadge,new LinearLayout.LayoutParams(dp(58),dp(32)));
-        device.addView(railButtons.get("settings"),tabletPanelControl(34,32));
-        status.addView(device);
+        device.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        device.addView(batteryBadge,new LinearLayout.LayoutParams(-2,dp(32)));
+        LinearLayout.LayoutParams gear=new LinearLayout.LayoutParams(dp(34),dp(32));
+        gear.leftMargin=dp(6);
+        device.addView(railButtons.get("settings"),gear);
+        status.addView(device,new LinearLayout.LayoutParams(-2,dp(32)));
         status.addView(new RemoteResourceMeters(this),new LinearLayout.LayoutParams(dp(126),dp(16)));
         display.addView(status,new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT));
         Button file=railButtons.get("menu");
@@ -799,36 +838,62 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         display.addView(file,new FrameLayout.LayoutParams(dp(34),dp(32),Gravity.TOP|Gravity.LEFT));
 
         TabletTransportControls controls=new TabletTransportControls(this);
-        middle.addView(controls,new LinearLayout.LayoutParams(-1,dp(44)));
+        middle.addView(controls,new LinearLayout.LayoutParams(-1,dp(TABLET_TRANSPORT_BUTTON_ROW_HEIGHT)));
         LinearLayout playback=tabletTransportGroup(controls,0,1);
         addTransportButtons(playback,true);
 
-        LinearLayout tempo=tabletTransportGroup(controls,200,0);
-        tempo.addView(new Button(this,"−",()->remote.action("tempo",null,Math.max(20,state.optDouble("bpm")-1))),new LinearLayout.LayoutParams(dp(44),-1));
-        bpm=centered("",13,TEXT,true);
-        configureTempoField(bpm);
-        tempo.addView(bpm,new LinearLayout.LayoutParams(0,-1,1));
-        tempo.addView(new Button(this,"+",()->remote.action("tempo",null,Math.min(400,state.optDouble("bpm")+1))),new LinearLayout.LayoutParams(dp(44),-1));
+        LinearLayout tempo=tabletTransportGroup(controls,208,0);
+        pad(tempo,5,0);
+        addTabletStep(tempo,false,-1);
+        LinearLayout tempoReadout=column(this);
+        tempoReadout.setGravity(Gravity.CENTER);
+        bpm=centered("",18,TEXT,true);
+        tempoReadout.addView(bpm);
+        tempoReadout.addView(centered("BPM",9,TEXT,true));
+        configureTempoField(tempoReadout);
+        tempoReadout.setContentDescription("BPM · Tap tempo");
+        LinearLayout.LayoutParams tempoCenter=new LinearLayout.LayoutParams(0,-1,1);
+        tempoCenter.setMargins(dp(4),0,dp(4),0);
+        tempo.addView(tempoReadout,tempoCenter);
+        addTabletStep(tempo,false,1);
 
         LinearLayout tuner=tabletTransportGroup(controls,132,0);
-        tuner.addView(centered("Tuner",10,TEXT,true),new LinearLayout.LayoutParams(dp(34),-1));
-        tuner.addView(new Button(this,"−",()->pitch(-1)),new LinearLayout.LayoutParams(dp(24),-1));
-        pitch=centered("",12,GREEN,true);
+        pad(tuner,5,0);
+        TextView tunerLabel=centered("Tuner",11,TEXT,true);
+        tuner.addView(tunerLabel,new LinearLayout.LayoutParams(-2,-1));
+        addTabletStep(tuner,true,-1);
+        pitch=centered("",14,GREEN,true);
         tuner.addView(pitch,new LinearLayout.LayoutParams(0,-1,1));
-        tuner.addView(new Button(this,"+",()->pitch(1)),new LinearLayout.LayoutParams(dp(24),-1));
+        addTabletStep(tuner,true,1);
+        controls.tunerWidth=dp(5*2+24*2+4*3+31)+(int)Math.ceil(tunerLabel.getPaint().measureText("Tuner"));
 
         save=new Button(this,"",()->confirm("Deseja salvar este projeto?","","Salvar",()->remote.action("save")));
         save.icon("save",RemoteText.ui("Salvar"));
-        controls.addView(save,tabletPanelControl(34,44));
+        controls.addView(save,tabletPanelControl(34,TABLET_TRANSPORT_BUTTON_ROW_HEIGHT));
         Button setlist=railButtons.get("setlist");
         setlist.transportIcon("setlist","Setlist","");
-        controls.addView(setlist,tabletPanelControl(34,44));
+        controls.addView(setlist,tabletPanelControl(34,TABLET_TRANSPORT_BUTTON_ROW_HEIGHT));
         controls.tempo=tempo;
         controls.tuner=tuner;
         addTransportProgress(middle);
     }
 
+    private void addTabletStep(LinearLayout group,boolean forPitch,int delta){
+        Button button=new Button(this,delta<0?"−":"+",()->{
+            if(forPitch)pitch(delta);
+            else remote.action("tempo",null,Math.max(20,Math.min(400,state.optDouble("bpm")+delta)));
+        });
+        button.setPadding(0,0,0,0);
+        button.setTextSize(16);
+        button.setBackgroundColor(Color.TRANSPARENT);
+        button.setContentDescription((forPitch?"Tuner ":"BPM ")+(delta<0?"−":"+"));
+        LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(forPitch?24:44),-1);
+        if(forPitch){size.leftMargin=dp(4);if(delta<0)size.rightMargin=dp(4);}
+        group.addView(button,size);
+    }
+
     private static final class TabletTransportControls extends LinearLayout {
+        int tunerWidth;
         View tempo;
         View tuner;
 
@@ -844,8 +909,8 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
                 // Match the fixed iPad groups. Preserve room for all four
                 // playback controls when Android reports a narrower window.
                 int tempoSpace=width-dp(152+76+18);
-                tuner.getLayoutParams().width=Math.min(dp(132),Math.max(dp(108),tempoSpace-dp(150)));
-                tempo.getLayoutParams().width=Math.min(dp(200),Math.max(dp(122),tempoSpace-tuner.getLayoutParams().width));
+                tuner.getLayoutParams().width=Math.min(tunerWidth,Math.max(dp(108),tempoSpace-dp(150)));
+                tempo.getLayoutParams().width=Math.min(dp(208),Math.max(dp(122),tempoSpace-tuner.getLayoutParams().width));
             }
             super.onMeasure(widthSpec,heightSpec);
         }
@@ -855,7 +920,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         LinearLayout group=row(this);
         group.setGravity(Gravity.CENTER_VERTICAL);
         group.setBackground(RemoteWidgets.surface(0xff353535,0xff505050,6));
-        LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(width),dp(44),weight);
+        LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(width),dp(TABLET_TRANSPORT_BUTTON_ROW_HEIGHT),weight);
         size.rightMargin=dp(6);
         controls.addView(group,size);
         return group;
@@ -884,7 +949,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
             if (!tablet && button == fadeoutControl) button.setPadding(dp(2),dp(9),dp(2),dp(5));
             else button.setPadding(dp(2),0,dp(2),0);
             if(button==fadeoutControl)button.setAutoSizeTextTypeUniformWithConfiguration(7,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(tablet?38:44),1);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(tablet?TABLET_TRANSPORT_BUTTON_ROW_HEIGHT-6:44),1);
             if(!tablet&&button!=play)lp.leftMargin=dp(4);
             buttons.addView(button,lp);
         }
@@ -909,147 +974,96 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
         if (state == null || !remote.mode.equals("director")) return;
         JSONObject track = id == null ? null : RemoteModel.find(RemoteModel.array(state, "tracks"), id);
         if (id != null && track == null) return;
-        JSONArray current = id == null ? state.optJSONArray("masterOutputRoutes") : track.optJSONArray("outputRoutes");
-        if (current == null || !state.has("patchOutputChannels")) {
-            onMessage("Update CatLive on the connected computer to edit outputs.");
-            return;
-        }
-        String project = RemoteModel.id(state, "project"), song = RemoteModel.id(state, "song");
-        String trackName = id == null ? "Main" : track.optString("name");
-        int channels = Math.max(0, Math.min(1024, state.optInt("patchOutputChannels")));
-        List<PatchChoice> choices = new ArrayList<>();
-        PatchChoice none = new PatchChoice(-1, 2);
-        choices.add(none);
-        if (track != null && !RemoteModel.id(track, "parentTrack").isEmpty()) choices.add(new PatchChoice(-2, 2));
-        if (track != null) choices.add(new PatchChoice(0, 2));
-        for (int first = 1; first <= channels; first += 2) {
-            if (first < channels) choices.add(new PatchChoice(first, 2));
-            choices.add(new PatchChoice(first, 1));
-            if (first < channels) choices.add(new PatchChoice(first + 1, 1));
-        }
-        List<PatchChoice> routes = new ArrayList<>();
-        for (JSONObject route : RemoteModel.list(current)) {
-            routes.add(new PatchChoice(route.optInt("firstChannel"), route.optInt("channelCount")));
-        }
-
+        String project = RemoteModel.id(state, "project");
+        String song = RemoteModel.id(state, "song");
         closeDialog();
-        Dialog dialog = new RemoteKeyboard.KeyboardDialog(this);
+        Dialog dialog = new RemoteOutputPatchDialog(this, state, track,
+                routes -> remote.setOutputRoutes(project, song, id, routes));
         activeDialog = dialog;
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout root = column(this);
-        pad(root, 18, 12);
-        root.setBackground(surface(0xff292929, 0xff525252, 14));
-        LinearLayout title = row(this);
-        TextView name = label(this, "Patch · " + trackName, 16, TEXT);
-        name.setTypeface(bold);
-        title.addView(name, new LinearLayout.LayoutParams(0, dp(36), 1));
-        Button close = new Button(this, "×", dialog::dismiss);
-        title.addView(close, new LinearLayout.LayoutParams(dp(30), dp(30)));
-        root.addView(title);
-        LinearLayout heading = row(this);
-        TextView output = label(this, "Output", 14, TEXT);
-        output.setTypeface(bold);
-        heading.addView(output, new LinearLayout.LayoutParams(0, dp(36), 1));
-        LinearLayout list = column(this);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(list);
-        Button add = new Button(this, "+", () -> {
-            if (routes.size() >= 64) return;
-            routes.add(none);
-            populateOutputRoutes(list, routes, choices);
-            scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
-        });
-        add.setContentDescription(RemoteText.ui("Add output"));
-        heading.addView(add, new LinearLayout.LayoutParams(dp(30), dp(30)));
-        root.addView(heading);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        populateOutputRoutes(list, routes, choices);
-        LinearLayout footer = row(this);
-        footer.setGravity(Gravity.END);
-        Button apply = new Button(this, "Aplicar", () -> {
-            JSONArray updated = new JSONArray();
-            try {
-                for (PatchChoice route : routes) updated.put(new JSONObject()
-                        .put("firstChannel", route.first).put("channelCount", route.count));
-                remote.setOutputRoutes(project, song, id, updated);
-                dialog.dismiss();
-            } catch (JSONException ignored) {}
-        });
-        apply.style(GREEN, true);
-        footer.addView(apply, new LinearLayout.LayoutParams(dp(90), dp(34)));
-        root.addView(footer);
-        dialog.setContentView(root);
-        dialog.setOnDismissListener(v -> { if (activeDialog == dialog) activeDialog = null; });
-        dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        dialog.setOnDismissListener(ignored -> { if (activeDialog == dialog) activeDialog = null; });
         dialog.show();
-        dialog.getWindow().setLayout(Math.min(dp(350), getResources().getDisplayMetrics().widthPixels - dp(24)), dp(300));
-    }
-
-    private void populateOutputRoutes(LinearLayout list, List<PatchChoice> routes, List<PatchChoice> choices) {
-        list.removeAllViews();
-        for (int index = 0; index < routes.size(); ++index) {
-            final int slot = index;
-            PatchChoice current = routes.get(index);
-            LinearLayout line = row(this);
-            Button pick = new Button(this, current.title(), () -> {
-                String[] labels = new String[choices.size()];
-                for (int i = 0; i < labels.length; ++i) labels[i] = RemoteText.ui(choices.get(i).title());
-                new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                        .setTitle(RemoteText.ui("Output")).setItems(labels, (dialog, selected) -> {
-                            routes.set(slot, choices.get(selected));
-                            populateOutputRoutes(list, routes, choices);
-                        }).show();
-            });
-            line.addView(pick, new LinearLayout.LayoutParams(0, dp(36), 1));
-            Button remove = new Button(this, "⊖", () -> {
-                routes.remove(slot);
-                populateOutputRoutes(list, routes, choices);
-            });
-            remove.setContentDescription(RemoteText.ui("Remove output"));
-            line.addView(remove, new LinearLayout.LayoutParams(dp(34), dp(36)));
-            list.addView(line);
-            space(list, 8);
-        }
-    }
-
-    private static final class PatchChoice {
-        final int first, count;
-        PatchChoice(int first, int count) { this.first = first; this.count = count; }
-        String title() {
-            if (first == -2) return "Main Group";
-            if (first == -1) return "None";
-            if (first == 0) return "Main";
-            return count == 2 ? first + "+" + (first + 1) : Integer.toString(first);
-        }
     }
 
     final class TrackRow extends LinearLayout {
-        final String id;final int index;final Paint boundaryPaint=new Paint();LinearLayout strip,controls,line;TextView title,volumeReadout;Fader volume,pan;Button mute,solo,mono;RemoteIcons.IconView iconView;RemoteGroupGuide groupGuide;
-        int stripeColor;
+        final String id;
+        final Paint boundaryPaint = new Paint();
+        LinearLayout strip, controls, line;
+        FrameLayout numberColumn;
+        TextView title, number, volumeReadout;
+        Fader volume;
+        PanKnob pan;
+        Button mute, solo, mono;
+        RemoteGroupGuide groupGuide;
         Integer lastStripColor;
-        TrackRow(String id,int index){super(MainActivity.this);this.id=id;this.index=index;setOrientation(HORIZONTAL);if(id!=null){groupGuide=new RemoteGroupGuide(MainActivity.this);addView(groupGuide,new LinearLayout.LayoutParams(0,-1));}strip=column(MainActivity.this);strip.setGravity(Gravity.CENTER_VERTICAL);pad(strip,TRACK_ROW_PADDING,id==null?2:3);addView(strip,new LinearLayout.LayoutParams(0,-1,1));
+
+        TrackRow(String id, int index) {
+            super(MainActivity.this);
+            this.id = id;
+            setOrientation(HORIZONTAL);
+            if (id != null) {
+                groupGuide = new RemoteGroupGuide(MainActivity.this);
+                addView(groupGuide, new LinearLayout.LayoutParams(0, -1));
+                numberColumn = new FrameLayout(MainActivity.this);
+                int count = RemoteModel.array(state, "tracks").length();
+                int width = count < 100 ? 23 : 7 + 7 * Integer.toString(count).length();
+                addView(numberColumn, new LinearLayout.LayoutParams(dp(width), -1));
+                number = label(MainActivity.this, String.format(Locale.US, "%02d", index), 11, TEXT);
+                number.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+                number.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                number.setSingleLine(true);
+                number.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                FrameLayout.LayoutParams identity = new FrameLayout.LayoutParams(-1, dp(18), Gravity.BOTTOM);
+                identity.leftMargin = dp(4);
+                identity.bottomMargin = dp(3);
+                numberColumn.addView(number, identity);
+            }
+            strip = column(MainActivity.this);
+            strip.setGravity(id == null ? Gravity.CENTER_VERTICAL : Gravity.TOP);
+            pad(strip, TRACK_ROW_PADDING, id == null ? 2 : 3);
+            addView(strip, new LinearLayout.LayoutParams(0, -1, 1));
             final boolean compactMaster = id == null && tabletLayout();
-            final int buttonHeight = compactMaster ? 24 : 28;
-            final int faderHeight = compactMaster ? 21 : 23;
+            final int buttonHeight = id != null ? 32 : compactMaster ? 24 : 28;
+            final int faderHeight = id != null ? 28 : compactMaster ? 21 : 23;
             controls=row(MainActivity.this);controls.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
             if(id==null){mono=new Button(MainActivity.this,"Estéreo",MainActivity.this::confirmMainMono);mono.setTextSize(10);mono.setSingleLine(true);pad(mono,5,0);controls.addView(mono,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(buttonHeight)));}
             pan=new PanKnob(MainActivity.this,v->{remote.action("pan",id,v);mixerAdjustment.showPan(id,v);});
+            if (id != null) pan.knobRadius = 11;
             pan.setContentDescription("Pan "+trackName());
             mute=new Button(MainActivity.this,"M",()->remote.action("mute",id,0));
             solo=new Button(MainActivity.this,"S",()->remote.action("solo",id,0));
             Button patch = new Button(MainActivity.this, "Patch", () -> showOutputPatch(id));
-            patch.setTextSize(10);
+            patch.setTextSize(id != null ? 11 : 10);
             patch.setSingleLine(true);
+            patch.setContentDescription("Patch " + (id == null ? "Main" : trackName()));
             pad(patch,5,0);
-            controls.addView(patch, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(buttonHeight)));
+            controls.addView(patch, new LinearLayout.LayoutParams(id != null ? dp(54) : ViewGroup.LayoutParams.WRAP_CONTENT,dp(buttonHeight)));
             for(View control:new View[]{pan,mute,solo}) {
-                if(control instanceof Button)((Button)control).setTextSize(10);
-                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(compactMaster ? 24 : control==pan||id==null?28:32),dp(buttonHeight));
+                if(control instanceof Button)((Button)control).setTextSize(id != null ? 11 : 10);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(buttonHeight),dp(buttonHeight));
                 lp.setMargins(dp(3),0,0,0);
                 controls.addView(control,lp);
             }
             strip.addView(controls,new LinearLayout.LayoutParams(-1,dp(buttonHeight)));
-            line=row(MainActivity.this);volumeReadout=label(MainActivity.this,"",10,TEXT);volumeReadout.setTypeface(bold);line.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);volume=new Fader(MainActivity.this,false,v->{volumeReadout.setText(v<=0?"−∞":String.format(Locale.US,"%+.1f",20*Math.log10(v)));remote.action("volume",id,v);});volume.selectVolume=MainActivity.this::selectVolume;volume.readout=false;volume.setContentDescription("Volume "+trackName());line.addView(volume,new LinearLayout.LayoutParams(0,dp(faderHeight),1));line.addView(volumeReadout,new LinearLayout.LayoutParams(dp(TRACK_VOLUME_READOUT_WIDTH),dp(faderHeight)));strip.addView(line,new LinearLayout.LayoutParams(-1,dp(faderHeight)));
+            line = row(MainActivity.this);
+            line.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            if (id != null)
+                line.addView(new Space(MainActivity.this), new LinearLayout.LayoutParams(dp(TRACK_FADER_LEADING_SPACE), dp(28)));
+            volumeReadout = label(MainActivity.this, "", 10, TEXT);
+            volumeReadout.setTypeface(bold);
+            volume = new Fader(MainActivity.this, false, value -> {
+                volumeReadout.setText(value <= 0 ? "−∞" : String.format(Locale.US, "%+.1f", 20 * Math.log10(value)));
+                remote.action("volume", id, value);
+            });
+            volume.selectVolume = MainActivity.this::selectVolume;
+            if (id != null) {
+                volume.mixerRailHeight = 23;
+                volume.mixerGripHeight = 18;
+            }
+            volume.readout = false;
+            volume.setContentDescription("Volume " + trackName());
+            line.addView(volume, new LinearLayout.LayoutParams(0, dp(faderHeight), 1));
+            line.addView(volumeReadout, new LinearLayout.LayoutParams(dp(TRACK_VOLUME_READOUT_WIDTH), dp(faderHeight)));
+            strip.addView(line, new LinearLayout.LayoutParams(-1, dp(faderHeight)));
             title=label(MainActivity.this,"",11,TEXT);
             title.setTypeface(bold);
             title.setSingleLine();
@@ -1057,21 +1071,11 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
                 title.setGravity(Gravity.CENTER);
                 strip.addView(title,1,new LinearLayout.LayoutParams(-1,dp(14)));
             } else {
+                strip.addView(new Space(MainActivity.this), new LinearLayout.LayoutParams(1, 0, 1));
                 strip.addView(title,new LinearLayout.LayoutParams(-1,dp(18)));
             }
 
-            iconView=new RemoteIcons.IconView(MainActivity.this);if(id!=null){addView(iconView,new LinearLayout.LayoutParams(dp(TRACK_ICON_WIDTH),-1));}
             refresh();
-        }
-        @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom){
-            super.onLayout(changed,left,top,right,bottom);
-            if(id==null)return;
-            int nameTop=strip.getHeight()-strip.getPaddingBottom()-title.getHeight();
-            int blockHeight=controls.getHeight()+line.getHeight();
-            int controlsTop=Math.max(strip.getPaddingTop(),Math.min((strip.getHeight()-blockHeight)/2,nameTop-blockHeight));
-            controls.offsetTopAndBottom(controlsTop-controls.getTop());
-            line.offsetTopAndBottom(controls.getBottom()-line.getTop());
-            title.offsetTopAndBottom(nameTop-title.getTop());
         }
         @Override protected void dispatchDraw(Canvas canvas){
             super.dispatchDraw(canvas);
@@ -1082,18 +1086,15 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
             int edge=Math.max(1,Math.round(density*.5f));boundaryPaint.setColor(0xff181818);
             canvas.drawRect(strip.getLeft(),0,strip.getRight(),edge,boundaryPaint);
             canvas.drawRect(strip.getLeft(),getHeight()-edge,strip.getRight(),getHeight(),boundaryPaint);
-            if (stripeColor != 0) {
-                boundaryPaint.setColor(stripeColor);
-                canvas.drawRoundRect(strip.getLeft(),dp(3),strip.getLeft()+dp(5),getHeight()-dp(3),dp(2),dp(2),boundaryPaint);
-            }
+            boundaryPaint.setColor(Color.BLACK);
+            canvas.drawRect(numberColumn.getRight() - edge, 0, numberColumn.getRight(), getHeight(), boundaryPaint);
         }
         String trackName(){JSONObject t=id==null?null:RemoteModel.find(RemoteModel.array(state,"tracks"),id);return t==null?"Master":t.optString("name");}
         void refresh(){JSONObject track=id==null?null:RemoteModel.find(RemoteModel.array(state,"tracks"),id);if(id!=null&&track==null)return;
             int surface=rgb(state.optLong("masterColor",0x414141));
             int color=track==null?surface:rgb(track.optLong("color",0x414141));
             boolean stripe=track!=null&&state.optBoolean("trackMixerStripeOnly",true);
-            int nextStripe=stripe?color:0;
-            if(stripeColor!=nextStripe){stripeColor=nextStripe;invalidate();}
+            int stripeColor = color;
             if(track!=null&&track.optBoolean("silenced")){int gray=(Color.red(color)+Color.green(color)+Color.blue(color))/3;color=Color.rgb(gray,gray,gray);}
             boolean emphasized=track!=null&&track.optBoolean("emphasized");
             int background=stripe?(emphasized?blend(surface,Color.WHITE,.16f):surface):blend(0xff1d1d1d,color,emphasized?.65f:.50f);
@@ -1101,10 +1102,18 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
                 lastStripColor = background;
                 setBackgroundColor(id == null ? background : 0xff1d1d1d);
                 strip.setBackgroundColor(background);
-                iconView.setBackgroundColor(Color.TRANSPARENT);
+
             }
             if(groupGuide!=null)groupGuide.update(RemoteModel.array(state,"tracks"),id);
-            title.setText(id==null?"Master":String.format(Locale.US,"%02d  %s",index,track.optString("name")));iconView.update(visibleTrackIcon(track));title.setTextColor(stripe?Color.WHITE:rgb(id==null?state.optLong("masterNameColor",0xffffff):track.optLong("nameColor",0xffffff)));
+            int nameInk = stripe ? Color.WHITE : rgb(id == null ? state.optLong("masterNameColor", 0xffffff) : track.optLong("nameColor", 0xffffff));
+            title.setText(id == null ? "Master" : track.optString("name"));
+            title.setTextColor(nameInk);
+            if (numberColumn != null) {
+                int numberBackground = stripe ? stripeColor : background;
+                numberColumn.setBackgroundColor(numberBackground);
+                double brightness = .2126 * Color.red(numberBackground) + .7152 * Color.green(numberBackground) + .0722 * Color.blue(numberBackground);
+                number.setTextColor(stripe && brightness > 145 ? Color.BLACK : nameInk);
+            }
             double gain=id==null?state.optDouble("masterVolume",1):track.optDouble("volume",1);volume.update(gain);volumeReadout.setText(volume.value<=0?"−∞":String.format(Locale.US,"%+.1f",20*Math.log10(volume.value)));if(pan!=null){pan.update(id==null?state.optDouble("masterPan",0):track.optDouble("pan"));pan.setEnabled(id!=null||state.has("masterPan"));}
             mute.trackStyle(0xffff3b30,id==null?state.optBoolean("masterMute"):track.optBoolean("mute"));solo.trackStyle(YELLOW,id==null?state.optBoolean("masterSolo"):track.optBoolean("solo"));if(mono!=null){mono.setText(state.optBoolean("masterMono")?"Mono":"Estéreo");mono.style(GREEN,state.optBoolean("masterMono"));}
 
@@ -1113,8 +1122,26 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
     final class SongRow extends View {
         final JSONObject region;final String id;final int index;final boolean child;boolean drawerContinues;final Paint paint=new Paint(3);final GestureDetector gestures;
         SongRow(JSONObject r,int index,boolean child){super(MainActivity.this);region=r;id=RemoteModel.id(r,"id");this.index=index;this.child=child;setContentDescription(r.optString("name"));setFocusable(true);
-            gestures=new GestureDetector(MainActivity.this,new GestureDetector.SimpleOnGestureListener(){public boolean onDown(MotionEvent e){return true;}public boolean onSingleTapUp(MotionEvent e){if(remote.mode.equals("director")){if(!RemoteModel.canQueue(state,region)){onMessage("Esta música já está tocando e não pode entrar na fila novamente.");return true;}remote.action("selectRegion",id,0);}return true;}public void onLongPress(MotionEvent e){regionMenu(SongRow.this,region);}});
-            setOnGenericMotionListener((v,e)->{if(e.isFromSource(android.view.InputDevice.SOURCE_MOUSE)&&(e.getButtonState()&MotionEvent.BUTTON_SECONDARY)!=0){regionMenu(this,region);return true;}return false;});
+            gestures = new GestureDetector(MainActivity.this, new GestureDetector.SimpleOnGestureListener() {
+                @Override public boolean onDown(MotionEvent e) { return true; }
+                @Override public boolean onSingleTapUp(MotionEvent e) {
+                    float drawerLeft = dp(child ? 42 : 22) + (index > 0 ? dp(27) : 0);
+                    if (!child && e.getX() >= drawerLeft - dp(4) && e.getX() <= drawerLeft + dp(20)
+                            && !RemoteModel.children(state, id).isEmpty()) {
+                        if (!expanded.add(id)) expanded.remove(id);
+                        structure = "";
+                        refreshStructure();
+                    } else if (remote.mode.equals("director")) {
+                        if (!RemoteModel.canQueue(state, region)) {
+                            onMessage("Esta música já está tocando e não pode entrar na fila novamente.");
+                            return true;
+                        }
+                        remote.action("selectRegion", id, 0);
+                    }
+                    return true;
+                }
+            });
+            gestures.setIsLongpressEnabled(false);
         }
         @Override protected void onDraw(Canvas c){
             boolean inQueue=RemoteModel.same(RemoteModel.queuedEntry(state),id);
@@ -1133,23 +1160,7 @@ public final class MainActivity extends Activity implements RemoteSession.Listen
             if(active||queue){double fraction;if(active){double duration=region.optDouble("end")-region.optDouble("start");fraction=(displayPosition()-region.optDouble("start"))/Math.max(.001,duration);}else{double start=state.optDouble("queueStartedAt",displayPosition()),end=state.optDouble("playbackEnd",start);fraction=(end-displayPosition())/Math.max(.001,end-start);}paint.setColor(active?GREEN:YELLOW);c.drawRect(bounds.left,bounds.bottom-dp(2),bounds.left+(bounds.width()*(float)Math.max(0,Math.min(1,fraction))),bounds.bottom,paint);}
             paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(selected&&!active&&!queue?1.5f:.5f));paint.setColor(selected&&!active&&!queue?GREEN:0x25ffffff);c.drawRoundRect(bounds,dp(5),dp(5),paint);paint.setStyle(Paint.Style.FILL);
         }
-        @Override public boolean onTouchEvent(MotionEvent e){if(e.getActionButton()==MotionEvent.BUTTON_SECONDARY){regionMenu(this,region);return true;}return gestures.onTouchEvent(e);}
-    }
-    List<String> regionMenuChoices(JSONObject region){
-        String id=RemoteModel.id(region,"id");
-        List<String> choices = new ArrayList<>();
-        if (!RemoteModel.children(state,id).isEmpty()) choices.add(expanded.contains(id)?"Fechar gaveta":"Abrir gaveta");
-        if (region.has("initSelection")) choices.add("Config Init");
-        return choices;
-    }
-    void regionMenu(View anchor,JSONObject region){
-        if(!remote.mode.equals("director")&&!remote.mode.equals("observer"))return;
-        String id=RemoteModel.id(region,"id");List<String> names=regionMenuChoices(region);
-        if(names.isEmpty())return;
-        menu(anchor,names.toArray(new String[0]),index -> {
-            if ("Config Init".equals(names.get(index))) RemoteQueueSettings.region(this, region);
-            else { if(!expanded.add(id)) expanded.remove(id); structure=""; refreshStructure(); }
-        });
+        @Override public boolean onTouchEvent(MotionEvent e) { return gestures.onTouchEvent(e); }
     }
     void editRegion(JSONObject region){LinearLayout body=column(this);EditText name=edit(region.optString("name"),false);body.addView(name);int initial=(int)region.optLong("color",0x69ed91);final int[] color={initial};View sample=new View(this);sample.setBackgroundColor(rgb(initial));body.addView(sample,new LinearLayout.LayoutParams(-1,dp(14)));final SeekBar[] bars=new SeekBar[3];for(int i=0;i<3;i++){final int channel=i;LinearLayout row=row(this);TextView label=label(this,new String[]{"R","G","B"}[i],14,TEXT);row.addView(label,new LinearLayout.LayoutParams(dp(25),dp(40)));SeekBar bar=new SeekBar(this);bars[i]=bar;bar.setMax(255);bar.setProgress((initial>>(16-i*8))&255);bar.setProgressTintList(android.content.res.ColorStateList.valueOf(new int[]{RED,GREEN,BLUE}[i]));row.addView(bar,new LinearLayout.LayoutParams(0,dp(40),1));bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar b,int v,boolean user){if(!user)return;color[0]=(bars[0].getProgress()<<16)|(bars[1].getProgress()<<8)|bars[2].getProgress();sample.setBackgroundColor(rgb(color[0]));}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});body.addView(row);}
         LinearLayout colors=row(this);for(int c:new int[]{0xf44336,0xff9800,0xffdc52,0x69ed91,0x2d86ff,0xa128c3,0xffffff}){Button swatch=new Button(this,"",()->{color[0]=c;for(int j=0;j<3;j++)bars[j].setProgress((c>>(16-j*8))&255);sample.setBackgroundColor(rgb(c));});swatch.setBackgroundColor(rgb(c));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(30),1);lp.setMargins(dp(3),dp(8),dp(3),dp(8));colors.addView(swatch,lp);}body.addView(colors);dialog("Editar região",body,"Salvar",()->{String text=name.getText().toString().trim();if(!text.isEmpty())remote.command("editRegion",RemoteModel.id(region,"id"),color[0],text,null,null);});}
