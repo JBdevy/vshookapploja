@@ -11,6 +11,11 @@ on:
         description: "Build inteiro e unico para Android e iOS"
         required: true
         default: "1"
+      platform:
+        description: "Plataforma a compilar"
+        type: choice
+        options: [all, ios, android]
+        default: all
   push:
     tags:
       - "hook-keys-v*"
@@ -81,6 +86,7 @@ jobs:
           echo "release_name=$RELEASE_NAME" >> "$GITHUB_OUTPUT"
 
   android:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'ios'
     name: Gerar APK e AAB do Bronze Keys
     needs: metadata
     runs-on: ubuntu-latest
@@ -91,6 +97,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: true
+          sparse-checkout: |
+            Hook Keys
+            .github/workflows
+          persist-credentials: false
+
+      - name: Aplicar a revisão privada validada do Bronze Keys
+        shell: bash
+        working-directory: .
+        env:
+          SOURCE_ARCHIVE: ${{ secrets.BRONZE_SOURCE_BUILD_112 }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 2 --output "$RUNNER_TEMP/bronze-source.zip" "$SOURCE_ARCHIVE"
+          unzip -p "$RUNNER_TEMP/bronze-source.zip" '*/bronze-release.patch.gz' > "$RUNNER_TEMP/bronze-release.patch.gz"
+          python3 - "$RUNNER_TEMP/bronze-release.patch.gz" <<'PYTHON'
+          import hashlib, pathlib, sys
+          if hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() != "bfb8d09a50b786b998c7caee35c5e09c75e709f63d1f0a40fd8e71a7de9841fd":
+              raise SystemExit("A revisão de origem não corresponde à build 112")
+          PYTHON
+          gzip -dc "$RUNNER_TEMP/bronze-release.patch.gz" | git apply --binary --whitespace=nowarn -
+          find 'Hook Keys' -type f -name '._*' -delete
 
       - uses: actions/setup-node@v4
         with:
@@ -235,6 +262,7 @@ jobs:
             Hook Keys/build/release/Bronze Keys.aab
 
   ios:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'android'
     name: Gerar IPA do Bronze Keys
     needs: metadata
     runs-on: macos-26
@@ -245,6 +273,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: true
+          sparse-checkout: |
+            Hook Keys
+            .github/workflows
+          persist-credentials: false
+
+      - name: Aplicar a revisão privada validada do Bronze Keys
+        shell: bash
+        working-directory: .
+        env:
+          SOURCE_ARCHIVE: ${{ secrets.BRONZE_SOURCE_BUILD_112 }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 2 --output "$RUNNER_TEMP/bronze-source.zip" "$SOURCE_ARCHIVE"
+          unzip -p "$RUNNER_TEMP/bronze-source.zip" '*/bronze-release.patch.gz' > "$RUNNER_TEMP/bronze-release.patch.gz"
+          python3 - "$RUNNER_TEMP/bronze-release.patch.gz" <<'PYTHON'
+          import hashlib, pathlib, sys
+          if hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() != "bfb8d09a50b786b998c7caee35c5e09c75e709f63d1f0a40fd8e71a7de9841fd":
+              raise SystemExit("A revisão de origem não corresponde à build 112")
+          PYTHON
+          gzip -dc "$RUNNER_TEMP/bronze-release.patch.gz" | git apply --binary --whitespace=nowarn -
+          find 'Hook Keys' -type f -name '._*' -delete
 
       - uses: actions/setup-node@v4
         with:
@@ -269,11 +318,13 @@ jobs:
           path: |
             Hook Keys/ios/App/Vendor/Skia.xcframework
             Hook Keys/ios/Skia.generated.xcconfig
-          key: skia-apple-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Hook Keys/scripts/skia-apple.revision', 'Hook Keys/scripts/build-skia-apple.sh', 'Hook Keys/scripts/skia-apple-arm64.patch') }}
+          key: skia-iphoneos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Hook Keys/scripts/skia-apple.revision', 'Hook Keys/scripts/build-skia-apple.sh', 'Hook Keys/scripts/skia-apple-arm64.patch') }}
 
-      - name: Compilar Skia para iPadOS, simulador e macOS
+      - name: Compilar Skia para o dispositivo iOS da IPA
         if: steps.skia-cache.outputs.cache-hit != 'true'
         shell: bash
+        env:
+          BRONZE_SKIA_DEVICE_ONLY: "1"
         run: bash scripts/build-skia-apple.sh
 
       - name: Conferir integração obrigatória do Skia
@@ -480,6 +531,7 @@ jobs:
           path: Hook Keys/build/release/Bronze Keys.ipa
 
   release:
+    if: github.event_name == 'push'
     name: Publicar somente APK, AAB e IPA
     needs:
       - metadata
