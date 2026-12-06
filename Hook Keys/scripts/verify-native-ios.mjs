@@ -63,9 +63,11 @@ export function verifyNativeBundle(bundle, inspectBinary,
   const executable = path.join(bundle, 'App');
   assert(files.includes(executable), 'Executável App ausente na IPA.');
   let executableInspected = false;
-  for (const folder of ['hook-b3', 'pads', 'loops', 'fx-1']) {
+  for (const folder of ['hook-b3', 'pads', 'fx-1']) {
     assert(fs.statSync(path.join(bundle, folder)).isDirectory(), `Recurso ausente: ${folder}`);
   }
+  assert(!fs.existsSync(path.join(bundle, 'loops')), 'A IPA de iPhone e iPad não deve incluir os loops do Mac Catalyst.');
+  assert(fs.statSync(path.join(bundle, 'InstrumentCatalog.json')).size > 0, 'Catálogo de timbres vazio na IPA.');
   for (const relative of requiredAudio()) {
     assert(fs.statSync(path.join(bundle, relative)).size > 0, `Áudio ausente/vazio: ${relative}`);
   }
@@ -89,7 +91,6 @@ function requiredAudio() {
   return [
     ...['hook-b3', 'pads'].flatMap(folder => fs.readdirSync(path.join(root, 'native-engine/assets', folder))
       .filter(name => name.endsWith('.sf2')).map(name => `${folder}/${name}`)),
-    ...['Beat 4-4', 'Beat 4-4 2', 'Beat 6-8'].map(name => `loops/${name}.mp3`),
     ...fs.readdirSync(path.join(root, 'public/assets/fx/fx-1'))
       .filter(name => name.endsWith('.mp3')).map(name => `fx-1/${name}`),
   ];
@@ -131,7 +132,7 @@ export function verifyNativeProject() {
   }
   assert.match(read('ios/App/App/AppDelegate.swift'), /rootViewController = BronzeNativeHostingController\(\)/);
   const audioFolders = { 'hook-b3': 'native-engine/assets/hook-b3', pads: 'native-engine/assets/pads',
-    loops: 'public/assets/loops', 'fx-1': 'public/assets/fx/fx-1' };
+    'fx-1': 'public/assets/fx/fx-1' };
   for (const [name, folder] of Object.entries(audioFolders)) {
     assert(project.includes(`../../${folder}`), `Referência Xcode ausente: ${name}`);
     assert(project.includes(`/* ${name} in Resources */`), `Recurso fora da build: ${name}`);
@@ -146,7 +147,7 @@ export function verifyNativeProject() {
   }
   const scripts = JSON.parse(read('package.json')).scripts;
   assert.equal(scripts['native:sync:ios'], 'node scripts/verify-native-ios.mjs');
-  console.log('IOS_NATIVE_PROJECT_OK: sem runtime web; SF2, Church e loops presentes.');
+  console.log('IOS_NATIVE_PROJECT_OK: órgão, pads e efeitos do app conferidos.');
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

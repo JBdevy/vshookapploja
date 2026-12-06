@@ -91,45 +91,45 @@ build_slice() {
 }
 
 build_slice ios-arm64 ios arm64 'ios_min_target="15.0"'
-build_slice ios-simulator-arm64 ios arm64 'ios_min_target="15.0" ios_use_simulator=true'
-build_slice ios-simulator-x64 ios x64 'ios_min_target="15.0" ios_use_simulator=true'
-MACOS_ARGS='extra_cflags=["-mmacosx-version-min=12.0"] extra_asmflags=["-mmacosx-version-min=12.0"] extra_ldflags=["-mmacosx-version-min=12.0"]'
-build_slice macos-arm64 mac arm64 "$MACOS_ARGS"
-build_slice macos-x64 mac x64 "$MACOS_ARGS"
-
-# Catalyst has an iOS ABI on the macOS SDK. A plain macOS archive cannot be
-# linked into the native Mac app even when the CPU architecture matches.
-CATALYST_SDK="$(xcrun --sdk macosx --show-sdk-path)"
-for CATALYST_CPU in arm64 x64; do
-  CATALYST_ARCH="$CATALYST_CPU"
-  [[ "$CATALYST_CPU" != x64 ]] || CATALYST_ARCH=x86_64
-  CATALYST_FLAGS="[\"-target\",\"$CATALYST_ARCH-apple-ios15.0-macabi\",\"-isystem\",\"$CATALYST_SDK/System/iOSSupport/usr/include\",\"-iframework\",\"$CATALYST_SDK/System/iOSSupport/System/Library/Frameworks\"]"
-  build_slice "catalyst-$CATALYST_CPU" ios "$CATALYST_CPU" "ios_min_target=\"\" xcode_sysroot=\"$CATALYST_SDK\" extra_cflags=$CATALYST_FLAGS extra_asmflags=$CATALYST_FLAGS extra_ldflags=$CATALYST_FLAGS"
-done
-
 STAGE_ROOT="$WORK_ROOT/stage"
 rm -rf "$STAGE_ROOT" "$XCFRAMEWORK_PATH"
 mkdir -p "$STAGE_ROOT/Headers"
 cp -R "$SKIA_ROOT/include" "$STAGE_ROOT/Headers/include"
-lipo -create \
-  "$SKIA_ROOT/out/ios-simulator-arm64/libskia.a" \
-  "$SKIA_ROOT/out/ios-simulator-x64/libskia.a" \
-  -output "$STAGE_ROOT/libskia-ios-simulator.a"
-lipo -create \
-  "$SKIA_ROOT/out/macos-arm64/libskia.a" \
-  "$SKIA_ROOT/out/macos-x64/libskia.a" \
-  -output "$STAGE_ROOT/libskia-macos.a"
+libraries=(-library "$SKIA_ROOT/out/ios-arm64/libskia.a" -headers "$STAGE_ROOT/Headers")
+if [[ "${BRONZE_SKIA_DEVICE_ONLY:-0}" != 1 ]]; then
+  build_slice ios-simulator-arm64 ios arm64 'ios_min_target="15.0" ios_use_simulator=true'
+  build_slice ios-simulator-x64 ios x64 'ios_min_target="15.0" ios_use_simulator=true'
+  MACOS_ARGS='extra_cflags=["-mmacosx-version-min=12.0"] extra_asmflags=["-mmacosx-version-min=12.0"] extra_ldflags=["-mmacosx-version-min=12.0"]'
+  build_slice macos-arm64 mac arm64 "$MACOS_ARGS"
+  build_slice macos-x64 mac x64 "$MACOS_ARGS"
 
-lipo -create \
-  "$SKIA_ROOT/out/catalyst-arm64/libskia.a" \
-  "$SKIA_ROOT/out/catalyst-x64/libskia.a" \
-  -output "$STAGE_ROOT/libskia-catalyst.a"
-xcodebuild -create-xcframework \
-  -library "$SKIA_ROOT/out/ios-arm64/libskia.a" -headers "$STAGE_ROOT/Headers" \
-  -library "$STAGE_ROOT/libskia-ios-simulator.a" -headers "$STAGE_ROOT/Headers" \
-  -library "$STAGE_ROOT/libskia-macos.a" -headers "$STAGE_ROOT/Headers" \
-  -library "$STAGE_ROOT/libskia-catalyst.a" -headers "$STAGE_ROOT/Headers" \
-  -output "$XCFRAMEWORK_PATH"
+  # Catalyst has an iOS ABI on the macOS SDK. A plain macOS archive cannot be
+  # linked into the native Mac app even when the CPU architecture matches.
+  CATALYST_SDK="$(xcrun --sdk macosx --show-sdk-path)"
+  for CATALYST_CPU in arm64 x64; do
+    CATALYST_ARCH="$CATALYST_CPU"
+    [[ "$CATALYST_CPU" != x64 ]] || CATALYST_ARCH=x86_64
+    CATALYST_FLAGS="[\"-target\",\"$CATALYST_ARCH-apple-ios15.0-macabi\",\"-isystem\",\"$CATALYST_SDK/System/iOSSupport/usr/include\",\"-iframework\",\"$CATALYST_SDK/System/iOSSupport/System/Library/Frameworks\"]"
+    build_slice "catalyst-$CATALYST_CPU" ios "$CATALYST_CPU" "ios_min_target=\"\" xcode_sysroot=\"$CATALYST_SDK\" extra_cflags=$CATALYST_FLAGS extra_asmflags=$CATALYST_FLAGS extra_ldflags=$CATALYST_FLAGS"
+  done
+  lipo -create \
+    "$SKIA_ROOT/out/ios-simulator-arm64/libskia.a" \
+    "$SKIA_ROOT/out/ios-simulator-x64/libskia.a" \
+    -output "$STAGE_ROOT/libskia-ios-simulator.a"
+  lipo -create \
+    "$SKIA_ROOT/out/macos-arm64/libskia.a" \
+    "$SKIA_ROOT/out/macos-x64/libskia.a" \
+    -output "$STAGE_ROOT/libskia-macos.a"
+
+  lipo -create \
+    "$SKIA_ROOT/out/catalyst-arm64/libskia.a" \
+    "$SKIA_ROOT/out/catalyst-x64/libskia.a" \
+    -output "$STAGE_ROOT/libskia-catalyst.a"
+  for name in ios-simulator macos catalyst; do
+    libraries+=(-library "$STAGE_ROOT/libskia-$name.a" -headers "$STAGE_ROOT/Headers")
+  done
+fi
+xcodebuild -create-xcframework "${libraries[@]}" -output "$XCFRAMEWORK_PATH"
 
 cat > "$PROJECT_ROOT/ios/Skia.generated.xcconfig" <<'EOF'
 SKIA_HEADERS[sdk=iphoneos*] = $(SRCROOT)/Vendor/Skia.xcframework/ios-arm64/Headers
