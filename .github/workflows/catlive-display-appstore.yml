@@ -64,7 +64,7 @@ jobs:
     env:
       BUNDLE_ID: ${{ needs.preflight.outputs.bundle }}
       IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
-      APP_VERSION: '1.0.0'
+      APP_VERSION: '2.08'
       ASC_KEY_ID: ${{ needs.preflight.outputs.access == 'catlive' && secrets.CATLIVE_APP_STORE_CONNECT_KEY_ID || secrets.APP_STORE_CONNECT_KEY_ID }}
       ASC_ISSUER_ID: ${{ needs.preflight.outputs.access == 'catlive' && secrets.CATLIVE_APP_STORE_CONNECT_ISSUER_ID || secrets.APP_STORE_CONNECT_ISSUER_ID }}
     steps:

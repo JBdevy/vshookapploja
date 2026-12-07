@@ -700,14 +700,14 @@ struct VideoLayerView: UIViewRepresentable {
             Log.info("metal renderer active")
             view.metalRenderer = renderer
             view.layer.addSublayer(renderer.metalLayer)
-            receiver.onDecodedFrame = { [weak renderer] pixelBuffer, captureMs in
+            receiver.setDecodedFrameHandler { [weak renderer] pixelBuffer, captureMs in
                 renderer?.render(pixelBuffer, captureMs: captureMs)
             }
             renderer.onPresented = { [weak receiver] presentedTime, captureMs in
                 receiver?.recordPresented(presentedTime: presentedTime, captureMs: captureMs)
             }
         } else {
-            receiver.onDecodedFrame = nil   // route frames back to AVSBDL
+            receiver.setDecodedFrameHandler(nil)   // route frames back to AVSBDL
             displayLayer.frame = view.bounds
             view.layer.addSublayer(displayLayer)
         }
