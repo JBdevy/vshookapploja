@@ -632,6 +632,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
         let config = model.modulePerformance[index]
         let sound = index == 6 ? "Organ" : index == 7 ? BronzeSynth.displayName : model.moduleSoundFonts[index]?.name ?? "+"
         let headerFont = BronzePlayerLayout.performanceButtonFontSize(compact ? 9 : 12)
+        let separatesModulePairs = BronzePlayerLayout.runsOnMac || BronzePlayerLayout.runsOnIPad
         return VStack(spacing: compact ? 3 : 6) {
             Text("\(BronzePlayerLayout.moduleNumber(index))").font(.bronzeUI(compact ? 10 : 14)).foregroundStyle(Color(bronzeHex: 0xd7dce5))
             Button("Settings") { openModule(index) }.buttonStyle(BronzeDeckButtonStyle(palette: .babyBlue, size: headerFont, textColor: .black)).frame(height: compact ? 25 : 37)
@@ -664,10 +665,12 @@ struct BronzeNativePlayerView<Pads: View>: View {
                         rangeButton(index, low: true, note: config.lowNote, compact: compact)
                         rangeButton(index, low: false, note: config.highNote, compact: compact)
                     }
+                    if separatesModulePairs { modulePairDivider }
                     modulePair {
                         moduleAction("OCT +", active: config.octave > 0, compact: compact) { edit(index) { $0.octave = min(3, $0.octave + 1) } }
                         moduleAction("OCT −", active: config.octave < 0, compact: compact) { edit(index) { $0.octave = max(-3, $0.octave - 1) } }
                     }
+                    if separatesModulePairs { modulePairDivider }
                     modulePair {
                         moduleAction("HLD", active: config.sustain, compact: compact) { edit(index) { $0.sustain.toggle() } }
                         moduleAction("MOD", active: config.modulation, compact: compact) { edit(index) { $0.modulation.toggle() } }
@@ -689,6 +692,14 @@ struct BronzeNativePlayerView<Pads: View>: View {
 
     private func modulePair<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 4, content: content)
+    }
+
+    private var modulePairDivider: some View {
+        GeometryReader { gap in
+            Rectangle().fill(.white)
+                .frame(width: gap.size.width * 0.64)
+                .frame(maxWidth: .infinity)
+        }.frame(height: 1).allowsHitTesting(false).accessibilityHidden(true)
     }
 
     private func moduleAction(_ name: String, active: Bool, compact: Bool, action: @escaping () -> Void) -> some View {

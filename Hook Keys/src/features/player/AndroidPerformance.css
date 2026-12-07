@@ -328,6 +328,23 @@ html[data-platform="android"] .player-screen--tablet:not(.player-screen--cellula
   height: 52px;
   padding-inline: 4px;
 }
+html[data-platform="android"] .player-screen--tablet:not(.player-screen--cellular) .player-module__actions {
+  --module-pair-gap: 10px;
+  row-gap: var(--module-pair-gap);
+}
+
+html[data-platform="android"] .player-screen--tablet:not(.player-screen--cellular) .player-module__action-pair {
+  position: relative;
+}
+
+html[data-platform="android"] .player-screen--tablet:not(.player-screen--cellular) .player-module__action-pair:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  inset: auto 18% calc((var(--module-pair-gap) + 1px) / -2);
+  height: 1px;
+  background: #fff;
+  pointer-events: none;
+}
 @media (max-height: 620px), (max-width: 760px) {
   html[data-platform="android"] .player-screen {
     --transport-control-width: 35px;
