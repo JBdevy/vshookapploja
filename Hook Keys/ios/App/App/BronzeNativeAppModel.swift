@@ -2174,7 +2174,7 @@ final class BronzeNativeAppModel: ObservableObject {
                 let missing = backup.soundIDs.filter { $0.hasPrefix("fixed:") && soundKeys[$0] == nil }
                 if !missing.isEmpty && account.categories.isEmpty { await account.loadCatalog() }
                 // Each instrument is fetched at most once. A smaller instrument can still fit after a larger one fails.
-                let sounds = account.categories.flatMap(\.sounds).filter { missing.contains("fixed:" + $0.id) }
+                let sounds = account.availableLibraryCategories.flatMap(\.sounds).filter { missing.contains("fixed:" + $0.id) }
                     .sorted { ($0.byteSize ?? 0) < ($1.byteSize ?? 0) }
                 var attempted = Set<String>()
                 for sound in sounds where attempted.insert(sound.id).inserted {

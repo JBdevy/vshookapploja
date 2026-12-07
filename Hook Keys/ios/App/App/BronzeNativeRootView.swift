@@ -1601,6 +1601,7 @@ struct BronzeNativeSoundFontLibrary: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showingImporter = false
     @State private var category = "User"
+    @State private var showingUnlock = false
     @State private var selectedSound: BronzeCatalogSound?
     @State private var confirmDownloadAll = false
     @State private var confirmDeleteAll = false
@@ -1608,7 +1609,7 @@ struct BronzeNativeSoundFontLibrary: View {
     @State private var userBytes = 0.0
     @State private var selecting = false
     private var categories: [BronzeCatalogCategory] {
-        account.categories.compactMap { category in
+        account.availableLibraryCategories.compactMap { category in
             guard category.visibleModule == nil || category.visibleModule == moduleIndex + 1 else { return nil }
             if category.sounds.isEmpty { return category }
             var visible = category
@@ -1616,7 +1617,7 @@ struct BronzeNativeSoundFontLibrary: View {
             return visible.sounds.isEmpty ? nil : visible
         }
     }
-    private var allSounds: [BronzeCatalogSound] { account.categories.flatMap(\.sounds).filter { !$0.objectKey.isEmpty } }
+    private var allSounds: [BronzeCatalogSound] { account.availableLibraryCategories.flatMap(\.sounds).filter { !$0.objectKey.isEmpty } }
     private var allDownloaded: Bool { !allSounds.isEmpty && allSounds.allSatisfy { model.catalogFont($0.id) != nil && !model.catalogNeedsUpdate($0) } }
     private var totalBytes: Double { userBytes + allSounds.reduce(0) { $0 + Double($1.byteSize ?? 0) } }
     private var busy: Bool { model.loadingSoundFontModule != nil || model.isApplyingSnapshot || model.backupBusy || model.updatingEffects }
@@ -1649,7 +1650,7 @@ struct BronzeNativeSoundFontLibrary: View {
                 HStack(alignment: .top, spacing: compact ? 6 : 12) {
                     ScrollView {
                         VStack(spacing: 5) {
-                            categoryButton("User", id: "User", color: Self.userColor, height: compact ? 34 : 42)
+                            userCategoryButton(height: compact ? 34 : 42)
                             Divider().overlay(Color.gray)
                             ForEach(Array(categories.enumerated()), id: \.element.id) { index, value in
                                 categoryButton("\(index + 1) - \(value.name)", id: value.id, color: value.color, height: compact ? 34 : 42)
@@ -1695,6 +1696,7 @@ struct BronzeNativeSoundFontLibrary: View {
                 Button("Voltar") { dismiss() }.buttonStyle(BronzeConfigActionStyle(kind: .back)).frame(height: compact ? 36 : 50)
             }.padding(12)
         }.background(BronzeScreenBackground()).preferredColorScheme(.dark)
+        .sheet(isPresented: $showingUnlock) { BronzeLibraryUnlockView(account: account) }
         .overlay {
             if let sound = selectedSound {
                 ZStack {
@@ -1745,6 +1747,15 @@ struct BronzeNativeSoundFontLibrary: View {
         } message: { Text(model.controlError ?? "") }
     }
     private func gigabytes(_ bytes: Double) -> String { String(format: "%.2f GB", bytes / 1_073_741_824) }
+    @ViewBuilder private func userCategoryButton(height: CGFloat) -> some View {
+        let button = categoryButton("User", id: "User", color: Self.userColor, height: height)
+        if account.libraryUnlocked {
+            button
+        } else {
+            button.bronzeTapHold(duration: 3, tap: { category = "User" }, hold: { showingUnlock = true })
+                .accessibilityAction(named: "Desbloquear biblioteca") { showingUnlock = true }
+        }
+    }
     private func categoryButton(_ title: String, id: String, color: UInt32, height: CGFloat) -> some View {
         Button { category = id } label: {
             Text(title).font(.bronzeUI(12)).lineLimit(2)

@@ -1,5 +1,53 @@
 import SwiftUI
 
+struct BronzeLibraryUnlockView: View {
+    @ObservedObject var account: BronzeNativeAccount
+    @Environment(\.dismiss) private var dismiss
+    @State private var email = ""
+    @State private var cpf = ""
+    @State private var submitting = false
+    @State private var message = ""
+
+    var body: some View {
+        BronzeNativeModal(title: "Desbloquear biblioteca", canDismiss: !submitting) {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("E-mail")
+                    TextField("E-mail cadastrado", text: $email)
+                        .keyboardType(.emailAddress).textContentType(.emailAddress)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .textFieldStyle(BronzeNativeFieldStyle()).accessibilityIdentifier("bronze.library.email")
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("CPF")
+                    TextField("11 dígitos", text: $cpf)
+                        .keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
+                        .textFieldStyle(BronzeNativeFieldStyle()).accessibilityIdentifier("bronze.library.cpf")
+                }
+                if !message.isEmpty { Text(message).foregroundStyle(.orange) }
+                Button(submitting ? "Validando…" : "Desbloquear", action: activate)
+                    .buttonStyle(BronzeDeckButtonStyle(palette: .green)).frame(height: 42)
+                    .disabled(submitting || email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                              cpf.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }.frame(maxWidth: 440)
+        }.frame(idealWidth: 460, idealHeight: 320)
+    }
+
+    private func activate() {
+        submitting = true
+        message = ""
+        Task {
+            defer { submitting = false }
+            do {
+                try await account.unlockLibrary(email: email, cpf: cpf)
+                dismiss()
+            } catch {
+                message = (error as? BronzeAPIError)?.localizedDescription ?? "Não foi possível conectar. Tente novamente."
+            }
+        }
+    }
+}
+
 struct BronzeNativeCatalogList: View {
     @ObservedObject var model: BronzeNativeAppModel
     let moduleIndex: Int

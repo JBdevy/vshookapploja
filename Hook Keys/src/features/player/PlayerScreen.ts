@@ -208,6 +208,7 @@ import {
 } from '../audio/AudioOutputService';
 import { hookKeysNative } from '../../platform/native/HookKeysNative';
 import { backupSoundIDs, portableBackupName, readPortableBackup, restoreAvailablePresets, writePortableBackup } from '../account/PortablePlayerBackup';
+import { LibraryUnlock } from '../account/LibraryUnlock';
 import { isDesktopRuntime } from '../../platform/runtime';
 import { Capacitor } from '@capacitor/core';
 import { ApiError } from '../../shared/api/ApiError';
@@ -267,7 +268,7 @@ import {
 } from './PatternPlaybackController';
 
 type LogoutCallback = () => Promise<void>;
-type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'sound-selection' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm';
+type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'sound-selection' | 'library-unlock' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm';
 type BankId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 const faderModeLabels = { default: 'Default', master: 'Master', bank2: 'Remap 1', remap2: 'Remap 2' } as const;
 type FaderBehaviorMode = keyof typeof faderModeLabels;
@@ -1162,6 +1163,7 @@ export class PlayerScreen {
   private readonly faders = new Map<number, ModuleFader>();
   private readonly soundLibrary: SoundLibraryStore;
   private readonly soundCatalog = bundledSoundCatalog;
+  private readonly libraryUnlock = new LibraryUnlock();
   private soundLibraryEngine: SoundLibraryEngine;
   private installedFixedSoundIds = new Set<string>();
   // Timbres que o usuário já abriu ao menos uma vez: perdem a faixa RGB e o
@@ -2177,7 +2179,16 @@ export class PlayerScreen {
   }
 
   private soundCategoriesForModule(moduleNumber: number | null) {
-    return this.soundCatalog.categoriesForModule(moduleNumber);
+    const categories = this.soundCatalog.categoriesForModule(moduleNumber);
+    if (this.libraryUnlock.unlocked) return categories;
+    return categories.map(category => {
+      const demo = category.sounds.find(sound => sound.sf2ObjectKey) ?? category.sounds[0];
+      return { ...category, sounds: demo ? [demo] : [] };
+    });
+  }
+
+  private get availableOfficialSounds(): readonly FixedSoundDefinition[] {
+    return this.soundCategoriesForModule(null).flatMap(category => category.sounds);
   }
 
   private moduleDefaultSoundCategory(moduleNumber: number): SoundCategoryId {
@@ -3189,6 +3200,11 @@ export class PlayerScreen {
     const target = event.target;
     if (!this.desktopRuntime || !(target instanceof Element)) return;
     event.preventDefault();
+    const libraryUser = target.closest<HTMLButtonElement>('button[data-sound-category="user"]');
+    if (libraryUser && this.currentModalKind === 'sound-selection') {
+      this.openLibraryUnlock(libraryUser);
+      return;
+    }
 
     const voiceModeButton = target.closest<HTMLButtonElement>('button[data-module-setting-action="toggle-voice-mode"]');
     if (voiceModeButton && this.modal && this.currentModalKind === 'module-settings' && this.currentModalModuleNumber !== null) {
@@ -5673,6 +5689,18 @@ export class PlayerScreen {
         moduleState?.timbreId ?? null,
         this.seenSoundIds,
       );
+    } else if (kind === 'library-unlock') {
+      bodyMarkup = `
+        <form class="library-unlock-form" autocomplete="off">
+          <label>E-mail<input name="email" type="email" maxlength="254" autocapitalize="none" required></label>
+          <label>CPF<input name="cpf" type="text" inputmode="numeric" maxlength="14" required></label>
+          <p data-library-unlock-status role="status"></p>
+          <div class="player-modal__actions">
+            <button type="button" class="player-modal__back-button" data-modal-action="cancel">Voltar</button>
+            <button type="submit" class="player-modal__confirm-button">Desbloquear</button>
+          </div>
+        </form>
+      `;
     } else if (kind === 'sound-download') {
       const sound = this.selectedCatalogSoundId ? this.soundCatalog.get(this.selectedCatalogSoundId) : null;
       bodyMarkup = createSoundDownloadMarkup(
@@ -6358,6 +6386,7 @@ export class PlayerScreen {
           <button class="module-effect-power ${processorEnabled ? 'is-on' : 'is-off'}" type="button" data-module-effect-power="${processorKind ?? patternKind}" aria-pressed="${processorEnabled}">${processorEnabled ? 'ON' : 'OFF'}</button>
           <button class="player-modal__confirm-button" type="button" data-modal-action="confirm">OK</button>
         `
+      : kind === 'library-unlock' ? ''
       : `
           <button class="player-modal__back-button" type="button" data-modal-action="cancel">Voltar</button>
           <button class="player-modal__confirm-button" type="button" data-modal-action="confirm">OK</button>
@@ -6371,7 +6400,7 @@ export class PlayerScreen {
       'track-position': 320, 'module-polyphony': 270, 'module-power-learn-choice': 260,
       'module-voice-mode': 300, 'compatibility-mode': 280, 'compatibility-preset-learn-blocked': 240,
       'module-config-copy-confirm': 250, 'sound-download': 360, 'performance-download': 310,
-      'backup-download': 310, 'glide-config': 330,
+      'backup-download': 310, 'glide-config': 330, 'library-unlock': 300,
     };
     if (mobilePlayer) {
       const height = editorHeights[kind];
@@ -6388,15 +6417,15 @@ export class PlayerScreen {
           ${kind === 'sound-selection' ? `
             <span class="sound-library-total">
               <span data-sound-library-size>Total - ${formatSoundfontTotal(
-                this.soundCatalog.sounds.reduce(
+                this.availableOfficialSounds.reduce(
                   (total, sound) => total + (sound.sf2ObjectKey ? sound.byteSize ?? 0 : 0),
                   0,
                 ),
               )}</span>
-              <b>${this.soundCatalog.sounds.length} ${this.soundCatalog.sounds.length === 1 ? 'timbre' : 'timbres'}</b>
+              <b>${this.availableOfficialSounds.length} ${this.availableOfficialSounds.length === 1 ? 'timbre' : 'timbres'}</b>
             </span>
             ${(() => {
-              const downloadable = this.soundCatalog.sounds.filter((sound) => Boolean(sound.sf2ObjectKey));
+              const downloadable = this.availableOfficialSounds.filter((sound) => Boolean(sound.sf2ObjectKey));
               const done = downloadable.length > 0
                 && downloadable.every((sound) => this.installedFixedSoundIds.has(sound.id));
               // Tudo já baixado: o mesmo botão vira "Apagar biblioteca" em vez
@@ -6495,6 +6524,8 @@ export class PlayerScreen {
     } else if (kind === 'sound-selection') {
       eyebrow.textContent = `Módulo ${moduleDisplayName(moduleNumber ?? 0).padStart(2, '0')}`;
       title.textContent = 'Library';
+    } else if (kind === 'library-unlock') {
+      title.textContent = 'Desbloquear biblioteca';
     } else if (kind === 'sound-download') {
       eyebrow.textContent = 'Biblioteca';
       title.textContent = this.installedFixedSoundIds.has(this.selectedCatalogSoundId ?? '')
@@ -7561,6 +7592,10 @@ export class PlayerScreen {
         return;
       }
       if (modalAction === 'confirm' || modalAction === 'cancel') {
+        if (kind === 'library-unlock') {
+          this.returnToPreviousModal();
+          return;
+        }
         if (modalAction === 'cancel' && kind === 'password-reset') {
           if (this.modalHistory.length > 0) this.returnToPreviousModal();
           else this.closeModal();
@@ -7902,6 +7937,27 @@ export class PlayerScreen {
       modal.addEventListener('pointercancel', (event) => this.keyboardSettingsHoldGesture.end(event));
     }
     if (kind === 'sound-selection' && moduleNumber !== null) {
+      if (!this.libraryUnlock.unlocked && !this.desktopRuntime) {
+        const unlockPress = new LongPressGesture(3_000);
+        modal.addEventListener('pointerdown', event => {
+          const user = event.target instanceof Element
+            ? event.target.closest<HTMLButtonElement>('button[data-sound-category="user"]') : null;
+          if (!user || event.pointerType === 'mouse' || !event.isPrimary) return;
+          unlockPress.start(event, () => {
+            if (this.modal === modal) this.openLibraryUnlock(user);
+          });
+        });
+        modal.addEventListener('pointermove', event => unlockPress.move(event));
+        modal.addEventListener('pointerup', event => unlockPress.end(event));
+        modal.addEventListener('pointercancel', event => unlockPress.end(event));
+        modal.addEventListener('contextmenu', event => {
+          const user = event.target instanceof Element
+            ? event.target.closest<HTMLButtonElement>('button[data-sound-category="user"]') : null;
+          if (!user) return;
+          event.preventDefault();
+          if (event.pointerType === 'mouse') this.openLibraryUnlock(user);
+        });
+      }
       modal.addEventListener('pointerdown', (event) => {
         const button = event.target instanceof Element
           ? event.target.closest<HTMLButtonElement>('button[data-fixed-sound-id]')
@@ -7939,6 +7995,11 @@ export class PlayerScreen {
       modal.addEventListener('pointerup', (event) => this.userSoundfontHoldGesture.end(event));
       modal.addEventListener('pointercancel', (event) => this.userSoundfontHoldGesture.end(event));
     }
+    const unlockForm = modal.querySelector<HTMLFormElement>('.library-unlock-form');
+    unlockForm?.addEventListener('submit', event => {
+      event.preventDefault();
+      void this.submitLibraryUnlock(unlockForm, modal);
+    });
     modal.addEventListener('change', (event) => {
       const input = event.target;
       if (kind === 'module-synth' && moduleNumber === 8 && input instanceof HTMLInputElement && input.checked && input.dataset.synthOption) {
@@ -8285,12 +8346,15 @@ export class PlayerScreen {
       for (const id of await this.soundLibrary.listInstalledFixedIds()) available.add('fixed:' + id);
       for (const user of await this.soundLibrary.listUser()) available.add('user:' + user.id);
       const missing = [...refs].filter(ref => ref.startsWith('fixed:') && !available.has(ref));
+      const permitted = new Set(this.availableOfficialSounds.map(sound => 'fixed:' + sound.id));
+      const downloadable = missing.filter(ref => permitted.has(ref));
       const soundName = (ref: string) => this.soundCatalog.get(ref.slice(6))?.name ?? ref.slice(6);
-      const prompt = missing.length
-        ? 'Os timbres que faltam serão baixados da biblioteca (' + missing.length + '): '
-          + missing.slice(0, 6).map(soundName).join(', ') + (missing.length > 6 ? '…' : '.')
-          + ' Se faltar espaço, os presets que dependem deles serão ignorados. Importar o backup?'
-        : 'Restaurar os bancos, presets e configurações deste backup?' + (state.playlistLibrary ? ' As playlists e os áudios atuais serão substituídos.' : '');
+      const prompt = 'Restaurar os bancos, presets e configurações deste backup?'
+        + (state.playlistLibrary ? ' As playlists e os áudios atuais serão substituídos.' : '')
+        + (downloadable.length ? ' Timbres a baixar: ' + downloadable.slice(0, 6).map(soundName).join(', ')
+          + (downloadable.length > 6 ? '…' : '.') : '')
+        + (missing.length > downloadable.length ? ' Alguns timbres precisam da biblioteca desbloqueada.' : '')
+        + (missing.length ? ' Presets cujo timbre não puder ser baixado serão ignorados.' : '');
       if (!modal.isConnected || !window.confirm(prompt)) { status('Importação cancelada.'); return; }
       const songs = new Map<string, File>();
       for (const track of state.playlistLibrary?.tracks ?? []) {
@@ -8319,7 +8383,7 @@ export class PlayerScreen {
         } catch (error) { if (!quotaError(error)) throw error; }
       }
       const size = (ref: string) => this.soundCatalog.get(ref.slice(6))?.byteSize ?? 0;
-      for (const ref of missing.sort((a, b) => size(a) - size(b))) {
+      for (const ref of downloadable.sort((a, b) => size(a) - size(b))) {
         const sound = this.soundCatalog.get(ref.slice(6));
         if (!sound || !await hasStorageFor(sound.byteSize)) continue;
         status('Baixando ' + sound.name + '…');
@@ -8397,14 +8461,15 @@ export class PlayerScreen {
       this.updateVisibleView();
       this.syncNativeEngine();
       this.markPlayerStateChanged();
-      this.pendingBackupDownloads = restorePlan.fixedSoundsToDownload;
+      const permitted = new Set(this.availableOfficialSounds.map(sound => sound.id));
+      this.pendingBackupDownloads = restorePlan.fixedSoundsToDownload.filter(sound => permitted.has(sound.id));
       if (message) {
         const missingUserCount = restorePlan.missingUserSoundfonts.length;
         message.textContent = missingUserCount > 0
           ? `Backup restaurado. Ainda faltam ${missingUserCount} timbre(s) User; abra um módulo e adicione os arquivos novamente.`
           : 'Backup restaurado.';
       }
-      if (restorePlan.fixedSoundsToDownload.length > 0) {
+      if (this.pendingBackupDownloads.length > 0) {
         this.openChildModal('backup-download', null, button);
       }
     } catch {
@@ -8776,7 +8841,7 @@ export class PlayerScreen {
       const userSoundfonts = knownUserSoundfonts ?? await this.soundLibrary.listUser();
       if (!modal.isConnected) return;
       const userBytes = userSoundfonts.reduce((total, soundfont) => total + soundfont.size, 0);
-      const officialBytes = this.soundCatalog.sounds.reduce(
+      const officialBytes = this.availableOfficialSounds.reduce(
         (total, sound) => total + (sound.sf2ObjectKey ? sound.byteSize ?? 0 : 0),
         0,
       );
@@ -8786,7 +8851,7 @@ export class PlayerScreen {
       if (userTotal) userTotal.textContent = `Total - ${formatSoundfontTotal(userBytes)}`;
       const downloadAll = modal.querySelector<HTMLButtonElement>('.sound-library-download-all');
       if (downloadAll) {
-        const downloadable = this.soundCatalog.sounds.filter((sound) => Boolean(sound.sf2ObjectKey));
+        const downloadable = this.availableOfficialSounds.filter((sound) => Boolean(sound.sf2ObjectKey));
         const remaining = downloadable.filter((sound) => !this.installedFixedSoundIds.has(sound.id));
         const allDownloaded = downloadable.length > 0 && remaining.length === 0;
         downloadAll.disabled = downloadable.length === 0;
@@ -8934,11 +8999,11 @@ export class PlayerScreen {
   }
 
   private async downloadAllOfficialSounds(modal: HTMLElement, button: HTMLButtonElement): Promise<void> {
-    const sounds = this.soundCatalog.sounds.filter(
+    const sounds = this.availableOfficialSounds.filter(
       (sound) => Boolean(sound.sf2ObjectKey) && !this.installedFixedSoundIds.has(sound.id),
     );
     if (sounds.length === 0) {
-      const hasPublishedSounds = this.soundCatalog.sounds.some((sound) => Boolean(sound.sf2ObjectKey));
+      const hasPublishedSounds = this.availableOfficialSounds.some((sound) => Boolean(sound.sf2ObjectKey));
       button.textContent = hasPublishedSounds ? 'Tudo baixado' : 'Baixar tudo';
       button.disabled = true;
       return;
@@ -8965,7 +9030,7 @@ export class PlayerScreen {
   }
 
   private async showDownloadAllConfirmation(modal: HTMLElement, button: HTMLButtonElement): Promise<void> {
-    const sounds = this.soundCatalog.sounds.filter(
+    const sounds = this.availableOfficialSounds.filter(
       (sound) => Boolean(sound.sf2ObjectKey) && !this.installedFixedSoundIds.has(sound.id),
     );
     if (sounds.length === 0) {
@@ -9011,7 +9076,7 @@ export class PlayerScreen {
   }
 
   private showDeleteAllConfirmation(modal: HTMLElement): void {
-    const installedOfficial = this.soundCatalog.sounds.filter(
+    const installedOfficial = this.availableOfficialSounds.filter(
       (sound) => Boolean(sound.sf2ObjectKey) && this.installedFixedSoundIds.has(sound.id),
     );
     if (installedOfficial.length === 0) return;
@@ -9039,7 +9104,7 @@ export class PlayerScreen {
   }
 
   private async deleteAllOfficialSounds(modal: HTMLElement, button: HTMLButtonElement): Promise<void> {
-    const installedOfficial = this.soundCatalog.sounds.filter(
+    const installedOfficial = this.availableOfficialSounds.filter(
       (sound) => Boolean(sound.sf2ObjectKey) && this.installedFixedSoundIds.has(sound.id),
     );
     if (installedOfficial.length === 0) return;
@@ -11902,6 +11967,28 @@ export class PlayerScreen {
   private updateSoundDownloadMessage(message: string): void {
     const element = this.modal?.querySelector<HTMLElement>('[data-sound-download-message]');
     if (element) element.textContent = message;
+  }
+
+  private openLibraryUnlock(trigger: HTMLButtonElement): void {
+    if (!this.libraryUnlock.unlocked) this.openChildModal('library-unlock', null, trigger);
+  }
+
+  private async submitLibraryUnlock(form: HTMLFormElement, modal: HTMLElement): Promise<void> {
+    const submit = requiredElement<HTMLButtonElement>(form, 'button[type="submit"]');
+    if (submit.disabled) return;
+    const fields = new FormData(form);
+    const status = requiredElement<HTMLElement>(form, '[data-library-unlock-status]');
+    submit.disabled = true;
+    status.textContent = 'Validando…';
+    try {
+      await this.libraryUnlock.activate(String(fields.get('email') ?? ''), String(fields.get('cpf') ?? ''));
+      if (this.modal === modal) this.returnToPreviousModal();
+      this.setStatus('Biblioteca desbloqueada neste dispositivo.');
+    } catch (error) {
+      status.textContent = error instanceof Error ? error.message : 'Não foi possível validar o cadastro agora.';
+    } finally {
+      submit.disabled = false;
+    }
   }
 
   private openChildModal(kind: ModalKind, moduleNumber: number | null, trigger: HTMLElement): void {

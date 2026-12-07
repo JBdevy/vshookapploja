@@ -21,13 +21,12 @@ extension BronzePlayerLayout {
 }
 
 enum BronzeDeckPalette {
-    case bronze, blue, babyBlue, green, red, music, yellow, purple, cyan, pink, grey, presetGrey, dark
+    case bronze, blue, green, red, music, yellow, purple, cyan, pink, grey, presetGrey, dark
     var colors: [Color] {
         let hex: [UInt32]
         switch self {
         case .bronze: hex = [0xe8ad70, 0x6f3518, 0xc8874a]
         case .blue: hex = [0x174f8e, 0x061b38, 0x347bc0]
-        case .babyBlue: hex = [0xbde4ff, 0x9bcdee, 0xaedbfa]
         case .music: return Array(repeating: BronzeTheme.musicBackground, count: 3)
         case .green: hex = [0x18874e, 0x064526, 0x459a6b]
         case .red: hex = [0xf05a4f, 0x851916, 0xff887d]
@@ -630,8 +629,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
     private func module(_ index: Int, compact: Bool) -> some View {
         let config = model.modulePerformance[index]
         let sound = index == 6 ? "Organ" : index == 7 ? BronzeSynth.displayName : model.moduleSoundFonts[index]?.name ?? "+"
-        let soundPalette: BronzeDeckPalette = index < 4 && model.moduleSoundFonts[index] == nil ? .babyBlue : .green
-        let soundColors = soundPalette.colors
+        let soundColors = BronzeDeckPalette.green.colors
         let headerFont = BronzePlayerLayout.performanceButtonFontSize(compact ? 9 : 12)
         let basePairSpacing: CGFloat = compact ? 4 : 9
         let pairSpacing = BronzePlayerLayout.runsOnMac || BronzePlayerLayout.runsOnIPad ? 2 * basePairSpacing + 1 : basePairSpacing

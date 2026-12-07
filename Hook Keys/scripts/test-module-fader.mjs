@@ -342,7 +342,7 @@ test('live fader gain is forwarded by every native platform bridge', () => {
   }
 });
 
-test('module sound buttons are baby blue when empty, green when filled, and OFF uses the transport color', () => {
+test('module sound buttons stay green and OFF uses the transport color', () => {
   assert.match(css, /--module-button-green-a: #18874e;/);
   assert.match(css, /--module-button-green-b: #064526;/);
   for (const selector of ['.player-module__sound-button', '.player-screen .player-module__power-button.is-on', ':is(.player-screen, .player-modal) .player-module__filter-button:not(.is-blocked)']) {
@@ -351,7 +351,7 @@ test('module sound buttons are baby blue when empty, green when filled, and OFF 
     assert.match(rule[2], /--button-color-a: var\(--module-button-green-a\) !important;/);
     assert.match(rule[2], /--button-color-b: var\(--module-button-green-b\) !important;/);
   }
-  assert.match(css, /\.player-module__sound-button:has\(\.player-module__sound-label\.is-empty\)\s*\{[^}]*--button-color-a: #bde4ff[^}]*--button-color-b: #9bcdee/);
+  assert.doesNotMatch(css, /\.player-module__sound-button:has\(\.player-module__sound-label\.is-empty\)\s*\{[^}]*--button-color/);
   assert.match(css, /\.player-screen (?:button)?\.player-module__power-button\.is-off,\s*\.player-screen \.track-transport\s*\{\s*background: var\(--music-background\) !important;/);
   assert.match(css, /button:not\(:where\(\.player-module__power-button\)\):is\(\s*\.is-off,/);
   assert.match(css, /\.player-screen \.player-module__action-button\.is-octave-active,\s*\.player-screen \.player-module__power-button\.is-on\s*\{[^}]*--button-color-a: var\(--module-button-green-a\) !important;/);

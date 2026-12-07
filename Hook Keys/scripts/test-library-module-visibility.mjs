@@ -56,8 +56,36 @@ test('invalid module restrictions cannot silently become visible in every module
 
 test('mobile and desktop share the same filtered library and reject selecting a hidden category', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
-  assert.match(player, /return this\.soundCatalog\.categoriesForModule\(moduleNumber\);/);
+  assert.match(player, /const categories = this\.soundCatalog\.categoriesForModule\(moduleNumber\);/);
+  assert.match(player, /if \(this\.libraryUnlock\.unlocked\) return categories/);
+  assert.match(player, /sounds: demo \? \[demo\] : \[\]/);
   assert.match(player, /const categories = this\.soundCategoriesForModule\(moduleNumber\);\s*if \(category !== 'user' && !categories\.some/);
+});
+
+test('successful validation persists only the local entitlement and does not call the backend again', async () => {
+  const storage = new Map();
+  const requests = [];
+  class HttpClient {
+    async request(path, options) {
+      requests.push({ path, ...options });
+      return { ok: true, libraryUnlocked: true };
+    }
+  }
+  const { LibraryUnlock } = load('../src/features/account/LibraryUnlock.ts', { '../../shared/api/HttpClient': { HttpClient } }, {
+    localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+  });
+  const first = new LibraryUnlock();
+  assert.equal(first.unlocked, false);
+  await first.activate(' musician@example.test ', ' 529.982.247-25 ');
+  assert.equal(first.unlocked, true);
+  assert.equal(requests[0].path, '/api/orangekey/library/activate');
+  assert.equal(requests[0].body.email, 'musician@example.test');
+  assert.equal(requests[0].body.cpf, '529.982.247-25');
+  assert.deepEqual([...storage.values()], ['1']);
+  const reopened = new LibraryUnlock();
+  assert.equal(reopened.unlocked, true);
+  await reopened.activate('', '');
+  assert.equal(requests.length, 1);
 });
 
 test('private R2 object keys and legacy URLs are both accepted by the catalog', () => {

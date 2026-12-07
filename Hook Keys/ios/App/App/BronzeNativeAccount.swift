@@ -41,6 +41,9 @@ enum BronzeKeychain {
 
 @MainActor
 final class BronzeNativeAccount: ObservableObject {
+    private static let libraryUnlockKey = "bronze.libraryUnlocked"
+    private static let libraryActivationURL = URL(string: "https://hookupdate7.up.railway.app/api/orangekey/library/activate")!
+    @Published private(set) var libraryUnlocked = UserDefaults.standard.bool(forKey: libraryUnlockKey)
     @Published private(set) var categories: [BronzeCatalogCategory] = []
     @Published private(set) var catalogBusy = false
     @Published private(set) var downloading: String?
@@ -54,6 +57,43 @@ final class BronzeNativeAccount: ObservableObject {
         configuration.urlCache = nil
         return configuration
     }()
+
+    var availableLibraryCategories: [BronzeCatalogCategory] {
+        guard !libraryUnlocked else { return categories }
+        return categories.map { category in
+            var demo = category
+            let sound = category.sounds.first { !$0.objectKey.isEmpty } ?? category.sounds.first
+            demo.sounds = sound.map { [$0] } ?? []
+            return demo
+        }
+    }
+
+    func unlockLibrary(email: String, cpf: String) async throws {
+        guard !libraryUnlocked else { return }
+        var request = URLRequest(url: Self.libraryActivationURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpShouldHandleCookies = false
+        request.httpBody = try JSONEncoder().encode(["email": email.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                       "cpf": cpf.trimmingCharacters(in: .whitespacesAndNewlines)])
+        let session = URLSession(configuration: downloadConfiguration)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        let result = try? JSONDecoder().decode(LibraryActivation.self, from: data)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status), result?.ok == true, result?.libraryUnlocked == true else {
+            throw BronzeAPIError.response(status, result?.error ?? "Não foi possível validar o cadastro agora.")
+        }
+        UserDefaults.standard.set(true, forKey: Self.libraryUnlockKey)
+        libraryUnlocked = true
+    }
+
+    private struct LibraryActivation: Decodable {
+        let ok: Bool
+        let libraryUnlocked: Bool?
+        let error: String?
+    }
 
     func sound(withID id: String) -> BronzeCatalogSound? {
         categories.lazy.compactMap { $0.sounds.first { $0.id == id } }.first
@@ -79,6 +119,9 @@ final class BronzeNativeAccount: ObservableObject {
         }
     }
     func download(_ sound: BronzeCatalogSound, progress: @escaping @MainActor @Sendable (Int64, Int64) -> Void) async throws -> URL {
+        guard libraryUnlocked || availableLibraryCategories.contains(where: { $0.sounds.contains { $0.id == sound.id } }) else {
+            throw BronzeAPIError.response(403, "Desbloqueie a biblioteca para baixar este timbre.")
+        }
         guard downloading == nil else { throw BronzeAPIError.response(0, "Já existe um timbre sendo baixado. Aguarde ou cancele o download atual.") }
         downloading = sound.id; defer { downloading = nil }
         guard let url = URL(string: sound.objectKey), url.scheme == "https",

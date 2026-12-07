@@ -13078,11 +13078,6 @@ html:not([data-runtime="native"]) .player-module__fader.is-clipping .player-modu
 .player-panic-button,
 [data-action="panic"] { --button-color-a: #f05a4f !important; --button-color-b: #851916 !important; --button-border: #ff887d !important; }
 .player-module__sound-button { --button-color-a: var(--module-button-green-a) !important; --button-color-b: var(--module-button-green-b) !important; --button-border: var(--module-button-green-border) !important; }
-.player-module__sound-button:has(.player-module__sound-label.is-empty) {
-  --button-color-a: #bde4ff !important;
-  --button-color-b: #9bcdee !important;
-  --button-border: #aedbfa !important;
-}
 .synth-editor__header .synth-voice-mode-button.is-mono {
   --button-color-a: #b759ff !important;
   --button-color-b: #5a158f !important;
@@ -17056,6 +17051,43 @@ html[data-runtime="native"] .player-screen .player-module__meter-fill {
 }
 html[data-runtime="native"] .player-screen .player-module__fader-handle {
   left: 32.5%; right: auto; width: min(20px, 58%); transform: translate(-50%, 50%);
+}
+
+.player-modal--library-unlock .player-modal__surface {
+  max-width: min(100%, 460px);
+}
+
+.library-unlock-form {
+  display: grid;
+  gap: 10px;
+}
+
+.library-unlock-form label {
+  display: grid;
+  gap: 4px;
+  color: #fff;
+}
+
+.library-unlock-form input {
+  width: 100%;
+  min-height: 35px;
+  padding: 6px 10px;
+  border: 1px solid #61506a;
+  border-radius: 7px;
+  background: #111;
+  color: #fff;
+  font: inherit;
+}
+
+.library-unlock-form [role="status"] {
+  margin: 0;
+  color: var(--gold-bright);
+}
+
+.library-unlock-form .player-modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 html[data-runtime="native"] .player-modal--app-settings .player-modal__actions {
