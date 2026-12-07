@@ -248,7 +248,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.platform != 'android'
     name: Gerar IPA do Bronze Keys
     needs: metadata
-    runs-on: macos-26
+    runs-on: xcode-27
     defaults:
       run:
         working-directory: Hook Keys
@@ -262,6 +262,19 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: Hook Keys/package-lock.json
+
+      - name: Conferir SDK do iOS
+        id: ios-sdk
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          if [[ "${SDK_VERSION%%.*}" -lt 27 ]]; then
+            echo "O SDK do iOS precisa ser 27 ou mais recente. Encontrado: $SDK_VERSION."
+            exit 1
+          fi
+          echo "version=$SDK_VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Validar projeto iOS nativo e recursos de áudio
         run: |
@@ -280,7 +293,7 @@ jobs:
           path: |
             Hook Keys/ios/App/Vendor/Skia.xcframework
             Hook Keys/ios/Skia.generated.xcconfig
-          key: skia-iphoneos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Hook Keys/scripts/skia-apple.revision', 'Hook Keys/scripts/build-skia-apple.sh', 'Hook Keys/scripts/skia-apple-arm64.patch') }}
+          key: skia-iphoneos-${{ runner.os }}-${{ runner.arch }}-${{ steps.ios-sdk.outputs.version }}-${{ hashFiles('Hook Keys/scripts/skia-apple.revision', 'Hook Keys/scripts/build-skia-apple.sh', 'Hook Keys/scripts/skia-apple-arm64.patch') }}
 
       - name: Compilar Skia para o dispositivo iOS da IPA
         if: steps.skia-cache.outputs.cache-hit != 'true'
