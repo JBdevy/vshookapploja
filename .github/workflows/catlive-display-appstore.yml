@@ -61,7 +61,7 @@ jobs:
 
   app-store:
     needs: preflight
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     env:
       BUNDLE_ID: ${{ needs.preflight.outputs.bundle }}
@@ -74,6 +74,18 @@ jobs:
         with:
           ref: refs/heads/codex/catlive-display-appstore
           persist-credentials: false
+
+      - name: Require iOS SDK 27 or later
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK: $sdk"
+          if ! [[ "$sdk" =~ ^[0-9]+(\.[0-9]+)*$ ]] || (( ${sdk%%.*} < 27 )); then
+            echo "::error::CatLive Display requires iOS SDK 27 or later."
+            exit 1
+          fi
 
       - name: Generate Xcode project
         working-directory: CatLiveDisplay
@@ -158,6 +170,11 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = "$BUNDLE_ID"
           test "$(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily:0' "$APP/Info.plist")" = 1
           test "$(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily:1' "$APP/Info.plist")" = 2
+          sdk="$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformVersion' "$APP/Info.plist")"
+          if ! [[ "$sdk" =~ ^[0-9]+(\.[0-9]+)*$ ]] || (( ${sdk%%.*} < 27 )); then
+            echo "::error::Archived CatLive Display used iOS SDK $sdk. SDK 27 or later is required."
+            exit 1
+          fi
           codesign --verify --deep --strict "$APP"
 
       - name: Export IPA
