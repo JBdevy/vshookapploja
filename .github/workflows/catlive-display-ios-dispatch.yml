@@ -1,0 +1,12 @@
+name: CatLive Display - App Store Connect
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  app-store:
+    uses: JBdevy/vshookapploja/.github/workflows/catlive-display-appstore.yml@codex/catlive-display-appstore
+    secrets: inherit
