@@ -12,7 +12,7 @@ android {
         minSdk 26
         targetSdk 36
         versionCode providers.gradleProperty('catliveVersionCode').orElse('1506').get().toInteger()
-        versionName providers.gradleProperty('catliveVersionName').orElse('2.07').get()
+        versionName providers.gradleProperty('catliveVersionName').orElse('2.08').get()
     }
     sourceSets {
         main.assets.srcDir '../../Resources/ControlIcons'

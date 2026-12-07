@@ -7,7 +7,7 @@ on:
       version:
         description: 'Versão pública'
         required: true
-        default: '2.07'
+        default: '2.08'
       build_number:
         description: 'Número da build'
         required: true
