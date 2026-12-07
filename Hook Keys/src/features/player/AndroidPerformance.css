@@ -289,6 +289,19 @@ html[data-platform="android"] .player-screen .player-navigation > .player-global
   height: var(--tempo-height);
   padding: 0 2px;
 }
+html[data-platform="android"] .player-screen .player-navigation > .player-navigation__pads-button {
+  display: inline-grid;
+  place-items: center;
+  white-space: nowrap;
+}
+html[data-platform="android"] .player-navigation__pads-button::before {
+  content: attr(data-default-label);
+  grid-area: 1 / 1;
+  visibility: hidden;
+}
+html[data-platform="android"] .player-navigation__pads-label {
+  grid-area: 1 / 1;
+}
 html[data-platform="android"] .player-header .player-metronome-button svg {
   width: 24px;
   height: 24px;
@@ -302,6 +315,7 @@ html[data-platform="android"] .player-screen--tablet:not(.player-screen--cellula
 
 html[data-platform="android"] .player-screen--tablet:not(.player-screen--cellular) .player-top-transport .player-global-pitch {
   padding: 5px;
+  border: 0;
 }
 
 html[data-platform="android"] .player-screen--tablet:not(.player-screen--cellular) .player-global-pitch__button {
@@ -377,6 +391,28 @@ html[data-platform="android"] .player-screen--cellular .player-header-knobs .pla
 html[data-platform="android"] .player-screen--cellular .player-header-knobs .player-output-mini-meter > i {
   width: 2px;
   border: 0;
+}
+
+html[data-platform="android"] .player-screen--cellular {
+  --cellular-preset-panel-height: clamp(84px, 28dvh, 106px);
+  --cellular-preset-rows: clamp(20px, 6.5dvh, 26px) minmax(0, 1fr);
+}
+
+html[data-platform="android"] .player-screen--cellular .player-presets--combined {
+  gap: 4px;
+  padding: 5px;
+}
+
+html[data-platform="android"] .player-screen--cellular .player-presets--combined :is(.player-presets__header, .player-presets__grid) {
+  gap: 5px;
+}
+
+html[data-platform="android"] .player-screen--cellular :is(.player-module__actions, .player-module__action-pair) {
+  row-gap: clamp(2px, 1dvh, 4px);
+}
+
+html[data-platform="android"] .player-screen--cellular .player-module__action-button {
+  font-size: 7px;
 }
 
 html[data-platform="android"] .player-screen--cellular .pads-effects-view:not([hidden]) {

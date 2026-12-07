@@ -94,14 +94,7 @@ enum BronzeTheme {
     static let buttonShape = RoundedRectangle(cornerRadius: buttonCornerRadius, style: .continuous)
     static let surface = Color(bronzeHex: 0x0F0F0F)
     static let configurationField = Color(bronzeHex: 0x494949).opacity(0.76)
-    static let moduleBackground = LinearGradient(
-        colors: [Color(bronzeHex: 0x2B2B2B), Color(bronzeHex: 0x242424), Color(bronzeHex: 0x202020)],
-        startPoint: .topLeading, endPoint: .bottomTrailing
-    )
-    static let macModuleBackground = LinearGradient(
-        colors: [Color(bronzeHex: 0x454545), Color(bronzeHex: 0x343434)],
-        startPoint: .topLeading, endPoint: .bottomTrailing
-    )
+    static let playerPanel = Color(bronzeHex: 0x171717)
     static let musicBackground = Color(bronzeHex: 0x380d1b)
 }
 

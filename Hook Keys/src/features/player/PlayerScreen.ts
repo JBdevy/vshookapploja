@@ -617,6 +617,7 @@ const ALL_MIDI_INPUTS = 0xff;
 // 60 é C3, portanto MIDI 21..108 aparece como A-1..C7.
 const DEFAULT_MODULE_LOW_NOTE = 21;
 const DEFAULT_MODULE_HIGH_NOTE = 108;
+const PADS_EFFECTS_LABEL = 'Pads - Efects';
 const EFFECT_PAD_MIN_DB = -60;
 // Longest a knob or button change waits before it reaches the audio engine.
 const NATIVE_SYNC_INTERVAL_MS = 24;
@@ -1535,8 +1536,9 @@ export class PlayerScreen {
               class="player-navigation__button player-navigation__pads-button"
               type="button"
               data-action="show-pads-effects"
+              data-default-label="${PADS_EFFECTS_LABEL}"
               aria-pressed="false"
-            >Pads - Efects</button>
+            ><span class="player-navigation__pads-label">${PADS_EFFECTS_LABEL}</span></button>
             ${mobilePlayer ? stereoControl : ''}
             <section class="player-header-knobs" aria-label="Volumes principais">
               ${createOutputKnobMarkup('music', 'Playlist', this.outputLevels.music)}
@@ -4272,7 +4274,10 @@ export class PlayerScreen {
       this.root,
       '[data-action="show-pads-effects"]',
     );
-    if (mobilePlayer) padsButton.textContent = showingBank ? 'Pads - Efects' : 'Módulos';
+    if (mobilePlayer) {
+      requiredElement<HTMLElement>(padsButton, '.player-navigation__pads-label').textContent =
+        showingBank ? PADS_EFFECTS_LABEL : 'Módulos';
+    }
     padsButton.classList.toggle('is-selected', !showingBank);
     padsButton.setAttribute('aria-pressed', String(!showingBank));
 

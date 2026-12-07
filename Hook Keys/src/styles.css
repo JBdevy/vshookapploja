@@ -18,7 +18,7 @@
 }
 :root {
   color: #fff9f4;
-  background: #131315;
+  background: var(--interface-background);
   font-family:
     'JetBrains Mono', ui-monospace, "Segoe UI Mono", "Cascadia Mono", monospace;
   /* Nao desenhar uma versao sintetica por baixo enquanto a fonte local
@@ -95,12 +95,9 @@ body,
   touch-action: pan-x pan-y;
 }
 
-html, body {
-  background: var(--interface-background);
-}
-
 body {
   overflow: hidden;
+  background: var(--interface-background);
 }
 
 button,
@@ -3522,12 +3519,11 @@ html[data-keyboard="open"][data-app-mode="login"] .form-footnote {
   /* Celular: a faixa de baixo tem a mesma altura com os presets ou com o
      Keyboard, para a linha de cima nao pular ao trocar. */
   :root:not([data-runtime="desktop"]) .player-screen--cellular .player-presets--combined {
-    grid-template-rows: 18px clamp(40px, 13vh, 62px);
+    grid-template-rows: var(--cellular-preset-rows, 18px clamp(40px, 13vh, 62px));
   }
 
   :root:not([data-runtime="desktop"]) .player-screen--cellular .player-bank-view.player-bank-view--cellular {
-    /* Sem o Keyboard, toda a altura liberada pertence aos oito modulos. */
-    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr) var(--cellular-preset-panel-height, auto);
   }
 
   :root:not([data-runtime="desktop"]) .player-screen--cellular .player-workspace,
@@ -7313,7 +7309,7 @@ html[data-app-mode="tablet"] .user-password-reset__input-shell > input.is-tablet
   left: 0;
   width: 100%;
   min-width: 0;
-  background: var(--interface-background);
+  background: var(--player-panel-background, var(--interface-background));
 }
 
 .player-screen--tablet.is-tracks-split > .player-primary::-webkit-scrollbar {
@@ -17025,16 +17021,25 @@ html[data-runtime="native"] .player-transport-signature select {
 html[data-runtime="native"] .player-screen .player-module {
   border: 0;
   border-radius: clamp(10px, 1.15vw, 14px);
-  background: linear-gradient(to bottom right, #2b2b2b, #242424, #202020);
   box-shadow: none;
+}
+html[data-runtime="native"] {
+  --player-panel-background: #171717;
+}
+html[data-runtime="native"] .player-primary > :is(.player-top-transport, .player-header),
+html[data-runtime="native"] .player-screen .player-module {
+  background: var(--player-panel-background);
 }
 html[data-runtime="native"] :is(.player-screen, .player-modal) {
   --gold-border: transparent;
 }
-html[data-runtime="native"] :is(.player-header, .player-presets, .player-header-knobs,
-  .player-top-brand-actions .player-brand, .player-ram-meter, .performance-section, .player-modal__surface) {
+html[data-runtime="native"] :is(.player-presets, .performance-section, .player-modal__surface) {
   border-color: transparent;
   background: var(--interface-background);
+}
+html[data-runtime="native"] :is(.player-header-knobs, .player-top-brand-actions .player-brand, .player-ram-meter) {
+  border-color: transparent;
+  background: transparent;
 }
 html[data-runtime="native"] .player-screen .player-presets .player-presets__row { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 html[data-runtime="native"] .player-screen .player-module__fader-rail {

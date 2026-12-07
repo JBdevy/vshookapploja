@@ -353,8 +353,8 @@ test('library default and active module ON/HLD/MOD use darker greens without ove
   assert.match(css, /\.player-screen \.player-module__action-button\.is-octave-active,\s*\.player-screen \.player-module__power-button\.is-on\s*\{[^}]*--button-color-a: var\(--module-button-green-a\) !important;/);
 });
 
-test('mobile modules share a rounded gradient without a border or shadow', () => {
-  assert.match(css, /html\[data-runtime="native"\] \.player-screen \.player-module \{\s*border: 0;[^}]*border-radius: clamp\(10px, 1\.15vw, 14px\);[^}]*background: linear-gradient\([^}]*box-shadow: none;/);
+test('mobile modules have rounded corners and no border or shadow', () => {
+  assert.match(css, /html\[data-runtime="native"\] \.player-screen \.player-module \{\s*border: 0;[^}]*border-radius: clamp\(10px, 1\.15vw, 14px\);[^}]*box-shadow: none;/);
   assert.doesNotMatch(css, /\.player-module:nth-child\(\d\)\s*\{\s*--module-border-color:/);
   assert.match(css, /\.player-module\s*\{\s*border-color: var\(--module-border-color\);/);
   assert.doesNotMatch(css, /\.player-module:nth-child\(\d\)\s*\{[^}]*--module-surface/);
@@ -754,17 +754,17 @@ test('botão Envelope do Cutoff usa fonte maior sem mudar o tamanho do card', ()
   assert.match(css, /\.module-cutoff-control > button \{[^}]*min-height: 24px;[^}]*font-size: clamp\(9px, \.95vw, 12px\);/s);
 });
 
-test('the six modules use a contrasting Mac background and the mobile gradient', () => {
+test('the six modules share the mixer header background', () => {
   assert.match(css, /--interface-background:\s*#0f0f0f;/);
   const native = readFileSync(new URL('../ios/App/App/BronzeNativeControls.swift', import.meta.url), 'utf8');
   assert.match(native, /static let surface = Color\(bronzeHex: 0x0F0F0F\)/);
   const player = readFileSync(new URL('../ios/App/App/BronzeNativePlayerView.swift', import.meta.url), 'utf8');
-  assert.match(native, /colors: \[Color\(bronzeHex: 0x2B2B2B\), Color\(bronzeHex: 0x242424\), Color\(bronzeHex: 0x202020\)\]/);
-  assert.match(native, /macModuleBackground = LinearGradient\(\s*colors: \[Color\(bronzeHex: 0x454545\), Color\(bronzeHex: 0x343434\)\]/);
-  assert.match(player, /\.fill\(BronzePlayerLayout\.runsOnMac \? BronzeTheme\.macModuleBackground : BronzeTheme\.moduleBackground\)/);
-  assert.match(css, /html\[data-runtime="native"\] \.player-screen \.player-module \{[^}]*background: linear-gradient\(to bottom right, #2b2b2b, #242424, #202020\);/);
+  assert.match(native, /static let playerPanel = Color\(bronzeHex: 0x171717\)/);
+  assert.equal(player.match(/\.fill\(BronzeTheme\.playerPanel\)/g)?.length, 3);
+  assert.match(css, /--player-panel-background:\s*#171717;/);
+  assert.match(css, /\.player-primary > :is\(\.player-top-transport, \.player-header\),\s*html\[data-runtime="native"\] \.player-screen \.player-module\s*\{[^}]*background: var\(--player-panel-background\);/);
   assert.match(css, /\.player-screen\s*\{[^}]*background:\s*var\(--interface-background\);/s);
-  assert.match(css, /\.player-screen--tablet\.is-tracks-split > \.player-primary > \.player-top-transport\s*\{[^}]*background:\s*var\(--interface-background\);/s);
+  assert.match(css, /\.player-screen--tablet\.is-tracks-split > \.player-primary > \.player-top-transport\s*\{[^}]*background:\s*var\(--player-panel-background, var\(--interface-background\)\);/s);
 });
 
 test('the enlarged knob uses the same custom vertical fader on desktop and app', () => {

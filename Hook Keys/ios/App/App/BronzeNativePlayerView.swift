@@ -100,11 +100,12 @@ private struct BronzeHeaderPanel: ViewModifier {
                 .environment(\.bronzeButtonRadius, 12)
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.035)))
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(BronzeTheme.playerPanel))
                 .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity)
         } else {
             content
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(BronzeTheme.playerPanel))
         }
     }
 }
@@ -679,7 +680,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
             .frame(maxWidth: BronzePlayerLayout.runsOnMac ? 212 : .infinity)
             .background {
                 RoundedRectangle(cornerRadius: compact ? 10 : 14, style: .continuous)
-                    .fill(BronzePlayerLayout.runsOnMac ? BronzeTheme.macModuleBackground : BronzeTheme.moduleBackground)
+                    .fill(BronzeTheme.playerPanel)
             }
             .saturation(model.soloModule != nil && model.soloModule != index ? 0 : 1)
             .padding(.horizontal, BronzePlayerLayout.runsOnMac ? 10 : 0)
