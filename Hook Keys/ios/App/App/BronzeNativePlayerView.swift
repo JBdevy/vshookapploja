@@ -336,7 +336,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
                         module(index, compact: compact)
                         if index != BronzePlayerLayout.moduleIDs.last {
                             GeometryReader { gap in
-                                Rectangle().fill(.white)
+                                Rectangle().fill(Color.bronze)
                                     .frame(height: gap.size.height * 0.64)
                                     .frame(maxHeight: .infinity, alignment: .center)
                             }
@@ -696,7 +696,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
 
     private var modulePairDivider: some View {
         GeometryReader { gap in
-            Rectangle().fill(.white)
+            Rectangle().fill(Color.bronze)
                 .frame(width: gap.size.width * 0.64)
                 .frame(maxWidth: .infinity)
         }.frame(height: 1).allowsHitTesting(false).accessibilityHidden(true)

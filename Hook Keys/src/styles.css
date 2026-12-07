@@ -44,6 +44,7 @@
   --module-button-green-a: #18874e;
   --module-button-green-b: #064526;
   --module-button-green-border: #459a6b;
+  --module-divider-color: #cc6b2e;
   --interface-background: #0f0f0f;
   --music-background: #380d1b;
   --player-button-radius: 7px;
@@ -16968,7 +16969,7 @@ html[data-runtime="native"] .player-module-divider {
   width: 1px;
   height: 64%;
   align-self: center;
-  background: white;
+  background: var(--module-divider-color);
   pointer-events: none;
 }
 html[data-runtime="native"] .player-screen--tablet .player-navigation {

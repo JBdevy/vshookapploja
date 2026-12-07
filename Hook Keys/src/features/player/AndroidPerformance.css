@@ -342,7 +342,7 @@ html[data-platform="android"] .player-screen--tablet:not(.player-screen--cellula
   position: absolute;
   inset: auto 18% calc((var(--module-pair-gap) + 1px) / -2);
   height: 1px;
-  background: #fff;
+  background: var(--module-divider-color);
   pointer-events: none;
 }
 @media (max-height: 620px), (max-width: 760px) {
