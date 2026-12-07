@@ -1,6 +1,7 @@
 name: CatLive Display - App Store Connect
 
 on:
+  workflow_call:
   push:
     branches: [codex/catlive-display-appstore]
     paths:
@@ -12,7 +13,7 @@ permissions:
 
 concurrency:
   group: catlive-display-appstore
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   preflight:
@@ -24,6 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/heads/codex/catlive-display-appstore
           persist-credentials: false
       - name: Find the CatLive Display record
         id: find
@@ -70,6 +72,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/heads/codex/catlive-display-appstore
           persist-credentials: false
 
       - name: Generate Xcode project
