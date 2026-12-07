@@ -1819,7 +1819,7 @@ struct TrackMixerRow: View, Equatable {
                 }.frame(height: track.kind.isTeleprompter ? 48 : compactHeight ? 21 : 24)
                 HStack(spacing: 3) {
                     if showsFader && (track.kind == .standard || track.kind == .video || track.kind == .timecode || track.kind == .click) {
-                        TrackIconDisplay(id: TrackIconCatalog.displayID(track.instrumentIcon))
+                        TrackIconDisplay(id: TrackIconCatalog.displayID(track.displayedInstrumentIcon(isGroup: isFolder)))
                             .foregroundStyle(.white).frame(width: 40, height: 40).allowsHitTesting(false)
                         TrackVolumeFader(show: show, track: track.id, volume: track.volume, phaseInverted: track.phaseInverted == true, compact: true, showsPhase: track.kind != .timecode && track.kind != .click && track.role.rawValue != "vinhetas")
                     }
@@ -1869,7 +1869,7 @@ struct TrackMixerRow: View, Equatable {
             #if os(macOS)
             .overlay(TrackRightClickInput(project: project, track: track.id, kind: track.kind, dragName: track.name, selected: selected, select: select, patch: { openPatch(project: project) }, fx: { openFX(track.id, "Chain") },
                 freezeTitle: track.freezeMenuTitle, freeze: track.supportsMixerComponents && !isFolder ? { show.toggleTrackFreeze(track.id) } : nil,
-                edit: { editTrackDetails(details) }, randomColor: randomizeColors, icon: track.kind.showsInstrumentIcon ? { editTrackDetails(details.iconRequest) } : nil, group: show.canCreateTrackGroup(track.id) ? { show.createTrackGroup(track.id) } : nil, ungroup: isFolder ? { show.ungroupTrack(track.id) } : nil, removeFromGroup: track.parentTrackID != nil ? { show.removeTrackFromGroup(track.id) } : nil, link: canLink ? { linkSelectedTracks() } : nil, unlink: track.stereoLink != nil ? { show.unlinkTracks(track.id) } : nil, soundDesigner: track.kind == .click ? { clickSoundPresented = true } : nil, createMIDI: track.kind == .standard && track.role.rawValue != "vinhetas" ? {
+                edit: { editTrackDetails(details) }, randomColor: randomizeColors, icon: track.kind.showsInstrumentIcon && !isFolder ? { editTrackDetails(details.iconRequest) } : nil, group: show.canCreateTrackGroup(track.id) ? { show.createTrackGroup(track.id) } : nil, ungroup: isFolder ? { show.ungroupTrack(track.id) } : nil, removeFromGroup: track.parentTrackID != nil ? { show.removeTrackFromGroup(track.id) } : nil, link: canLink ? { linkSelectedTracks() } : nil, unlink: track.stereoLink != nil ? { show.unlinkTracks(track.id) } : nil, soundDesigner: track.kind == .click ? { clickSoundPresented = true } : nil, createMIDI: track.kind == .standard && track.role.rawValue != "vinhetas" ? {
                 let range = TimelineAreaSelection.shared.range
                 let valid = range?.song == show.current?.id
                 show.addMIDIItem(track: track.id, start: valid ? range?.start : nil, duration: valid ? range.map { $0.end - $0.start } : nil)
@@ -1900,7 +1900,7 @@ struct TrackMixerRow: View, Equatable {
                 }
                 Button("Set Track Color") { editTrackDetails(details) }
                 Button("Set Random Color", action: randomizeColors)
-                if track.kind.showsInstrumentIcon { Button("Set Track Icon") { editTrackDetails(details.iconRequest) } }
+                if track.kind.showsInstrumentIcon && !isFolder { Button("Set Track Icon") { editTrackDetails(details.iconRequest) } }
                 if let duplicateSelection {
                     Button(LocalizedStringKey(deletionTargets.count > 1 ? "Duplicate tracks" : "Duplicate track"), action: duplicateSelection)
                 }
@@ -1947,7 +1947,7 @@ struct TrackMixerRow: View, Equatable {
                 continuousControlSlots(title: title, color: color, project: project)
             }, nativePanel: panel)
             .overlay {
-                MixerTrackIdentityMarks(number: number, icon: track.kind.showsInstrumentIcon ? TrackIconCatalog.displayID(track.instrumentIcon) : nil,
+                MixerTrackIdentityMarks(number: number, icon: track.kind.showsInstrumentIcon ? TrackIconCatalog.displayID(track.displayedInstrumentIcon(isGroup: isFolder)) : nil,
                     foreground: Color(hex: color), numberForeground: usesStripe ? MixerTrackStyle.numberInk(track.color ?? JarasTheme.roleHex(track.role)) : nil, controlsBottom: compactMixerControls ? 30 : 51,
                     canEnlarge: showsFader && (track.kind == .standard || track.kind == .click),
                     adjacentFader: { size in
@@ -4857,6 +4857,7 @@ private struct FooterMixerRenderState: Equatable {
     var revealTrack: UUID? = nil
     var revealRequest: UUID? = nil
     var trackNumbers: [UUID: Int] = [:]
+    var groupMainIDs: Set<UUID> = []
     var wideTracks = false
     var hiddenComponents = 0
     var componentOverrides: [UUID: Int] = [:]
@@ -4970,7 +4971,7 @@ struct FooterHorizontalMixer: View, Equatable {
             mainSendTargets: Dictionary(uniqueKeysWithValues: receivers.compactMap { track in
                 routingChannels[track.id].map { (track.id, $0) }
             }), masterRight: masterRight, revealTrack: show.trackSelectionRequest?.track, revealRequest: show.trackSelectionRequest?.id,
-            trackNumbers: trackNumbers,
+            trackNumbers: trackNumbers, groupMainIDs: Set(available.compactMap(\.parentTrackID)),
             wideTracks: !focused && wideTracks, hiddenComponents: focused ? 0 : hiddenComponents,
             componentOverrides: focused ? [:] : HozMixerComponent.overrides(componentOverrides), busSources: busSources, sendTargets: sendTargets)
         Group {
@@ -5819,7 +5820,8 @@ private struct FocusMixerStrips: View {
                     HStack(spacing: 0) {
                         if let track = state.tracks.first {
                             FooterMixerStrip(show: show, track: track, selection: state.selection,
-                                active: true, number: state.trackNumbers[track.id], focused: true, focusPanOnly: panOnly,
+                                active: true, number: state.trackNumbers[track.id],
+                                isFolder: state.groupMainIDs.contains(track.id), focused: true, focusPanOnly: panOnly,
                                 busSources: state.busSources[track.id] ?? [], sendTargets: state.sendTargets[track.id] ?? [:])
                                 .equatable()
                                 .id(track.id)
@@ -5869,6 +5871,7 @@ private final class FooterMixerStripVersions {
             if !commonChanged, let previous, let index = previousIndices[track.id],
                index < versions.count, previous.tracks[index] == track,
                previous.trackNumbers[track.id] == state.trackNumbers[track.id],
+               previous.groupMainIDs.contains(track.id) == state.groupMainIDs.contains(track.id),
                previous.hiddenComponents == state.hiddenComponents,
                previous.componentOverrides[track.id] == state.componentOverrides[track.id],
                previous.busSources[track.id] == state.busSources[track.id],
@@ -5897,6 +5900,7 @@ private struct FooterMixerContent: View, Equatable {
     private func strip(_ track: Track) -> some View {
         FooterMixerStrip(show: show, track: track, selection: state.selection, active: active,
             showsInstrumentIcons: state.showsInstrumentIcons, number: state.trackNumbers[track.id],
+            isFolder: state.groupMainIDs.contains(track.id),
             wide: state.wideTracks, componentMask: HozMixerComponent.mask(
                 global: state.hiddenComponents, override: state.componentOverrides[track.id] ?? 0),
             busSources: state.busSources[track.id] ?? [], sendTargets: state.sendTargets[track.id] ?? [:]).equatable()
@@ -6119,6 +6123,7 @@ private struct FooterMixerStripContentKey: Equatable {
     let active: Bool
     let focused: Bool
     let includesIcon: Bool
+    let isFolder: Bool
     let stripe: Bool
     let locale: Locale
     let colorScheme: ColorScheme
@@ -6942,7 +6947,7 @@ private struct FooterMixerStrip: View, Equatable {
         let sameSelection = lhs.selection == rhs.selection ||
             (lhs.track.map { !lhs.selection.contains($0.id) } ?? true) &&
             (rhs.track.map { !rhs.selection.contains($0.id) } ?? true)
-        return lhs.show === rhs.show && lhs.track == rhs.track && sameSelection && lhs.active == rhs.active && lhs.masterState == rhs.masterState && lhs.showsInstrumentIcons == rhs.showsInstrumentIcons && lhs.number == rhs.number && lhs.focused == rhs.focused && lhs.focusPanOnly == rhs.focusPanOnly && lhs.wide == rhs.wide && lhs.componentMask == rhs.componentMask && lhs.busSources == rhs.busSources && lhs.sendTargets == rhs.sendTargets
+        return lhs.show === rhs.show && lhs.track == rhs.track && sameSelection && lhs.active == rhs.active && lhs.masterState == rhs.masterState && lhs.showsInstrumentIcons == rhs.showsInstrumentIcons && lhs.number == rhs.number && lhs.isFolder == rhs.isFolder && lhs.focused == rhs.focused && lhs.focusPanOnly == rhs.focusPanOnly && lhs.wide == rhs.wide && lhs.componentMask == rhs.componentMask && lhs.busSources == rhs.busSources && lhs.sendTargets == rhs.sendTargets
     }
     let show: ShowController
     let track: Track?
@@ -6950,6 +6955,7 @@ private struct FooterMixerStrip: View, Equatable {
     let active: Bool
     var showsInstrumentIcons = false
     var number: Int? = nil
+    var isFolder = false
     var focused = false
     var focusPanOnly = false
     var wide = false
@@ -7012,7 +7018,6 @@ private struct FooterMixerStrip: View, Equatable {
         #endif
     }
     private var canLink: Bool { selected && show.current?.linkableTracks(selection) != nil }
-    private var isFolder: Bool { id.map { id in show.current?.tracks.contains(where: { $0.parentTrackID == id }) == true } == true }
     private var canGroup: Bool { id.map { show.canCreateTrackGroup($0) } == true }
     private func select() {
         guard let track, let song = show.current else { return }
@@ -7520,7 +7525,7 @@ private struct FooterMixerStrip: View, Equatable {
         #endif
     }
     @ViewBuilder private func fixedFooter(controlsHeight: CGFloat) -> some View {
-        let icon = showsInstrumentIcons && shows(.icon) && track?.kind.showsInstrumentIcon != false ? TrackIconCatalog.displayID(track?.instrumentIcon) : nil
+        let icon = showsInstrumentIcons && shows(.icon) && track?.kind.showsInstrumentIcon != false ? TrackIconCatalog.displayID(track?.displayedInstrumentIcon(isGroup: isFolder)) : nil
         let spacing: CGFloat = showsPhase && icon != nil ? 2 : 5
         let maxIconSide: CGFloat = focused ? 40 : 24
         let iconLeading: CGFloat = focused ? 6 : 2
@@ -7624,7 +7629,7 @@ private struct FooterMixerStrip: View, Equatable {
                 }.environment(\.openFX, openFX).environment(\.locale, locale).environment(\.colorScheme, colorScheme)),
                 contentKey: track.map { FooterMixerStripContentKey(controller: ObjectIdentifier(show),
                     session: show.projectSessionID, track: $0, number: number, active: active, focused: focused,
-                    includesIcon: showsInstrumentIcons, stripe: usesStripe, locale: locale, colorScheme: colorScheme,
+                    includesIcon: showsInstrumentIcons, isFolder: isFolder, stripe: usesStripe, locale: locale, colorScheme: colorScheme,
                     componentMask: componentMask, busSources: busSources, sendTargets: sendTargets) },
                 libraryDrop: hasStandardControls ? NativeLibraryTrackDrop(show: show, track: id) : nil,
                 footer: { AnyView(fixedFooter(controlsHeight: $0)
@@ -7672,7 +7677,7 @@ private struct FooterMixerStrip: View, Equatable {
                     TrackRightClickInput(project: show.snapshot.project.id, track: track.id, kind: track.kind, dragName: track.name, selected: selected, select: select,
                         patch: openPatch, fx: { openFX(id, "Chain") },
                         freezeTitle: track.freezeMenuTitle, freeze: track.supportsMixerComponents && !isFolder ? { show.toggleTrackFreeze(track.id) } : nil,
-                        edit: edit, randomColor: randomizeColors, icon: track.kind.showsInstrumentIcon ? editIcon : nil,
+                        edit: edit, randomColor: randomizeColors, icon: track.kind.showsInstrumentIcon && !isFolder ? editIcon : nil,
                         group: canGroup ? { show.createTrackGroup(track.id) } : nil,
                         ungroup: isFolder ? { show.ungroupTrack(track.id) } : nil, removeFromGroup: track.parentTrackID != nil ? { show.removeTrackFromGroup(track.id) } : nil,
                         link: canLink ? link : nil, unlink: track.stereoLink != nil ? { show.unlinkTracks(track.id) } : nil,
@@ -7699,7 +7704,7 @@ private struct FooterMixerStrip: View, Equatable {
                     }
                     Button("Set Track Color", action: edit)
                     Button("Set Random Color", action: randomizeColors)
-                    if track?.kind.showsInstrumentIcon != false { Button("Set Track Icon", action: editIcon) }
+                    if track?.kind.showsInstrumentIcon == true && !isFolder { Button("Set Track Icon", action: editIcon) }
                     if let duplicateSelection {
                         Button(LocalizedStringKey(deleteIDs.count > 1 ? "Duplicate tracks" : "Duplicate track"), action: duplicateSelection)
                     }
