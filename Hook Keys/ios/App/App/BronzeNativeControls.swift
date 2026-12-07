@@ -92,10 +92,10 @@ extension EnvironmentValues {
 enum BronzeTheme {
     static let buttonCornerRadius: CGFloat = 7
     static let buttonShape = RoundedRectangle(cornerRadius: buttonCornerRadius, style: .continuous)
-    static let surface = Color(bronzeHex: 0x242424)
+    static let surface = Color(bronzeHex: 0x0F0F0F)
     static let configurationField = Color(bronzeHex: 0x494949).opacity(0.76)
     static let moduleBackground = LinearGradient(
-        colors: [Color(bronzeHex: 0x2B2B2B), surface, Color(bronzeHex: 0x202020)],
+        colors: [Color(bronzeHex: 0x2B2B2B), Color(bronzeHex: 0x242424), Color(bronzeHex: 0x202020)],
         startPoint: .topLeading, endPoint: .bottomTrailing
     )
     static let macModuleBackground = LinearGradient(

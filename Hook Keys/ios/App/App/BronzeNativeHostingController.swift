@@ -1,10 +1,32 @@
 import SwiftUI
 import UIKit
 
+@MainActor
+final class BronzePhoneLandscapeLayout: ObservableObject {
+    @Published private(set) var cameraOnLeft: Bool?
+
+    func update(from scene: UIWindowScene) {
+        let orientation: UIInterfaceOrientation
+        if #available(iOS 26.0, *) { orientation = scene.effectiveGeometry.interfaceOrientation }
+        else { orientation = scene.interfaceOrientation }
+        let cameraOnLeft: Bool?
+        switch orientation {
+        case .landscapeRight: cameraOnLeft = true
+        case .landscapeLeft: cameraOnLeft = false
+        default: cameraOnLeft = nil
+        }
+        if self.cameraOnLeft != cameraOnLeft { self.cameraOnLeft = cameraOnLeft }
+    }
+}
+
 /// Shared native host for iPad/iPhone and macOS via Mac Catalyst.
 final class BronzeNativeHostingController: UIHostingController<BronzeNativeRootView> {
+    private let phoneLandscapeLayout: BronzePhoneLandscapeLayout
+
     init() {
-        super.init(rootView: BronzeNativeRootView(account: BronzeNativeAccount()))
+        let phoneLandscapeLayout = BronzePhoneLandscapeLayout()
+        self.phoneLandscapeLayout = phoneLandscapeLayout
+        super.init(rootView: BronzeNativeRootView(account: BronzeNativeAccount(), phoneLandscapeLayout: phoneLandscapeLayout))
     }
 
     @MainActor required dynamic init?(coder aDecoder: NSCoder) {
@@ -28,6 +50,21 @@ final class BronzeNativeHostingController: UIHostingController<BronzeNativeRootV
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         updateOrientation()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updatePhoneLandscapeLayout()
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.updatePhoneLandscapeLayout() }
+    }
+
+    private func updatePhoneLandscapeLayout() {
+        guard UIDevice.current.userInterfaceIdiom == .phone, let scene = view.window?.windowScene else { return }
+        phoneLandscapeLayout.update(from: scene)
     }
 
     private func updateOrientation() {

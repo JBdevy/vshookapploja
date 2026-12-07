@@ -44,7 +44,7 @@
   --module-button-green-a: #18874e;
   --module-button-green-b: #064526;
   --module-button-green-border: #459a6b;
-  --interface-background: #242424;
+  --interface-background: #0f0f0f;
   --music-background: #380d1b;
   --player-button-radius: 7px;
   --app-viewport-height: 100vh;
@@ -95,9 +95,12 @@ body,
   touch-action: pan-x pan-y;
 }
 
+html, body {
+  background: var(--interface-background);
+}
+
 body {
   overflow: hidden;
-  background: var(--interface-background);
 }
 
 button,
@@ -17022,7 +17025,7 @@ html[data-runtime="native"] .player-transport-signature select {
 html[data-runtime="native"] .player-screen .player-module {
   border: 0;
   border-radius: clamp(10px, 1.15vw, 14px);
-  background: linear-gradient(to bottom right, #2b2b2b, var(--interface-background), #202020);
+  background: linear-gradient(to bottom right, #2b2b2b, #242424, #202020);
   box-shadow: none;
 }
 html[data-runtime="native"] :is(.player-screen, .player-modal) {

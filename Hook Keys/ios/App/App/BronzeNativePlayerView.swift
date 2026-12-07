@@ -112,6 +112,8 @@ private struct BronzeHeaderPanel: ViewModifier {
 /// Native counterpart of the original player: transport, mixer, eight modules and bank panel.
 struct BronzeNativePlayerView<Pads: View>: View {
     @ObservedObject var model: BronzeNativeAppModel
+    @ObservedObject var phoneLandscapeLayout: BronzePhoneLandscapeLayout
+    @Environment(\.layoutDirection) private var layoutDirection
     let openModule: (Int) -> Void
     let openSound: (Int) -> Void
     let openPreset: (Int) -> Void
@@ -155,8 +157,17 @@ struct BronzeNativePlayerView<Pads: View>: View {
 
     var body: some View {
         GeometryReader { viewport in
-            deck(transportInsets: transportInsets(for: viewport.safeAreaInsets))
-                .ignoresSafeArea(.container, edges: .bottom)
+            let safeArea = viewport.safeAreaInsets
+            let transportPadding = transportInsets(for: safeArea)
+            if let margins = phoneLandscapeMargins(for: safeArea) {
+                deck(transportInsets: transportPadding)
+                    .padding(.leading, margins.leading)
+                    .padding(.trailing, margins.trailing)
+                    .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
+            } else {
+                deck(transportInsets: transportPadding)
+                    .ignoresSafeArea(.container, edges: .bottom)
+            }
         }
         #if targetEnvironment(macCatalyst)
         .background(BronzeMacSidebarWindow(expanded: splitPlaylist))
@@ -217,6 +228,17 @@ struct BronzeNativePlayerView<Pads: View>: View {
         guard let value = Double(tempoText.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: ",", with: ".")), (60...300).contains(value) else { return nil }
         return value
+    }
+
+    private func phoneLandscapeMargins(for safeArea: EdgeInsets) -> EdgeInsets? {
+        guard !BronzePlayerLayout.runsOnMac, UIDevice.current.userInterfaceIdiom == .phone,
+              safeArea.leading > 0 || safeArea.trailing > 0 else { return nil }
+        let cameraOnLeading = phoneLandscapeLayout.cameraOnLeft.map { $0 == (layoutDirection == .leftToRight) }
+        // Reclaim the space outside the camera and leave room for the opposite rounded corners.
+        return EdgeInsets(top: 0,
+                          leading: cameraOnLeading == false ? min(safeArea.leading, 24) : max(1, safeArea.leading - 8),
+                          bottom: 0,
+                          trailing: cameraOnLeading == true ? min(safeArea.trailing, 24) : max(1, safeArea.trailing - 8))
     }
 
     private func transportInsets(for safeArea: EdgeInsets) -> EdgeInsets {

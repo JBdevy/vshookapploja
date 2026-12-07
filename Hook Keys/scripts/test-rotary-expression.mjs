@@ -23,6 +23,9 @@ const effects = load('../src/features/player/ModuleEffectsView.ts', {
 const glide = load('../src/features/player/GlideView.ts', {
   './ParameterKnobView': load('../src/features/player/ParameterKnobView.ts'),
 });
+const { moduleNumbers } = load('../src/features/player/PlayerLayout.ts', {
+  '@capacitor/core': { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' } },
+});
 
 function loadPlayerHandlers(names, globals = {}) {
   const source = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
@@ -33,20 +36,27 @@ function loadPlayerHandlers(names, globals = {}) {
     assert(method, `Missing real handler: ${name}`);
     return method.getText(ast);
   }).join('\n');
-  const helpers = ['isModuleEffectKind', 'isCcMappingKey', 'ccMappingKey', 'isPadNoteTarget'].map((name) => (
+  const helpers = ['isModuleEffectKind', 'isCcMappingKey', 'ccMappingKey', 'isPadNoteTarget', 'moduleDisplayName', 'savedCatalogSound'].map((name) => (
     ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name).getText(ast)
   )).join('\n');
   const context = {
     exports: {},
     ...effects,
+    moduleNumbers,
     DEFAULT_CC_MAPPING_OPTIONS: { inverted: false, minimumPercent: 0, maximumPercent: 100 },
     ...globals,
   };
-  vm.runInNewContext(ts.transpileModule(`${helpers}\nexport class Handlers { ${methods} }\nexport { isCcMappingKey };`, {
+  vm.runInNewContext(ts.transpileModule(`${helpers}\nexport class Handlers { ${methods} }\nexport { isCcMappingKey, moduleDisplayName };`, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, context);
   return context.exports;
 }
+test('Android labels Organ and Synth as modules 5 and 6', () => {
+  const { moduleDisplayName } = loadPlayerHandlers([]);
+  assert.equal(moduleDisplayName(7), '5');
+  assert.equal(moduleDisplayName(8), '6');
+});
+
 test('Rotary and Chorus stack below Compressor, and the compressor has no preview anywhere', () => {
   const shortcuts = effects.createModuleEffectCardsMarkup({}, 120, 'rotary');
   assert.match(shortcuts, /module-effect-card--processor-shortcuts/);
@@ -108,32 +118,23 @@ test('Rotary defaults to OFF/Slow, validates ranges and no longer duplicates Mod
 });
 
 test('real Rotary handlers update module 5, retain parameters through ON/OFF and reset to OFF', () => {
-  const source = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
-  const ast = ts.createSourceFile('PlayerScreen.ts', source, ts.ScriptTarget.Latest, true);
-  const player = ast.statements.find((node) => ts.isClassDeclaration(node) && node.name?.text === 'PlayerScreen');
-  const names = ['selectModuleRotarySpeed', 'setModuleRotarySpeed', 'updateModuleEffectControl',
-    'toggleModuleEffectPower', 'confirmProcessorReset', 'catalogModuleDefaults'];
-  const methods = names.map((name) => {
-    const method = player.members.find((node) => ts.isMethodDeclaration(node) && node.name?.getText(ast) === name);
-    assert(method, `Missing real handler: ${name}`);
-    return method.getText(ast);
-  }).join('\n');
-  const guard = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === 'isModuleEffectKind');
-  const catalogSound = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === 'savedCatalogSound');
   const factory = JSON.parse(readFileSync(new URL('../assets/ModuleFactory.json', import.meta.url), 'utf8'));
-  const context = { exports: {}, ...effects, createDefaultModuleSettings(index) {
-    assert.equal(index, 4);
-    return factory.instrument.settings;
-  }, ensureReverbMixPresets(settings) {
-    settings.reverbSpaces ??= {
-      room1: { mix: 50 }, room2: { mix: 50 }, hall1: { mix: 50 }, hall2: { mix: 50 },
-    };
-    return settings.reverbSpaces;
-  } };
-  vm.runInNewContext(ts.transpileModule(`${guard.getText(ast)}\n${catalogSound.getText(ast)}\nexport class Handlers { ${methods} }`, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText, context);
-  const screen = new context.exports.Handlers();
+  const { Handlers } = loadPlayerHandlers([
+    'selectModuleRotarySpeed', 'setModuleRotarySpeed', 'updateModuleEffectControl',
+    'toggleModuleEffectPower', 'confirmProcessorReset', 'catalogModuleDefaults',
+  ], {
+    createDefaultModuleSettings(index) {
+      assert.equal(index, 4);
+      return factory.instrument.settings;
+    },
+    ensureReverbMixPresets(settings) {
+      settings.reverbSpaces ??= {
+        room1: { mix: 50 }, room2: { mix: 50 }, hall1: { mix: 50 }, hall2: { mix: 50 },
+      };
+      return settings.reverbSpaces;
+    },
+  });
+  const screen = new Handlers();
   const modules = Array.from({ length: 8 }, () => ({ timbreId: null, settings: {} }));
   const buttons = ['brake', 'slow', 'fast'].map((speed) => ({
     dataset: { moduleRotarySpeed: speed }, selected: false, pressed: false,

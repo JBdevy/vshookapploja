@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct BronzeNativeRootView: View {
     @StateObject private var model: BronzeNativeAppModel
     @ObservedObject var account: BronzeNativeAccount
+    let phoneLandscapeLayout: BronzePhoneLandscapeLayout
     private struct LibraryTarget: Identifiable { let id: Int }
     @State private var libraryTarget: LibraryTarget?
     @State private var presetTarget: LibraryTarget?
@@ -30,8 +31,9 @@ struct BronzeNativeRootView: View {
     @State private var performanceSection = 1
     @State private var modulePage: ModulePage = .envelope
 
-    init(account: BronzeNativeAccount) {
+    init(account: BronzeNativeAccount, phoneLandscapeLayout: BronzePhoneLandscapeLayout) {
         self.account = account
+        self.phoneLandscapeLayout = phoneLandscapeLayout
         _model = StateObject(wrappedValue: BronzeNativeAppModel(account: account))
     }
 
@@ -111,7 +113,7 @@ struct BronzeNativeRootView: View {
     }
 
     private var playerView: some View {
-        BronzeNativePlayerView(model: model, openModule: { index in
+        BronzeNativePlayerView(model: model, phoneLandscapeLayout: phoneLandscapeLayout, openModule: { index in
             model.selectModule(index); modulePage = .initial(for: index); showModuleEditor = true
         }, openSound: { index in
             model.selectModule(index)

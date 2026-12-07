@@ -685,8 +685,8 @@ function ccMappingKey(target: CcLearnTarget): string {
 }
 
 function ccLearnTargetLabel(target: CcLearnTarget): string {
-  if (target.kind === 'module-volume') return `Volume do módulo ${target.moduleNumber}`;
-  if (target.kind === 'module-control') return `Módulo ${target.moduleNumber} · ${target.label}`;
+  if (target.kind === 'module-volume') return `Volume do módulo ${moduleDisplayName(target.moduleNumber)}`;
+  if (target.kind === 'module-control') return `Módulo ${moduleDisplayName(target.moduleNumber)} · ${target.label}`;
   if (target.kind === 'output-volume') {
     const label = target.bus === 'effects'
       ? 'Effects'
@@ -699,12 +699,12 @@ function ccLearnTargetLabel(target: CcLearnTarget): string {
     return target.filter === 'low' ? 'Pads · Low (high-pass)' : 'Pads · High (low-pass)';
   }
   if (target.kind === 'module-octave') {
-    return `Módulo ${target.moduleNumber} · OCT ${target.direction > 0 ? '+' : '-'}`;
+    return `Módulo ${moduleDisplayName(target.moduleNumber)} · OCT ${target.direction > 0 ? '+' : '-'}`;
   }
-  if (target.kind === 'module-power') return `Módulo ${target.moduleNumber} · ON/OFF`;
-  if (target.kind === 'module-solo') return `Módulo ${target.moduleNumber} · SOLO`;
+  if (target.kind === 'module-power') return `Módulo ${moduleDisplayName(target.moduleNumber)} · ON/OFF`;
+  if (target.kind === 'module-solo') return `Módulo ${moduleDisplayName(target.moduleNumber)} · SOLO`;
   if (target.kind === 'module-input') {
-    return `Módulo ${target.moduleNumber} · ${target.input === 'sustain' ? 'HLD' : 'MOD'}`;
+    return `Módulo ${moduleDisplayName(target.moduleNumber)} · ${target.input === 'sustain' ? 'HLD' : 'MOD'}`;
   }
   if (target.kind === 'metronome-volume') return 'Volume do metrônomo';
   if (target.kind === 'metronome-toggle') return 'Ligar / desligar metrônomo';
@@ -793,7 +793,7 @@ function createModuleMarkup(moduleNumber: number): string {
         data-module="${moduleNumber}"
         aria-label="${synthModule ? 'Abrir editor do ' + SYNTH_NAME
           : organModule ? 'Abrir os drawbars do Organ'
-          : `Escolher timbre do módulo ${moduleNumber}. Atual: ${emptySoundName}`}"
+          : `Escolher timbre do módulo ${displayName}. Atual: ${emptySoundName}`}"
       >
         <span class="player-module__sound-label${synthModule || organModule ? '' : ' is-empty'}">${
           synthModule ? SYNTH_NAME : organModule ? 'Organ' : '+'}</span>
@@ -808,10 +808,10 @@ function createModuleMarkup(moduleNumber: number): string {
             data-action="toggle-module"
             data-module="${moduleNumber}"
             aria-pressed="true"
-            aria-label="Desligar módulo ${moduleNumber}"
+            aria-label="Desligar módulo ${displayName}"
           >ON</button>
         </div>
-        <div class="player-module__actions" aria-label="Controles do módulo ${moduleNumber}">
+        <div class="player-module__actions" aria-label="Controles do módulo ${displayName}">
           <div class="player-module__action-pair">
             <button
               class="player-module__action-button player-module__range-button"
@@ -820,7 +820,7 @@ function createModuleMarkup(moduleNumber: number): string {
               data-bound="low"
               data-module="${moduleNumber}"
               aria-pressed="false"
-              aria-label="Definir nota inicial do módulo ${moduleNumber}"
+              aria-label="Definir nota inicial do módulo ${displayName}"
             >${formatMidiNote(DEFAULT_MODULE_LOW_NOTE)}</button>
             <button
               class="player-module__action-button player-module__range-button"
@@ -829,7 +829,7 @@ function createModuleMarkup(moduleNumber: number): string {
               data-bound="high"
               data-module="${moduleNumber}"
               aria-pressed="false"
-              aria-label="Definir nota final do módulo ${moduleNumber}"
+              aria-label="Definir nota final do módulo ${displayName}"
             >${formatMidiNote(DEFAULT_MODULE_HIGH_NOTE)}</button>
           </div>
           <div class="player-module__action-pair">
@@ -838,14 +838,14 @@ function createModuleMarkup(moduleNumber: number): string {
               type="button"
               data-action="octave-up"
               data-module="${moduleNumber}"
-              aria-label="Subir uma oitava no módulo ${moduleNumber}"
+              aria-label="Subir uma oitava no módulo ${displayName}"
             >OCT +</button>
             <button
               class="player-module__action-button"
               type="button"
               data-action="octave-down"
               data-module="${moduleNumber}"
-              aria-label="Descer uma oitava no módulo ${moduleNumber}"
+              aria-label="Descer uma oitava no módulo ${displayName}"
             >OCT -</button>
           </div>
           <div class="player-module__action-pair">
@@ -855,7 +855,7 @@ function createModuleMarkup(moduleNumber: number): string {
               data-action="toggle-sustain-input"
               data-module="${moduleNumber}"
               aria-pressed="false"
-              aria-label="Desativar pedal sustain no módulo ${moduleNumber}"
+              aria-label="Desativar pedal sustain no módulo ${displayName}"
             >HLD</button>
             <button
               class="player-module__action-button player-module__filter-button"
@@ -863,7 +863,7 @@ function createModuleMarkup(moduleNumber: number): string {
               data-action="toggle-modulation-input"
               data-module="${moduleNumber}"
               aria-pressed="false"
-              aria-label="Desativar modulation CC1 no módulo ${moduleNumber}"
+              aria-label="Desativar modulation CC1 no módulo ${displayName}"
             >MOD</button>
           </div>
         </div>
@@ -4223,7 +4223,7 @@ export class PlayerScreen {
     }
     this.moduleConfigCopySource = moduleNumber;
     this.renderModuleConfigCopyState();
-    this.setStatus(`Ajustes do módulo ${moduleNumber} copiados. Toque em Settings no módulo de destino.`);
+    this.setStatus(`Ajustes do módulo ${moduleDisplayName(moduleNumber)} copiados. Toque em Settings no módulo de destino.`);
   }
 
   private cancelModuleConfigCopy(message?: string): void {
@@ -4256,7 +4256,7 @@ export class PlayerScreen {
     this.cancelModuleConfigCopy();
     this.restoreActivePresetState();
     this.markPlayerStateChanged();
-    this.setStatus(`Ajustes e timbre do módulo ${sourceNumber} copiados para o módulo ${targetNumber}. MIDI preservado.`);
+    this.setStatus(`Ajustes e timbre do módulo ${moduleDisplayName(sourceNumber)} copiados para o módulo ${moduleDisplayName(targetNumber)}. MIDI preservado.`);
   }
 
   private updateVisibleView(): void {
@@ -4272,6 +4272,7 @@ export class PlayerScreen {
       this.root,
       '[data-action="show-pads-effects"]',
     );
+    if (mobilePlayer) padsButton.textContent = showingBank ? 'Pads - Efects' : 'Módulos';
     padsButton.classList.toggle('is-selected', !showingBank);
     padsButton.setAttribute('aria-pressed', String(!showingBank));
 
@@ -4368,7 +4369,7 @@ export class PlayerScreen {
           soundLabel.classList.toggle('is-empty', !moduleState.timbreId);
           soundButton.setAttribute(
             'aria-label',
-            `Escolher timbre do módulo ${moduleNumber}. Atual: ${displayedTimbreName}`,
+            `Escolher timbre do módulo ${moduleDisplayName(moduleNumber)}. Atual: ${displayedTimbreName}`,
           );
           const fixedTimbreColor = moduleState.timbreId?.startsWith('fixed:')
             ? savedCatalogSound(this.soundCatalog, moduleState.timbreId)?.color ?? null
@@ -4927,7 +4928,7 @@ export class PlayerScreen {
     button.classList.toggle('is-off', !enabled);
     button.textContent = enabled ? 'ON' : 'OFF';
     button.setAttribute('aria-pressed', String(enabled));
-    button.setAttribute('aria-label', `${enabled ? 'Desligar' : 'Ligar'} módulo ${moduleNumber}`);
+    button.setAttribute('aria-label', `${enabled ? 'Desligar' : 'Ligar'} módulo ${moduleDisplayName(moduleNumber)}`);
   }
 
   private toggleNoteLearn(moduleNumber: number, bound: NoteRangeBound): void {
@@ -5492,7 +5493,7 @@ export class PlayerScreen {
     );
     if (moduleElement) this.renderModuleActionState(moduleElement, moduleNumber, moduleState);
     this.markPlayerStateChanged();
-    this.setStatus(`Nota ${formatMidiNote(noteNumber)} aplicada ao módulo ${moduleNumber}.`);
+    this.setStatus(`Nota ${formatMidiNote(noteNumber)} aplicada ao módulo ${moduleDisplayName(moduleNumber)}.`);
   }
 
   private shiftModuleOctave(moduleNumber: number, direction: -1 | 1): void {
@@ -5504,7 +5505,7 @@ export class PlayerScreen {
     moduleState.octaveShift = Math.min(3, Math.max(-3, moduleState.octaveShift + direction));
     this.renderModuleOctaveButtons(moduleElement, moduleNumber, moduleState.octaveShift);
     this.markPlayerStateChanged();
-    this.setStatus(`Módulo ${moduleNumber}: oitava ${moduleState.octaveShift}.`);
+    this.setStatus(`Módulo ${moduleDisplayName(moduleNumber)}: oitava ${moduleState.octaveShift}.`);
   }
 
   private shiftGlobalOctave(direction: -1 | 1): void {
@@ -5616,8 +5617,8 @@ export class PlayerScreen {
     );
     lowButton.textContent = formatMidiNote(state.lowNote);
     highButton.textContent = formatMidiNote(state.highNote);
-    lowButton.setAttribute('aria-label', `Definir nota inicial do módulo ${moduleNumber}. Atual: ${lowButton.textContent}`);
-    highButton.setAttribute('aria-label', `Definir nota final do módulo ${moduleNumber}. Atual: ${highButton.textContent}`);
+    lowButton.setAttribute('aria-label', `Definir nota inicial do módulo ${moduleDisplayName(moduleNumber)}. Atual: ${lowButton.textContent}`);
+    highButton.setAttribute('aria-label', `Definir nota final do módulo ${moduleDisplayName(moduleNumber)}. Atual: ${highButton.textContent}`);
     this.renderModuleOctaveButtons(moduleElement, moduleNumber, state.octaveShift);
 
     const sustainButton = requiredElement<HTMLButtonElement>(
@@ -5655,11 +5656,11 @@ export class PlayerScreen {
     downButton.classList.toggle('is-octave-active', octaveShift < 0);
     upButton.setAttribute(
       'aria-label',
-      `Subir uma oitava no módulo ${moduleNumber}. Ajuste atual: ${octaveShift}`,
+      `Subir uma oitava no módulo ${moduleDisplayName(moduleNumber)}. Ajuste atual: ${octaveShift}`,
     );
     downButton.setAttribute(
       'aria-label',
-      `Descer uma oitava no módulo ${moduleNumber}. Ajuste atual: ${octaveShift}`,
+      `Descer uma oitava no módulo ${moduleDisplayName(moduleNumber)}. Ajuste atual: ${octaveShift}`,
     );
   }
 
@@ -5673,7 +5674,7 @@ export class PlayerScreen {
     button.setAttribute('aria-pressed', String(!enabled));
     button.setAttribute(
       'aria-label',
-      `${enabled ? 'Desativar' : 'Ativar'} ${inputName} no módulo ${moduleNumber}`,
+      `${enabled ? 'Desativar' : 'Ativar'} ${inputName} no módulo ${moduleDisplayName(moduleNumber)}`,
     );
   }
 
@@ -5911,8 +5912,8 @@ export class PlayerScreen {
         && this.moduleConfigCopySource !== null) {
       bodyMarkup = `
         <section class="cc-clear-confirmation preset-paste-confirmation">
-          <strong>Copiar os ajustes do módulo ${this.moduleConfigCopySource} para o módulo ${moduleNumber}?</strong>
-          <p>Toda a configuração e o timbre do módulo ${moduleNumber} serão substituídos. O MIDI mapeado e a entrada MIDI do destino serão preservados.</p>
+          <strong>Copiar os ajustes do módulo ${moduleDisplayName(this.moduleConfigCopySource)} para o módulo ${moduleDisplayName(moduleNumber)}?</strong>
+          <p>Toda a configuração e o timbre do módulo ${moduleDisplayName(moduleNumber)} serão substituídos. O MIDI mapeado e a entrada MIDI do destino serão preservados.</p>
         </section>
       `;
     } else if (kind === 'bank-name' && this.pendingBankEdit) {
@@ -6005,7 +6006,7 @@ export class PlayerScreen {
     } else if (kind === 'module-power-learn-choice' && moduleNumber !== null) {
       bodyMarkup = `
         <section class="module-power-learn-choice">
-          <p>Escolha qual comando do módulo ${moduleNumber} deseja mapear.</p>
+          <p>Escolha qual comando do módulo ${moduleDisplayName(moduleNumber)} deseja mapear.</p>
           <div>
             <button type="button" data-modal-action="learn-module-power" data-module-learn-choice="power">
               <strong>ON/OFF</strong>
@@ -6503,10 +6504,10 @@ export class PlayerScreen {
         : 'Timbre';
       title.textContent = 'Velocity';
     } else if (kind === 'glide-config') {
-      eyebrow.textContent = moduleNumber === 8 ? SYNTH_NAME : `Módulo ${(moduleNumber ?? 0).toString().padStart(2, '0')}`;
+      eyebrow.textContent = moduleNumber === 8 ? SYNTH_NAME : `Módulo ${moduleDisplayName(moduleNumber ?? 0).padStart(2, '0')}`;
       title.textContent = 'Glide · Velocity';
     } else if (kind === 'module-voice-mode') {
-      eyebrow.textContent = moduleNumber === 8 ? SYNTH_NAME : `Módulo ${(moduleNumber ?? 0).toString().padStart(2, '0')}`;
+      eyebrow.textContent = moduleNumber === 8 ? SYNTH_NAME : `Módulo ${moduleDisplayName(moduleNumber ?? 0).padStart(2, '0')}`;
       title.textContent = 'Mono · Legato';
     } else if (kind === 'module-filter-velocity') {
       eyebrow.textContent = 'Cutoff';
@@ -6515,10 +6516,10 @@ export class PlayerScreen {
       eyebrow.textContent = 'Cutoff';
       title.textContent = 'Env-Filter';
     } else if (kind === 'module-arpeggiator') {
-      eyebrow.textContent = `Módulo ${(moduleNumber ?? 0).toString().padStart(2, '0')}`;
+      eyebrow.textContent = `Módulo ${moduleDisplayName(moduleNumber ?? 0).padStart(2, '0')}`;
       title.textContent = 'Arpeggiator';
     } else if (kind === 'module-trance-gate') {
-      eyebrow.textContent = `Módulo ${(moduleNumber ?? 0).toString().padStart(2, '0')}`;
+      eyebrow.textContent = `Módulo ${moduleDisplayName(moduleNumber ?? 0).padStart(2, '0')}`;
       title.textContent = 'Pulse';
     } else if (kind === 'module-synth') {
       title.textContent = SYNTH_NAME;
@@ -6541,10 +6542,10 @@ export class PlayerScreen {
             : kind === 'module-chorus' ? 'Chorus'
               : kind === 'module-lofi' ? 'Vibes' : 'Delay';
     } else if (kind === 'module-organ') {
-      eyebrow.textContent = `Módulo ${(moduleNumber ?? 0).toString().padStart(2, '0')}`;
+      eyebrow.textContent = `Módulo ${moduleDisplayName(moduleNumber ?? 0).padStart(2, '0')}`;
       title.textContent = 'Bronze B3';
     } else if (kind === 'sound-selection') {
-      eyebrow.textContent = `Módulo ${(moduleNumber ?? 0).toString().padStart(2, '0')}`;
+      eyebrow.textContent = `Módulo ${moduleDisplayName(moduleNumber ?? 0).padStart(2, '0')}`;
       title.textContent = 'Library';
     } else if (kind === 'sound-download') {
       eyebrow.textContent = 'Biblioteca';
@@ -6600,7 +6601,7 @@ export class PlayerScreen {
       eyebrow.textContent = `Banco ${this.pendingBankEdit}`;
       title.textContent = 'Advanced';
     } else if (kind === 'module-power-learn-choice') {
-      eyebrow.textContent = `Módulo ${(moduleNumber ?? 0).toString().padStart(2, '0')}`;
+      eyebrow.textContent = `Módulo ${moduleDisplayName(moduleNumber ?? 0).padStart(2, '0')}`;
       title.textContent = 'Escolher mapeamento';
     } else if (kind === 'cc-learn' && this.pendingCcLearn) {
       eyebrow.textContent = ccLearnTargetLabel(this.pendingCcLearn);
@@ -9181,7 +9182,7 @@ export class PlayerScreen {
     const loading = this.showSoundLoadingOverlay(this.modal, name, moduleNumber);
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
-    if (message) message.textContent = `Carregando ${name} no módulo ${moduleNumber}...`;
+    if (message) message.textContent = `Carregando ${name} no módulo ${moduleDisplayName(moduleNumber)}...`;
     if (this.nativeSyncTimer !== null) {
       window.clearTimeout(this.nativeSyncTimer);
       this.nativeSyncTimer = null;
@@ -9203,7 +9204,7 @@ export class PlayerScreen {
       this.showSoundLoadingError(loading, `Não foi possível carregar ${name}. Confira se o arquivo SF2 é válido.`);
       return;
     }
-    this.setStatus(`${name} carregado no módulo ${moduleNumber}.`);
+    this.setStatus(`${name} carregado no módulo ${moduleDisplayName(moduleNumber)}.`);
     this.closeModal();
   }
 
@@ -10657,10 +10658,10 @@ export class PlayerScreen {
     confirmation.dataset.moduleResetConfirmation = '';
     confirmation.setAttribute('role', 'alertdialog');
     confirmation.setAttribute('aria-modal', 'true');
-    confirmation.setAttribute('aria-label', `Confirmar reset do módulo ${moduleNumber}`);
+    confirmation.setAttribute('aria-label', `Confirmar reset do módulo ${moduleDisplayName(moduleNumber)}`);
     confirmation.innerHTML = `
       <div>
-        <span>Módulo ${moduleNumber}</span>
+        <span>Módulo ${moduleDisplayName(moduleNumber)}</span>
         <strong>Resetar o módulo?</strong>
         <p>Todos os parâmetros deste módulo voltarão aos valores iniciais. O timbre e o volume continuam.</p>
         <footer>
@@ -10717,7 +10718,7 @@ export class PlayerScreen {
     const trigger = this.modalTrigger ?? this.root;
     this.markPlayerStateChanged();
     this.openModal('module-settings', moduleNumber, trigger, true);
-    this.setStatus(`Módulo ${moduleNumber} resetado.`);
+    this.setStatus(`Módulo ${moduleDisplayName(moduleNumber)} resetado.`);
   }
 
   private showProcessorResetConfirmation(
@@ -10743,7 +10744,7 @@ export class PlayerScreen {
     confirmation.dataset.processorResetConfirmation = processor;
     confirmation.setAttribute('role', 'alertdialog');
     confirmation.setAttribute('aria-modal', 'true');
-    confirmation.setAttribute('aria-label', `Confirmar reset de ${label} do módulo ${moduleNumber}`);
+    confirmation.setAttribute('aria-label', `Confirmar reset de ${label} do módulo ${moduleDisplayName(moduleNumber)}`);
     confirmation.innerHTML = `
       <div>
         <span>${label}</span>
@@ -10857,7 +10858,7 @@ export class PlayerScreen {
                 : processor === 'lofi' ? 'module-lofi'
                 : processor === 'cutoffEnvelope' ? 'module-env-filter' : 'module-delay',
       moduleNumber, trigger, true);
-    this.setStatus(`${processor === 'eq' ? 'EQ resetado para flat' : `${processor} resetado`} no módulo ${moduleNumber}.`);
+    this.setStatus(`${processor === 'eq' ? 'EQ resetado para flat' : `${processor} resetado`} no módulo ${moduleDisplayName(moduleNumber)}.`);
   }
 
   private selectModuleRotarySpeed(modal: HTMLElement, button: HTMLButtonElement): void {
@@ -11647,7 +11648,7 @@ export class PlayerScreen {
     this.closeModal();
     if (alreadyEmpty) return;
     this.markPlayerStateChanged();
-    this.setStatus(`Modulo ${moduleNumber} sem timbre selecionado.`);
+    this.setStatus(`Modulo ${moduleDisplayName(moduleNumber)} sem timbre selecionado.`);
     if (hookKeysNative.isAvailable()) await this.syncNativeEngine();
   }
 
@@ -11714,7 +11715,7 @@ export class PlayerScreen {
       this.showSoundLoadingError(loading, `Não foi possível carregar ${sound.name}. Tente novamente.`);
       return;
     }
-    this.setStatus(`${sound.name} carregado no módulo ${moduleNumber}.`);
+    this.setStatus(`${sound.name} carregado no módulo ${moduleDisplayName(moduleNumber)}.`);
     this.closeModal();
   }
 
@@ -11730,7 +11731,7 @@ export class PlayerScreen {
       <div>
         <span class="loading-orbit" aria-hidden="true"></span>
         <strong>Carregando timbre…</strong>
-        <p>${escapeMarkup(name)} · Módulo ${moduleNumber}</p>
+        <p>${escapeMarkup(name)} · Módulo ${moduleDisplayName(moduleNumber)}</p>
         <small data-sound-loading-progress>Preparando o timbre no motor…</small>
       </div>
     `;
@@ -12710,7 +12711,7 @@ export class PlayerScreen {
         if (!sourceByTimbre.has(timbreId)) sourceByTimbre.set(timbreId, moduleIndex);
       } catch {
         if (revision !== this.soundfontSelectionRevision || !this.mounted) return;
-        this.setStatus(`Não foi possível carregar o timbre do módulo ${moduleIndex + 1}.`);
+        this.setStatus(`Não foi possível carregar o timbre do módulo ${moduleDisplayName(moduleIndex + 1)}.`);
       }
     }
   }
@@ -13536,7 +13537,8 @@ function presetSlotLabel(bank: BankId, presetNumber: number): string {
 }
 
 function moduleDisplayName(moduleNumber: number): string {
-  return String(moduleNumber);
+  const position = moduleNumbers.indexOf(moduleNumber);
+  return String(position < 0 ? moduleNumber : position + 1);
 }
 
 function readFilterVelocityCurve(value: unknown) {

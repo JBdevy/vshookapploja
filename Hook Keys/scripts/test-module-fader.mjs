@@ -755,14 +755,14 @@ test('botão Envelope do Cutoff usa fonte maior sem mudar o tamanho do card', ()
 });
 
 test('the six modules use a contrasting Mac background and the mobile gradient', () => {
-  assert.match(css, /--interface-background:\s*#242424;/);
+  assert.match(css, /--interface-background:\s*#0f0f0f;/);
   const native = readFileSync(new URL('../ios/App/App/BronzeNativeControls.swift', import.meta.url), 'utf8');
-  assert.match(native, /static let surface = Color\(bronzeHex: 0x242424\)/);
+  assert.match(native, /static let surface = Color\(bronzeHex: 0x0F0F0F\)/);
   const player = readFileSync(new URL('../ios/App/App/BronzeNativePlayerView.swift', import.meta.url), 'utf8');
-  assert.match(native, /colors: \[Color\(bronzeHex: 0x2B2B2B\), surface, Color\(bronzeHex: 0x202020\)\]/);
+  assert.match(native, /colors: \[Color\(bronzeHex: 0x2B2B2B\), Color\(bronzeHex: 0x242424\), Color\(bronzeHex: 0x202020\)\]/);
   assert.match(native, /macModuleBackground = LinearGradient\(\s*colors: \[Color\(bronzeHex: 0x454545\), Color\(bronzeHex: 0x343434\)\]/);
   assert.match(player, /\.fill\(BronzePlayerLayout\.runsOnMac \? BronzeTheme\.macModuleBackground : BronzeTheme\.moduleBackground\)/);
-  assert.match(css, /html\[data-runtime="native"\] \.player-screen \.player-module \{[^}]*background: linear-gradient\(to bottom right, #2b2b2b, var\(--interface-background\), #202020\);/);
+  assert.match(css, /html\[data-runtime="native"\] \.player-screen \.player-module \{[^}]*background: linear-gradient\(to bottom right, #2b2b2b, #242424, #202020\);/);
   assert.match(css, /\.player-screen\s*\{[^}]*background:\s*var\(--interface-background\);/s);
   assert.match(css, /\.player-screen--tablet\.is-tracks-split > \.player-primary > \.player-top-transport\s*\{[^}]*background:\s*var\(--interface-background\);/s);
 });

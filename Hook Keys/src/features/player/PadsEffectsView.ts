@@ -169,8 +169,8 @@ export function createPadsEffectsMarkup(): string {
           ${EFFECT_BANK_IDS.map(createEffectBankButton).join('')}
           ${mobilePlayer ? `<button class="pad-bank-button performance-effects-edit" type="button"
             data-action="toggle-effect-edit" aria-label="Editar efeitos" aria-pressed="false">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
-              <path d="m4 16-1 5 5-1L20 8l-4-4L4 16ZM14 6l4 4"/>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m4 16-1 5 5-1L21 7a1.4 1.4 0 0 0 0-2l-2-2a1.4 1.4 0 0 0-2 0L4 16Zm11-11 4 4"/>
             </svg></button>` : ''}
         </nav>
         <div class="performance-grid performance-grid--effects">${effects}</div>
