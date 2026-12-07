@@ -63,13 +63,15 @@ struct BronzeNativeOrganEditor: View {
                 .padding(compact ? 3 : 9).frame(maxWidth: 760)
                 .background(Color.black.opacity(0.7)).clipShape(RoundedRectangle(cornerRadius: 9))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        }.padding(6).background(BronzeTheme.panelGradient)
+        }.padding(6).background(BronzeTheme.surface)
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .frame(maxWidth: .infinity)
     }
     private func speedButton(_ title: String, speed: Int) -> some View {
         Button(title) { var next = rotary; next.speed = speed; model.setOrganRotary(next) }
             .buttonStyle(BronzeDeckButtonStyle(palette: rotary.speed == speed ? .green : .grey, selected: rotary.speed == speed))
+            .accessibilityAddTraits(rotary.speed == speed ? .isSelected : [])
+            .accessibilityIdentifier("bronze.organ.speed.\(speed)")
     }
     private func rotaryKnob(_ title: String, definition: BronzeProcessorParameter, key: WritableKeyPath<BronzeOrganRotary, Double>, tint: Color, multiplier: Double = 1) -> some View {
         VStack(spacing: 2) {
@@ -167,7 +169,7 @@ private struct BronzeDrawbarGrip: Shape {
 
 struct BronzeModuleRoutingHeader: View {
     @State private var showPolyphony = false
-    @State private var polyphonyText = "128"
+    @State private var polyphonyText = ""
     @State private var channels = max(1, AVAudioSession.sharedInstance().outputNumberOfChannels)
     @Environment(\.bronzeContentSize) private var contentSize
     private var compact: Bool { contentSize.height < 480 }
@@ -182,8 +184,8 @@ struct BronzeModuleRoutingHeader: View {
                     choices: ["Todos os dispositivos ativos"] + (0..<3).map { "MIDI \($0 + 1) · \(model.midiSlotName($0))" }, selected: config.input + 1) { selected in
                         edit { $0.input = selected - 1 }
                     }.frame(height: compact ? 30 : 44)
-
-            }.frame(maxWidth: .infinity)
+            }.padding(.horizontal, 4).padding(.vertical, 2).frame(maxWidth: .infinity)
+                .background(BronzeTheme.configurationField, in: BronzeTheme.buttonShape)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Saída do módulo").font(.bronzeUI(11)).foregroundStyle(.secondary)
                 let routes = BronzeAudioRouteOption.available(channels: channels)
@@ -195,31 +197,17 @@ struct BronzeModuleRoutingHeader: View {
                         else { $0.outputStart = routes[selection - 1].start; $0.outputCount = routes[selection - 1].count }
                     }
                 }.frame(height: compact ? 30 : 44)
-
-            }.frame(maxWidth: .infinity)
-            VStack(spacing: 2) {
-                if index < 6 {
-                    Button("Default") { model.setModuleSettingsSource(index, source: "default") }
-                        .buttonStyle(BronzeDeckButtonStyle(palette: .grey, selected: model.moduleSettingsSources[index] == "default", size: compact ? 10 : 12))
-                        .frame(height: compact ? 20 : 26)
-                }
-                Button { polyphonyText = "\(config.polyphony)"; showPolyphony = true } label: {
-                    VStack(spacing: 2) { Text("Polifonia").font(.bronzeUI(compact ? 9 : 12)); Text("\(config.polyphony)").font(.bronzeUI(compact ? 14 : 20)) }
-                }.buttonStyle(BronzeDeckButtonStyle(palette: .bronze)).frame(height: compact ? 40 : 60)
-                    .modifier(BronzeDefaultSettingsLock(active: index < 6 && model.moduleSettingsSources[index] == "default"))
-
-            }.frame(width: compact ? 76 : 110, height: compact ? 62 : 88)
+            }.padding(.horizontal, 4).padding(.vertical, 2).frame(maxWidth: .infinity)
+                .background(BronzeTheme.configurationField, in: BronzeTheme.buttonShape)
+            Button { polyphonyText = "\(config.polyphony)"; showPolyphony = true } label: {
+                VStack(spacing: 2) { Text("Polifonia").font(.bronzeUI(compact ? 9 : 12)); Text("\(config.polyphony)").font(.bronzeUI(compact ? 14 : 20)) }
+            }.buttonStyle(BronzeDeckButtonStyle(palette: .bronze))
+                .frame(width: compact ? 76 : 110, height: compact ? 40 : 60)
             if index != 7 {
-                VStack(spacing: 2) {
-                    if index < 6 {
-                        Button("User") { model.setModuleSettingsSource(index, source: "user") }
-                            .buttonStyle(BronzeDeckButtonStyle(palette: .grey, selected: model.moduleSettingsSources[index] == "user", size: compact ? 10 : 12))
-                            .frame(height: compact ? 20 : 26)
-                    }
-                    Button { edit { $0.mode = $0.mode == 0 ? 1 : 0 } } label: { VStack(spacing: 0) { Text("Modo").font(.bronzeUI(compact ? 9 : 12)); Text(config.mode == 0 ? "Poly" : "Mono").font(.bronzeUI(compact ? 14 : 20)) } }
-                        .buttonStyle(BronzeDeckButtonStyle(palette: config.mode == 0 ? .blue : .purple)).frame(height: compact ? 40 : 60)
-                        .modifier(BronzeDefaultSettingsLock(active: index < 6 && model.moduleSettingsSources[index] == "default"))
-                }.frame(width: compact ? 76 : 110, height: compact ? 62 : 88)
+                Button { edit { $0.mode = $0.mode == 0 ? 1 : 0 } } label: {
+                    VStack(spacing: 0) { Text("Modo").font(.bronzeUI(compact ? 9 : 12)); Text(config.mode == 0 ? "Poly" : "Mono").font(.bronzeUI(compact ? 14 : 20)) }
+                }.buttonStyle(BronzeDeckButtonStyle(palette: config.mode == 0 ? .blue : .purple))
+                    .frame(width: compact ? 76 : 110, height: compact ? 40 : 60)
             }
         }.padding(compact ? 3 : 8).modifier(BronzeDeckSurface())
             .fullScreenCover(isPresented: $showPolyphony) {
@@ -250,23 +238,26 @@ struct BronzeModuleEnvelopeGrid: View {
     let openFilter: () -> Void
     var body: some View {
         VStack(spacing: 2) {
-            HStack(spacing: 2) {
-                envelope(.attack, color: .pink)
-                envelope(.release, color: .orange)
-                envelope(.hold, color: .green)
-                envelope(.decay, color: .purple)
+            if index != 7 {
+                HStack(spacing: 2) {
+                    envelope(.attack, color: .pink)
+                    envelope(.release, color: .orange)
+                    envelope(.hold, color: .green)
+                    envelope(.decay, color: .purple)
+                }
             }
             GeometryReader { row in
-                let width = max(1, (row.size.width - 6) / 4)
+                let columns: CGFloat = index == 7 ? 3 : 4
+                let width = max(1, (row.size.width - (columns - 1) * 2) / columns)
                 HStack(spacing: 2) {
-                    envelope(.sustain, color: .cyan).frame(width: width)
+                    if index != 7 { envelope(.sustain, color: .cyan).frame(width: width) }
                     if index == 6 {
                         BronzeModuleModulationCard(model: model, index: index).frame(width: width * 2 + 2)
                     } else {
                         BronzeParameterCard(title: "Cutoff", text: BronzeToneParameter.cutoff.definition.text(model.moduleTones[index][.cutoff]), value: Binding(
                             get: { BronzeToneParameter.cutoff.definition.normalized(model.moduleTones[index][.cutoff]) },
                             set: { n in var t = model.moduleTones[index]; t[.cutoff] = BronzeToneParameter.cutoff.definition.value(n); model.setTone(t, moduleIndex: index) }),
-                            tint: .cyan, border: .cyan, topAction: "Envelope", action: openFilter, definition: BronzeToneParameter.cutoff.definition).frame(width: width).modifier(BronzeConfigLearn(model: model, target: "tone:\(index):\(BronzeToneParameter.cutoff.index)"))
+                            tint: .cyan, border: .cyan, topAction: index == 7 ? nil : "Envelope", action: openFilter, definition: BronzeToneParameter.cutoff.definition).frame(width: width).modifier(BronzeConfigLearn(model: model, target: "tone:\(index):\(BronzeToneParameter.cutoff.index)"))
                         BronzeParameterCard(title: "Limite Velocity", text: "\(model.modulePerformance[index].velocityIgnoreAbove)", value: Binding(
                             get: { Double(model.modulePerformance[index].velocityIgnoreAbove) / 127 },
                             set: { n in var v = model.modulePerformance[index]; v.velocityIgnoreAbove = Int((n * 127).rounded()); model.setPerformance(v, moduleIndex: index) }), tint: .purple, border: .purple, step: 1.0 / 127).frame(width: width).modifier(BronzeConfigLearn(model: model, target: "performance:\(index):velocity"))
@@ -279,10 +270,21 @@ struct BronzeModuleEnvelopeGrid: View {
         }
     }
     private func envelope(_ parameter: BronzeNativeAppModel.EnvelopeParameter, color: Color) -> some View {
+        BronzeEnvelopeControl(model: model, index: index, parameter: parameter, color: color)
+    }
+}
+
+struct BronzeEnvelopeControl: View {
+    @ObservedObject var model: BronzeNativeAppModel
+    let index: Int
+    let parameter: BronzeNativeAppModel.EnvelopeParameter
+    let color: Color
+    var expanded = false
+    var body: some View {
         BronzeParameterCard(title: parameter.rawValue, text: model.envelopeValueText(parameter, moduleIndex: index), value: Binding(
             get: { model.envelopeValue(parameter, moduleIndex: index) },
             set: { model.setEnvelopeValue(parameter, moduleIndex: index, normalized: $0) }), tint: color, border: color,
-            definition: parameter == .sustain ? .init(parameter.rawValue, -60, 0, 0, .decibels) : .init(parameter.rawValue, 0, parameter == .attack || parameter == .hold ? 15000 : 25000, 0, .milliseconds))
+            definition: parameter == .sustain ? .init(parameter.rawValue, -60, 0, 0, .decibels) : .init(parameter.rawValue, 0, parameter == .attack || parameter == .hold ? 15000 : 25000, 0, .milliseconds), expanded: expanded)
             .modifier(BronzeConfigLearn(model: model, target: "env:\(index):\(BronzeNativeAppModel.EnvelopeParameter.allCases.firstIndex(of: parameter) ?? 0)"))
     }
 }
@@ -357,7 +359,7 @@ struct BronzeModulePerformanceCards: View {
                             Button(config.portamento ? "Portamento" : "Auto") { edit { $0.portamento.toggle(); $0.mode = $0.portamento ? 1 : 0 } }.buttonStyle(BronzeDeckButtonStyle(palette: config.portamento ? .green : .grey))
                         }
                         HStack(spacing: 2) {
-                            Button("Config", action: { advanced(3) }).buttonStyle(BronzeDeckButtonStyle(palette: .grey))
+                            Button("Settings", action: { advanced(3) }).buttonStyle(BronzeDeckButtonStyle(palette: .grey))
                             Button("No Sens") { edit { $0.noSens.toggle() } }.buttonStyle(BronzeDeckButtonStyle(palette: config.noSens ? .green : .red))
                         }
                     }
@@ -389,8 +391,8 @@ struct BronzeConfigActionStyle: ButtonStyle {
         return configuration.label.font(.bronzeUI(15)).foregroundStyle(kind == .back ? .black : kind == .reset ? Color.bronzeLight : .white)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(LinearGradient(colors: colors.map(Color.init(bronzeHex:)), startPoint: .topLeading, endPoint: .bottomTrailing))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(kind == .reset ? Color.bronze.opacity(0.7) : .white.opacity(0.3)))
+            .clipShape(BronzeTheme.buttonShape)
+            .overlay(BronzeTheme.buttonShape.stroke(kind == .reset ? Color.clear : .white.opacity(0.3)))
             .brightness(configuration.isPressed ? 0.1 : 0).opacity(enabled ? 1 : 0.5)
     }
 }
@@ -415,13 +417,13 @@ struct BronzeConfigTabStyle: ButtonStyle {
         configuration.label.font(.bronzeUI(10)).lineLimit(1).minimumScaleFactor(0.65).foregroundStyle(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity).padding(.horizontal, 3)
             .background(LinearGradient(colors: selected ? [color.opacity(0.85), color] : [color.opacity(0.32), Color(bronzeHex: 0x0c090e)], startPoint: .top, endPoint: .bottom))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? .white : color.opacity(0.7), lineWidth: selected ? 2 : 1))
+            .clipShape(BronzeTheme.buttonShape)
+            .overlay(BronzeTheme.buttonShape.stroke(selected ? .white : (palette == .bronze ? .clear : color.opacity(0.7)), lineWidth: selected ? 2 : 1))
             .brightness(configuration.isPressed ? 0.12 : 0)
     }
 }
 struct BronzeEffectSurface: ViewModifier {
-    var tint: Color = .bronze
+    var tint: Color = .clear
     var fill: UInt32 = 0x382f22
     func body(content: Content) -> some View {
         content.padding(8)
@@ -435,27 +437,30 @@ struct BronzeParameterCard: View {
     let text: String
     @Binding var value: Double
     var tint: Color = .cyan
-    var border: Color = .bronze
+    var border: Color = .clear
     var topAction: String? = nil
     var action: (() -> Void)? = nil
     var definition: BronzeProcessorParameter? = nil
     var step = 0.01
+    var expanded = false
     var body: some View {
         GeometryReader { g in
             let small = g.size.height < 120
-            let dial = max(1, min(70, g.size.height - (topAction == nil ? 36 : 48), g.size.width - 16))
+            let labelSize: CGFloat = expanded ? min(22, max(10, g.size.width / 8), max(10, g.size.height / 9)) : (small ? 9 : 12)
+            let reservedHeight: CGFloat = expanded ? labelSize * 3 + 12 : (topAction == nil ? 36 : 48)
+            let dial = max(1, min(expanded ? 180 : 70, g.size.height - reservedHeight, g.size.width - 16))
             VStack(spacing: 2) {
                 if let topAction, let action {
                     Button(topAction, action: action).buttonStyle(BronzeDeckButtonStyle(palette: .cyan, size: 10)).frame(height: small ? 22 : 28)
                 } else {
-                    Text(title).font(.bronzeUI(small ? 9 : 12)).foregroundStyle(.white.opacity(0.8)).lineLimit(1).minimumScaleFactor(0.6)
+                    Text(title).font(.bronzeUI(labelSize)).foregroundStyle(.white.opacity(0.8)).lineLimit(1).minimumScaleFactor(0.6)
                 }
                 Spacer(minLength: 0)
                 BronzeDial(value: $value, tint: tint, label: title, displayValue: text, definition: definition, step: step).frame(width: dial, height: dial)
                 Spacer(minLength: 0)
-                Text(text).font(.bronzeUI(small ? 8 : 11)).foregroundStyle(Color.bronzeLight).lineLimit(1).minimumScaleFactor(0.7)
+                Text(text).font(.bronzeUI(labelSize - 1)).foregroundStyle(Color.bronzeLight).lineLimit(1).minimumScaleFactor(0.7)
             }.padding(5).frame(width: g.size.width, height: g.size.height)
-                .background(Color(bronzeHex: 0x150f14))
+                .background(BronzeTheme.configurationField)
                 .clipShape(RoundedRectangle(cornerRadius: 4))
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(border.opacity(0.6), lineWidth: 1))
         }
@@ -463,23 +468,3 @@ struct BronzeParameterCard: View {
 }
 
 
-struct BronzeDefaultSettingsLock: ViewModifier {
-    let active: Bool
-    @State private var showingNotice = false
-    func body(content: Content) -> some View {
-        content.disabled(active)
-            .overlay {
-                if active {
-                    Color.clear.contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance: 0).onChanged { _ in showingNotice = true })
-                        .onTapGesture { showingNotice = true }
-                        .accessibilityLabel("Parâmetros bloqueados no modo Default")
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction { showingNotice = true }
-                }
-            }
-            .alert("Configuração Default", isPresented: $showingNotice) {
-                Button("Entendi", role: .cancel) { }
-            } message: { Text("Mude para User para configurar.") }
-    }
-}

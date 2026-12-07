@@ -7,6 +7,7 @@ typedef void (^HKMidiNoteHandler)(NSInteger slot, NSString *deviceId, NSInteger 
 typedef void (^HKMidiControlHandler)(NSInteger slot, NSString *deviceId, NSInteger channel,
                                      NSInteger controller, NSInteger value);
 typedef void (^HKMidiDevicesChangedHandler)(void);
+typedef void (^HKMidiProgramHandler)(NSInteger slot, NSString *deviceId, NSInteger channel, NSInteger program);
 typedef void (^HKMidiPitchHandler)(NSInteger slot, NSString *deviceId, NSInteger channel, NSInteger value);
 
 @interface HookKeysNativeEngine : NSObject
@@ -19,6 +20,7 @@ typedef void (^HKMidiPitchHandler)(NSInteger slot, NSString *deviceId, NSInteger
 @property(nonatomic, copy, nullable) HKMidiNoteHandler onMidiNote;
 @property(nonatomic, copy, nullable) HKMidiControlHandler onMidiControl;
 @property(nonatomic, copy, nullable) HKMidiPitchHandler onMidiPitch;
+@property(nonatomic, copy, nullable) HKMidiProgramHandler onMidiProgram;
 @property(nonatomic, copy, nullable) HKMidiDevicesChangedHandler onMidiDevicesChanged;
 @property(nonatomic, readonly, copy) NSString *lastAudioErrorMessage;
 
@@ -40,6 +42,7 @@ typedef void (^HKMidiPitchHandler)(NSInteger slot, NSString *deviceId, NSInteger
 - (NSString *)outputGraphDescription;
 - (void)setMidiInputEnabled:(BOOL)enabled;
 - (NSArray<NSNumber *> *)moduleMeterLevels;
+- (NSData *)eqSpectrum:(NSInteger)moduleIndex NS_SWIFT_NAME(eqSpectrum(_:));
 - (NSArray<NSNumber *> *)moduleAnalysis:(NSInteger)moduleIndex;
 - (void)stop;
 - (NSArray<NSDictionary<NSString *, NSString *> *> *)listMidiDevices;
@@ -191,34 +194,7 @@ typedef void (^HKMidiPitchHandler)(NSInteger slot, NSString *deviceId, NSInteger
       velocityGateEnabled:(BOOL)velocityGateEnabled
      velocityGateInverted:(BOOL)velocityGateInverted
         velocityThreshold:(NSInteger)velocityThreshold;
-- (BOOL)configureSynth:(NSInteger)oscillator1
-                           oscillator2:(NSInteger)oscillator2
-                           oscillator3:(NSInteger)oscillator3
-                    oscillator1Enabled:(BOOL)oscillator1Enabled
-                    oscillator2Enabled:(BOOL)oscillator2Enabled
-                    oscillator3Enabled:(BOOL)oscillator3Enabled
-                              voiceMode:(NSInteger)voiceMode
-                              lfoTarget:(NSInteger)lfoTarget
-                      oscillator1Volume:(float)oscillator1Volume
-                      oscillator2Volume:(float)oscillator2Volume
-                      oscillator3Volume:(float)oscillator3Volume
-                 oscillator1DetuneCents:(float)oscillator1DetuneCents
-                 oscillator2DetuneCents:(float)oscillator2DetuneCents
-                 oscillator3DetuneCents:(float)oscillator3DetuneCents
-                               attackMs:(float)attackMs
-                                 holdMs:(float)holdMs
-                                decayMs:(float)decayMs
-                                sustain:(float)sustain
-                              releaseMs:(float)releaseMs
-                         filterCutoffHz:(float)filterCutoffHz
-                        filterResonance:(float)filterResonance
-                         filterEnvelope:(float)filterEnvelope
-                              lfoRateHz:(float)lfoRateHz
-                               lfoDepth:(float)lfoDepth
-                                glideMs:(float)glideMs
-                      oscillator1Octave:(NSInteger)oscillator1Octave
-                      oscillator2Octave:(NSInteger)oscillator2Octave
-                      oscillator3Octave:(NSInteger)oscillator3Octave;
+- (BOOL)configureCatSynth:(NSArray<NSNumber *> *)patch holdMs:(float)holdMs;
 - (BOOL)sendMidiFromSlot:(NSInteger)slot
                   status:(NSInteger)status
                    data1:(NSInteger)data1
@@ -279,7 +255,7 @@ typedef void (^HKMidiPitchHandler)(NSInteger slot, NSString *deviceId, NSInteger
                                  enabled:(BOOL)enabled;
 - (void)setCompatibilityMode:(BOOL)enabled;
 - (void)setSeamlessPresetSwitching:(BOOL)enabled;
-- (BOOL)preloadSoundFontAtPath:(NSString *)path NS_SWIFT_NAME(preloadSoundFont(atPath:));
+- (void)setPresetBankSounds:(NSArray<NSString *> *)paths usesOrgan:(BOOL)usesOrgan NS_SWIFT_NAME(setPresetBankSounds(_:usesOrgan:));
 - (void)stopAllNotes;
 
 @end

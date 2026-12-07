@@ -37,6 +37,19 @@ export class EffectAudioStore {
     await transactionComplete(database, (store) => store.put(record));
   }
 
+  async restoreSlots(changes: { bank: EffectBankId; slot: number; file: File | null }[]): Promise<void> {
+    if (!changes.length) return;
+    const db = await this.openDatabase();
+    await transactionComplete(db, store => {
+      for (const { bank, slot, file } of changes) {
+        const id = this.idFor(bank, slot);
+        if (!file) { store.delete(id); continue; }
+        store.put({ id, bank, effectNumber: slot, accountKey: this.accountKey,
+          fileName: file.name, mimeType: file.type || 'application/octet-stream', file } satisfies StoredEffectAudio);
+      }
+    });
+  }
+
   async get(bank: EffectBankId, effectNumber: number): Promise<Blob | null> {
     return (await this.getRecord(bank, effectNumber))?.file ?? null;
   }
@@ -77,7 +90,7 @@ export class EffectAudioStore {
 export function isSupportedEffectFile(file: File): boolean {
   const extension = file.name.split('.').pop()?.toLowerCase();
   return extension === 'wav' || extension === 'wave' || extension === 'aif'
-    || extension === 'aiff' || extension === 'mp3';
+    || extension === 'aiff' || extension === 'mp3' || extension === 'caf' || extension === 'm4a';
 }
 
 function requestResult<T>(request: IDBRequest<T>): Promise<T> {

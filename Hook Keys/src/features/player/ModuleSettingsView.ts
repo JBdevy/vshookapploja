@@ -263,11 +263,11 @@ const ENVELOPE_CONTROLS: readonly {
 // Páginas do Config. O topo (MIDI, saída, Polifonia, Modo) e o rodapé (Gain,
 // Velocity, Glide, Mod) ficam sempre na tela; só o miolo troca de página.
 export type ModuleSettingsPage =
-  'envelope' | 'eq' | 'compressor' | 'chorus' | 'lofi' | 'reverb' | 'delay'
+  'general' | 'envelope' | 'eq' | 'compressor' | 'chorus' | 'lofi' | 'reverb' | 'delay'
   | 'rotary' | 'arpeggiator' | 'trance-gate';
-export type ModuleSettingsMode = 'default' | 'user';
 
 const MODULE_SETTINGS_PAGE_LABELS: Readonly<Record<ModuleSettingsPage, string>> = {
+  general: 'Geral',
   envelope: 'Envelope',
   eq: 'EQ',
   compressor: 'Compressor',
@@ -283,11 +283,9 @@ const MODULE_SETTINGS_PAGE_LABELS: Readonly<Record<ModuleSettingsPage, string>> 
 export function moduleSettingsPages(
   processorReplacement: ModuleProcessorReplacement,
 ): readonly ModuleSettingsPage[] {
-  const pages: ModuleSettingsPage[] = processorReplacement === 'synth'
-    ? ['eq', 'compressor', 'chorus', 'lofi', 'reverb', 'delay']
-    : processorReplacement === 'organ'
-      ? ['envelope', 'eq', 'chorus', 'reverb', 'delay']
-      : ['envelope', 'eq', 'compressor', 'chorus', 'lofi', 'reverb', 'delay'];
+  const pages: ModuleSettingsPage[] = processorReplacement === 'organ'
+    ? ['envelope', 'eq', 'chorus', 'reverb', 'delay']
+    : [processorReplacement === 'synth' ? 'general' : 'envelope', 'eq', 'compressor', 'chorus', 'lofi', 'reverb', 'delay'];
   // O processador próprio do módulo (se houver) vem depois do Delay.
   if (processorReplacement === 'rotary') pages.push('rotary');
   // O Bronze B3 não usa Arpeggiator; Pulse continua disponível.
@@ -323,6 +321,11 @@ export function createModuleSettingsPageMarkup(
   bpm: number,
   processorReplacement: ModuleProcessorReplacement = 'compressor',
 ): string {
+  if (page === 'general') {
+    return '<div class="module-envelope-grid module-general-grid">' +
+      createCutoffControl(readModuleCutoffFrequency(settings.cutoffHz), readFilterVelocityEnabled(settings), settings, false) +
+      createVelocityLimitCardMarkup(settings) + createModuleGainCardMarkup(settings) + '</div>';
+  }
   if (page === 'eq') return createModuleEqMarkup(settings);
   if (page === 'compressor') return createModuleCompressorMarkup(settings);
   if (page === 'chorus') return createModuleChorusMarkup(settings);
@@ -352,6 +355,11 @@ export function createModuleSettingsPageMarkup(
   `;
 }
 
+export function modulePolyphony(value: unknown, organ: boolean): number {
+  const count = Number(value);
+  return Number.isFinite(count) && count > 0 ? Math.min(128, Math.max(1, Math.round(count))) : organ ? 128 : 64;
+}
+
 export function createModuleSettingsMarkup(
   devices: readonly MidiInputDevice[],
   activeDeviceIds: readonly (string | null)[],
@@ -362,7 +370,6 @@ export function createModuleSettingsMarkup(
   audioRoute: ModuleOutputRoute,
   processorReplacement: ModuleProcessorReplacement = 'compressor',
   activePage: ModuleSettingsPage = 'envelope',
-  settingsMode: ModuleSettingsMode = 'user',
 ): string {
   const pages = moduleSettingsPages(processorReplacement);
   const page = pages.includes(activePage) ? activePage : pages[0] as ModuleSettingsPage;
@@ -379,10 +386,9 @@ export function createModuleSettingsMarkup(
   const voiceMode = settings.voiceMode === 'mono' ? 'mono' : 'poly';
   // Modo Poly/Mono ao lado da Polifonia nos módulos 1 a 7; o Synth tem o dele no editor.
   const hasVoiceSwitch = processorReplacement !== 'synth';
-  const hasSettingsSource = processorReplacement !== 'synth' && processorReplacement !== 'organ';
 
   return `
-    <section class="module-settings-panel${processorReplacement === 'synth' ? ' module-settings-panel--synth' : ''}${hasVoiceSwitch ? ' module-settings-panel--voice-switch' : ''}${settingsMode === 'default' && hasSettingsSource ? ' is-default-mode' : ''}" aria-label="Configurações do timbre" data-module-settings-mode-active="${settingsMode}">
+    <section class="module-settings-panel${processorReplacement === 'synth' ? ' module-settings-panel--synth' : ''}${hasVoiceSwitch ? ' module-settings-panel--voice-switch' : ''}" aria-label="Configurações do timbre">
       <div class="module-settings-io-row">
         <label class="app-settings-field module-settings-device">
           <span>Dispositivo MIDI</span>
@@ -403,18 +409,14 @@ export function createModuleSettingsMarkup(
         </label>
 
         <div class="module-settings-control-stack">
-          ${hasSettingsSource ? `<button class="module-settings-source-button${settingsMode === 'default' ? ' is-selected' : ''}" type="button"
-            data-module-settings-mode="default" aria-pressed="${settingsMode === 'default'}">Default</button>` : ''}
           <button class="module-polyphony-button" type="button" data-module-setting-action="open-polyphony">
             <span>Polifonia</span>
-            <strong>${Math.round(Math.min(128, Math.max(1, Number(settings.polyphony) || 128)))}</strong>
+            <strong>${modulePolyphony(settings.polyphony, processorReplacement === 'organ')}</strong>
           </button>
         </div>
 
         ${hasVoiceSwitch ? `
           <div class="module-settings-control-stack">
-            ${hasSettingsSource ? `<button class="module-settings-source-button${settingsMode === 'user' ? ' is-selected' : ''}" type="button"
-              data-module-settings-mode="user" aria-pressed="${settingsMode === 'user'}">User</button>` : ''}
             <button class="module-voice-mode-button is-${voiceMode}" type="button" data-module-setting-action="toggle-voice-mode" aria-pressed="${voiceMode === 'mono'}">
               <span>Modo</span>
               <strong>${voiceMode === 'mono' ? 'Mono' : 'Poly'}</strong>
@@ -451,17 +453,22 @@ export function createModuleEqMarkup(settings: Readonly<Record<string, unknown>>
     <section class="module-eq-editor" aria-label="Equalizador de cinco bandas">
       <div class="module-eq-editor__plot" data-module-eq-plot>
         <svg viewBox="0 0 ${MODULE_EQ_WIDTH} ${MODULE_EQ_HEIGHT}" preserveAspectRatio="none" aria-label="Cinco bandas ajustáveis de 10 Hz a 20 kHz">
-          <defs>
-            <linearGradient id="module-eq-editor-shadow" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#ffad35" stop-opacity="0.3" />
-              <stop offset="100%" stop-color="#ff7117" stop-opacity="0.035" />
-            </linearGradient>
-          </defs>
           <g class="module-eq-editor__grid">
             <path d="M0 50H1000M0 100H1000M0 150H1000M0 200H1000M0 250H1000M0 300H1000M0 350H1000" />
             <path d="M91 0V400M182 0V400M273 0V400M364 0V400M455 0V400M546 0V400M637 0V400M728 0V400M819 0V400M910 0V400" />
           </g>
-          <path class="module-eq-editor__curve-shadow" data-module-eq-curve-shadow d="${createEqShadowPath(bands, MODULE_EQ_WIDTH, MODULE_EQ_HEIGHT)}" />
+          <g class="module-eq-editor__spectrum" aria-hidden="true">
+            <path class="rta-fill" data-module-eq-rta-fill />
+            <path class="rta-output" data-module-eq-rta />
+            <path class="rta-input" data-module-eq-rta-input />
+          </g>
+          ${bands.map((band, index) => {
+            const line = createEqCurve([band]);
+            return `<g class="module-eq-editor__band-response" style="color:${EQ_BAND_COLORS[index]}">
+              <path data-eq-band-fill="${index}" d="${line} L${MODULE_EQ_WIDTH} ${MODULE_EQ_HEIGHT / 2} L0 ${MODULE_EQ_HEIGHT / 2} Z" />
+              <path data-eq-band-line="${index}" d="${line}" />
+            </g>`;
+          }).join('')}
           <path class="module-eq-editor__curve" data-module-eq-curve d="${createEqCurve(bands, MODULE_EQ_WIDTH, MODULE_EQ_HEIGHT)}" />
           <g class="module-eq-editor__bands">
             ${bands.map((band, index) => `
@@ -542,6 +549,31 @@ export function isAllowedEqBandType(index: number, value: string): value is Modu
   if (index === 0) return value === 'low-cut' || value === 'low-shelf';
   if (index === 4) return value === 'high-cut' || value === 'high-shelf';
   return false;
+}
+
+export function eqSpectrumPath(levels: ArrayLike<number>, offset: number, count: number, firstX: number): string {
+  const step = (MODULE_EQ_WIDTH - firstX) / (count - 1);
+  const height = (i: number) => MODULE_EQ_HEIGHT * (1 - (levels[offset + i] ?? 0));
+  const slope = (i: number) => {
+    if (i === 0) return height(1) - height(0);
+    if (i === count - 1) return height(i) - height(i - 1);
+    const left = height(i) - height(i - 1);
+    const right = height(i + 1) - height(i);
+    return left * right > 0 ? 2 * left * right / (left + right) : 0;
+  };
+  let previous = height(0);
+  let tangent = slope(0);
+  let line = 'M' + firstX.toFixed(1) + ' ' + previous.toFixed(1);
+  for (let i = 1; i < count; i++) {
+    const x = firstX + i * step;
+    const y = height(i);
+    const next = slope(i);
+    line += 'C' + (x - 2 * step / 3).toFixed(1) + ' ' + (previous + tangent / 3).toFixed(1) + ' '
+      + (x - step / 3).toFixed(1) + ' ' + (y - next / 3).toFixed(1) + ' ' + x.toFixed(1) + ' ' + y.toFixed(1);
+    previous = y;
+    tangent = next;
+  }
+  return line;
 }
 
 export function eqXFromFrequency(frequency: number, width = MODULE_EQ_WIDTH): number {
@@ -714,13 +746,17 @@ export function createEqShadowPath(
 }
 
 function filterMagnitudeDb(band: ModuleEqBand, frequency: number, sampleRate: number): number {
-  if (band.type === 'low-cut') {
-    if (band.cutSlope >= MODULE_EQ_MAX_CUT_SLOPE) return frequency < band.frequency ? -240 : 0;
-    return cutCurveGainDb(band.frequency / frequency, band.cutSlope);
-  }
-  if (band.type === 'high-cut') {
-    if (band.cutSlope >= MODULE_EQ_MAX_CUT_SLOPE) return frequency > band.frequency ? -240 : 0;
-    return cutCurveGainDb(frequency / band.frequency, band.cutSlope);
+  if (isEqCutType(band.type)) {
+    const center = Math.min(sampleRate * 0.45, band.frequency);
+    const x = Math.tan(Math.PI * frequency / sampleRate) / Math.tan(Math.PI * center / sampleRate);
+    const ratio = band.type === 'low-cut' ? 1 / x : x;
+    const brickwall = band.cutSlope >= MODULE_EQ_MAX_CUT_SLOPE;
+    if (brickwall && ratio > 1) return -240;
+    const neutral = 1 / (2 * Math.cos(Math.PI / (4 * band.cutSlope)));
+    const q = Math.min(12, Math.max(0.1, neutral * band.q / 0.7071));
+    const real = 1 - x * x;
+    const resonance = 20 * Math.log10(Math.hypot(real, x / neutral) / Math.hypot(real, x / q));
+    return (brickwall ? 0 : cutCurveGainDb(ratio, band.cutSlope)) + resonance;
   }
   const omega = (2 * Math.PI * frequency) / sampleRate;
   const center = (2 * Math.PI * Math.min(sampleRate * 0.49, band.frequency)) / sampleRate;
@@ -730,10 +766,8 @@ function filterMagnitudeDb(band: ModuleEqBand, frequency: number, sampleRate: nu
   let b0 = 1; let b1 = 0; let b2 = 0; let a0 = 1; let a1 = 0; let a2 = 0;
   if (band.type === 'low-shelf' || band.type === 'high-shelf') {
     const rootA = Math.sqrt(amplitude);
-    // Mesma inclinação do motor (Q vira o slope S, limitado a 1): a curva
-    // desenhada é a que se ouve.
     const slope = Math.min(1, Math.max(0.1, band.q));
-    const shelfAlpha = Math.sin(center) * 0.5 * Math.sqrt((amplitude + 1 / amplitude) * (1 / slope - 1) + 2);
+    const shelfAlpha = Math.sin(center) * 0.5 * Math.sqrt((amplitude + 1 / amplitude) * (1 / slope - 1) + 2) / Math.max(1, band.q);
     const twiceRootAlpha = 2 * rootA * shelfAlpha;
     if (band.type === 'low-shelf') {
       b0 = amplitude * ((amplitude + 1) - (amplitude - 1) * cosine + twiceRootAlpha);
@@ -778,24 +812,16 @@ export function formatEqCutSlope(stages: number): string {
   return stages >= MODULE_EQ_MAX_CUT_SLOPE ? 'Brickwall' : `${Math.round(stages) * 12} dB/oct`;
 }
 
-function createEqShapeControl(band: ModuleEqBand, index: number): string {
-  const cut = isEqCutType(band.type);
-  const value = cut ? band.cutSlope : band.q;
-  return `
-    <label class="module-eq-q-control${cut ? ' is-cut-slope' : ''}">
-      <span data-eq-shape-label>${cut ? 'Curva' : 'Q'}</span>
-      <input
-        type="range"
-        min="${cut ? MODULE_EQ_MIN_CUT_SLOPE : 0.1}"
-        max="${cut ? MODULE_EQ_MAX_CUT_SLOPE : 12}"
-        step="${cut ? 1 : 0.1}"
-        value="${value}"
-        data-module-eq-q="${index}"
-        aria-label="${cut ? 'Inclinação do corte' : 'Fator Q'} da banda ${index + 1}"
-      >
-      <output data-eq-q-value>${cut ? formatEqCutSlope(band.cutSlope) : band.q.toFixed(1)}</output>
-    </label>
-  `;
+export function createEqShapeControl(band: ModuleEqBand, index: number): string {
+  const slope = isEqCutType(band.type) ? `<select data-module-eq-slope="${index}" aria-label="Inclinação do corte da banda ${index + 1}">
+    ${Array.from({ length: 8 }, (_, i) => `<option value="${i + 1}" ${i + 1 === band.cutSlope ? 'selected' : ''}>${formatEqCutSlope(i + 1)}</option>`).join('')}
+  </select>` : '';
+  return `<div class="module-eq-shape">
+    <label class="module-eq-q-control"><span>Q</span>
+      <input type="range" min="0.1" max="12" step="0.01" value="${band.q}" data-module-eq-q="${index}" aria-label="Fator Q da banda ${index + 1}">
+      <output data-eq-q-value>${band.q.toFixed(2)}</output>
+    </label>${slope}
+  </div>`;
 }
 
 export function formatEnvelopeTime(milliseconds: number): string {

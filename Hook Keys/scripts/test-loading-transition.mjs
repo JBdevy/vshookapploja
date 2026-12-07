@@ -63,7 +63,9 @@ try {
   }
   const stubs = new Map([
     ['PlayerScreen.ts', `export class PlayerScreen {
-      constructor(root) { this.root = root; }
+      constructor(root, account, logout, remote, state, backup, owner) {
+        this.root = root; window.loadedOwner = owner;
+      }
       mount() { window.startupSteps.push('mount'); this.root.textContent = 'PLAYER'; }
       waitUntilReady() { return window.engineReady; }
       async activateLiveMidi() {
@@ -71,10 +73,6 @@ try {
         window.startupSteps.push('midi-ready');
       }
       destroy() {}
-    }`],
-    ['AuthScreen.ts', `export class AuthScreen {
-      constructor(root) { this.root = root; }
-      async start() { this.root.textContent = 'LOGIN'; }
     }`],
     ['PlayerStateService.ts', 'export class PlayerStateService {}'],
     ['PlayerBackupService.ts', 'export class PlayerBackupService {}'],
@@ -96,19 +94,24 @@ try {
       },
     }] });
   window.eval(sequenced.outputFiles[0].text);
-  const sessions = { startLicenseMonitoring: () => () => {} };
-  const session = { token: 'test', account: { email: 'test@example.invalid', name: 'João' } };
+  window.fetch = async () => assert.fail('A inicialização deve funcionar sem rede');
   const barrier = () => {
     let resolve, reject;
     const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
     return { promise, resolve, reject };
   };
-  for (const scenario of ['success', 'error', 'cancel']) {
+  for (const scenario of ['existing', 'legacy', 'error']) {
     window.startupSteps = [];
     const engine = barrier(), loading = barrier(), welcome = barrier(), midi = barrier();
     window.engineReady = engine.promise;
     window.midiReady = midi.promise;
-    const sequenceApp = new window.SequencedHookApp.HookKeysApp(root, sessions, {});
+    window.localStorage.clear();
+    const expectedOwner = scenario === 'error' ? 'device-local' : 'local-user@example.invalid';
+    if (scenario === 'existing') window.localStorage.setItem('bronze.mobile.storageOwner', expectedOwner);
+    if (scenario === 'legacy') window.localStorage.setItem('orangekey.session', JSON.stringify({
+      token: 'cached', account: { email: expectedOwner },
+    }));
+    const sequenceApp = new window.SequencedHookApp.HookKeysApp(root);
     sequenceApp.playOctaveTransition = async (_direction, swap, readiness) => {
       window.startupSteps.push('loading');
       const overlay = window.document.createElement('div');
@@ -124,7 +127,7 @@ try {
       window.startupSteps.push('loading-finished');
     };
     sequenceApp.playWelcomeTransition = async (name, revealPlayer, handoffFromLoading) => {
-      assert.equal(name, 'João');
+      assert.equal(name, 'Músico');
       assert.equal(handoffFromLoading, true, 'startup uses the seamless loading handoff');
       assert(window.document.querySelector('.orientation-transition-cover--startup'),
         'black cover survives the loading-to-welcome handoff');
@@ -133,13 +136,15 @@ try {
       revealPlayer();
       window.startupSteps.push('welcome-finished');
     };
-    const startup = sequenceApp.showPlayer(session);
+    const startup = sequenceApp.start();
     await flush();
     const screen = root.querySelector('#screen-root');
     const cover = window.document.querySelector('.orientation-transition-cover--startup');
     assert(cover?.isConnected, 'player stays behind the black cover during loading');
     assert.equal(screen.inert, true, 'hidden player cannot receive focus or touches');
     assert.equal(screen.textContent, 'PLAYER', 'player can prepare its layout behind the cover');
+    assert.equal(window.loadedOwner, expectedOwner);
+    assert.equal(window.localStorage.getItem('bronze.mobile.storageOwner'), expectedOwner);
     if (scenario === 'error') {
       engine.reject(new Error('Engine failed'));
       await startup;
@@ -152,22 +157,14 @@ try {
     engine.resolve(); loading.resolve(); await flush();
     assert(cover.isConnected, 'cover remains throughout the welcome animation and fade');
     assert(!window.startupSteps.includes('midi'), 'MIDI remains blocked until welcome finishes');
-    if (scenario === 'cancel') {
-      await sequenceApp.showLogin();
-      welcome.resolve(); await startup;
-      assert.equal(screen.textContent, 'LOGIN');
-      assert.equal(screen.inert, false, 'cancelled startup cannot leave login inert');
-      assert(!window.startupSteps.includes('midi'), 'cancelled welcome cannot activate the old player');
-    } else {
-      welcome.resolve(); await flush();
-      assert(!cover.isConnected, 'welcome fade reveals the prepared player directly, without a black frame');
-      assert.equal(screen.inert, false, 'the visible player is ready while native MIDI finishes activating');
-      assert(window.startupSteps.includes('midi'), 'MIDI activation starts only after the welcome transition');
-      midi.resolve(); await startup;
-      assert.equal(screen.inert, false);
-      assert.deepEqual(window.startupSteps, ['tablet', 'mount', 'loading', 'welcome',
-        'loading-finished', 'welcome-finished', 'midi', 'midi-ready']);
-    }
+    welcome.resolve(); await flush();
+    assert(!cover.isConnected, 'welcome fade reveals the prepared player directly, without a black frame');
+    assert.equal(screen.inert, false, 'the visible player is ready while native MIDI finishes activating');
+    assert(window.startupSteps.includes('midi'), 'MIDI activation starts only after the welcome transition');
+    midi.resolve(); await startup;
+    assert.equal(screen.inert, false);
+    assert.deepEqual(window.startupSteps, ['tablet', 'mount', 'loading', 'welcome',
+      'loading-finished', 'welcome-finished', 'midi', 'midi-ready']);
     assert(!cover.isConnected, 'the startup cover cannot return after the welcome fade');
   }
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');

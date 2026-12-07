@@ -37,7 +37,7 @@ export const DEFAULT_OUTPUT_ENABLED: OutputEnabledState = {
 export const OUTPUTS: readonly { id: OutputBus; label: string }[] = [
   { id: 'music', label: 'Músicas' },
   { id: 'pads', label: 'Pads' },
-  { id: 'effects', label: 'Efects' },
+  { id: 'effects', label: 'Effects' },
   { id: 'master', label: 'Módulos' },
 ];
 

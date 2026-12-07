@@ -66,7 +66,10 @@ test('the Swift fixture only gates backup tests, not the session/workspace check
   const appleBlock = fixture.match(/^#if os\(macOS\)\s*\n([\s\S]*?)^#endif[^\S\r\n]*$/m);
   assert(appleBlock, 'the backup checks have a complete macOS-only block');
   const apple = appleBlock[1];
-  const shared = fixture.replace(appleBlock[0], '');
+  const zipBlock = fixture.match(/^#if canImport\(ZIPFoundation\)\s*\n([\s\S]*?)^#endif[^\S\r\n]*$/m);
+  assert(zipBlock, 'the portable ZIP checks have a complete ZIPFoundation block');
+  assert.match(zipBlock[1], /NATIVE_PORTABLE_REMAP_PLAYLIST_OK/);
+  const shared = fixture.replace(appleBlock[0], '').replace(zipBlock[0], '');
   assert.match(shared, /NATIVE_SESSION_OK:/);
   assert.doesNotMatch(shared, /BronzeNativeBackup\./);
   assert.match(shared, /NATIVE_PLAYLIST_SIDEBAR_OK/);

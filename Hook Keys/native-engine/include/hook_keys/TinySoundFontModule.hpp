@@ -36,6 +36,8 @@ public:
   // regions/samples. Voices, channels, envelopes and effects stay independent.
   // Both modules must be accessed from the same serialized loader thread.
   [[nodiscard]] bool copySoundFontFrom(const TinySoundFontModule& source) noexcept;
+  bool prepareBankSource(const char* path, std::size_t budget) noexcept;
+  std::shared_ptr<ProgressiveSamples> playBankSource(const TinySoundFontModule& source) noexcept;
   void unload() noexcept;
   void collectRetiredSoundFonts() noexcept;
   // sustainDb: quanto o som cai depois do Decay, de -60 dB a 0 dB (0 = cheio).
@@ -67,6 +69,7 @@ public:
   [[nodiscard]] bool hasShareableSoundFont() const noexcept { return shareable_ != nullptr; }
 
   // Audio thread only.
+  bool hasActiveSoundFont() const noexcept { return active_ != nullptr; }
   void beginBlock() noexcept override;
   void noteOn(std::uint8_t note, std::uint8_t velocity) noexcept override;
   void noteOnWithFilterVelocity(std::uint8_t note, std::uint8_t velocity,

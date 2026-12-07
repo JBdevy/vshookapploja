@@ -17,38 +17,23 @@ Transferência para o Mac e separação das plataformas:
 
 ## Interface web atual: Android, desktop e navegador
 
-1. Copie `.env.example` para `.env` e, se necessário, ajuste o endereço do backend local.
-2. Execute `npm install`.
-3. Abra `iniciar-preview.bat` ou execute `npm run dev:qr`.
-4. No celular ou tablet, use a mesma rede do computador e leia o QR code exibido.
+1. Execute `npm install`.
+2. Abra `iniciar-preview.bat` ou execute `npm run dev:qr`.
+3. No celular ou tablet, use a mesma rede do computador e leia o QR code exibido.
 
 O launcher abre somente uma página auxiliar com o QR code. O endereço lido aponta para o mesmo aplicativo servido pelo Vite; não existe uma segunda implementação da interface.
 
 ## Variáveis
 
-- `VITE_HOOK_KEYS_API_URL`: origem HTTPS da API. O build de produção já usa o backend publicado; vazia no desenvolvimento para passar pelo proxy local.
-- `HOOK_KEYS_DEV_BACKEND_URL`: destino do proxy `/api` usado apenas no desenvolvimento; por padrão utiliza o backend publicado da Hook Developer.
 - `HOOK_KEYS_PREVIEW_PORT`: porta preferida do preview local.
 
-## Contrato de autenticação
+## Biblioteca de timbres
 
-- `POST /api/orangekey/auth/start` com `{ "email": "..." }`
-- `POST /api/orangekey/auth/verify-code` com `{ "challengeId": "...", "code": "123456" }`
-- `POST /api/orangekey/auth/password/setup` para criar a senha no primeiro acesso
-- `POST /api/orangekey/auth/password/login` para os acessos seguintes
-- `POST /api/orangekey/account/password/reset/*` para redefinir a senha dentro da conta
-- `POST /api/orangekey/auth/password/reset/request-code` com `{ "email": "..." }` para recuperar a senha antes do login
-- `POST /api/orangekey/auth/password/reset/verify-code` com `{ "challengeId": "...", "code": "123456" }`
-- `POST /api/orangekey/auth/password/reset/complete` com `{ "passwordToken": "...", "password": "...", "passwordConfirmation": "..." }` (senhas obrigatórias, iguais e entre 8 e 128 caracteres)
-- `GET /api/orangekey/auth/me` com `Authorization: Bearer <token>`
-- `POST /api/orangekey/auth/logout` com `Authorization: Bearer <token>`
-
-O token fica atrás da interface `SessionVault`. O preview usa `sessionStorage`, nunca `localStorage`. Antes de qualquer distribuição nas lojas, a fábrica de sessão deve receber uma implementação nativa protegida pelo Keychain no iOS e pelo Keystore no Android.
+O catálogo completo acompanha o aplicativo e pode ser consultado offline desde a primeira abertura. Os timbres são baixados diretamente do R2 público. A categoria **User** reúne os SF2 importados no aparelho.
 
 ## Organização
 
-- `src/features/auth`: fluxo e interface de autenticação.
-- `src/shared/api`: transporte HTTP e erros padronizados.
+- `src/features/sound-library`: catálogo de timbres e downloads do R2.
 - `src/platform`: diferenças entre navegador, iOS e Android.
 - `src/platform/native/HookKeysNative.ts`: ponte entre a interface web e o motor C++ no Android/desktop.
 - `ios/App/App`: interface SwiftUI/UIKit, controles Skia e motor C++ direto, sem WebView.

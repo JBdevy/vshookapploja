@@ -32,7 +32,7 @@ struct BronzeNativeLoadingView: View {
                 }
                 .padding(compact ? 20 : 28)
                 .frame(width: min(980, geometry.size.width * 0.92), height: min(590, geometry.size.height * 0.82))
-                .background(BronzeTheme.panelGradient)
+                .background(BronzeTheme.surface)
                 .clipShape(RoundedRectangle(cornerRadius: 30))
                 .shadow(color: .black.opacity(0.75), radius: 40, y: 22)
                 .scaleEffect(reduceMotion || animated ? 1 : 0.96)

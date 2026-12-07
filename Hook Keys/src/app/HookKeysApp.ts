@@ -1,11 +1,9 @@
-import { AuthScreen } from '../features/auth/AuthScreen';
-import type { AuthSessionService } from '../features/auth/AuthSessionService';
-import type { AuthenticatedSession } from '../features/auth/types';
+import { mobilePlayer } from '../features/player/PlayerLayout';
 import { PlayerScreen } from '../features/player/PlayerScreen';
-import type { AccountApi } from '../features/account/AccountApi';
 import { PlayerStateService } from '../features/account/PlayerStateService';
+import { createSessionVault } from '../platform/session/createSessionVault';
 import { PlayerBackupService } from '../features/account/PlayerBackupService';
-import { coverOrientationChange, nextPaint, prepareScreenOrientation } from '../platform/orientationTransition';
+import { coverOrientationChange, prepareScreenOrientation } from '../platform/orientationTransition';
 
 function requiredElement<T extends Element>(parent: ParentNode, selector: string): T {
   const element = parent.querySelector<T>(selector);
@@ -52,11 +50,16 @@ function createOctaveTransitionMarkup(direction: OctaveTransitionDirection): str
   `;
 }
 
-function welcomeDisplayName(session: AuthenticatedSession): string {
-  const accountName = session.account.name?.trim();
-  if (accountName) return Array.from(accountName).slice(0, 80).join('');
-  const emailName = session.account.email.split('@')[0]?.trim();
-  return emailName || 'Músico';
+// Older installations can have local presets and downloads stored under an account email.
+async function localStorageOwner(): Promise<string> {
+  try {
+    const owner = localStorage.getItem('bronze.mobile.storageOwner');
+    if (owner) return owner;
+  } catch { /* Device storage can be unavailable during startup. */ }
+  const previous = await createSessionVault().readSession().catch(() => null);
+  const owner = previous?.account?.email?.trim() || 'device-local';
+  try { localStorage.setItem('bronze.mobile.storageOwner', owner); } catch { /* Session-only storage. */ }
+  return owner;
 }
 
 function createWelcomeTransitionMarkup(): string {
@@ -77,15 +80,10 @@ function createWelcomeTransitionMarkup(): string {
 export class HookKeysApp {
   private readonly screenRoot: HTMLElement;
   private playerScreen: PlayerScreen | null = null;
-  private stopLicenseMonitoring: (() => void) | null = null;
   private octaveTransition: HTMLElement | null = null;
   private screenChangeId = 0;
 
-  constructor(
-    root: HTMLElement,
-    private readonly sessions: AuthSessionService,
-    private readonly accountApi: AccountApi,
-  ) {
+  constructor(root: HTMLElement) {
     root.innerHTML = `
       <aside class="orientation-guard" aria-live="polite">
         <div class="rotate-device" aria-hidden="true"><span></span></div>
@@ -97,33 +95,11 @@ export class HookKeysApp {
     this.screenRoot = requiredElement(root, '#screen-root');
   }
 
-  start(): void {
-    void this.showLogin();
+  start(): Promise<void> {
+    return this.showPlayer();
   }
 
-  private async showLogin(): Promise<void> {
-    const changeId = ++this.screenChangeId;
-    const cover = coverOrientationChange();
-    this.screenRoot.inert = false;
-    this.octaveTransition?.remove();
-    this.stopLicenseMonitoring?.();
-    this.stopLicenseMonitoring = null;
-    this.playerScreen?.destroy();
-    this.playerScreen = null;
-    this.screenRoot.replaceChildren();
-    await prepareScreenOrientation('login');
-    if (changeId !== this.screenChangeId) { cover.remove(); return; }
-    const authScreen = new AuthScreen(
-      this.screenRoot,
-      this.sessions,
-      (session) => { void this.showPlayer(session); },
-    );
-    void authScreen.start();
-    await nextPaint();
-    cover.remove();
-  }
-
-  private async showPlayer(session: AuthenticatedSession): Promise<void> {
+  private async showPlayer(): Promise<void> {
     const changeId = ++this.screenChangeId;
     const cover = coverOrientationChange();
     this.screenRoot.inert = true;
@@ -131,104 +107,73 @@ export class HookKeysApp {
     this.playerScreen?.destroy();
     this.playerScreen = null;
     this.screenRoot.replaceChildren();
-    this.stopLicenseMonitoring?.();
     try {
-    await prepareScreenOrientation('tablet');
-    if (changeId !== this.screenChangeId) return;
-    this.stopLicenseMonitoring = this.sessions.startLicenseMonitoring(session, () => { void this.showLogin(); });
-    const playerState = new PlayerStateService(session.account.email);
-    const playerBackup = new PlayerBackupService(session.account.email, () => session.account.name);
-    this.playerScreen = new PlayerScreen(
-      this.screenRoot,
-      session.account,
-      async () => this.logout(session),
-      {
-        listDevices: () => this.sessions.devices(session),
-        getCompatibilityVideoUrl: async () => (
-          await this.accountApi.getAppSettings(session.token)
-        ).compatibilityVideoUrl,
-        getSoundCatalog: async () => (await this.accountApi.getSoundCatalog(session.token)).catalog,
-        getSoundAssetUrl: async (objectKey, kind) => (
-          await this.accountApi.getSoundAssetUrl(session.token, objectKey, kind)
-        ).url,
-        getProfile: async () => (await this.accountApi.getProfile(session.token)).profile,
-        saveProfilePhoto: async (imageDataUrl) => (
-          await this.accountApi.saveProfilePhoto(session.token, imageDataUrl)
-        ).profile,
-        saveProfileName: async (name) => {
-          const { profile } = await this.accountApi.saveProfileName(session.token, name);
-          await this.sessions.updateCachedAccountName(session, profile.name);
-          return profile;
-        },
-        confirmDeviceRemoval: (deviceId, password) => this.sessions.confirmDeviceRemoval(session, deviceId, password),
-        changePassword: (password, passwordConfirmation) => (
-          this.sessions.changePassword(session, password, passwordConfirmation)
-        ),
-        finishCurrentDeviceRemoval: async () => {
-          await this.sessions.clearLocalSession();
-          await this.showLogin();
-        },
-      },
-      playerState,
-      playerBackup,
-    );
-    this.playerScreen.mount();
-    const welcomeName = welcomeDisplayName(session);
-    let welcome: Promise<void> | null = null;
-    const revealPlayer = () => {
-      if (changeId === this.screenChangeId) cover.remove();
-    };
-    const startWelcome = () => {
-      if (changeId !== this.screenChangeId || welcome) return;
-      // Prepara a tela de boas-vindas atrás do carregamento antes do fade dele.
-      // Assim a cobertura preta nunca fica sozinha entre as duas animações.
-      welcome = this.playWelcomeTransition(welcomeName, revealPlayer, true);
-    };
-    const loading = this.playOctaveTransition(
-      'enter',
-      startWelcome,
-      this.playerScreen.waitUntilReady(),
-    );
-    // O preto protege somente a preparação. No fade final das boas-vindas ele
-    // sai primeiro, para a animação revelar diretamente o player — nunca uma
-    // tela preta enquanto o MIDI termina de ativar.
-    cover.classList.add('orientation-transition-cover--startup');
-    await loading;
-    if (changeId !== this.screenChangeId) return;
-    if (!welcome) welcome = this.playWelcomeTransition(welcomeName, revealPlayer);
-    await welcome;
-    if (changeId === this.screenChangeId) {
-      this.screenRoot.inert = false;
-      await this.playerScreen?.activateLiveMidi();
-    }
+      await prepareScreenOrientation('tablet');
+      const storageOwner = await localStorageOwner();
+      if (changeId !== this.screenChangeId) return;
+      this.playerScreen = new PlayerScreen(
+        this.screenRoot,
+        { email: storageOwner },
+        async () => {},
+        null,
+        new PlayerStateService(storageOwner),
+        new PlayerBackupService(storageOwner),
+        storageOwner,
+      );
+      this.playerScreen.mount();
+      if (mobilePlayer) {
+        cover.remove();
+        await this.playerScreen.waitUntilReady();
+        if (changeId !== this.screenChangeId) return;
+        this.screenRoot.inert = false;
+        await this.playerScreen?.activateLiveMidi();
+        return;
+      }
+      const welcomeName = 'Músico';
+      let welcome: Promise<void> | null = null;
+      const revealPlayer = () => {
+        if (changeId === this.screenChangeId) cover.remove();
+      };
+      const startWelcome = () => {
+        if (changeId !== this.screenChangeId || welcome) return;
+        // Prepara a tela de boas-vindas atrás do carregamento antes do fade dele.
+        // Assim a cobertura preta nunca fica sozinha entre as duas animações.
+        welcome = this.playWelcomeTransition(welcomeName, revealPlayer, true);
+      };
+      const loading = this.playOctaveTransition(
+        'enter',
+        startWelcome,
+        this.playerScreen.waitUntilReady(),
+      );
+      // O preto protege somente a preparação. No fade final das boas-vindas ele
+      // sai primeiro, para a animação revelar diretamente o player — nunca uma
+      // tela preta enquanto o MIDI termina de ativar.
+      cover.classList.add('orientation-transition-cover--startup');
+      await loading;
+      if (changeId !== this.screenChangeId) return;
+      if (!welcome) welcome = this.playWelcomeTransition(welcomeName, revealPlayer);
+      await welcome;
+      if (changeId === this.screenChangeId) {
+        this.screenRoot.inert = false;
+        await this.playerScreen?.activateLiveMidi();
+      }
     } catch (error) {
-      if (changeId === this.screenChangeId) this.showStartupError(session, error);
+      if (changeId === this.screenChangeId) this.showStartupError(error);
     } finally {
       if (changeId === this.screenChangeId) this.screenRoot.inert = false;
       cover.remove();
     }
   }
 
-  private showStartupError(session: AuthenticatedSession, error: unknown): void {
+  private showStartupError(error: unknown): void {
     this.octaveTransition?.remove();
     const overlay = document.createElement('div');
     overlay.className = 'startup-error';
-    overlay.innerHTML = '<section role="alert"><h2>Não foi possível preparar o Bronze Keys</h2><p></p><button type="button">Tentar novamente</button><button type="button">Voltar</button></section>';
+    overlay.innerHTML = '<section role="alert"><h2>Não foi possível preparar o Bronze Keys</h2><p></p><button type="button">Tentar novamente</button></section>';
     requiredElement(overlay, 'p').textContent = error instanceof Error ? error.message : String(error);
-    const buttons = overlay.querySelectorAll('button');
-    buttons[0]?.addEventListener('click', () => { void this.showPlayer(session); });
-    buttons[1]?.addEventListener('click', () => { void this.showLogin(); });
+    overlay.querySelector('button')?.addEventListener('click', () => { void this.showPlayer(); });
     document.body.append(overlay);
     this.octaveTransition = overlay;
-  }
-
-  private async logout(session: AuthenticatedSession): Promise<void> {
-    await this.playerScreen?.suspendLiveMidi();
-    await this.sessions.logout(session);
-    // A despedida inteira continua em paisagem. Só depois que ela some a tela
-    // de autenticação volta e o sistema trava novamente em retrato.
-    await this.playOctaveTransition('exit');
-    await this.showLogin();
   }
 
   private playOctaveTransition(

@@ -217,7 +217,9 @@ export class PatternPlaybackController {
     // Não faça módulo pelo tamanho momentâneo do acorde. Eventos MIDI do mesmo
     // acorde chegam em sequência; reduzir 1 % 1 a zero repetia a primeira nota
     // e atrasava a entrada das demais por um passo inteiro.
-    state.step = (state.step + 1) % patternStepsPerMeasure(
+    state.step = settings.mode === 'up-down' || settings.mode === 'played'
+      ? state.step + 1
+      : (state.step + 1) % patternStepsPerMeasure(
       snapshot.timeSignatureNumerator,
       snapshot.timeSignatureDenominator,
       settings.division,

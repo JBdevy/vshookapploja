@@ -7,6 +7,7 @@ option(HOOK_KEYS_BUILD_TESTS "Build Hook Keys engine tests" ON)
 add_library(hook_keys_engine STATIC
   src/HookKeysEngine.cpp
   src/ModuleEffects.cpp
+  src/EqSpectrum.cpp
   src/NativeEngineRuntime.cpp
   src/OrganModule.cpp
   src/TinySoundFontImplementation.cpp

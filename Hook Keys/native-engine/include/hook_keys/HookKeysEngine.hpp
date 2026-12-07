@@ -15,8 +15,7 @@ namespace hook_keys {
 
 class HookKeysEngine final {
 public:
-  // Input/output do compressor. O RTA foi removido do EQ para manter o
-  // callback leve mesmo com buffers pequenos.
+  // Peak levels at the compressor input and output.
   static constexpr std::size_t kAnalysisValueCount = 2;
   using ModuleAnalysis = std::array<float, kAnalysisValueCount>;
   // Interleaved L/R peak pairs: module 1 L/R, module 2 L/R, ...
@@ -48,8 +47,9 @@ public:
   void excludeSharedModuleFromTail(std::size_t moduleIndex) noexcept;
 
   // Consumer side: audio callback only.
-  void render(float* left, float* right, std::size_t frames) noexcept;
-  void renderInterleaved(float* output, std::size_t frames, std::size_t channels) noexcept;
+  void render(float* left, float* right, std::size_t frames, EqSpectrum* spectrum = nullptr) noexcept;
+  void renderInterleaved(float* output, std::size_t frames, std::size_t channels,
+                         EqSpectrum* spectrum = nullptr) noexcept;
 
   [[nodiscard]] std::uint64_t droppedCommandCount() const noexcept;
   // Audio thread only; includes long attacks, sustain and release voices.

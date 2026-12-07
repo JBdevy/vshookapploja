@@ -7,6 +7,7 @@ export interface AudioOutputDevice {
 export type AudioBusRoute = `mono:${number}` | `stereo:${number}`;
 
 export interface AudioBusRouting {
+  music: AudioBusRoute;
   timbres: AudioBusRoute;
   pads: AudioBusRoute;
   effects: AudioBusRoute;
@@ -14,6 +15,7 @@ export interface AudioBusRouting {
 }
 
 export const DEFAULT_AUDIO_ROUTING: AudioBusRouting = {
+  music: 'stereo:0',
   timbres: 'stereo:0',
   pads: 'stereo:0',
   effects: 'stereo:0',

@@ -13,6 +13,7 @@ export interface NativeAudioOutputDevice {
 }
 
 export interface NativeAudioOutputStatus {
+  outputChannels?: number;
   ready: boolean;
   failed: boolean;
   error?: string;
@@ -177,34 +178,8 @@ export interface NativeTranceGateConfig {
 }
 
 export interface NativeSynthConfig {
-  oscillator1: number;
-  oscillator2: number;
-  oscillator3: number;
-  oscillator1Enabled: boolean;
-  oscillator2Enabled: boolean;
-  oscillator3Enabled: boolean;
-  voiceMode: number;
-  lfoTarget: number;
-  oscillator1Volume: number;
-  oscillator2Volume: number;
-  oscillator3Volume: number;
-  oscillator1DetuneCents: number;
-  oscillator2DetuneCents: number;
-  oscillator3DetuneCents: number;
-  attackMs: number;
+  catPatch: number[];
   holdMs: number;
-  decayMs: number;
-  sustain: number;
-  releaseMs: number;
-  filterCutoffHz: number;
-  filterResonance: number;
-  filterEnvelope: number;
-  lfoRateHz: number;
-  lfoDepth: number;
-  glideMs: number;
-  oscillator1Octave: number;
-  oscillator2Octave: number;
-  oscillator3Octave: number;
 }
 
 export interface NativeOrganConfig {
@@ -237,6 +212,12 @@ interface NativeMidiControlChangeEvent {
   value: number;
 }
 
+interface NativeMidiProgramChangeEvent {
+  channel: number;
+  inputId: string;
+  program: number;
+}
+
 interface NativeMidiPitchBendEvent {
   channel: number;
   inputId: string;
@@ -246,6 +227,7 @@ interface NativeMidiPitchBendEvent {
 interface HookKeysNativePlugin {
   setMidiInputEnabled(options: { enabled: boolean }): Promise<void>;
   initialize(options: { bufferSize: number; sampleRate: number }): Promise<{ ready: boolean }>;
+  discoverBluetoothMidi(): Promise<void>;
   listMidiDevices(): Promise<{ devices: NativeMidiDevice[] }>;
   listAudioOutputDevices(): Promise<{ devices: NativeAudioOutputDevice[] }>;
   setAudioOutputDevice(options: {
@@ -260,6 +242,7 @@ interface HookKeysNativePlugin {
   lockOrientation(options: { mode: 'landscape' | 'portrait' }): Promise<void>;
   displayCutoutSide(): Promise<{ side: 'left' | 'right' | 'top' | 'none' }>;
   moduleMeterLevels(): Promise<{ levels: number[] }>;
+  eqSpectrum(options: { moduleIndex: number }): Promise<{ packed: string }>;
   moduleAnalysis(options: { moduleIndex: number }): Promise<{ values: number[] }>;
   setMidiInputs(options: { deviceIds: Array<string | null> }): Promise<void>;
   configureModule(options: NativeModuleConfig): Promise<void>;
@@ -293,17 +276,22 @@ interface HookKeysNativePlugin {
   setSeamlessPresetSwitching(options: { enabled: boolean }): Promise<void>;
   stopAllNotes(): Promise<void>;
   performHaptic(options: { strength: 'light' | 'medium' }): Promise<void>;
+  setPresetBankAssets(options: { keys: string[]; usesOrgan: boolean }): Promise<{ missing: string[] }>;
+  cancelBankUpload(): Promise<void>;
   beginSoundFontUpload(options: { moduleIndex: number; assetKey: string }): Promise<{ cached: boolean }>;
   appendSoundFontChunk(options: { moduleIndex: number; base64: string }): Promise<void>;
   finishSoundFontUpload(options: { moduleIndex: number }): Promise<void>;
   cloneSoundFont(options: { sourceModuleIndex: number; targetModuleIndex: number }): Promise<void>;
   unloadSoundFont(options: { moduleIndex: number }): Promise<void>;
+  beginBackupZip(): Promise<{ token?: string }>;
+  appendBackupZip(options: { token: string; base64: string }): Promise<void>;
+  finishBackupZip(options: { token: string }): Promise<void>;
   saveBackup(options: { fileName: string; content: string }): Promise<{ saved: boolean }>;
   pickAudioFiles(): Promise<{ files: NativePickedAudioFile[] }>;
   releasePickedAudioFile(options: { path: string }): Promise<void>;
   adoptPickedAudioFile(options: { path: string; key: string; extension: string }): Promise<void>;
   deleteTrackFile(options: { key: string; extension: string }): Promise<void>;
-  beginTrackUpload(options: { key: string; extension: string }): Promise<{ cached: boolean }>;
+  beginTrackUpload(options: { key: string; extension: string; size: number }): Promise<{ cached: boolean }>;
   appendTrackChunk(options: { key: string; base64: string }): Promise<void>;
   finishTrackUpload(options: { key: string }): Promise<void>;
   loadTrack(options: { sourceId: number; key: string; extension: string }): Promise<{ durationSeconds: number }>;
@@ -323,6 +311,7 @@ interface HookKeysNativePlugin {
     listener: (event: NativeMidiControlChangeEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(eventName: 'midiDevicesChanged', listener: () => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'midiProgramChange', listener: (event: NativeMidiProgramChangeEvent) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'midiPitchBend', listener: (event: NativeMidiPitchBendEvent) => void): Promise<PluginListenerHandle>;
 }
 
@@ -390,6 +379,10 @@ class HookKeysNativeBridge {
     return this.initializePromise;
   }
 
+  async discoverBluetoothMidi(): Promise<void> {
+    await plugin.discoverBluetoothMidi();
+  }
+
   async listMidiDevices(): Promise<NativeMidiDevice[]> {
     if (!this.isAvailable()) return [];
     await this.attachEventForwarders().catch(() => undefined);
@@ -449,6 +442,7 @@ class HookKeysNativeBridge {
       this.initialized = result.ready === true && !failed;
       return {
         ready: result.ready === true && !failed,
+        outputChannels: result.outputChannels && result.outputChannels > 0 ? result.outputChannels : undefined,
         failed,
         error: typeof result.error === 'string' && result.error.trim() ? result.error.trim() : undefined,
       };
@@ -523,6 +517,16 @@ class HookKeysNativeBridge {
       const value = levels?.[index];
       return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
     });
+  }
+
+  async eqSpectrum(moduleIndex: number): Promise<number[] | Float32Array> {
+    if (!this.isAvailable()) return [];
+    const result = await this.call<number[] | { packed: string }>(
+      'eq_spectrum', { moduleIndex }, () => plugin.eqSpectrum({ moduleIndex }),
+    );
+    if (Array.isArray(result)) return result;
+    const bytes = Uint8Array.from(atob(result.packed), char => char.charCodeAt(0));
+    return new Float32Array(bytes.buffer);
   }
 
   async moduleAnalysis(moduleIndex: number): Promise<number[]> {
@@ -868,6 +872,38 @@ class HookKeysNativeBridge {
     }
   }
 
+  async soundFontAssetKey(file: Blob, cacheKey: string): Promise<string> {
+    const metadata = file as File;
+    const identity = `${cacheKey}:${file.size}:${metadata.lastModified ?? ''}`;
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  async setPresetBankAssets(keys: string[], usesOrgan: boolean): Promise<string[]> {
+    if (!this.isAvailable()) return [];
+    const result = await plugin.setPresetBankAssets({ keys, usesOrgan });
+    return result.missing;
+  }
+
+  // Upload slot 8 is for background storage only. It cannot target a live module.
+  async storeBankSound(file: Blob, key: string, cancelled: () => boolean): Promise<void> {
+    if (cancelled()) return;
+    const moduleIndex = 8;
+    const { cached } = await plugin.beginSoundFontUpload({ moduleIndex, assetKey: key });
+    if (cached) return;
+    try {
+      for (let offset = 0; offset < file.size; offset += SOUNDFONT_CHUNK_BYTES) {
+        if (cancelled()) return;
+        const base64 = await blobToBase64(file.slice(offset, offset + SOUNDFONT_CHUNK_BYTES));
+        if (cancelled()) return;
+        await plugin.appendSoundFontChunk({ moduleIndex, base64 });
+      }
+      await plugin.finishSoundFontUpload({ moduleIndex });
+    } finally {
+      await plugin.cancelBankUpload();
+    }
+  }
+
   async loadSoundFont(
     moduleIndex: number,
     file: Blob,
@@ -877,10 +913,7 @@ class HookKeysNativeBridge {
   ): Promise<void> {
     if (!await this.initialize()) throw new Error('native_engine_unavailable');
     if (cancelled()) throw new DOMException('Seleção substituída', 'AbortError');
-    const metadata = file as File;
-    const identity = `${cacheKey}:${file.size}:${metadata.lastModified ?? ''}`;
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
-    const assetKey = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    const assetKey = await this.soundFontAssetKey(file, cacheKey);
     const prepared = await this.call('begin_sound_font_upload', { moduleIndex, assetKey }, () => (
       plugin.beginSoundFontUpload({ moduleIndex, assetKey })
     ));
@@ -911,6 +944,31 @@ class HookKeysNativeBridge {
     await this.call('unload_sound_font', options, () => plugin.unloadSoundFont(options));
   }
 
+  async savePortableBackup(blob: Blob, name: string): Promise<boolean> {
+    if (Capacitor.getPlatform() !== 'android') {
+      const link = document.createElement('a');
+      const url = URL.createObjectURL(blob);
+      link.href = url;
+      link.download = name;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      return true;
+    }
+    const { token } = await plugin.beginBackupZip();
+    if (!token) return false;
+    try {
+      for (let offset = 0; offset < blob.size; offset += 256 * 1024) {
+        const base64 = await blobToBase64(blob.slice(offset, offset + 256 * 1024));
+        await plugin.appendBackupZip({ token, base64 });
+      }
+    } catch (error) {
+      await plugin.finishBackupZip({ token }).catch(() => undefined);
+      throw error;
+    }
+    await plugin.finishBackupZip({ token });
+    return true;
+  }
+
   async saveBackup(fileName: string, content: string): Promise<boolean | null> {
     const invoke = this.tauriInvoke();
     if (invoke) {
@@ -922,22 +980,30 @@ class HookKeysNativeBridge {
     return result.saved === true;
   }
 
-  // Músicas tocando dentro do motor, com saída própria. Por enquanto só o app
-  // iOS decodifica no motor; desktop e Android seguem no player da web.
   tracksAvailable(): boolean {
-    return Capacitor.getPlatform() === 'ios';
+    return Capacitor.isNativePlatform();
+  }
+
+  private readonly trackUploads = new Map<string, Promise<void>>();
+
+  private async storeTrackFile(key: string, extension: string, file: Blob): Promise<void> {
+    if (!await this.initialize()) throw new Error('native_engine_unavailable');
+    const prepared = await plugin.beginTrackUpload({ key, extension, size: file.size });
+    if (prepared.cached) return;
+    for (let offset = 0; offset < file.size; offset += SOUNDFONT_CHUNK_BYTES) {
+      const base64 = await blobToBase64(file.slice(offset, offset + SOUNDFONT_CHUNK_BYTES));
+      await plugin.appendTrackChunk({ key, base64 });
+    }
+    await plugin.finishTrackUpload({ key });
   }
 
   readonly trackBridge: NativeTrackBridge = {
-    storeTrackFile: async (key, extension, file) => {
-      if (!await this.initialize()) throw new Error('native_engine_unavailable');
-      const prepared = await plugin.beginTrackUpload({ key, extension });
-      if (prepared.cached) return;
-      for (let offset = 0; offset < file.size; offset += SOUNDFONT_CHUNK_BYTES) {
-        const base64 = await blobToBase64(file.slice(offset, offset + SOUNDFONT_CHUNK_BYTES));
-        await plugin.appendTrackChunk({ key, base64 });
-      }
-      await plugin.finishTrackUpload({ key });
+    storeTrackFile: (key, extension, file) => {
+      const pending = this.trackUploads.get(key);
+      if (pending) return pending;
+      const upload = this.storeTrackFile(key, extension, file).finally(() => this.trackUploads.delete(key));
+      this.trackUploads.set(key, upload);
+      return upload;
     },
     loadTrack: async (sourceId, key, extension) => {
       if (!await this.initialize()) throw new Error('native_engine_unavailable');
@@ -981,6 +1047,9 @@ class HookKeysNativeBridge {
           listen('midiDevicesChanged', () => {
             window.dispatchEvent(new Event('hookkeys:native-midi-devices-changed'));
           }),
+          listen<NativeMidiProgramChangeEvent>('midiProgramChange', ({ payload }) => {
+            window.dispatchEvent(new CustomEvent('hookkeys:native-midi-program-change', { detail: payload }));
+          }),
           listen<NativeMidiPitchBendEvent>('midiPitchBend', ({ payload }) => {
             window.dispatchEvent(new CustomEvent('hookkeys:native-midi-pitch-bend', { detail: payload }));
           }),
@@ -1000,6 +1069,9 @@ class HookKeysNativeBridge {
       }),
       plugin.addListener('midiDevicesChanged', () => {
         window.dispatchEvent(new Event('hookkeys:native-midi-devices-changed'));
+      }),
+      plugin.addListener('midiProgramChange', (event) => {
+        window.dispatchEvent(new CustomEvent('hookkeys:native-midi-program-change', { detail: event }));
       }),
       plugin.addListener('midiPitchBend', (event) => {
         window.dispatchEvent(new CustomEvent('hookkeys:native-midi-pitch-bend', { detail: event }));

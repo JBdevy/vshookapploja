@@ -2,6 +2,7 @@ import {
   formatOutputDb,
   OUTPUTS,
   OUTPUT_MIN_DB,
+  MAX_OUTPUT_DB,
   outputPosition,
   outputDbFromPosition,
   type OutputBus,
@@ -34,10 +35,10 @@ export function createOutputFaderPanelMarkup(
         <article class="output-fader-channel" data-output-channel="${id}">
           <h3>${label}</h3>
           <output data-output-fader-value="${id}">${formatOutputDb(levels[id])}</output>
-          <div class="output-fader-rail" data-output-fader="${id}" role="slider" tabindex="0" aria-label="Volume ${label}" aria-valuemin="${OUTPUT_MIN_DB}" aria-valuemax="12" aria-valuenow="${levels[id]}" style="--output-zero-position:${outputPosition(0)}%">
+          <div class="output-fader-rail" data-output-fader="${id}" role="slider" tabindex="0" aria-label="Volume ${label}" aria-valuemin="${OUTPUT_MIN_DB}" aria-valuemax="${MAX_OUTPUT_DB}" aria-valuenow="${levels[id]}" style="--output-zero-position:${outputPosition(0)}%">
             <span class="output-fader-fill" style="height:${outputPosition(levels[id])}%"></span>
             <i class="output-fader-zero" aria-hidden="true"></i>
-            <b class="output-fader-handle" style="bottom:${outputPosition(levels[id])}%" aria-hidden="true"></b>
+            <b class="output-fader-handle" style="--output-fader-position:${outputPosition(levels[id])}%" aria-hidden="true"></b>
           </div>
           <button class="output-fader-power ${enabled[id] ? 'is-on' : 'is-off'}" type="button" data-output-power="${id}" aria-pressed="${enabled[id]}">${enabled[id] ? 'ON' : 'OFF'}</button>
         </article>
@@ -179,7 +180,7 @@ export class OutputFaderPanelController {
     const output = channel?.querySelector<HTMLOutputElement>('[data-output-fader-value]');
     drag.rail.setAttribute('aria-valuenow', String(db));
     if (fill) fill.style.height = `${position}%`;
-    if (handle) handle.style.bottom = `${position}%`;
+    if (handle) handle.style.setProperty('--output-fader-position', `${position}%`);
     if (output) output.value = formatOutputDb(db);
     this.onChange(drag.bus, db, this.enabled[drag.bus]);
   }

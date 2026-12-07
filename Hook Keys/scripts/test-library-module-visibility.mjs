@@ -21,6 +21,14 @@ const payload = { revision: 2, updatedAt: null, categories: [
   ...Array.from({ length: 8 }, (_, index) => category(`only-${index + 1}`, index + 1)),
 ] };
 
+test('every catalog sound uses its category color, including old and missing sound colors', () => {
+  const input = category('synth', null);
+  input.sounds = [{ id: 'hit', name: 'Hit', color: '#564301' }, { id: 'kit', name: 'Kit' }];
+  const library = new catalog.SoundCatalog({ categories: [input] });
+  assert.equal(library.get('hit').color, input.color);
+  assert.equal(library.get('kit').color, input.color);
+});
+
 test('categories appear only in their chosen module; old categories and Todos remain unrestricted', () => {
   const sounds = new catalog.SoundCatalog(payload);
   for (let number = 1; number <= 8; ++number) {
@@ -110,4 +118,37 @@ test('catalog keeps Global settings and per-sound settings shared by modules 1-6
   assert.equal(sounds.getCategory('configured').defaultSettings.modules1To6.attackMs, 7);
   assert.equal(sounds.getCategory('configured').defaultSettings.modules1To6.arpeggiator.enabled, true);
   assert.equal(sounds.get('configured-sound').moduleSettings.modules1To6.tranceGate.enabled, true);
+});
+
+test('the bundled public library keeps the legacy Synth Hit preset and download identity', () => {
+  const data = JSON.parse(readFileSync(new URL('../assets/InstrumentCatalog.json', import.meta.url), 'utf8'));
+  const library = new catalog.SoundCatalog(data);
+  assert.equal(library.getCategory('category-17'), null);
+  assert(!library.categories.some(entry => entry.name === 'Others'));
+  const hitId = 'sound-deda9eb0873c92885b04b624';
+  const hit = library.get(hitId);
+  assert.equal(hit.name, 'Synth Hit');
+  assert.equal(library.getCategory(hit.category).name, 'Synth');
+  assert.equal(library.sounds.filter(sound => sound.name === hit.name).length, 1);
+  assert.equal(decodeURIComponent(new URL(hit.sf2ObjectKey).pathname), '/09-Synth/Synth Hit.sf2');
+  const source = data.categories.flatMap(entry => entry.sounds).find(sound => sound.id === hitId);
+  assert.equal(source.legacyObjectKey, 'library/17-Others/Synth Hit.sf2');
+  for (const sound of library.sounds) {
+    assert.equal(new URL(sound.sf2ObjectKey).origin, 'https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev');
+    assert(sound.byteSize > 12);
+  }
+});
+
+test('a biblioteca instalada mostra todos os timbres desde a primeira abertura offline', () => {
+  const data = JSON.parse(readFileSync(new URL('../assets/InstrumentCatalog.json', import.meta.url), 'utf8'));
+  const { bundledSoundCatalog } = load('../src/features/sound-library/BundledSoundCatalog.ts', {
+    '../../../assets/InstrumentCatalog.json': { default: data },
+    './SoundCatalog': catalog,
+  }, { fetch: () => assert.fail('O catálogo instalado não precisa de rede') });
+  assert.equal(bundledSoundCatalog.categories.length, data.categories.length);
+  assert(data.categories.some(entry => entry.sounds.length > 1));
+  for (const { id, sounds } of data.categories) {
+    const actual = bundledSoundCatalog.getCategory(id);
+    assert.deepEqual(Array.from(actual.sounds, sound => sound.id).sort(), sounds.map(sound => sound.id).sort());
+  }
 });

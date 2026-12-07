@@ -21,14 +21,24 @@ OrganModule::OrganModule(double sampleRate, std::size_t maximumBlockFrames)
     voice->setCutoffConfig(cutoff);
   }
   for (auto& gain : drawbarGain_) gain.store(0.0f, std::memory_order_relaxed);
-  for (auto& loaded : voiceLoaded_) loaded.store(false, std::memory_order_relaxed);
 }
 
 bool OrganModule::loadVoice(std::size_t drawbarIndex, const char* utf8Path) noexcept {
   if (drawbarIndex >= kDrawbarCount) return false;
-  const auto loaded = voices_[drawbarIndex]->loadFromFile(utf8Path);
-  voiceLoaded_[drawbarIndex].store(loaded, std::memory_order_release);
-  return loaded;
+  return voices_[drawbarIndex]->loadFromFile(utf8Path);
+}
+
+std::shared_ptr<ProgressiveSamples> OrganModule::playBankVoice(
+    std::size_t index, TinySoundFontModule& source) noexcept {
+  return voices_[index]->playBankSource(source);
+}
+
+void OrganModule::unloadBankVoices() noexcept {
+  for (auto& voice : voices_) voice->unload();
+}
+
+void OrganModule::collectRetired() noexcept {
+  for (auto& voice : voices_) voice->collectRetiredSoundFonts();
 }
 
 void OrganModule::setDrawbarPosition(std::size_t drawbarIndex, std::uint8_t position) noexcept {
@@ -43,11 +53,21 @@ void OrganModule::setModulationMode(std::uint8_t mode, float rateHz, float inten
 }
 
 void OrganModule::beginBlock() noexcept {
-  for (auto& voice : voices_) voice->beginBlock();
+  for (auto& voice : voices_) {
+    const bool wasReady = voice->hasActiveSoundFont();
+    voice->beginBlock();
+    if (!wasReady && voice->hasActiveSoundFont()) {
+      for (std::size_t key = 0; key < heldKeys_.size(); ++key) {
+        if (heldKeys_[key]) voice->noteOn(static_cast<std::uint8_t>(key), 127);
+      }
+    }
+  }
 }
 
 void OrganModule::noteOn(std::uint8_t note, std::uint8_t velocity) noexcept {
   static_cast<void>(velocity);
+  if (note >= heldKeys_.size()) return;
+  heldKeys_[note] = true;
   settleDrawbarsBeforeFirstNote();
   for (auto& voice : voices_) voice->noteOn(note, 127);
 }
@@ -55,6 +75,8 @@ void OrganModule::noteOn(std::uint8_t note, std::uint8_t velocity) noexcept {
 void OrganModule::noteOnWithFilterVelocity(
     std::uint8_t note, std::uint8_t velocity, std::uint8_t) noexcept {
   static_cast<void>(velocity);
+  if (note >= heldKeys_.size()) return;
+  heldKeys_[note] = true;
   settleDrawbarsBeforeFirstNote();
   for (auto& voice : voices_) voice->noteOnWithFilterVelocity(note, 127, 127);
 }
@@ -101,14 +123,19 @@ void OrganModule::setGlideBehavior(GlideBehavior) noexcept {
 }
 
 void OrganModule::noteOff(std::uint8_t note) noexcept {
+  if (note >= heldKeys_.size()) return;
+  heldKeys_[note] = false;
   for (auto& voice : voices_) voice->noteOff(note);
 }
 
 void OrganModule::stealNote(std::uint8_t note) noexcept {
+  if (note >= heldKeys_.size()) return;
+  heldKeys_[note] = false;
   for (auto& voice : voices_) voice->stealNote(note);
 }
 
 void OrganModule::controlChange(std::uint8_t controller, std::uint8_t value) noexcept {
+  if (controller == 120 || controller == 123) heldKeys_.fill(false);
   for (auto& voice : voices_) voice->controlChange(controller, value);
 }
 
@@ -117,12 +144,15 @@ void OrganModule::pitchBend(std::uint16_t value) noexcept {
 }
 
 void OrganModule::allNotesOff() noexcept {
+  heldKeys_.fill(false);
   for (auto& voice : voices_) voice->allNotesOff();
 }
 
 bool OrganModule::hasActiveVoices() const noexcept {
-  for (const auto& voice : voices_) if (voice->hasActiveVoices()) return true;
-  return false;
+  const bool active = std::any_of(voices_.begin(), voices_.end(),
+      [](const auto& voice) { return voice->hasActiveVoices(); });
+  sounding_.store(active, std::memory_order_release);
+  return active;
 }
 
 bool OrganModule::isVoicePoolNearlyFull() const noexcept {

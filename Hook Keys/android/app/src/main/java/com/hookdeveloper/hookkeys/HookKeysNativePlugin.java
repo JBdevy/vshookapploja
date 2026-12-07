@@ -33,12 +33,16 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+import com.getcapacitor.PermissionState;
 import androidx.activity.result.ActivityResult;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -56,7 +60,8 @@ import java.util.concurrent.Executors;
         @Permission(
             alias = "bluetoothMidi",
             strings = { Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN }
-        )
+        ),
+        @Permission(alias = "legacyMidiDiscovery", strings = { Manifest.permission.ACCESS_FINE_LOCATION })
     }
 )
 public class HookKeysNativePlugin extends Plugin {
@@ -73,7 +78,10 @@ public class HookKeysNativePlugin extends Plugin {
     private final MidiDevice[] openDevices = new MidiDevice[MIDI_SLOT_COUNT];
     private final MidiOutputPort[] openPorts = new MidiOutputPort[MIDI_SLOT_COUNT];
     private final Map<Integer, UploadSession> uploads = new HashMap<>();
+    private final ExecutorService playlistExecutor = Executors.newSingleThreadExecutor();
+    private PlaylistFiles playlistFiles;
     private MidiManager midiManager;
+    private BluetoothMidiPicker bluetoothPicker;
     private String[] selectedDeviceIds = new String[MIDI_SLOT_COUNT];
     private int connectionGeneration = 0;
     private volatile boolean compatibilityMode = false;
@@ -112,6 +120,7 @@ public class HookKeysNativePlugin extends Plugin {
 
         @Override
         public void onDeviceRemoved(MidiDeviceInfo device) {
+            if (bluetoothPicker != null) bluetoothPicker.removed(device.getId());
             notifyMidiDevicesChanged();
             reconnectSelectedDevices();
         }
@@ -124,6 +133,7 @@ public class HookKeysNativePlugin extends Plugin {
 
     @Override
     public void load() {
+        playlistFiles = new PlaylistFiles(getContext().getCacheDir());
         midiManager = (MidiManager) getContext().getSystemService(Context.MIDI_SERVICE);
         if (midiManager != null) midiManager.registerDeviceCallback(deviceCallback, mainHandler);
         audioManager = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
@@ -134,8 +144,12 @@ public class HookKeysNativePlugin extends Plugin {
     protected void handleOnDestroy() {
         if (midiManager != null) midiManager.unregisterDeviceCallback(deviceCallback);
         if (audioManager != null) audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
+        if (bluetoothPicker != null) bluetoothPicker.destroy();
         closeMidiConnections();
         closeUploads();
+        try { closeBackupOutput(); } catch (IOException ignored) {}
+        playlistExecutor.execute(playlistFiles::close);
+        playlistExecutor.shutdown();
         memoryExecutor.shutdownNow();
         organExecutor.shutdownNow();
         nativeStop();
@@ -277,6 +291,7 @@ public class HookKeysNativePlugin extends Plugin {
         JSObject result = new JSObject();
         result.put("ready", ready);
         result.put("failed", !ready);
+        result.put("outputChannels", nativeOutputChannels());
         call.resolve(result);
     }
 
@@ -285,6 +300,94 @@ public class HookKeysNativePlugin extends Plugin {
         nativeSetMidiInputEnabled(call.getBoolean("enabled", false));
         call.resolve();
     }
+
+    private interface PlaylistFileAction {
+        void run() throws IOException;
+    }
+
+    private void onPlaylistIO(PluginCall call, PlaylistFileAction action) {
+        playlistExecutor.execute(() -> {
+            try { action.run(); }
+            catch (IOException | IllegalArgumentException error) { call.reject(error.getMessage(), error); }
+        });
+    }
+
+    @PluginMethod
+    public void beginTrackUpload(PluginCall call) {
+        onPlaylistIO(call, () -> {
+            boolean cached = playlistFiles.begin(call.getString("key"), call.getString("extension"),
+                    call.getData().optLong("size", -1));
+            call.resolve(new JSObject().put("cached", cached));
+        });
+    }
+
+    @PluginMethod
+    public void appendTrackChunk(PluginCall call) {
+        onPlaylistIO(call, () -> {
+            String chunk = call.getString("base64", "");
+            playlistFiles.append(call.getString("key"), Base64.decode(chunk, Base64.DEFAULT));
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void finishTrackUpload(PluginCall call) {
+        onPlaylistIO(call, () -> {
+            playlistFiles.finish(call.getString("key"));
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void deleteTrackFile(PluginCall call) {
+        onPlaylistIO(call, () -> {
+            playlistFiles.delete(call.getString("key"), call.getString("extension"));
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void loadTrack(PluginCall call) {
+        onPlaylistIO(call, () -> {
+            File file = playlistFiles.file(call.getString("key"), call.getString("extension"));
+            double duration = nativeLoadTrack(call.getInt("sourceId", 0), file.getAbsolutePath());
+            if (duration <= 0) call.reject("Não foi possível ler a música.");
+            else call.resolve(new JSObject().put("durationSeconds", duration));
+        });
+    }
+
+    @PluginMethod
+    public void controlTrack(PluginCall call) {
+        boolean ok = nativeControlTrack(call.getInt("sourceId", 0), call.getString("action", ""),
+                call.getData().optDouble("seconds", 0), call.getBoolean("loop", false),
+                (float) call.getData().optDouble("playbackRate", 1), call.getBoolean("syncMetronome", false));
+        if (ok) call.resolve();
+        else call.reject("Música não carregada.", "track_not_loaded");
+    }
+
+    @PluginMethod
+    public void trackStatus(PluginCall call) {
+        double[] s = nativeTrackStatus();
+        JSObject result = new JSObject();
+        result.put("activeId", (int) s[0]);
+        result.put("playing", s[1] != 0);
+        result.put("ended", s[2] != 0);
+        result.put("positionSeconds", s[3]);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void configureTrackOutput(PluginCall call) {
+        if (nativeSetTrackOutput(call.getInt("channelStart", 0), call.getInt("channelCount", 2),
+                (float) call.getData().optDouble("db", 0), call.getBoolean("enabled", true))) call.resolve();
+        else call.reject("Motor de áudio indisponível.");
+    }
+
+    private static native double nativeLoadTrack(int sourceId, String path);
+    private static native boolean nativeControlTrack(int sourceId, String action, double seconds, boolean flag, float rate, boolean sync);
+    private static native double[] nativeTrackStatus();
+    private static native boolean nativeSetTrackOutput(int start, int count, float db, boolean enabled);
+    private static native int nativeOutputChannels();
 
     private static native boolean nativeBeginPresetTransition();
     private static native boolean nativeCommitPresetTransition();
@@ -315,6 +418,21 @@ public class HookKeysNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void eqSpectrum(PluginCall call) {
+        int moduleIndex = call.getInt("moduleIndex", -1);
+        if (moduleIndex < 0 || moduleIndex >= 8) {
+            call.reject("Módulo inválido.");
+            return;
+        }
+        float[] levels = nativeEqSpectrum(moduleIndex);
+        ByteBuffer packed = ByteBuffer.allocate(levels.length * Float.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        packed.asFloatBuffer().put(levels);
+        JSObject result = new JSObject();
+        result.put("packed", Base64.encodeToString(packed.array(), Base64.NO_WRAP));
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void moduleAnalysis(PluginCall call) {
         int moduleIndex = call.getInt("moduleIndex", -1);
         if (moduleIndex < 0 || moduleIndex >= 8) {
@@ -337,13 +455,48 @@ public class HookKeysNativePlugin extends Plugin {
         resolveMidiDevices(call);
     }
 
+    @PluginMethod
+    public void discoverBluetoothMidi(PluginCall call) {
+        String permission = Build.VERSION.SDK_INT >= 31 ? "bluetoothMidi" : "legacyMidiDiscovery";
+        if (getPermissionState(permission) == PermissionState.GRANTED) {
+            showBluetoothMidi(call);
+        } else {
+            requestPermissionForAlias(permission, call, "bluetoothMidiPermission");
+        }
+    }
+
+    @PermissionCallback
+    private void bluetoothMidiPermission(PluginCall call) {
+        String permission = Build.VERSION.SDK_INT >= 31 ? "bluetoothMidi" : "legacyMidiDiscovery";
+        if (getPermissionState(permission) != PermissionState.GRANTED) {
+            call.reject("Autorize a busca de dispositivos próximos para conectar MIDI Bluetooth.");
+            return;
+        }
+        showBluetoothMidi(call);
+    }
+
+    private void showBluetoothMidi(PluginCall call) {
+        mainHandler.post(() -> {
+            if (bluetoothPicker == null) bluetoothPicker = new BluetoothMidiPicker(getActivity(), midiManager, mainHandler, this::notifyMidiDevicesChanged);
+            bluetoothPicker.show(call);
+        });
+    }
+
+    private static String midiDeviceId(MidiDeviceInfo info) {
+        if (info.getType() == MidiDeviceInfo.TYPE_BLUETOOTH) {
+            android.bluetooth.BluetoothDevice device = info.getProperties().getParcelable(MidiDeviceInfo.PROPERTY_BLUETOOTH_DEVICE);
+            if (device != null) return "ble:" + device.getAddress();
+        }
+        return Integer.toString(info.getId());
+    }
+
     private void resolveMidiDevices(PluginCall call) {
         JSArray devices = new JSArray();
         if (midiManager != null) {
             for (MidiDeviceInfo info : midiManager.getDevices()) {
                 if (info.getOutputPortCount() <= 0) continue;
                 JSObject device = new JSObject();
-                device.put("id", Integer.toString(info.getId()));
+                device.put("id", midiDeviceId(info));
                 device.put("name", midiDeviceName(info));
                 devices.put(device);
             }
@@ -540,6 +693,65 @@ public class HookKeysNativePlugin extends Plugin {
             getActivity().getWindow().getDecorView().performHapticFeedback(feedback);
             call.resolve();
         });
+    }
+
+    private OutputStream backupOutput;
+    private String backupToken;
+    private boolean choosingBackup;
+
+    @PluginMethod
+    public synchronized void beginBackupZip(PluginCall call) {
+        if (choosingBackup || backupOutput != null) { call.reject("Uma exportação já está em andamento."); return; }
+        choosingBackup = true;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/zip");
+        intent.putExtra(Intent.EXTRA_TITLE, "Bronze Keys.zip");
+        startActivityForResult(call, intent, "beginBackupZipResult");
+    }
+
+    @ActivityCallback
+    private synchronized void beginBackupZipResult(PluginCall call, ActivityResult result) {
+        choosingBackup = false;
+        if (call == null) return;
+        JSObject response = new JSObject();
+        Uri uri = result.getData() == null ? null : result.getData().getData();
+        if (result.getResultCode() != Activity.RESULT_OK || uri == null) { call.resolve(response); return; }
+        try {
+            backupOutput = getContext().getContentResolver().openOutputStream(uri, "wt");
+            if (backupOutput == null) throw new IOException("Destino indisponível.");
+            backupToken = java.util.UUID.randomUUID().toString();
+            response.put("token", backupToken);
+            call.resolve(response);
+        } catch (IOException | SecurityException error) { call.reject("Não foi possível abrir o destino do backup.", error); }
+    }
+
+    @PluginMethod
+    public synchronized void appendBackupZip(PluginCall call) {
+        if (backupToken == null || !backupToken.equals(call.getString("token"))) { call.reject("Exportação encerrada."); return; }
+        String data = call.getString("base64");
+        try {
+            if (data == null || data.length() > 400000) throw new IOException("Bloco de backup inválido.");
+            backupOutput.write(Base64.decode(data, Base64.DEFAULT));
+            call.resolve();
+        } catch (IOException | IllegalArgumentException error) {
+            try { closeBackupOutput(); } catch (IOException ignored) {}
+            call.reject("Falha na gravação do ZIP.", error);
+        }
+    }
+
+    @PluginMethod
+    public synchronized void finishBackupZip(PluginCall call) {
+        if (backupToken == null || !backupToken.equals(call.getString("token"))) { call.reject("Exportação encerrada."); return; }
+        try { closeBackupOutput(); call.resolve(); }
+        catch (IOException error) { call.reject("Não foi possível concluir o backup.", error); }
+    }
+
+    private synchronized void closeBackupOutput() throws IOException {
+        OutputStream stream = backupOutput;
+        backupOutput = null;
+        backupToken = null;
+        if (stream != null) stream.close();
     }
 
     @PluginMethod
@@ -793,38 +1005,13 @@ public class HookKeysNativePlugin extends Plugin {
 
     @PluginMethod
     public void configureSynth(PluginCall call) {
-        boolean ok = nativeConfigureSynth(
-            Math.max(0, Math.min(3, call.getInt("oscillator1", 1))),
-            Math.max(0, Math.min(3, call.getInt("oscillator2", 2))),
-            Math.max(0, Math.min(3, call.getInt("oscillator3", 1))),
-            call.getBoolean("oscillator1Enabled", true),
-            call.getBoolean("oscillator2Enabled", true),
-            call.getBoolean("oscillator3Enabled", true),
-            Math.max(0, Math.min(2, call.getInt("voiceMode", 1))),
-            Math.max(0, Math.min(2, call.getInt("lfoTarget", 1))),
-            call.getFloat("oscillator1Volume", 1.0f),
-            call.getFloat("oscillator2Volume", 1.0f),
-            call.getFloat("oscillator3Volume", 1.0f),
-            call.getFloat("oscillator1DetuneCents", 0.0f),
-            call.getFloat("oscillator2DetuneCents", 7.0f),
-            call.getFloat("oscillator3DetuneCents", -7.0f),
-            call.getFloat("attackMs", 0.0f),
-            call.getFloat("holdMs", 15000.0f),
-            call.getFloat("decayMs", 25000.0f),
-            call.getFloat("sustain", 1.0f),
-            call.getFloat("releaseMs", 300.0f),
-            call.getFloat("filterCutoffHz", 20000.0f),
-            call.getFloat("filterResonance", 0.18f),
-            call.getFloat("filterEnvelope", 0.24f),
-            call.getFloat("lfoRateHz", 4.0f),
-            call.getFloat("lfoDepth", 0.0f),
-            call.getFloat("glideMs", 45.0f),
-            call.getInt("oscillator1Octave", 0),
-            call.getInt("oscillator2Octave", 0),
-            call.getInt("oscillator3Octave", 0)
-        );
-        if (ok) call.resolve();
-        else call.reject("O motor ainda não foi inicializado.");
+        JSArray patch = call.getArray("catPatch");
+        if (patch == null || patch.length() != 34) {
+            call.reject("Patch Bronze Synth inválido.");
+            return;
+        }
+        if (nativeConfigureSynth(floatArray(patch, 34, Float.NaN), call.getFloat("holdMs", 0f))) call.resolve();
+        else call.reject("O motor não pôde aplicar o patch do Bronze Synth.");
     }
 
     @PluginMethod
@@ -939,10 +1126,37 @@ public class HookKeysNativePlugin extends Plugin {
         call.resolve();
     }
 
+    private static native void nativeSetPresetBankSounds(String[] paths, boolean usesOrgan);
+
+    @PluginMethod
+    public void setPresetBankAssets(PluginCall call) {
+        JSArray ids = call.getArray("keys", new JSArray());
+        File dir = new File(getContext().getFilesDir(), "soundfonts");
+        List<String> paths = new ArrayList<>();
+        JSArray missing = new JSArray();
+        for (int i = 0; i < ids.length(); ++i) {
+            String id = ids.optString(i);
+            if (!id.matches("[a-f0-9]{64}")) { call.reject("Identificador de timbre inválido."); return; }
+            File file = new File(dir, "asset-" + id + ".sf2");
+            if (file.isFile()) paths.add(file.getAbsolutePath());
+            else missing.put(id);
+        }
+        nativeSetPresetBankSounds(paths.toArray(new String[0]), call.getBoolean("usesOrgan", false));
+        JSObject result = new JSObject();
+        result.put("missing", missing);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public synchronized void cancelBankUpload(PluginCall call) {
+        closeUpload(MODULE_COUNT, true);
+        call.resolve();
+    }
+
     @PluginMethod
     public synchronized void beginSoundFontUpload(PluginCall call) {
         int moduleIndex = call.getInt("moduleIndex", -1);
-        if (moduleIndex < 0 || moduleIndex >= MODULE_COUNT) {
+        if (moduleIndex < 0 || moduleIndex > MODULE_COUNT) {
             call.reject("Módulo inválido.");
             return;
         }
@@ -959,7 +1173,13 @@ public class HookKeysNativePlugin extends Plugin {
             return;
         }
         File destination = new File(directory, "asset-" + assetKey + ".sf2");
-        if (destination.exists()) {
+        if (destination.isFile()) {
+            if (moduleIndex == MODULE_COUNT) {
+                JSObject result = new JSObject();
+                result.put("cached", true);
+                call.resolve(result);
+                return;
+            }
             new Thread(() -> {
                 if (nativeLoadSoundFont(moduleIndex, destination.getAbsolutePath())) {
                     JSObject result = new JSObject();
@@ -1021,9 +1241,6 @@ public class HookKeysNativePlugin extends Plugin {
         try {
             session.output.flush();
             session.output.close();
-            if (session.destination.exists() && !session.destination.delete()) {
-                throw new IOException("Falha ao substituir o timbre anterior.");
-            }
             if (!session.temporary.renameTo(session.destination)) {
                 throw new IOException("Falha ao finalizar o arquivo do timbre.");
             }
@@ -1032,6 +1249,7 @@ public class HookKeysNativePlugin extends Plugin {
             call.reject("Falha ao finalizar o timbre.", error);
             return;
         }
+        if (moduleIndex == MODULE_COUNT) { call.resolve(); return; }
         new Thread(() -> {
             boolean loaded = nativeLoadSoundFont(moduleIndex, session.destination.getAbsolutePath());
             if (loaded) call.resolve();
@@ -1076,14 +1294,18 @@ public class HookKeysNativePlugin extends Plugin {
         final int generation = connectionGeneration;
         if (midiManager == null) return;
         Map<String, MidiDeviceInfo> available = new HashMap<>();
-        for (MidiDeviceInfo info : midiManager.getDevices()) available.put(Integer.toString(info.getId()), info);
+        for (MidiDeviceInfo info : midiManager.getDevices()) {
+            available.put(midiDeviceId(info), info);
+            available.put(Integer.toString(info.getId()), info); // selections from earlier versions
+        }
         for (int slot = 0; slot < MIDI_SLOT_COUNT; slot++) {
             MidiDeviceInfo info = available.get(selectedDeviceIds[slot]);
             if (info == null || info.getOutputPortCount() <= 0) continue;
             final int inputSlot = slot;
+            final String selectedId = selectedDeviceIds[slot];
             midiManager.openDevice(info, device -> {
                 if (generation != connectionGeneration || device == null ||
-                    !Integer.toString(info.getId()).equals(selectedDeviceIds[inputSlot])) {
+                    !selectedId.equals(selectedDeviceIds[inputSlot])) {
                     closeQuietly(device);
                     return;
                 }
@@ -1094,7 +1316,7 @@ public class HookKeysNativePlugin extends Plugin {
                 }
                 openDevices[inputSlot] = device;
                 openPorts[inputSlot] = port;
-                port.connect(new HookKeysMidiReceiver(inputSlot, Integer.toString(info.getId())));
+                port.connect(new HookKeysMidiReceiver(inputSlot, selectedId));
             }, mainHandler);
         }
     }
@@ -1190,12 +1412,9 @@ public class HookKeysNativePlugin extends Plugin {
 
         private void dispatchMidi(int status, int data1, int data2, long timestamp) {
             int type = status & 0xf0;
-            boolean blockedCompatibilityMessage = compatibilityMode &&
-                (type == 0xc0 || (type == 0xb0 &&
-                 (data1 == 0 || data1 == 6 || data1 == 7 || data1 == 10 || data1 == 16 ||
-                  data1 == 32 || data1 == 91 || data1 == 100 || data1 == 101)));
+            boolean blockedProgramChange = type == 0xc0 && compatibilityMode;
             boolean reservedPadNote = (type == 0x80 || type == 0x90) && (status & 0x0f) == 9;
-            if (!blockedCompatibilityMessage && !reservedPadNote) {
+            if (!blockedProgramChange && !reservedPadNote) {
                 nativeSendMidi(inputSlot, status, data1, data2, timestamp);
             }
             if (type == 0x80 || type == 0x90) {
@@ -1212,6 +1431,12 @@ public class HookKeysNativePlugin extends Plugin {
                 event.put("controller", data1);
                 event.put("value", data2);
                 notifyListeners("midiControlChange", event, false);
+            } else if (type == 0xc0) {
+                JSObject event = new JSObject();
+                event.put("channel", (status & 0x0f) + 1);
+                event.put("inputId", deviceId);
+                event.put("program", data1);
+                notifyListeners("midiProgramChange", event, false);
             } else if (type == 0xe0) {
                 JSObject event = new JSObject();
                 event.put("channel", (status & 0x0f) + 1);
@@ -1243,6 +1468,7 @@ public class HookKeysNativePlugin extends Plugin {
     private static native boolean nativeAudioOutputReady();
     private static native String nativeAudioDiagnostics();
     private static native float[] nativeModuleMeterLevels();
+    private static native float[] nativeEqSpectrum(int moduleIndex);
     private static native float[] nativeModuleAnalysis(int moduleIndex);
     private static native boolean nativeLoadSoundFont(int moduleIndex, String path);
     private static native boolean nativeLoadOrganVoice(int drawbarIndex, String path);
@@ -1342,16 +1568,7 @@ public class HookKeysNativePlugin extends Plugin {
         int moduleIndex, boolean portamento, boolean velocityGateEnabled,
         boolean velocityGateInverted, int velocityThreshold
     );
-    private static native boolean nativeConfigureSynth(
-        int oscillator1, int oscillator2, int oscillator3, boolean oscillator1Enabled,
-        boolean oscillator2Enabled, boolean oscillator3Enabled, int voiceMode, int lfoTarget,
-        float oscillator1Volume, float oscillator2Volume, float oscillator3Volume,
-        float oscillator1DetuneCents, float oscillator2DetuneCents, float oscillator3DetuneCents,
-        float attackMs, float holdMs,
-        float decayMs, float sustain, float releaseMs, float filterCutoffHz,
-        float filterResonance, float filterEnvelope, float lfoRateHz,
-        float lfoDepth, float glideMs, int oscillator1Octave, int oscillator2Octave, int oscillator3Octave
-    );
+    private static native boolean nativeConfigureSynth(float[] patch, float holdMs);
     private static native boolean nativeSetTempo(float bpm);
     private static native boolean nativeSetGlobalTranspose(int semitones);
     private static native boolean nativeConfigureTranceGate(int moduleIndex, boolean enabled, int steps,

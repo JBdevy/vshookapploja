@@ -5,7 +5,6 @@ const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', im
 const resilientTap = readFileSync(new URL('../src/shared/gestures/ResilientTapController.ts', import.meta.url), 'utf8');
 const nativeBridge = readFileSync(new URL('../src/platform/native/HookKeysNative.ts', import.meta.url), 'utf8');
 const metronome = readFileSync(new URL('../src/features/metronome/MetronomeEngine.ts', import.meta.url), 'utf8');
-const desktop = readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8');
 const androidCpp = readFileSync(new URL('../android/app/src/main/cpp/HookKeysNativeBridge.cpp', import.meta.url), 'utf8');
 const androidJava = readFileSync(new URL('../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java', import.meta.url), 'utf8');
 const iosEngine = readFileSync(new URL('../ios/App/App/HookKeysNativeEngine.mm', import.meta.url), 'utf8');
@@ -20,7 +19,8 @@ const nativeRuntime = readFileSync(new URL('../native-engine/src/NativeEngineRun
 
 function method(name, nextName) {
   const start = player.indexOf(`  private ${name}`);
-  const end = player.indexOf(`  private ${nextName}`, start + 1);
+  const next = nextName ? `  private ${nextName}` : '\n  private ';
+  const end = player.indexOf(next, start + 1);
   assert(start >= 0 && end > start, `Método ${name} não encontrado`);
   return player.slice(start, end);
 }
@@ -35,7 +35,7 @@ assert.doesNotMatch(add, /moduleState|timbreId\s*=/,
   'Adicionar à biblioteca não pode selecionar o SF2 automaticamente');
 assert.match(add, /Toque no timbre para selecionar neste módulo/);
 
-const select = method('async selectUserSoundfont', 'async loadCompatibilityVideoUrl');
+const select = method('async selectUserSoundfont');
 assert.match(select, /moduleState\.timbreId\s*=\s*`user:/);
 assert.match(select, /await this\.syncNativeEngine\(\)/,
   'A seleção deve aguardar o SF2 chegar ao motor');
@@ -109,10 +109,6 @@ assert.match(nativeBridge, /this\.lastAudioDeviceKey = null;[\s\S]*setAudioOutpu
   'A recuperação precisa forçar a reabertura da saída padrão');
 assert.match(metronome, /syncNativeState\(\): Promise<void>/,
   'A sincronização do metrônomo deve poder ser aguardada');
-assert.match(desktop, /device\.default_output_config\(\)/,
-  'Desktop deve preferir a configuração de saída validada pelo sistema');
-assert.match(desktop, /callback_seen\.load\(Ordering::Acquire\)[\s\S]*\("ready", ready\), \("failed", !ready\)/,
-  'Desktop precisa expor a saúde real do stream');
 assert.match(androidCpp, /streamReady_[\s\S]*callbackSeen_[\s\S]*nativeAudioOutputReady/,
   'Android precisa detectar erro assíncrono do AAudio');
 assert.match(androidJava, /public void audioOutputStatus\(PluginCall call\)/);
@@ -121,20 +117,16 @@ assert.match(iosEngine, /callbackSeen[\s\S]*audioOutputReady[\s\S]*_audioEngine\
 assert.match(iosEngine, /- \(BOOL\)audioOutputReady/);
 assert.match(nativeBridge, /preserveEngine[\s\S]*if \(!preserveEngine\) this\.resetSynchronizationCache/,
   'Trocar somente o buffer não pode invalidar os SF2 já decodificados');
-assert.match(desktop, /preserve_engine[\s\S]*reusable_engine/,
-  'Desktop precisa reutilizar o motor ao trocar somente o buffer');
 assert.match(androidCpp, /preserveRuntime[\s\S]*preservedRuntime/,
   'Android precisa reutilizar o motor ao trocar somente o buffer');
 assert.match(iosEngine, /preserveEngine[\s\S]*_audioEngine pause/,
   'iOS precisa reiniciar o stream sem destruir o motor ao trocar somente o buffer');
-for (const [name, source] of [['TypeScript', nativeBridge], ['desktop', desktop], ['Android C++', androidCpp],
+for (const [name, source] of [['TypeScript', nativeBridge], ['Android C++', androidCpp],
   ['Android Java', androidJava], ['iOS engine', iosEngine]]) {
   assert.match(source, /[Mm]oduleAnalysis|module_analysis/, `${name} precisa encaminhar os medidores do compressor`);
   assert.match(source, /[Cc]loneSoundFont|clone_sound_font|clone_soundfont/,
     `${name} precisa encaminhar a cópia otimizada e independente do SF2`);
 }
-assert.match(desktop, /Result<\[f32; 24\], String>/,
-  'Desktop precisa entregar módulos, soma dos módulos, Playlist, Click e Pads em estéreo');
 assert.match(nativeBridge, /Array\.from\(\{ length: 24 \}/,
   'A interface precisa consumir os vinte e quatro níveis sem cortar Playlist, Click ou Pads');
 assert.match(nativeEngine, /compressorInputPeaks_[\s\S]*publishProcessorLevels/,
@@ -151,7 +143,7 @@ assert.match(tinySoundFontLibrary, /TSF_RENDER_SAMPLEEND_FADE 64[\s\S]*remaining
 assert.match(nativeBridge, /SOUNDFONT_CHUNK_BYTES = 4 \* 1024 \* 1024/,
   'SF2 grandes usam menos chamadas da WebView e leitura base64 pelo FileReader');
 assert.match(nativeBridge, /reader\.readAsDataURL\(blob\)/);
-for (const bridge of [desktop, androidJava]) {
+for (const bridge of [androidJava]) {
   assert.match(bridge, /assetKey|asset_key/, 'cache nativo é identificado pelo timbre, não pelo módulo');
   assert.match(bridge, /cached/, 'cache válido evita retransmitir o arquivo inteiro');
 }

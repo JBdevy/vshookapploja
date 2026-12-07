@@ -34,7 +34,7 @@ test('Trance Gate defaults and normalized settings contain only volume steps, wi
   assert.doesNotMatch(markup, /Velocity|Semitone|data-pattern-parameter="semitone"/);
   assert.equal([...markup.matchAll(/data-trance-gate-step=/g)].length, 16);
   assert.equal(tranceGate.tranceGateBeatMultiplier('1/8 T'), 1 / 3);
-  for (const path of ['../src-tauri/src/main.rs', '../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java', '../ios/App/App/HookKeysNativeEngine.h']) {
+  for (const path of ['../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java', '../ios/App/App/HookKeysNativeEngine.h']) {
     assert.match(readFileSync(new URL(path, import.meta.url), 'utf8'), /configure_trance_gate|configureTranceGate/);
   }
 });
@@ -158,7 +158,7 @@ test('arpeggiator receives the whole chord immediately and the pedal sustains it
   const ios = readFileSync(new URL('../ios/App/App/HookKeysNativeEngine.mm', import.meta.url), 'utf8');
   assert.match(ios, /kRoutableMidiInputCount - 1/,
     'mobile bridges preserve every independent arpeggiator slot instead of collapsing modules together');
-  for (const path of ['../src-tauri/src/native_engine_bridge.cpp', '../android/app/src/main/cpp/HookKeysNativeBridge.cpp']) {
+  for (const path of ['../android/app/src/main/cpp/HookKeysNativeBridge.cpp']) {
     assert.match(readFileSync(new URL(path, import.meta.url), 'utf8'), /kRoutableMidiInputCount/,
       `${path} must preserve every independent arpeggiator slot`);
   }

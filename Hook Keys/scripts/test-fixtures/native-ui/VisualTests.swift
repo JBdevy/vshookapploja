@@ -17,7 +17,7 @@ final class VisualTests: XCTestCase {
     }
     func testConfigurationFits() throws {
         let app = start()
-        app.buttons["Config"].firstMatch.tap()
+        app.buttons["Settings"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Envelope"].waitForExistence(timeout: 5))
         for title in ["Envelope", "EQ", "Compressor", "Chorus", "Vibes", "Reverb", "Delay", "Arpeggiator", "Pulse"] {
             let button = app.buttons[title].firstMatch
@@ -29,26 +29,71 @@ final class VisualTests: XCTestCase {
             XCTAssertEqual(app.scrollViews.count, 0, "Config must fit without vertical scrolling")
         }
         app.buttons["Voltar"].tap()
-        app.buttons["Configurações"].tap()
+        app.buttons["Settings do aplicativo"].tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Dispositivos MIDI")).firstMatch.tap()
         capture("midi")
         app.buttons["bronze.settings.back"].tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Dispositivo de áudio")).firstMatch.tap()
         capture("audio")
     }
+    func testSettingsCardGridAndSystemAudioOutput() throws {
+        let app = start()
+        app.buttons["Settings do aplicativo"].tap()
+        let midi = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Dispositivos MIDI")).firstMatch
+        let audio = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Dispositivo de áudio")).firstMatch
+        let compatibility = app.descendants(matching: .any)["bronze.settings.compatibilityCard"].firstMatch
+        let seamless = app.buttons["Troca de preset sem corte"]
+        XCTAssertTrue(compatibility.waitForExistence(timeout: 5))
+        for card in [audio, compatibility, seamless] {
+            XCTAssertEqual(card.frame.height, midi.frame.height, accuracy: 1)
+        }
+        XCTAssertEqual(midi.frame.minX, compatibility.frame.minX, accuracy: 1)
+        XCTAssertEqual(audio.frame.minX, seamless.frame.minX, accuracy: 1)
+        XCTAssertEqual(midi.frame.minY, audio.frame.minY, accuracy: 1)
+        XCTAssertEqual(compatibility.frame.minY, seamless.frame.minY, accuracy: 1)
+        capture("settings-four-cards")
+        audio.tap()
+        let output = app.buttons["bronze.audio.output"]
+        XCTAssertTrue(output.waitForExistence(timeout: 5))
+        output.tap()
+        let system = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@",
+                                                       "Padrão do sistema", "bronze.audio.output")).firstMatch
+        XCTAssertTrue(system.waitForExistence(timeout: 5))
+        capture("audio-wired-or-system")
+        system.tap()
+        XCTAssertTrue(app.buttons["bronze.settings.back"].isHittable)
+    }
+
+    func testMobilePresetSwitchAndContact() throws {
+        let app = start()
+        let config = app.buttons["Settings do aplicativo"]
+        config.tap()
+        let lite = app.buttons["Modo Lite"]
+        let seamless = app.buttons["Troca de preset sem corte"]
+        let back = app.buttons["bronze.settings.back"]
+        let contact = app.staticTexts["Contato — reivsoficial7@gmail.com"]
+        XCTAssertTrue(contact.exists)
+        XCTAssertLessThan(contact.frame.maxY, back.frame.minY + 1)
+        if lite.value as? String != "Ativado" { lite.tap() }
+        XCTAssertEqual(seamless.value as? String, "Desativado")
+        XCTAssertTrue(seamless.isHittable)
+        seamless.tap()
+        XCTAssertEqual(seamless.value as? String, "Ativado")
+        XCTAssertEqual(lite.value as? String, "Desativado")
+        back.tap()
+        config.tap()
+        XCTAssertEqual(seamless.value as? String, "Ativado")
+        capture("settings-seamless-enabled")
+        lite.tap()
+        XCTAssertEqual(seamless.value as? String, "Desativado")
+        lite.tap()
+    }
+
     func testPerformanceTapsAndHolds() throws {
         let app = start()
-        let keyboard = app.buttons["bronze.keyboard.toggle"]
-        let before = keyboard.label
-        keyboard.tap()
-        XCTAssertNotEqual(keyboard.label, before)
-        keyboard.tap()
-        XCTAssertEqual(keyboard.label, before)
-        let range = keyboard.value as? String
-        keyboard.press(forDuration: 0.8)
-        XCTAssertNotEqual(keyboard.value as? String, range)
-        XCTAssertEqual(keyboard.label, "Keyboard")
-        for bank in 0..<6 {
+        XCTAssertFalse(app.buttons["bronze.keyboard.toggle"].exists)
+        XCTAssertFalse(app.buttons["bronze.bank.4"].exists)
+        for bank in 0..<4 {
             app.buttons["bronze.bank.\(bank)"].tap()
             XCTAssertEqual(app.buttons["bronze.bank.\(bank)"].value as? String, "Selecionado")
         }
@@ -58,9 +103,8 @@ final class VisualTests: XCTestCase {
         let moduleHeight = app.otherElements["Volume do módulo 1"].firstMatch.frame.height
         app.buttons["bronze.logo"].tap()
         XCTAssertEqual(app.otherElements["Volume do módulo 1"].firstMatch.frame.height, moduleHeight, accuracy: 1)
-        let closedWidth = keyboard.frame.width
         app.buttons["bronze.logo"].tap()
-        XCTAssertGreaterThan(keyboard.frame.width, closedWidth)
+        XCTAssertTrue(app.buttons["bronze.bank.0"].isHittable)
         let click = app.buttons["bronze.metronome"]
         let clickBefore = click.value as? String
         click.tap()
@@ -87,9 +131,9 @@ final class VisualTests: XCTestCase {
         app.buttons["bronze.sound.0"].tap()
         XCTAssertTrue(app.buttons["Voltar"].waitForExistence(timeout: 3))
         app.buttons["Voltar"].tap()
-        app.buttons["Config"].firstMatch.tap()
+        app.buttons["Settings"].firstMatch.tap()
         app.buttons["User"].firstMatch.tap()
-        app.buttons["Velocity"].firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Velocity")).firstMatch.tap()
         XCTAssertTrue(app.buttons["Soft"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["MIDI / Saída"].exists)
         XCTAssertFalse(app.buttons["Glide"].exists)
@@ -106,9 +150,9 @@ final class VisualTests: XCTestCase {
         XCTAssertTrue(app.textFields["Nome"].waitForExistence(timeout: 5))
         app.buttons["Cancelar"].tap()
         app.buttons["Voltar"].tap()
-        app.buttons["Config"].firstMatch.tap()
+        app.buttons["Settings"].firstMatch.tap()
         app.buttons["User"].firstMatch.tap()
-        app.buttons["Velocity"].firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Velocity")).firstMatch.tap()
         XCTAssertTrue(app.buttons["Soft"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["MIDI / Saída"].exists)
         XCTAssertFalse(app.buttons["Glide"].exists)
@@ -117,7 +161,7 @@ final class VisualTests: XCTestCase {
     }
     func testSettingsSourceAndKnob() throws {
         let app = start()
-        app.buttons["Config"].firstMatch.tap()
+        app.buttons["Settings"].firstMatch.tap()
         let user = app.buttons["User"].firstMatch
         XCTAssertTrue(user.waitForExistence(timeout: 5))
         user.tap(); Thread.sleep(forTimeInterval: 1)
@@ -154,6 +198,57 @@ final class VisualTests: XCTestCase {
         pad.tap()
         XCTAssertEqual(pad.value as? String, "Parado")
     }
+    func testBankModesAndClipboard() throws {
+        let app = start()
+        let bankA = app.buttons["bronze.bank.0"]
+        let bankB = app.buttons["bronze.bank.1"]
+        bankA.tap()
+        let origin = app.buttons["bronze.preset.0"]
+        origin.tap()
+        origin.press(forDuration: 0.8)
+        let name = app.textFields["Nome do preset"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeKey("a", modifierFlags: .command)
+        name.typeText("Som QA")
+        app.buttons["OK"].tap()
+
+        bankA.press(forDuration: 0.8)
+        app.buttons["Advanced"].tap()
+        for mode in ["Default", "Bank", "Master"] {
+            let button = app.buttons[mode]
+            button.tap()
+            XCTAssertTrue(button.isSelected, mode)
+        }
+        app.buttons["Copiar banco"].tap()
+        bankB.press(forDuration: 0.8)
+        app.buttons["Colar banco"].tap()
+        app.alerts.buttons["Colar banco"].tap()
+        bankB.tap()
+        XCTAssertTrue(app.buttons["bronze.preset.16"].label.contains("Som QA"))
+        bankB.press(forDuration: 0.8)
+        app.buttons["Advanced"].tap()
+        XCTAssertTrue(app.buttons["Master"].isSelected)
+        app.buttons["Voltar"].tap()
+
+        app.buttons["bronze.preset.16"].tap()
+        let copy = app.buttons["Copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 3))
+        copy.tap()
+        app.buttons["bronze.bank.2"].tap()
+        let destination = app.buttons["bronze.preset.34"]
+        destination.tap()
+        app.buttons["Paste"].tap()
+        if app.alerts.buttons["Colar"].waitForExistence(timeout: 1) { app.alerts.buttons["Colar"].tap() }
+        let pasted = NSPredicate(format: "label CONTAINS %@", "Som QA")
+        expectation(for: pasted, evaluatedWith: destination)
+        waitForExpectations(timeout: 8)
+        app.terminate()
+        app.launch()
+        app.buttons["bronze.bank.2"].tap()
+        XCTAssertTrue(app.buttons["bronze.preset.34"].label.contains("Som QA"))
+    }
+
     func testPresetAndEffectsEditing() throws {
         let app = start()
         let toggle = app.buttons["bronze.keyboard.toggle"]

@@ -160,7 +160,11 @@ async function readDownload(
   if (receivedBytes === 0) throw new Error('sound_download_empty');
   if (sound.byteSize && receivedBytes !== sound.byteSize) throw new Error('sound_size_mismatch');
   if (response.byteSize && receivedBytes !== response.byteSize) throw new Error('sound_download_incomplete');
-  return new Blob(parts, { type: response.mimeType });
+  const file = new Blob(parts, { type: response.mimeType });
+  const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  if (header.length !== 12 || String.fromCharCode(...header.subarray(0, 4)) !== 'RIFF' ||
+      String.fromCharCode(...header.subarray(8)) !== 'sfbk') throw new Error('sound_integrity_failed');
+  return file;
 }
 
 async function calculateSha256(file: Blob): Promise<string> {

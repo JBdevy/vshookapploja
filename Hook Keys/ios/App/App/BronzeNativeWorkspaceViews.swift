@@ -22,40 +22,53 @@ struct BronzeNativeDocumentExport: UIViewControllerRepresentable {
 
 struct BronzeNativeBackupPanel: View {
     @ObservedObject var model: BronzeNativeAppModel
-    var userName = "Usuario"
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = "Usuario"
-    @State private var importing = false
-    @State private var candidate: URL?
-    @State private var confirming = false
+    let account: BronzeNativeAccount
     var body: some View {
         BronzeNativeModal(title: "Backup Bronze Keys", canDismiss: !model.backupBusy) {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("Backup local com sessão, presets, configurações, mapeamentos, SF2 e áudios do usuário. Não inclui senha nem sessão de login.")
-                TextField("Nome do usuário no arquivo", text: $name).textFieldStyle(BronzeNativeFieldStyle())
-                Button("Salvar backup") { model.exportBackup(userName: name) }.buttonStyle(BronzeDeckButtonStyle(palette: .green)).frame(height: 46)
-                    .disabled(!model.persistenceAvailable)
-                Button("Restaurar backup") { importing = true }.buttonStyle(BronzeDeckButtonStyle()).frame(height: 46)
-                Text("Restaurar substitui os ajustes atuais. A configuração anterior fica preservada internamente; arquivos existentes não são sobrescritos.").font(.bronzeUI(12))
-                if model.backupBusy { ProgressView("Processando arquivos…") }
-            }
-            .disabled(model.backupBusy)
+            BronzeBackupControls(model: model, account: account, height: 46)
+        }.interactiveDismissDisabled(model.backupBusy)
+    }
+}
 
+struct BronzeBackupControls: View {
+    @ObservedObject var model: BronzeNativeAppModel
+    let account: BronzeNativeAccount
+    let height: CGFloat
+    @State private var importing = false
+    @State private var inspecting = false
+    @State private var candidate: URL?
+    @State private var explanation = ""
+    @State private var confirming = false
+
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack {
+                Button("Exportar backup") { model.backupMessage = ""; model.exportBackup() }
+                    .buttonStyle(BronzeDeckButtonStyle(palette: .grey))
+                Button("Importar backup") { model.backupMessage = ""; importing = true }
+                    .buttonStyle(BronzeDeckButtonStyle(palette: .grey))
+            }.frame(height: height)
+                .disabled(model.backupBusy || inspecting || !model.persistenceAvailable || model.catalogDownloadName != nil)
+            if !model.backupMessage.isEmpty {
+                ScrollView { Text(model.backupMessage).font(.bronzeUI(12)).textSelection(.enabled).frame(maxWidth: .infinity) }
+                    .frame(maxHeight: 38)
+            }
         }
-        .onAppear { name = userName }
-        .interactiveDismissDisabled(model.backupBusy)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.zip, .data]) { result in
+            guard case .success(let url) = result else { return }
+            inspecting = true
+            Task {
+                defer { inspecting = false }
+                do { explanation = try await model.inspectBackup(url, account: account); candidate = url; confirming = true }
+                catch { model.backupMessage = "Não foi possível ler o backup: \(error.localizedDescription)" }
+            }
+        }
+        .alert("Importar backup?", isPresented: $confirming) {
+            Button("Cancelar", role: .cancel) { candidate = nil }
+            Button("Importar") { if let candidate { model.importBackup(candidate, account: account) }; candidate = nil }
+        } message: { Text(explanation) }
         .sheet(item: $model.backupExport, onDismiss: { model.finishBackupExport() }) { export in
             BronzeNativeDocumentExport(url: export.url) { model.finishBackupExport() }
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
-            switch result {
-            case .success(let url): candidate = url; confirming = true
-            case .failure(let error): model.controlError = error.localizedDescription
-            }
-        }
-        .confirmationDialog("Restaurar os dados deste backup?", isPresented: $confirming, titleVisibility: .visible) {
-            Button("Restaurar", role: .destructive) { if let candidate { model.restoreBackup(candidate) } }
-            Button("Cancelar", role: .cancel) { candidate = nil }
         }
     }
 }
@@ -82,26 +95,27 @@ struct BronzeNativeMIDIPanel: View {
         }
     }
     private var selectedTarget: String { section == 0 ? target : "note:\(section):\(bank):\(item)" }
-    private var mapping: BronzeCCMapping? { model.midiSettings.controls[target] }
+    private var mapping: BronzeCCMapping? { model.controlMapping(target) }
     private var locked: Bool { section == 0 && target.hasPrefix("preset-slot:") && model.midiSettings.compatibility }
     var body: some View {
         BronzeNativeModal(title: "MIDI Learn") {
             VStack(alignment: .leading, spacing: 16) {
-                Toggle("Modo compatibilidade", isOn: Binding(get: { model.midiSettings.compatibility }, set: { model.setCompatibility($0) }))
-                Text("Compatibilidade: Reverb 1–16 seleciona os 16 presets do banco aberto. Ao desligar, seus mapeamentos anteriores voltam intactos.").font(.bronzeUI(12))
+                BronzeCompatibilityPicker(mode: Binding(get: { model.midiSettings.mode }, set: model.setCompatibility))
+                    .frame(height: 40)
+                Text("O modo 1 usa os valores 1 a 16 do CC 91. O modo 2 usa os botões de Performance do MX61 para selecionar os mesmos 16 presets no banco aberto.").font(.bronzeUI(12))
                 Picker("Tipo", selection: $section) {
                     Text("Controles CC").tag(0); Text("Pads contínuos").tag(1); Text("FX").tag(2)
                 }.pickerStyle(.segmented)
                 if section == 0 {
                     TextField("Filtrar controles", text: $search)
                     Picker("Controle", selection: $target) {
-                        ForEach(BronzeMIDITarget.all.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.id == target }) { option in
+                        ForEach(BronzeMIDITarget.available.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.id == target }) { option in
                             Text(option.name).tag(option.id)
                         }
                     }
                     if let mapping {
                         Text("CC \(mapping.controller) · Canal \(mapping.channel) · Dispositivo \(mapping.device)").font(.bronzeUI(12))
-                        if BronzeMIDITarget.all.first(where: { $0.id == target })?.continuous == true {
+                        if BronzeMIDITarget.available.first(where: { $0.id == target })?.continuous == true {
                             Picker("Limite CC", selection: $minimumEnd) { Text("MÍNIMO").tag(true); Text("MÁXIMO").tag(false) }.pickerStyle(.segmented)
                             Slider(value: Binding(get: { minimumEnd ? mapping.minimum : mapping.maximum }, set: { value in
                                 model.setCCRange(target, minimum: minimumEnd ? min(value, mapping.maximum) : mapping.minimum,
@@ -157,7 +171,7 @@ struct BronzeNativePlaylistLibrary: View {
     @State private var deleteAll = false
     private var playlist: BronzeUserPlaylist? { model.selectedUserPlaylist }
     private var isAll: Bool { model.workspace.selectedPlaylist == BronzeUserWorkspace.libraryPlaylistID }
-    private var bundled: Bool { model.workspace.selectedPlaylist == nil }
+    private var bundled: Bool { !BronzePlayerLayout.mobile && model.workspace.selectedPlaylist == nil }
     private var busy: Bool { model.importingMedia || model.loadingLoop }
     var body: some View {
         GeometryReader { g in
@@ -169,7 +183,7 @@ struct BronzeNativePlaylistLibrary: View {
                         LazyVStack(spacing: 5) {
                             setButton("All", id: BronzeUserWorkspace.libraryPlaylistID, height: compact ? 32 : 44)
                             Divider()
-                            setButton("Loops Gospel", id: nil, height: compact ? 32 : 44)
+                            if !BronzePlayerLayout.mobile { setButton("Loops Gospel", id: nil, height: compact ? 32 : 44) }
                             ForEach(model.workspace.playlists) { list in
                                 setButton(list.name, id: list.id, height: compact ? 32 : 44)
                                     .bronzeTapHold(tap: { model.selectPlaylist(list.id) }, hold: { edit(list) })
@@ -210,7 +224,7 @@ struct BronzeNativePlaylistLibrary: View {
                     Button("Voltar") { dismiss() }.buttonStyle(BronzeConfigActionStyle(kind: .back))
                     Button("Delete All") { deleteAll = true }.buttonStyle(BronzeConfigActionStyle(kind: .off)).disabled(bundled || playlist?.tracks.isEmpty != false)
                     Button("Add música") { importTarget = playlist?.id ?? BronzeUserWorkspace.libraryPlaylistID; importing = true }.buttonStyle(BronzeConfigActionStyle(kind: .on))
-                    Button("Create playlist") { editorID = nil; selectedTracks = []; name = ""; loop = false; editorStage = 1 }.buttonStyle(BronzeConfigActionStyle(kind: .reset))
+                    Button("Create playlist") { editorID = nil; selectedTracks = []; name = ""; loop = false; editorStage = BronzePlayerLayout.mobile ? 2 : 1 }.buttonStyle(BronzeConfigActionStyle(kind: .reset))
                 }.frame(height: compact ? 36 : 50).disabled(busy)
             }.padding(10)
             if editorStage > 0 {
@@ -336,8 +350,8 @@ struct BronzeNativeFXEditor: View {
                 HStack(spacing: 6) {
                     ForEach(0..<8, id: \.self) { item in
                         Button { color = item } label: {
-                            RoundedRectangle(cornerRadius: 5).fill(BronzePresetPalette.colors[item]).frame(height: 30)
-                                .overlay(RoundedRectangle(cornerRadius: 5).stroke(color == item ? .white : .clear, lineWidth: 2))
+                            BronzeTheme.buttonShape.fill(BronzePresetPalette.colors[item]).frame(height: 30)
+                                .overlay(BronzeTheme.buttonShape.strokeBorder(color == item ? .white : .clear, lineWidth: 2))
                         }.buttonStyle(.plain).accessibilityLabel("Cor \(item + 1)")
                     }
                 }
@@ -403,6 +417,27 @@ struct BronzeNativeFXEditor: View {
     }
 }
 
+private extension BronzeCatSynthCatalog.PresetColor {
+    var tint: Color { Color(bronzeHex: UInt32(hex.dropFirst(), radix: 16) ?? 0xab85ff) }
+}
+
+struct BronzeSynthPresetFace: View {
+    let name: String
+    let color: Int
+    let selected: Bool
+    let size: CGFloat
+
+    var body: some View {
+        let tint = BronzeCatSynthCatalog.shared.presetColor(color).tint
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        Text(name).font(.bronzeUI(size)).lineLimit(1).minimumScaleFactor(0.7)
+            .foregroundStyle(.white).padding(.horizontal, 5)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(tint.opacity(0.38)).background(Color(bronzeHex: 0x18191d)).clipShape(shape)
+            .overlay(shape.strokeBorder(selected ? .white : tint.opacity(0.85), lineWidth: selected ? 2.5 : 1))
+    }
+}
+
 struct BronzeNativeSynthPresetEditor: View {
     @ObservedObject var model: BronzeNativeAppModel
     let index: Int
@@ -413,25 +448,69 @@ struct BronzeNativeSynthPresetEditor: View {
     init(model: BronzeNativeAppModel, index: Int) {
         self.model = model; self.index = index
         let preset = model.workspace.synthPresets[index]
-        _name = State(initialValue: preset.sound == nil ? "Preset \(index + 1)" : preset.name)
+        _name = State(initialValue: preset.displayName(at: index))
         _color = State(initialValue: preset.color)
     }
     var body: some View {
-        NavigationView {
-            Form {
-                TextField("Nome", text: $name)
-                Picker("Cor", selection: $color) { ForEach(0..<8, id: \.self) { Text("Cor \($0 + 1)").tag($0) } }
-                Button("Salvar o som atual aqui") {
-                    if model.workspace.synthPresets[index].sound != nil { replacing = true } else { save() }
+        let catalog = BronzeCatSynthCatalog.shared
+        BronzeEditDialog(title: "Bronze Synth · Preset \(index + 1)", height: 368) {
+            VStack(alignment: .leading, spacing: 13) {
+                HStack(alignment: .bottom, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Nome do preset").font(.bronzeUI(13))
+                        TextField("Nome do preset", text: $name)
+                            .textFieldStyle(BronzeNativeFieldStyle())
+                            .accessibilityIdentifier("bronze.synth.preset.name")
+                    }
+                    BronzeSynthPresetFace(name: name.isEmpty ? model.workspace.synthPresets[index].displayName(at: index) : name,
+                                          color: color, selected: false, size: 14)
+                        .frame(maxWidth: 165).frame(height: 42)
+                        .accessibilityLabel("Prévia do preset").accessibilityValue(catalog.presetColor(color).name)
                 }
-            }.navigationTitle("Synth · Preset \(index + 1)").toolbar { Button("Cancelar") { dismiss() } }
-        }.navigationViewStyle(.stack)
-        .confirmationDialog("Substituir este preset do Synth?", isPresented: $replacing, titleVisibility: .visible) {
-            Button("Substituir", role: .destructive) { save() }
+                HStack {
+                    Text("Cor do preset").font(.bronzeUI(13))
+                    Spacer()
+                    Text(catalog.presetColor(color).name).font(.bronzeUI(12)).foregroundStyle(.secondary)
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 43, maximum: 90), spacing: 6)], spacing: 6) {
+                    ForEach(catalog.presetColors.indices, id: \.self) { i in
+                        let swatch = catalog.presetColors[i]
+                        Button { color = i } label: {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 7).fill(swatch.tint)
+                                if i == color {
+                                    RoundedRectangle(cornerRadius: 7).strokeBorder(.white, lineWidth: 2)
+                                    Image(systemName: "checkmark").font(.system(size: 16, weight: .bold)).foregroundStyle(.black)
+                                }
+                            }.frame(height: 42)
+                        }.buttonStyle(.plain).accessibilityLabel(swatch.name)
+                            .accessibilityAddTraits(i == color ? .isSelected : [])
+                            .accessibilityIdentifier("bronze.synth.color.\(i)")
+                    }
+                }
+                if index != (model.workspace.activeSynthPreset ?? 0) {
+                    Divider()
+                    Button("Copiar o som atual para este preset") {
+                        if model.workspace.synthPresets[index].sound != nil { replacing = true } else { save(copyCurrentSound: true) }
+                    }.buttonStyle(.bordered).disabled(!model.persistenceAvailable || model.isApplyingSnapshot)
+                }
+            }
+        } actions: {
+            Button("Cancelar") { dismiss() }.buttonStyle(BronzeConfigActionStyle(kind: .back))
+            Button(index == (model.workspace.activeSynthPreset ?? 0) ? "Salvar" : "Salvar nome e cor") { save() }
+                .buttonStyle(BronzeDeckButtonStyle(palette: .green))
+                .disabled(!model.persistenceAvailable || model.isApplyingSnapshot)
+                .accessibilityIdentifier("bronze.synth.preset.save")
+        }
+        .confirmationDialog("Substituir este preset do Bronze Synth?", isPresented: $replacing, titleVisibility: .visible) {
+            Button("Substituir", role: .destructive) { save(copyCurrentSound: true) }
             Button("Cancelar", role: .cancel) {}
         }
     }
-    private func save() { model.saveSynthPreset(index, name: name, color: color); dismiss() }
+    private func save(copyCurrentSound: Bool = false) {
+        model.saveSynthPreset(index, name: name, color: color, copyCurrentSound: copyCurrentSound)
+        dismiss()
+    }
 }
 
 /// Native counterpart of the original 30% playlist panel.
@@ -444,7 +523,7 @@ struct BronzeNativePlaylistSidebar: View {
     @State private var blockName = ""
     private var settings: BronzePlaylistSidebarSettings { model.playlistSidebar }
     private var scope: String { settings.scope }
-    private var bundled: Bool { scope == "bundled" }
+    private var bundled: Bool { !BronzePlayerLayout.mobile && scope == "bundled" }
     private var playlist: BronzeUserPlaylist? { model.workspace.playlists.first { $0.id.uuidString == scope } }
     private var tracks: [(playlist: BronzeUserPlaylist, track: BronzeUserTrack)] {
         if let playlist { return playlist.tracks.map { (playlist, $0) } }
@@ -505,10 +584,10 @@ struct BronzeNativePlaylistSidebar: View {
                         VStack(spacing: 5) {
                             setButton("All", id: "all")
                             Divider()
-                            setButton("Loops Gospel", id: "bundled")
+                            if !BronzePlayerLayout.mobile { setButton("Loops Gospel", id: "bundled") }
                             ForEach(model.workspace.playlists) { list in setButton(list.name, id: list.id.uuidString) }
                         }.padding(7)
-                    }.background(BronzeTheme.panelGradient).clipShape(RoundedRectangle(cornerRadius: 8))
+                    }.background(BronzeTheme.surface).clipShape(RoundedRectangle(cornerRadius: 8))
                 }
             }
             if model.loadingLoop || model.importingMedia { ProgressView("Carregando…") }
@@ -666,8 +745,7 @@ struct BronzeEditDialog<Content: View, Actions: View>: View {
                 HStack(spacing: 8) { actions() }.frame(height: 44)
             }.padding(20)
                 .frame(width: min(540, max(1, g.size.width - 24)), height: min(height, max(1, g.size.height - 24)))
-                .background(BronzeTheme.panelGradient).clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.bronze.opacity(0.7)).allowsHitTesting(false))
+                .background(BronzeTheme.surface).clipShape(RoundedRectangle(cornerRadius: 14))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }.background(Color.black.opacity(0.65)).background(BronzeTransparentModalBackground())
             .preferredColorScheme(.dark)
@@ -684,10 +762,10 @@ struct BronzeMIDILearnDialog: View {
     @State private var minimumEnd = false
     @State private var clear = false
     private var note: Bool { target.hasPrefix("note:") }
-    private var continuous: Bool { BronzeMIDITarget.all.first(where: { $0.id == target })?.continuous == true }
+    private var continuous: Bool { BronzeMIDITarget.available.first(where: { $0.id == target })?.continuous == true }
     private var canConfirm: Bool { note ? model.midiLearnNoteCandidate != nil : model.midiLearnCandidate != nil }
     var body: some View {
-        BronzeEditDialog(title: BronzeMIDITarget.all.first(where: { $0.id == target })?.name ?? "Mapeamento MIDI", height: continuous ? 480 : 310) {
+        BronzeEditDialog(title: BronzeMIDITarget.available.first(where: { $0.id == target })?.name ?? "Mapeamento MIDI", height: continuous ? 480 : 310) {
             VStack(spacing: 12) {
                 Text(note ? "NOTE" : "CC").font(.bronzeUI(25)).padding(12).background(Color.bronze.opacity(0.2)).clipShape(RoundedRectangle(cornerRadius: 8))
                 Text(note ? "Learn Note" : "Learn CC").font(.bronzeUI(18))
@@ -737,7 +815,7 @@ struct BronzeMIDILearnDialog: View {
                 .buttonStyle(BronzeDeckButtonStyle(palette: .green)).disabled(!canConfirm)
         }
         .onAppear {
-            if let map = model.midiSettings.controls[target] { minimum = map.minimum; maximum = map.maximum; inverted = map.inverted }
+            if let map = model.controlMapping(target) { minimum = map.minimum; maximum = map.maximum; inverted = map.inverted }
             model.beginMIDILearnDraft(target)
         }
         .onDisappear { model.cancelMIDILearnDraft() }
@@ -760,8 +838,8 @@ private struct BronzePlaylistMusicStyle: ButtonStyle {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .padding(.horizontal, 8)
             .background(LinearGradient(colors: Array(colors.prefix(2)), startPoint: .topLeading, endPoint: .bottomTrailing))
-            .clipShape(RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(selected ? Color(bronzeHex: 0x41ea77) : Color(bronzeHex: 0x65564c), lineWidth: 1.5).allowsHitTesting(false))
+            .clipShape(BronzeTheme.buttonShape)
+            .overlay(BronzeTheme.buttonShape.strokeBorder(selected ? Color(bronzeHex: 0x41ea77) : Color(bronzeHex: 0x65564c), lineWidth: 1.5).allowsHitTesting(false))
             .brightness(configuration.isPressed ? 0.12 : 0)
     }
 }

@@ -17,10 +17,7 @@ namespace hook_keys {
 // as nove vozes ao mesmo tempo; renderAdd soma as nove com o ganho de cada
 // drawbar aplicado por cima do ganho do módulo.
 //
-// As nove vozes são compartilhadas por todos os presets (carregadas uma
-// única vez no arranque do motor): são arquivos fixos, empacotados com o
-// app, não um timbre trocável da biblioteca — duplicar ~200 MB por preset
-// não faria sentido nenhum.
+// Os nove drawbars compartilham uma única instância entre os presets.
 class OrganModule final : public ModuleSynth {
 public:
   static constexpr std::size_t kDrawbarCount = 9;
@@ -36,6 +33,10 @@ public:
   // ordem 16', 5 1/3', 8', 4', 2 2/3', 2', 1 3/5', 1 1/3', 1'). Uma voz que
   // falhar em carregar fica muda, sem travar as outras oito.
   [[nodiscard]] bool loadVoice(std::size_t drawbarIndex, const char* utf8Path) noexcept;
+  std::shared_ptr<ProgressiveSamples> playBankVoice(std::size_t index, TinySoundFontModule& source) noexcept;
+  void unloadBankVoices() noexcept;
+  void collectRetired() noexcept;
+  bool sounding() const noexcept { return sounding_.load(std::memory_order_acquire); }
   // 0 (fechada) a 8 (toda puxada) — o mesmo valor que o drawbar mostra.
   void setDrawbarPosition(std::size_t drawbarIndex, std::uint8_t position) noexcept;
   void setModulationMode(std::uint8_t mode, float rateHz, float intensity = 1.0f) noexcept;
@@ -65,6 +66,8 @@ private:
   void settleDrawbarsBeforeFirstNote() noexcept;
 
   std::array<std::unique_ptr<TinySoundFontModule>, kDrawbarCount> voices_;
+  // Only the render thread owns this state, including while a drawbar is loading.
+  std::array<bool, 128> heldKeys_{};
   // Ganho linear por drawbar (0..1), lido no áudio a cada bloco.
   std::array<std::atomic<float>, kDrawbarCount> drawbarGain_{};
   // Suavização por amostra no callback; os buffers são pré-alocados.
@@ -72,7 +75,7 @@ private:
   float drawbarSmoothing_ = 0.0f;
   std::vector<float> voiceScratchLeft_;
   std::vector<float> voiceScratchRight_;
-  std::array<std::atomic<bool>, kDrawbarCount> voiceLoaded_{};
+  mutable std::atomic<bool> sounding_{false};
 };
 
 } // namespace hook_keys

@@ -95,6 +95,29 @@ bool TinySoundFontModule::copySoundFontFrom(const TinySoundFontModule& source) n
   return true;
 }
 
+bool TinySoundFontModule::prepareBankSource(const char* path, std::size_t budget) noexcept {
+  auto* source = hook_keys_tsf_open_partial(path, budget);
+  if (!source) return false;
+  if (shareable_) tsf_close(shareable_);
+  shareable_ = source;
+  return true;
+}
+
+std::shared_ptr<ProgressiveSamples> TinySoundFontModule::playBankSource(const TinySoundFontModule& source) noexcept {
+  collectRetiredSoundFonts();
+  auto* prepared = tsf_copy(source.shareable_);
+  if (!prepared) return {};
+  std::shared_ptr<ProgressiveSamples> pages;
+  try { pages = hook_keys_tsf_promote(prepared); } catch (...) {}
+  if (!pages || !configure(prepared)) { tsf_close(prepared); return {}; }
+  auto* shared = tsf_copy(prepared);
+  if (!shared) { tsf_close(prepared); return {}; }
+  if (shareable_) tsf_close(shareable_);
+  shareable_ = shared;
+  stage(prepared);
+  return pages;
+}
+
 void TinySoundFontModule::unload() noexcept {
   collectRetiredSoundFonts();
   if (shareable_ != nullptr) {
@@ -160,8 +183,8 @@ void TinySoundFontModule::beginBlock() noexcept {
       tsf_channel_note_off_all(active_, kChannel);
       if (!retired_.tryPush(active_)) deferredRetired_ = active_;
     }
-      active_ = prepared == unloadMarker() ? nullptr : prepared;
-      glide_ = {};
+    active_ = prepared == unloadMarker() ? nullptr : prepared;
+    glide_ = {};
     appliedEnvelopeGeneration_ = 0;
     if (active_ != nullptr) {
       tsf_set_no_velocity_sensitivity(active_, noVelocitySensitivity_ ? 1 : 0);

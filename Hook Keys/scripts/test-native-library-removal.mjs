@@ -7,6 +7,7 @@ if (process.platform !== 'darwin') { console.log('NATIVE_LIBRARY_REMOVAL_SKIP: S
 const source=fs.readFileSync(new URL('../ios/App/App/BronzeNativeAppModel.swift',import.meta.url),'utf8');
 const session=fs.readFileSync(new URL('../ios/App/App/BronzeNativeSession.swift',import.meta.url),'utf8');
 const methods=source.slice(source.indexOf('    func removeCatalogSounds('),source.indexOf('    func cancelCatalogDownload('));
+const envelope=session.slice(session.indexOf('struct BronzeEnvelope:'),session.indexOf('\nenum BronzeEQParameter:'));
 const start=session.indexOf('    static func validateSoundFontKey(');
 const validator=session.slice(start,session.indexOf('\n    }',start)+6);
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'bronze-remove-'));
@@ -14,7 +15,8 @@ const swift=`import Foundation
 struct Font: Equatable { var id: String }
 typealias UserSoundFont = Font
 struct BronzeCatalogSound { var id: String }
-struct Module { var soundFontKey: String?; var enabled = true }
+${envelope}
+struct Module { var soundFontKey: String?; var enabled = true; var envelope = BronzeEnvelope() }
 struct Preset { var modules: [Module]? }
 struct Workspace { var catalogDownloads: [String:String]?; var catalogInstalls: [String:String]? }
 enum BronzeSessionError: Error { case invalid }

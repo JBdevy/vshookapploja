@@ -1,23 +1,10 @@
 import SwiftUI
 import UIKit
-import Combine
 
 /// Shared native host for iPad/iPhone and macOS via Mac Catalyst.
 final class BronzeNativeHostingController: UIHostingController<BronzeNativeRootView> {
-    private var orientationSubscription: AnyCancellable?
-    private var authorized = false
-
     init() {
-        let account = BronzeNativeAccount()
-        super.init(rootView: BronzeNativeRootView(account: account))
-        orientationSubscription = account.$session
-            .map { $0 != nil }
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] authorized in
-                self?.authorized = authorized
-                self?.updateOrientation()
-            }
+        super.init(rootView: BronzeNativeRootView(account: BronzeNativeAccount()))
     }
 
     @MainActor required dynamic init?(coder aDecoder: NSCoder) {
@@ -25,33 +12,17 @@ final class BronzeNativeHostingController: UIHostingController<BronzeNativeRootV
     }
 
     override var prefersStatusBarHidden: Bool { true }
-    #if targetEnvironment(macCatalyst)
-    override var keyCommands: [UIKeyCommand]? {
-        guard !authorized, presentedViewController == nil else { return super.keyCommands }
-        let next = UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(moveLoginFocus(_:)))
-        let previous = UIKeyCommand(input: "\t", modifierFlags: [.shift], action: #selector(moveLoginFocus(_:)))
-        // Catalyst's default focus traversal can skip the SwiftUI SecureField.
-        next.wantsPriorityOverSystemBehavior = true
-        previous.wantsPriorityOverSystemBehavior = true
-        return (super.keyCommands ?? []) + [next, previous]
-    }
-
-    @objc private func moveLoginFocus(_ command: UIKeyCommand) {
-        NotificationCenter.default.post(name: .bronzeLoginFocusTraversal, object: nil,
-            userInfo: ["backwards": command.modifierFlags.contains(.shift)])
-    }
-    #endif
     override var shouldAutorotate: Bool { true }
     // Performance keys extend to the bottom edge. Give their touch-down priority
     // over the home gesture so the high-velocity region sounds immediately.
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
-        authorized ? [.bottom] : []
+        [.bottom]
     }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        authorized ? .landscape : .portrait
+        .landscape
     }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
-        authorized ? .landscapeRight : .portrait
+        .landscapeRight
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -75,8 +46,4 @@ final class BronzeNativeHostingController: UIHostingController<BronzeNativeRootV
         }
         #endif
     }
-}
-
-extension Notification.Name {
-    static let bronzeLoginFocusTraversal = Notification.Name("BronzeLoginFocusTraversal")
 }

@@ -5,6 +5,8 @@
 #include "hook_keys/OrganModule.hpp"
 #include "hook_keys/RealtimeCommandQueue.hpp"
 #include "hook_keys/TinySoundFontModule.hpp"
+#include "../src/ProgressiveSamples.hpp"
+#include "../../../JarasLive/Core/Include/EQAnalysis.hpp"
 
 #include <algorithm>
 #include <array>
@@ -127,12 +129,12 @@ void testGlobalTranspose() {
 void testModuleDualMonoOutputRouting() {
   StereoSignalSynth synth;
   hook_keys::HookKeysEngine::SynthModules modules{};
-  modules[0] = &synth;
+  modules[7] = &synth;
   hook_keys::HookKeysEngine engine(modules);
   hook_keys::ModuleConfig config;
   config.outputChannelStart = 2;
   config.outputChannelCount = 2;
-  expect(engine.setModuleConfig(0, config), "configure stereo module route on outputs 3+4");
+  expect(engine.setModuleConfig(7, config), "configure stereo module route on outputs 3+4");
 
   std::array<float, 8> output{};
   engine.renderInterleaved(output.data(), 2, 4);
@@ -140,7 +142,7 @@ void testModuleDualMonoOutputRouting() {
       "stereo keeps L on output 3 and R on output 4");
 
   config.outputDualMono = true;
-  expect(engine.setModuleConfig(0, config), "enable dual mono for the same module route");
+  expect(engine.setModuleConfig(7, config), "enable dual mono for the same module route");
   engine.renderInterleaved(output.data(), 2, 4);
   expect(std::abs(output[2] - 1.0f) < 0.0001f && std::abs(output[3] - 1.0f) < 0.0001f,
       "dual mono sends the uncompensated L+R sum to both outputs 3 and 4");
@@ -148,10 +150,33 @@ void testModuleDualMonoOutputRouting() {
   config.outputDualMono = false;
   config.outputChannelStart = 3;
   config.outputChannelCount = 1;
-  expect(engine.setModuleConfig(0, config), "configure an individual output 4 route");
+  expect(engine.setModuleConfig(7, config), "configure an individual output 4 route");
   engine.renderInterleaved(output.data(), 2, 4);
   expect(std::abs(output[3] - 0.5f) < 0.0001f,
       "an individual output always receives the L+R mono mix");
+}
+
+void testSampleModuleOutputTrim() {
+  for (const std::size_t index : {0, 1, 2, 3, 6, 7}) {
+    StereoSignalSynth reference;
+    hook_keys::HookKeysEngine::SynthModules modules{};
+    modules[index] = &reference;
+    hook_keys::HookKeysEngine engine(modules);
+    hook_keys::ModuleConfig config;
+    config.gainLinear = 0.25f;
+    expect(engine.setModuleConfig(index, config), "configure six-module trim measurement");
+    std::array<float, 2048> left{}, right{};
+    engine.render(left.data(), right.data(), left.size());
+    const float expectedDb = index < 4 ? 4.0f : 0.0f;
+    const auto measured = [](float sample, float input) { return 20.0f * std::log10(sample / input); };
+    expect(std::abs(measured(left.back(), 0.25f * 0.25f) - expectedDb) < 0.001f &&
+           std::abs(measured(right.back(), 0.75f * 0.25f) - expectedDb) < 0.001f,
+           "normal modules receive +4 dB in both planar channels; organ and synth stay at unity");
+    std::array<float, 64> stereo{};
+    engine.renderInterleaved(stereo.data(), stereo.size() / 2, 2);
+    expect(std::abs(stereo[0] - left.back()) < 0.00001f && std::abs(stereo[1] - right.back()) < 0.00001f,
+           "both output formats use the same module calibration");
+  }
 }
 
 void testPerModuleOutputLimiter() {
@@ -914,7 +939,7 @@ void testNativeRuntimeEffectPadsAndMidiChannel10() {
       "clearing the native mapping prevents a stale FX trigger");
 }
 
-void testNeutralRuntimeSoundFontPathPreservesEmbeddedEnvelope() {
+void testRuntimeSoundFontUsesConfiguredEnvelope() {
   constexpr std::size_t frames = 4096;
   constexpr std::size_t block = 128;
   const char* path = "third_party/TinySoundFont/examples/florestan-subset.sf2";
@@ -932,16 +957,51 @@ void testNeutralRuntimeSoundFontPathPreservesEmbeddedEnvelope() {
   runtime.render(actual[0].data(), actual[1].data(), frames);
 
   hook_keys::TinySoundFontModule reference(48000.0, block);
-  reference.useEmbeddedVolumeEnvelope();
-  expect(reference.loadFromFile(path), "neutral SF2 path loads its embedded-envelope reference");
+  reference.setVolumeEnvelope(0.0f, 15000.0f, 25000.0f, 300.0f);
+  expect(reference.loadFromFile(path), "neutral SF2 path loads the configured envelope reference");
   reference.beginBlock();
   reference.noteOn(60, 127);
   std::array<std::vector<float>, 2> expected{
       std::vector<float>(frames), std::vector<float>(frames)};
   reference.renderAdd(expected[0].data(), expected[1].data(), frames, 1.0f);
 
+  for (auto& channel : expected) for (auto& sample : channel) sample *= std::pow(10.0f, 4.0f / 20.0f);
   expect(actual == expected,
-      "module 1 with every processor neutral reaches the output without hidden envelope or effects");
+      "module 1 with every processor neutral reaches the output with the exact envelope configured in the UI");
+}
+
+void testSoundFontReleaseDuration() {
+  constexpr int sampleRate = 48000;
+  constexpr std::size_t block = 64;
+  auto lastAudibleFrame = [&](float releaseMs) {
+    hook_keys::TinySoundFontModule instrument(sampleRate, block);
+    expect(instrument.loadFromFile("third_party/TinySoundFont/examples/florestan-subset.sf2"),
+           "load SF2 for release timing");
+    instrument.setVolumeEnvelope(0.0f, 15000.0f, 25000.0f, releaseMs);
+    instrument.beginBlock();
+    instrument.noteOn(60, 80);
+    std::array<float, block> left{}, right{};
+    const auto render = [&] {
+      left.fill(0.0f);
+      right.fill(0.0f);
+      instrument.renderAdd(left.data(), right.data(), block, 1.0f);
+    };
+    for (int i = 0; i < 100; ++i) render();
+    instrument.noteOff(60);
+    int last = -1;
+    for (int start = 0; start < sampleRate / 2; start += block) {
+      render();
+      for (std::size_t i = 0; i < block; ++i) {
+        if (std::max(std::abs(left[i]), std::abs(right[i])) > 0.00001f)
+          last = start + static_cast<int>(i);
+      }
+    }
+    return last;
+  };
+  const int at300 = lastAudibleFrame(300.0f);
+  const int at310 = lastAudibleFrame(310.0f);
+  expect(at300 > sampleRate / 4 && at310 > at300,
+         "increasing SF2 Release from 300 to 310 ms lengthens the audible note tail");
 }
 
 void testGmDrumPerNoteZeroRelease() {
@@ -1073,6 +1133,24 @@ void testDryOrganPreservesItsSoundFontVoice() {
       "dry Organ adds no hidden click, envelope or first-note drawbar fade to the SF2 voice");
 }
 
+void testLateOrganDrawbarHonorsNoteOff() {
+  for (bool released : {false, true}) {
+    hook_keys::OrganModule organ(48000, 128);
+    organ.setDrawbarPosition(0, 8);
+    organ.noteOn(60, 90);
+    if (released) organ.noteOff(60);
+    expect(organ.loadVoice(0, "assets/hook-b3/drawbar-0.sf2"), "stage a late Organ drawbar");
+    bool heard = false;
+    for (int block = 0; block < 64; ++block) {
+      organ.beginBlock();
+      std::array<float, 128> left{}, right{};
+      organ.renderAdd(left.data(), right.data(), left.size(), 1.0f);
+      heard |= std::any_of(left.begin(), left.end(), [](float x) { return x != 0.0f; });
+    }
+    expect(heard != released, "only a still-held key sounds after the Organ drawbar arrives");
+  }
+}
+
 void testOrganEnvelopeAndPermanentNoSens() {
   const auto render = [](float attackMs, std::uint8_t velocity) {
     hook_keys::OrganModule organ(48000.0, 256);
@@ -1100,26 +1178,64 @@ void testOrganEnvelopeAndPermanentNoSens() {
       "Organ forwards its Attack envelope to every drawbar voice");
 }
 
-void testCompatibilityBlocksCc7() {
-  hook_keys::NativeEngineRuntime actual(48000, 128), reference(48000, 128);
-  hook_keys::ModuleConfig module;
-  module.midiInputSlot = 0;
-  for (auto* runtime : {&actual, &reference}) {
-    expect(runtime->loadSoundFont(0, "third_party/TinySoundFont/examples/florestan-subset.sf2"), "CC7 test loads SF2");
-    expect(runtime->setModuleConfig(0, module), "CC7 test configures SF2");
+void testExternalMidiControllersDoNotOverrideSoundFontParameters() {
+  for (bool compatibility : {false, true}) {
+    hook_keys::NativeEngineRuntime actual(48000, 128), reference(48000, 128);
+    hook_keys::ModuleConfig module;
+    module.midiInputSlot = 0;
+    for (auto* runtime : {&actual, &reference}) {
+      runtime->setCompatibilityMode(compatibility);
+      expect(runtime->loadSoundFont(0, "third_party/TinySoundFont/examples/florestan-subset.sf2"), "load SF2 for external CCs");
+      expect(runtime->setModuleConfig(0, module), "configure SF2 for external CCs");
+      expect(runtime->sendMidi(0, 0x90, 60, 110), "start reference note");
+    }
+    std::array<float, 128 * 2> audio{}, expected{};
+    for (int controller = 0; controller < 128; ++controller) {
+      if (controller == 1 || controller == 64) continue;
+      for (int value : {0, 127}) {
+        expect(actual.sendMidi(0, 0xb0, controller, value), "receive unmapped external CC");
+        actual.renderInterleaved(audio.data(), 128, 2);
+        reference.renderInterleaved(expected.data(), 128, 2);
+        expect(audio == expected, "unmapped CC leaves both channels of a held note unchanged");
+      }
+    }
+    for (auto* runtime : {&actual, &reference}) {
+      expect(runtime->sendMidi(0, 0x90, 67, 110), "trigger a new note after the CC sweep");
+    }
+    actual.renderInterleaved(audio.data(), 128, 2);
+    reference.renderInterleaved(expected.data(), 128, 2);
+    expect(audio == expected, "unmapped CCs leave the next note unchanged too");
+    expect(std::any_of(audio.begin(), audio.end(), [](float sample) { return std::abs(sample) > 0.00001f; }), "the reference timbre is audible");
   }
-  actual.setCompatibilityMode(true);
-  expect(actual.sendMidi(0, 0xb0, 7, 0), "blocked CC7 is safely discarded");
-  for (auto* runtime : {&actual, &reference}) expect(runtime->sendMidi(0, 0x90, 60, 127), "CC7 test note on");
-  std::array<float, 512 * 2> audio{}, expected{};
-  actual.renderInterleaved(audio.data(), 512, 2);
-  reference.renderInterleaved(expected.data(), 512, 2);
-  expect(audio == expected, "compatibility blocks CC7 before internal SF2 channel volume changes");
-  expect(std::any_of(audio.begin(), audio.end(), [](float sample) { return std::abs(sample) > 0.00001f; }), "CC7 did not mute the SF2");
-  actual.setCompatibilityMode(false);
-  expect(actual.sendMidi(0, 0xb0, 7, 0), "CC7 is accepted when compatibility is off");
-  for (int block = 0; block < 4; ++block) actual.renderInterleaved(audio.data(), 512, 2);
-  expect(std::all_of(audio.begin(), audio.end(), [](float sample) { return std::abs(sample) < 0.00001f; }), "normal MIDI CC7 remains functional outside compatibility mode");
+}
+
+void testExternalWheelAndSustainWorkWithoutLearn() {
+  auto render = [](bool compatibility, int controller, int value) {
+    hook_keys::NativeEngineRuntime runtime(48000, 128);
+    runtime.setCompatibilityMode(compatibility);
+    expect(runtime.loadSoundFont(0, "third_party/TinySoundFont/examples/florestan-subset.sf2"), "load SF2 for wheel and pedal");
+    hook_keys::ModuleConfig module;
+    module.midiInputSlot = 0;
+    expect(runtime.setModuleConfig(0, module), "route physical MIDI to module");
+    expect(runtime.setModuleModulationMode(0, 1, 6.0f), "assign the wheel to pitch modulation");
+    expect(runtime.setModuleEnvelope(0, 0, 1000, 1000, 8), "use a short key release for the pedal test");
+    expect(runtime.sendMidi(0, 0xb0, controller, value), "send physical controller");
+    expect(runtime.sendMidi(0, 0x90, 60, 110), "press key");
+    std::vector<float> stereo(8192 * 2);
+    runtime.renderInterleaved(stereo.data(), 4096, 2);
+    expect(runtime.sendMidi(0, 0x80, 60, 0), "release key");
+    runtime.renderInterleaved(stereo.data() + 4096 * 2, 4096, 2);
+    return stereo;
+  };
+  for (bool compatibility : {false, true}) {
+    const auto wheelOff = render(compatibility, 1, 0), wheelOn = render(compatibility, 1, 127);
+    expect(!std::equal(wheelOff.begin(), wheelOff.begin() + 4096 * 2, wheelOn.begin()),
+        "CC1 changes the sound while the key is held without a Learn mapping");
+    const auto pedalUp = render(compatibility, 64, 0), pedalDown = render(compatibility, 64, 127);
+    expect(std::equal(pedalUp.begin(), pedalUp.begin() + 4096 * 2, pedalDown.begin()) &&
+           !std::equal(pedalUp.begin() + 4096 * 2, pedalUp.end(), pedalDown.begin() + 4096 * 2),
+        "CC64 sustains the released note without changing the key attack or requiring Learn");
+  }
 }
 
 void testSharedSoundFontEnvelopeIsolation() {
@@ -1154,14 +1270,14 @@ void testIndependentPresetTails() {
   oldEffects.delay.delayMs = 45.0f;
   oldEffects.reverb.enabled = true;
   oldEffects.reverb.mix = 0.15f;
-  hook_keys::AnalogSynthConfig oldSynth;
-  oldSynth.voiceMode = 0;
-  oldSynth.oscillator1 = 0;
-  oldSynth.oscillator2Enabled = false;
-  oldSynth.oscillator3Enabled = false;
-  oldSynth.glideMs = 0;
-  oldSynth.filterEnvelope = 0;
-  oldSynth.releaseMs = 350;
+  hook_keys::CatSynthSettings oldSynth;
+  oldSynth.patch[hook_keys::CatSynth::mono] = 0;
+  oldSynth.patch[hook_keys::CatSynth::wave1] = 0;
+  oldSynth.patch[hook_keys::CatSynth::level2] = 0;
+  oldSynth.patch[hook_keys::CatSynth::level3] = 0;
+  oldSynth.patch[hook_keys::CatSynth::glide] = 0;
+  oldSynth.patch[hook_keys::CatSynth::envelopeAmount] = 0;
+  oldSynth.patch[hook_keys::CatSynth::release] = 0.35f;
   for (auto* runtime : {&actual, &previous}) {
     expect(runtime->loadSoundFont(0, "third_party/TinySoundFont/examples/florestan-subset.sf2"), "preset test loads shared SF2");
     expect(runtime->setModuleConfig(0, oldModule), "old SF2 config");
@@ -1192,13 +1308,13 @@ void testIndependentPresetTails() {
   newModule.octaveShift = 1;
   newModule.sustainInputEnabled = false;
   newModule.gainLinear = 0.2f;
-  hook_keys::AnalogSynthConfig newSynth = oldSynth;
-  newSynth.oscillator1 = 2;
-  newSynth.oscillator2Enabled = true;
-  newSynth.oscillator2Volume = 0.3f;
-  newSynth.attackMs = 15;
-  newSynth.filterCutoffHz = 350;
-  newSynth.releaseMs = 12;
+  hook_keys::CatSynthSettings newSynth = oldSynth;
+  newSynth.patch[hook_keys::CatSynth::wave1] = 2;
+  newSynth.patch[hook_keys::CatSynth::level2] = 1;
+  newSynth.patch[hook_keys::CatSynth::level2] = 0.3f;
+  newSynth.patch[hook_keys::CatSynth::attack] = 0.015f;
+  newSynth.patch[hook_keys::CatSynth::cutoff] = 350;
+  newSynth.patch[hook_keys::CatSynth::release] = 0.012f;
   // Current reference starts with the same samples but entirely separate
   // voices. Actual transition cloned the bank without rereading the SF2.
   expect(current.loadSoundFont(0, "third_party/TinySoundFont/examples/florestan-subset.sf2"), "new reference loads same SF2");
@@ -1240,10 +1356,10 @@ void testCancelledNativePresetLeavesCurrentAudioUntouched() {
   hook_keys::NativeEngineRuntime actual(48000, 128), reference(48000, 128);
   hook_keys::ModuleConfig config;
   config.gainLinear = 0.15f;
-  hook_keys::AnalogSynthConfig synth;
-  synth.oscillator1 = 0;
-  synth.oscillator2Enabled = synth.oscillator3Enabled = false;
-  synth.voiceMode = 0;
+  hook_keys::CatSynthSettings synth;
+  synth.patch[hook_keys::CatSynth::wave1] = 0;
+  synth.patch[hook_keys::CatSynth::level2] = synth.patch[hook_keys::CatSynth::level3] = 0;
+  synth.patch[hook_keys::CatSynth::mono] = 0;
   for (auto* runtime : {&actual, &reference}) {
     expect(runtime->setModuleConfig(7, config), "enable test synth");
     expect(runtime->setSynthConfig(synth), "configure test synth");
@@ -1277,6 +1393,92 @@ void testCancelledNativePresetLeavesCurrentAudioUntouched() {
   compare();
 }
 
+void testProgressiveBankPlayback() {
+  using hook_keys::TinySoundFontModule;
+  const char* path = "assets/hook-b3/drawbar-2.sf2";
+  TinySoundFontModule bank(48000, 128), live(48000,128), reference(48000,128);
+  expect(bank.prepareBankSource(path, 64 * 1024), "partial bank reads a real packaged instrument");
+  const auto standby = bank.sampleBytes();
+  expect(standby > 0 && standby <= 64 * 1024, "standby PCM is bounded");
+  auto pages = live.playBankSource(bank);
+  expect(pages && live.sampleBytes() == standby, "selection initially borrows only standby PCM");
+  while (pages->fillStep()) {}
+  expect(reference.loadFromFile(path), "open reference with the complete decoder");
+  expect(bank.sampleBytes() == standby && live.sampleBytes() >= reference.sampleBytes(),
+      "completing live instrument does not grow standby source");
+  live.beginBlock(); reference.beginBlock();
+  live.noteOn(60, 110); reference.noteOn(60, 110);
+  bool audible = false;
+  for (int i = 0; i < 800; ++i) {
+    std::array<float,128> a{}, b{}, c{}, d{};
+    live.renderAdd(a.data(), b.data(), 128, 1);
+    reference.renderAdd(c.data(), d.data(), 128, 1);
+    expect(a == c && b == d, "paged playback matches full SF2 including loops and page boundaries");
+    audible |= std::any_of(a.begin(), a.end(), [](float x) { return x != 0; });
+  }
+  expect(audible, "reference comparison includes sounding PCM");
+  std::cout << "Standby PCM " << standby << " bytes, full instrument " << reference.sampleBytes() << " bytes\n";
+
+  TinySoundFontModule cold(48000,128), late(48000,128);
+  expect(cold.prepareBankSource(path, 0), "stage metadata without PCM");
+  for (bool release : {true,false}) {
+    auto fill = late.playBankSource(cold);
+    late.beginBlock(); late.noteOn(60, 110);
+    std::array<float,128> l{}, r{};
+    late.renderAdd(l.data(), r.data(), 128, 1);
+    expect(std::all_of(l.begin(), l.end(), [](float x){ return x == 0; }), "unavailable attack stays silent");
+    if (release) late.noteOff(60);
+    while (fill->fillStep()) {}
+    bool heard = false;
+    for (int i = 0; i < 32; ++i) {
+      l.fill(0); r.fill(0); late.renderAdd(l.data(),r.data(),128,1);
+      heard |= std::any_of(l.begin(), l.end(), [](float x){ return x != 0; });
+    }
+    expect(heard == !release, "only keys still held sound when their PCM becomes ready");
+  }
+}
+
+void testStandbyC1ThroughC5() {
+  using hook_keys::TinySoundFontModule;
+  const char* path = "assets/hook-b3/drawbar-2.sf2";
+  TinySoundFontModule bank(48000, 128), full(48000, 128);
+  expect(bank.prepareBankSource(path, 256 * 1024), "prepare standby note range");
+  expect(full.loadFromFile(path), "load complete reference for standby keys");
+
+  for (int key = 36; key <= 84; ++key) {
+    TinySoundFontModule active(48000, 128), reference(48000, 128);
+    auto pages = active.playBankSource(bank);
+    expect(pages != nullptr && reference.copySoundFontFrom(full), "activate both instruments");
+    active.beginBlock();
+    reference.beginBlock();
+    active.noteOn(key, 110);
+    reference.noteOn(key, 110);
+    std::array<float, 128> left{}, right{}, refLeft{}, refRight{};
+    bool heard = false;
+    for (int block = 0; block < 4; ++block) {
+      left.fill(0); right.fill(0); refLeft.fill(0); refRight.fill(0);
+      active.renderAdd(left.data(), right.data(), 128, 1);
+      reference.renderAdd(refLeft.data(), refRight.data(), 128, 1);
+      expect(left == refLeft && right == refRight, "each C1-C5 note starts with the full instrument's attack");
+      heard |= std::any_of(left.begin(), left.end(), [](float x) { return x != 0; });
+    }
+    expect(heard, "each C1-C5 note sounds before background completion");
+  }
+  TinySoundFontModule active(48000, 128);
+  auto pages = active.playBankSource(bank);
+  expect(pages != nullptr, "activate source for out-of-range note");
+  active.beginBlock();
+  active.noteOn(85, 110);
+  std::array<float, 128> left{}, right{};
+  active.renderAdd(left.data(), right.data(), 128, 1);
+  expect(std::all_of(left.begin(), left.end(), [](float x) { return x == 0; }),
+      "the independent sample above C5 waits for selection");
+  while (pages->fillStep()) {}
+  for (int i = 0; i < 8; ++i) active.renderAdd(left.data(), right.data(), 128, 1);
+  expect(std::any_of(left.begin(), left.end(), [](float x) { return x != 0; }),
+      "held out-of-range key sounds once the active instrument fills");
+}
+
 void testPresetSoundFontWarmupIsBoundedAndReused() {
   namespace fs = std::filesystem;
   const auto root = fs::temp_directory_path() / ("bronze-warm-" +
@@ -1291,7 +1493,7 @@ void testPresetSoundFontWarmupIsBoundedAndReused() {
   runtime.setSeamlessPresetSwitching(true, budget);
   expect(runtime.preloadSoundFont(a.string().c_str()), "prepare first preset before touch");
   expect(runtime.preloadSoundFont(b.string().c_str()), "prepare second preset within the shared sample budget");
-  expect(!runtime.preloadSoundFont(c.string().c_str()), "optional warm-up cannot evict ready presets to load a third bank");
+  expect(runtime.preloadSoundFont(c.string().c_str()), "three partial timbres fit the budget of two full SF2s");
   std::array<float, 256> silence{};
   runtime.renderInterleaved(silence.data(), 128, 2);
   expect(std::all_of(silence.begin(), silence.end(), [](float v) { return v == 0; }), "warm-up does not activate any module");
@@ -1328,10 +1530,10 @@ void testDeferredNativePresetEffectsMatchPreparedTransition() {
       hook_keys::ModuleConfig module;
       module.gainLinear = 0.1f;
       expect(runtime->setModulePerformance(7, module), "configure target synth route");
-      hook_keys::AnalogSynthConfig synth;
-      synth.oscillator1 = 0;
-      synth.oscillator2Enabled = synth.oscillator3Enabled = false;
-      synth.releaseMs = 400;
+      hook_keys::CatSynthSettings synth;
+      synth.patch[hook_keys::CatSynth::wave1] = 0;
+      synth.patch[hook_keys::CatSynth::level2] = synth.patch[hook_keys::CatSynth::level3] = 0;
+      synth.patch[hook_keys::CatSynth::release] = 0.4f;
       expect(runtime->setSynthConfig(synth), "configure target synth");
       expect(runtime->setModuleReverb(7, preset != 1, preset == 2 ? 3 : 2, 0.4f, preset == 2 ? 0.4f : 1.0f),
           "prepare only the target reverb, including bypass and a different tail");
@@ -1865,10 +2067,10 @@ void testNativeEqualizerEditsPreserveOtherEffects() {
   module.effects.delay.delayMs = 80;
   module.effects.chorus.enabled = true;
   module.effects.chorus.mix = 0.1f;
-  hook_keys::AnalogSynthConfig synth;
-  synth.voiceMode = 0;
-  synth.oscillator1 = 0;
-  synth.oscillator2Enabled = synth.oscillator3Enabled = false;
+  hook_keys::CatSynthSettings synth;
+  synth.patch[hook_keys::CatSynth::mono] = 0;
+  synth.patch[hook_keys::CatSynth::wave1] = 0;
+  synth.patch[hook_keys::CatSynth::level2] = synth.patch[hook_keys::CatSynth::level3] = 0;
   for (auto* runtime : {&actual, &reference}) {
     const auto* sf2 = "third_party/TinySoundFont/examples/florestan-subset.sf2";
     if (moduleIndex == 0) expect(runtime->loadSoundFont(0, sf2), "load SF2 for dedicated EQ test");
@@ -2006,9 +2208,9 @@ void testNativeReverbEditsPreserveOtherEffects() {
     module.effects.delay.enabled = true;
     module.effects.delay.mix = 0.1f;
     module.effects.delay.delayMs = 80;
-    hook_keys::AnalogSynthConfig synth;
-    synth.voiceMode = 0;
-    synth.oscillator2Enabled = synth.oscillator3Enabled = false;
+    hook_keys::CatSynthSettings synth;
+    synth.patch[hook_keys::CatSynth::mono] = 0;
+    synth.patch[hook_keys::CatSynth::level2] = synth.patch[hook_keys::CatSynth::level3] = 0;
     for (auto* runtime : {&actual, &reference}) {
       const auto* sf2 = "third_party/TinySoundFont/examples/florestan-subset.sf2";
       if (moduleIndex == 0) expect(runtime->loadSoundFont(0, sf2), "load SF2 for native reverb test");
@@ -2904,6 +3106,53 @@ void testIndependentOscillatorVolumes() {
       "volume gains clamp to zero through unity");
 }
 
+void testContinuousEffectEditsWithAudio() {
+  constexpr double frequency = 997.0;
+  for (const double rate : {44100.0, 48000.0}) {
+    hook_keys::ModuleEffects bypassed, compressed;
+    bypassed.prepare(rate);
+    compressed.prepare(rate);
+    hook_keys::ModuleEffectsConfig idleConfig, activeConfig;
+    activeConfig.compressor.enabled = true;
+    activeConfig.compressor.ratio = 1.0f;
+    compressed.setConfig(activeConfig, 120.0f);
+    std::array<float, 128> dry{}, left{}, right{};
+    float previousGain = 1.0f;
+    float greatestStep = 0.0f;
+    for (int block = 0; block < 40; ++block) {
+      for (std::size_t frame = 0; frame < dry.size(); ++frame) {
+        const auto t = (block * dry.size() + frame) / rate;
+        dry[frame] = static_cast<float>(0.2 * std::cos(6.283185307179586 * frequency * t));
+      }
+      const float mix = block % 2 == 0 ? 1.0f : 0.0f;
+      idleConfig.delay.mix = mix;
+      idleConfig.chorus.depth = mix;
+      idleConfig.compressor.outputGainDb = mix * 12.0f;
+      idleConfig.rotary.mix = mix;
+      idleConfig.autoFader.depthDb = mix * 12.0f;
+      idleConfig.tranceGate.swing = mix * 0.5f;
+      idleConfig.loFi.vinylEnabled = mix > 0;
+      idleConfig.reverb.tail = mix > 0 ? 0.25f : 1.0f;
+      bypassed.setConfig(idleConfig, 120.0f);
+      left = right = dry;
+      bypassed.process(left.data(), right.data(), left.size());
+      expect(left == dry && right == dry, "editing bypassed controls leaves live audio unchanged");
+
+      activeConfig.compressor.outputGainDb = mix > 0 ? 6.0f : -18.0f;
+      compressed.setConfig(activeConfig, 120.0f);
+      left = right = dry;
+      compressed.process(left.data(), right.data(), left.size());
+      for (std::size_t frame = 0; frame < left.size(); ++frame) {
+        if (std::abs(dry[frame]) < 0.002f) continue;
+        const auto gain = left[frame] / dry[frame];
+        greatestStep = std::max(greatestStep, std::abs(gain - previousGain));
+        previousGain = gain;
+      }
+    }
+    expect(greatestStep < 0.015f, "rapid compressor gain edits are continuous on a playing tone");
+  }
+}
+
 void testEffectParametersDoNotClickOnChange() {
   hook_keys::ModuleEffects effects;
   effects.prepare(48000.0);
@@ -3159,6 +3408,43 @@ void testRotaryLeslieAmplitudeModulation() {
   };
   expect(monoEnvelopeVariation(2, 0.85f) > 0.25, "Leslie Fast: horn tremolo pulses the treble even in mono");
   expect(monoEnvelopeVariation(2, 0.0f) < 0.02, "Depth zero removes the Leslie tremolo");
+}
+
+// The organ radiates high harmonics through a more directional horn, while
+// the broad bass rotor keeps the fundamental present throughout a turn.
+void testOrganRotaryDirectivity() {
+  const auto sweepDb = [](double frequency, float depth) {
+    constexpr double rate = 48000.0;
+    constexpr std::size_t block = 240; // Whole periods of all three test tones.
+    hook_keys::ModuleEffects effects;
+    effects.prepare(rate, true);
+    hook_keys::ModuleEffectsConfig config;
+    config.rotary = {true, 2, 0.67f, 6.2f, 0.1f, depth, 1.0f};
+    config.rotary.dopplerEnabled = false;
+    effects.setConfig(config, 120);
+    std::array<float, block> left{}, right{};
+    double lowest = 1.0, highest = 0.0;
+    for (std::size_t n = 0; n < 400; ++n) {
+      for (std::size_t i = 0; i < block; ++i) {
+        const auto phase = (n * block + i) * frequency * 6.283185307179586 / rate;
+        left[i] = right[i] = static_cast<float>(0.15 * std::sin(phase));
+      }
+      effects.process(left.data(), right.data(), block);
+      if (n < 200) continue;
+      double power = 0.0;
+      for (float value : left) power += value * value;
+      power /= block;
+      lowest = std::min(lowest, power);
+      highest = std::max(highest, power);
+    }
+    return 10.0 * std::log10(highest / lowest);
+  };
+  const auto bass = sweepDb(200, 1.0f);
+  const auto body = sweepDb(800, 1.0f);
+  const auto treble = sweepDb(4000, 1.0f);
+  expect(bass > 1.0 && body > bass && treble > body + 1.0,
+      "organ rotation changes the colour of harmonics more than the bass fundamental");
+  expect(sweepDb(4000, 0.0f) < 0.1, "depth zero leaves a steady sustained organ tone");
 }
 
 // Ligar ou editar o EQ precisa preservar o estado do Rotary. Esta é a mesma
@@ -3633,6 +3919,65 @@ void testModWheelWithZeroDepth() {
 
 // Tocar a mesma nota de novo enquanto o release ainda soa era um tick: a fase
 // do oscilador voltava a zero e o envelope saltava para o maximo.
+// Check the waveform on both sides of an actual note event at different oscillator phases.
+void testBronzeSynthFactoryPolyphony() {
+  using Synth = hook_keys::CatSynth;
+  Synth synth(48000);
+  auto patch = Synth::factory(0);
+  patch[Synth::mono] = 0;
+  synth.configure(patch);
+  synth.beginBlock();
+  for (unsigned key = 32; key < 96; ++key) synth.midi(0x90, key, 100);
+  std::array<float, 128> samples{};
+  synth.render(samples.data(), nullptr, samples.size());
+  for (unsigned key = 32; key < 96; ++key)
+    expect(synth.keyIsActive(key), "Bronze Synth can sustain all 64 factory voices");
+}
+
+void testBronzeSynthMonoNoteChanges() {
+  using Synth = hook_keys::CatSynth;
+  enum class Change { legato, returnToHeld, duringRelease, stolen };
+  auto patch = Synth::factory(0);
+  patch[Synth::wave1] = patch[Synth::tune1] = patch[Synth::fine1] = 0;
+  patch[Synth::level1] = patch[Synth::volume] = patch[Synth::sustain] = 1;
+  patch[Synth::level2] = patch[Synth::level3] = patch[Synth::noise] = 0;
+  patch[Synth::glide] = patch[Synth::drive] = patch[Synth::lfoPitch] = 0;
+  patch[Synth::envelopeAmount] = patch[Synth::lfoFilter] = 0;
+  patch[Synth::cutoff] = 5000;
+  patch[Synth::attack] = .001f;
+  patch[Synth::release] = .12f;
+  patch[Synth::mono] = 1;
+  for (const int rate : {44100, 48000, 96000}) {
+    for (auto change : {Change::legato, Change::returnToHeld, Change::duringRelease, Change::stolen}) {
+      for (unsigned phase = 0; phase < 140; phase += 5) {
+        Synth synth(rate);
+        synth.configure(patch);
+        synth.beginBlock();
+        synth.midi(0x90, 48, 110);
+        if (change == Change::returnToHeld) synth.midi(0x90, 52, 25);
+        if (change == Change::duringRelease) {
+          std::array<float, 512> attack{};
+          synth.render(attack.data(), nullptr, attack.size());
+          synth.midi(0x80, 48, 0);
+        }
+        std::array<float, 544> previous{};
+        const unsigned frames = 400 + phase;
+        synth.render(previous.data(), nullptr, frames);
+        const unsigned expectedKey = change == Change::returnToHeld ? 48 : 55;
+        if (change == Change::stolen) synth.stealKey(48);
+        if (change == Change::returnToHeld) synth.midi(0x80, 52, 0);
+        else synth.midi(0x90, 55, 24);
+        std::array<float, 512> next{};
+        synth.render(next.data(), nullptr, next.size());
+        expect(synth.keyIsActive(expectedKey), "mono change activates the intended key");
+        expect(std::abs(next.front() - previous[frames - 1]) < .01f, "mono note change has no amplitude step");
+        expect(std::any_of(next.begin() + 300, next.end(), [](float v) { return std::abs(v) > .005f; }),
+               "the new mono note continues sounding after the transition");
+      }
+    }
+  }
+}
+
 void testSynthRetriggerHasNoClick() {
   const auto largestStep = [](const std::vector<float>& samples, std::size_t from, std::size_t to) {
     double largest = 0.0;
@@ -3924,6 +4269,96 @@ void testOutputBoost() {
       "Master limiter holds the summed bus at -0.2dBFS");
 }
 
+void testPostEqSpectrum() {
+  using hook_keys::EqSpectrum;
+  constexpr double rate = 48000.0;
+  constexpr double toneHz = 937.5; // FFT bin 40.
+  EqSpectrum tap;
+  hook_keys::ModuleEffects effects;
+  effects.prepare(rate);
+  hook_keys::ModuleEffectsConfig config{};
+  config.equalizer.enabled = false;
+  effects.setConfig(config, 120);
+  std::array<float, 128> left{}, right{};
+  catlive::analysis::Capture reference(rate);
+  reference.addReader();
+  const auto measure = [&](int module, std::size_t frames = EqSpectrum::frames, double hz = 937.5) {
+    for (std::size_t first = 0; first < frames; first += left.size()) {
+      expect(tap.captureModule() == module, "only the selected module is tapped");
+      for (std::size_t i = 0; i < left.size(); ++i) {
+        left[i] = 0.5f * std::sin((first + i) * 6.283185307179586 * hz / rate);
+        right[i] = -left[i]; // Stereo channels must not cancel in the analyzer.
+      }
+      reference.begin(left.data(), right.data(), static_cast<int>(left.size()));
+      effects.process(left.data(), right.data(), left.size(), false, &tap);
+      reference.finish(left.data(), right.data());
+    }
+    return tap.read(module, rate);
+  };
+  expect(tap.captureModule() == -1, "no spectrum work before the EQ opens");
+  (void)tap.read(2, rate);
+  const auto levels = measure(2);
+  const auto peak = std::max_element(levels.begin(), levels.begin() + EqSpectrum::bandCount);
+  const double center = 20 * std::pow(1000.0, double(peak - levels.begin()) / (EqSpectrum::bandCount - 1));
+  expect(std::abs(center - toneHz) < 45, "RTA locates a known frequency");
+  expect(*peak > 0.4f, "opposite-phase stereo still has energy");
+  catlive::analysis::Frame sample;
+  expect(reference.read(sample), "CatLive reference captured the same note");
+  catlive::analysis::Analyzer expectedAnalyzer;
+  const auto expectedTrace = expectedAnalyzer.analyze(&sample, 1);
+  const auto normalize = [](float db) { return std::clamp((db + 96.f) / 102.f, 0.f, 1.f); };
+  for (std::size_t i = 0; i < EqSpectrum::bandCount; ++i) {
+    expect(std::abs(levels[i] - normalize(expectedTrace.input[i])) < 0.00001f &&
+           std::abs(levels[i + EqSpectrum::bandCount] - normalize(expectedTrace.output[i])) < 0.00001f,
+           "every pre/post EQ bin matches the CatLive analyzer");
+  }
+  // A delayed UI poll still displays the FFT. Both traces decay in dB per
+  // second and a new note rises on the first complete window.
+  const auto beforeQuiet = std::chrono::steady_clock::now();
+  expect(tap.captureModule() == 2, "next window is armed");
+  tap.append(nullptr, nullptr, EqSpectrum::frames);
+  std::this_thread::sleep_for(std::chrono::milliseconds(110));
+  const auto quiet = tap.read(2, rate);
+  const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - beforeQuiet).count();
+  const auto bin = static_cast<std::size_t>(peak - levels.begin());
+  // The native release operates before the two smoothing passes. Quiet bins
+  // near the noise floor therefore change the displayed slope near a peak.
+  const auto quietReference = expectedAnalyzer.analyze(nullptr, 0, elapsed);
+  expect(quiet[bin] < levels[bin], "the displayed note falls during silence");
+  for (std::size_t i = 0; i < EqSpectrum::bandCount; ++i) {
+    expect(std::abs(quiet[i] - normalize(quietReference.input[i])) < 0.0065f &&
+           std::abs(quiet[i + EqSpectrum::bandCount] - normalize(quietReference.output[i])) < 0.0065f,
+           "RTA release matches the smoothed native EQ at 72 dB/s");
+  }
+  const auto attack = measure(2);
+  expect(std::abs(attack[bin] - levels[bin]) < 0.001f, "RTA responds immediately to the next attack");
+  const auto rolling = measure(2, 1024, toneHz * 2);
+  const auto upper = static_cast<std::size_t>(std::round(std::log(toneHz * 2 / 20) /
+                                    std::log(1000.0) * (EqSpectrum::bandCount - 1)));
+  expect(rolling[upper] > attack[upper] + 0.15f, "the next UI tick sees new audio inside an overlapping FFT window");
+  config.equalizer.enabled = true;
+  for (auto& band : config.equalizer.bands) band.enabled = false;
+  config.equalizer.bands[0] = {true, hook_keys::EqBandType::highCut, 120.0f, 0.0f, 0.7071f, 2};
+  effects.setConfig(config, 120);
+  (void)measure(2);
+  (void)tap.read(-1, rate);
+  (void)tap.read(2, rate);
+  const auto filtered = measure(2);
+  expect(std::abs(filtered[peak - levels.begin()] - *peak) < 0.001f, "pre-EQ spectrum is independent of the filter");
+  expect(filtered[EqSpectrum::bandCount + (peak - levels.begin())] < *peak - 0.32f, "the spectrum follows the processed EQ band");
+  expect(tap.read(7, rate) == EqSpectrum::Levels{}, "opening another module clears the previous spectrum");
+  expect(tap.captureModule() == 7, "capture follows the new module");
+  tap.append(nullptr, nullptr, EqSpectrum::frames);
+  expect(tap.read(7, rate) == EqSpectrum::Levels{}, "silent module clears every frequency band");
+  for (unsigned i = 0; i < 16; ++i) {
+    expect(tap.captureModule() == 7, "capture stays active between UI ticks");
+    tap.append(nullptr, nullptr, EqSpectrum::frames);
+  }
+  expect(tap.captureModule() == -1, "capture sleeps when the editor stops polling");
+  (void)tap.read(-1, rate);
+  expect(tap.captureModule() == -1, "closing the analyzer releases capture");
+}
+
 void testUnityGainAnalysisAndSmoothing() {
   class AnalysisTone final : public hook_keys::ModuleSynth {
   public:
@@ -3944,41 +4379,41 @@ void testUnityGainAnalysisAndSmoothing() {
   } tone;
 
   hook_keys::HookKeysEngine::SynthModules modules{};
-  modules[0] = &tone;
+  modules[7] = &tone;
   hook_keys::HookKeysEngine engine(modules);
   hook_keys::ModuleConfig config;
   config.gainLinear = 1.0f;
   config.effects.compressor.enabled = true;
   config.effects.compressor.ratio = 1.0f;
-  expect(engine.setModuleConfig(0, config), "configure unity-gain module");
-  static_cast<void>(engine.consumeModuleAnalysis(0));
+  expect(engine.setModuleConfig(7, config), "configure unity-gain module");
+  static_cast<void>(engine.consumeModuleAnalysis(7));
   std::array<float, 2048> left{}, right{};
   engine.render(left.data(), right.data(), left.size());
   expect(*std::max_element(left.begin(), left.end()) > 0.249f,
       "0 dB is unity and does not hide attenuation in the module mixer");
   const auto stereoMeter = engine.consumeModulePeaks();
-  expect(stereoMeter[0] > 0.249f && stereoMeter[0] < 0.251f,
+  expect(stereoMeter[14] > 0.249f && stereoMeter[14] < 0.251f,
       "module meter reads the same post-fader signal sent to the output");
-  expect(stereoMeter[1] > 0.099f && stereoMeter[1] < 0.101f,
+  expect(stereoMeter[15] > 0.099f && stereoMeter[15] < 0.101f,
       "module meter preserves an independent right-channel peak");
-  const auto analysis = engine.consumeModuleAnalysis(0);
+  const auto analysis = engine.consumeModuleAnalysis(7);
   expect(analysis[0] > 0.249f && analysis[1] > 0.249f,
       "compressor Input and Output meters receive real pre/post processor audio");
 
   // Include an unread peak: disabling must clear it, not merely stop future capture.
   engine.render(left.data(), right.data(), left.size());
   config.effects.compressor.enabled = false;
-  expect(engine.setModuleConfig(0, config), "disable compressor meters");
+  expect(engine.setModuleConfig(7, config), "disable compressor meters");
   engine.render(left.data(), right.data(), left.size());
-  const auto disabledAnalysis = engine.consumeModuleAnalysis(0);
+  const auto disabledAnalysis = engine.consumeModuleAnalysis(7);
   expect(disabledAnalysis[0] == 0 && disabledAnalysis[1] == 0, "disabled compressor clears stale input/output peaks");
   engine.render(left.data(), right.data(), left.size());
-  const auto bypassAnalysis = engine.consumeModuleAnalysis(0);
+  const auto bypassAnalysis = engine.consumeModuleAnalysis(7);
   expect(bypassAnalysis[0] == 0 && bypassAnalysis[1] == 0, "disabled compressor does not capture new peaks");
-  expect(engine.consumeModulePeaks()[0] > 0.249f, "module fader meter remains active with compressor off");
+  expect(engine.consumeModulePeaks()[14] > 0.249f, "module fader meter remains active with compressor off");
 
   config.gainLinear = 0.25f;
-  expect(engine.setModuleConfig(0, config), "queue smoothed fader gain");
+  expect(engine.setModuleConfig(7, config), "queue smoothed fader gain");
   left.fill(0);
   right.fill(0);
   engine.render(left.data(), right.data(), 512);
@@ -4209,18 +4644,19 @@ void testNewSoftNoteDoesNotFilterHeldChord() {
               synths[i] = std::move(synth);
             }
             hook_keys::HookKeysEngine::SynthModules modules{};
-            modules[0] = synths[i].get();
+            const std::size_t module = sf2 ? 0 : 7;
+            modules[module] = synths[i].get();
             engines[i] = std::make_unique<hook_keys::HookKeysEngine>(modules);
             hook_keys::ModuleConfig config;
             // Este teste mede linearidade entre vozes, não o limiter final do
             // módulo. Mantenha a soma abaixo de -0,2 dBFS para isolar o DSP
             // de velocity/filtro que ele realmente verifica.
-            config.gainLinear = 0.25f;
+            config.gainLinear = sf2 ? 0.10f : 0.25f;
             config.effects.cutoff.velocityCurve = {0, 32, 64, 96, 127};
             // Fixed amplitude separates filter modulation from the deliberately
             // quieter amplitude of a soft note.
             config.velocityCurve = {100, 100, 100, 100, 100};
-            expect(engines[i]->setModuleConfig(0, config), "configure per-note filter regression");
+            expect(engines[i]->setModuleConfig(module, config), "configure per-note filter regression");
           }
           expect(engines[0]->enqueueMidi(midi(0x90, 72, velocities[0])), "combined held note");
           expect(engines[1]->enqueueMidi(midi(0x90, 72, velocities[0])), "isolated held note");
@@ -4301,6 +4737,16 @@ void testNativeArpeggiatorScheduler() {
     render(18001);
     const std::array<std::array<int, 4>, 4> expected{{{60, 64, 67, 60}, {67, 64, 60, 67}, {60, 64, 67, 64}, {67, 60, 64, 67}}};
     for (std::size_t n = 0; n < 4; ++n) expect(events[n * 2][1] == expected[mode][n], "native arp mode sequence");
+  }
+  for (int mode : {2, 3}) {
+    arp.reset(emit); clock = 0; events.clear(); config.mode = mode; config.measureBeats = 1;
+    for (int key : {67, 60, 69, 64, 62}) arp.note(0, 0, key, 96);
+    render(48001);
+    const std::array<int, 9> expected = mode == 2
+        ? std::array<int, 9>{60, 62, 64, 67, 69, 67, 64, 62, 60}
+        : std::array<int, 9>{67, 60, 69, 64, 62, 67, 60, 69, 64};
+    for (std::size_t n = 0; n < expected.size(); ++n)
+      expect(events[n * 2][1] == expected[n], "long up/down and played sequences cross short bar lines");
   }
   arp.reset(emit); clock = 0; events.clear(); config.mode = 0;
   config.measureBeats = 3; config.octaves = 2; config.swing = 0.5f;
@@ -4456,6 +4902,7 @@ void testNativePerformanceAndTonePreserveEffects() {
 }
 
 int main() {
+  testPostEqSpectrum();
   testNativePresetArpeggiatorPreservesSustainChannel();
   testNativePerformanceAndTonePreserveEffects();
   testNativeArpeggiatorScheduler();
@@ -4468,12 +4915,15 @@ int main() {
   testSustainPedalDoesNotConsumeThePolyphony();
   testTranceGateProcessing();
   testEffectParametersDoNotClickOnChange();
+  testContinuousEffectEditsWithAudio();
   testMidiDuringLoadingIsDiscarded();
   testSoundFontGlide();
   testMetersAndNoteRelease();
   testModWheelWithZeroDepth();
   testSoundFontTremolo();
   testPolyAutoGlide();
+  testBronzeSynthFactoryPolyphony();
+  testBronzeSynthMonoNoteChanges();
   testSynthRetriggerHasNoClick();
   testGlidePortamentoAndVelocityGate();
   testSynthModCard();
@@ -4486,6 +4936,7 @@ int main() {
   testGlobalTranspose();
   testModuleDualMonoOutputRouting();
   testPerModuleOutputLimiter();
+  testSampleModuleOutputTrim();
   testRangeAndOctaveRouting();
   testKeyboardBroadcastRouting();
   testPatternGeneratorRouting();
@@ -4508,16 +4959,21 @@ int main() {
   testNativeRuntimeSignalPath();
   testNativeRuntimeEffectPadsAndMidiChannel10();
   testNativeRuntimeLiveEffectGain();
-  testNeutralRuntimeSoundFontPathPreservesEmbeddedEnvelope();
+  testRuntimeSoundFontUsesConfiguredEnvelope();
+  testSoundFontReleaseDuration();
   testModulesMeterUsesEveryOutput();
   testNativeRuntimeOrganDrawbars();
   testDryOrganPreservesItsSoundFontVoice();
   testOrganEnvelopeAndPermanentNoSens();
+  testLateOrganDrawbarHonorsNoteOff();
   testIndependentPresetTails();
   testCancelledNativePresetLeavesCurrentAudioUntouched();
   testDeferredNativePresetEffectsMatchPreparedTransition();
+  testProgressiveBankPlayback();
+  testStandbyC1ThroughC5();
   testPresetSoundFontWarmupIsBoundedAndReused();
-  testCompatibilityBlocksCc7();
+  testExternalMidiControllersDoNotOverrideSoundFontParameters();
+  testExternalWheelAndSustainWorkWithoutLearn();
   testSharedSoundFontEnvelopeIsolation();
   testIndependentOscillatorVolumes();
   testSynthPreservesLinearVelocityAndGain();
@@ -4556,6 +5012,7 @@ int main() {
   testOrganFullRegistrationThroughCabinet();
   testRotarySpeakerProcessing();
   testRotaryLeslieAmplitudeModulation();
+  testOrganRotaryDirectivity();
   testRotarySurvivesEqualizerActivation();
   testEqualizerControlsTreble();
   testRotaryPitchStaysInTune();

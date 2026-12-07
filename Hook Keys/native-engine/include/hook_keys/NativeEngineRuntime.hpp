@@ -1,7 +1,8 @@
 #pragma once
 
-#include "hook_keys/AnalogSynthModule.hpp"
+#include "hook_keys/CatSynthModule.hpp"
 #include "hook_keys/HookKeysEngine.hpp"
+#include "hook_keys/EqSpectrum.hpp"
 #include "hook_keys/OrganModule.hpp"
 #include "hook_keys/TinySoundFontModule.hpp"
 #include "hook_keys/TrackPlayer.hpp"
@@ -43,11 +44,10 @@ public:
   [[nodiscard]] bool beginPresetTransition(bool preserveConfig = false, bool deferEffects = false) noexcept;
   [[nodiscard]] bool commitPresetTransition() noexcept;
   void cancelPresetTransition() noexcept;
-  // O cache de SF2 retem bancos de amostras inteiros: um SoundFont de 480 MB
-  // ocupa 458 MB. Sem teto, alternar timbres empurrava o banco em uso para o
-  // disco e o callback passava a travar em I/O. O host informa o orcamento a
-  // partir da RAM fisica do aparelho.
-  static constexpr std::size_t kDefaultSoundFontCacheBytes = 384u * 1024u * 1024u;
+  // Standby PCM only. A playing layer owns its remaining sample pages.
+  static constexpr std::size_t kDefaultSoundFontCacheBytes = 24u * 1024u * 1024u;
+  void setPresetBankSounds(std::vector<std::string> paths, bool usesOrgan);
+  bool registerOrganVoice(std::size_t drawbarIndex, const char* path);
   void setSeamlessPresetSwitching(
       bool enabled, std::size_t cacheBudgetBytes = kDefaultSoundFontCacheBytes) noexcept;
 
@@ -78,7 +78,7 @@ public:
   [[nodiscard]] bool setModuleEnvelope(
       std::size_t moduleIndex, float attackMs, float holdMs,
       float decayMs, float releaseMs, float glideMs = 0.0f, float sustainDb = 0.0f) noexcept;
-  [[nodiscard]] bool setSynthConfig(AnalogSynthConfig config) noexcept;
+  [[nodiscard]] bool setSynthConfig(CatSynthSettings config) noexcept;
   // mode: 0 User, 1 LFO de pitch, 2 Tremolo.
   [[nodiscard]] bool setModuleModulationMode(
       std::size_t moduleIndex, std::uint8_t mode, float rateHz, float intensity = 1.0f) noexcept;
@@ -145,6 +145,7 @@ public:
   void render(float* left, float* right, std::size_t frames) noexcept;
   void renderInterleaved(float* output, std::size_t frames, std::size_t channels) noexcept;
 
+  [[nodiscard]] EqSpectrum::Levels readEqSpectrum(int module) { return eqSpectrum_.read(module, sampleRate_); }
   [[nodiscard]] double sampleRate() const noexcept { return sampleRate_; }
   [[nodiscard]] HookKeysEngine::ModulePeaks consumeModulePeaks() noexcept;
   [[nodiscard]] std::array<float, 2> consumeMasterPeaks() noexcept;
@@ -172,26 +173,28 @@ public:
 
 private:
   struct PresetLayer;
-  void retainSoundFontLocked(const std::string& path, TinySoundFontModule& source) noexcept;
-  void touchSoundFontCacheLocked(const std::string& path) noexcept;
-  void trimSoundFontCacheLocked() noexcept;
+  struct SampleLoader;
+  std::unique_ptr<SampleLoader> sampleLoader_;
+  void updateSampleDemandLocked() noexcept;
   void enqueueCurrentExpression(PresetLayer* layer) noexcept;
   void publishAudioLoad(float load) noexcept;
   HookKeysEngine::SynthModules modulePointers(
       const std::array<std::unique_ptr<TinySoundFontModule>, kModuleCount - 1>& modules,
-      AnalogSynthModule* synth) noexcept;
+      CatSynthModule* synth) noexcept;
 
   double sampleRate_ = 48000.0;
+  EqSpectrum eqSpectrum_;
   std::size_t maximumBlockFrames_ = 512;
   // Módulo 7 (índice 6): o Organ não mora no array acima. Uma instância só,
   // dividida entre todas as camadas de preset — ver o comentário da classe.
   std::unique_ptr<OrganModule> organModule_;
   struct PresetLayer final {
     std::array<std::unique_ptr<TinySoundFontModule>, kModuleCount - 1> modules{};
-    std::unique_ptr<AnalogSynthModule> synth;
+    std::array<std::shared_ptr<ProgressiveSamples>, kModuleCount - 1> pendingSamples{};
+    std::unique_ptr<CatSynthModule> synth;
     std::unique_ptr<HookKeysEngine> engine;
     std::array<ModuleConfig, kModuleCount> configs{};
-    AnalogSynthConfig synthConfig{};
+    CatSynthSettings synthConfig{};
     std::size_t silentFrames = 0;
   };
   struct RuntimeCommand final {
@@ -273,9 +276,6 @@ private:
   std::mutex soundFontMutex_;
   bool seamlessPresetSwitching_ = false;
   std::array<std::string, kModuleCount - 1> currentSoundFontPaths_{};
-  std::unordered_map<std::string, std::unique_ptr<TinySoundFontModule>> soundFontCache_;
-  std::vector<std::string> soundFontCacheOrder_; // menos usado no inicio
-  std::size_t soundFontCacheBudgetBytes_ = kDefaultSoundFontCacheBytes;
   std::atomic<float> audioLoadPeak_{0.0f};
   std::atomic<float> audioLoadSmoothed_{0.0f};
   std::atomic<std::uint32_t> audioLoadOverruns_{0};

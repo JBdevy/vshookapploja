@@ -30,6 +30,9 @@ export function runNativeSessionTests({ platform = process.platform, runCommand 
       path.join(root, 'ios/App/App/BronzeNativeCatalog.swift')];
     if (apple) sources.push(path.join(root, 'ios/App/App/BronzeNativeBackup.swift'));
     sources.push(path.join(root, 'scripts/test-fixtures/native-session/main.swift'));
+    for (const resource of ['CatSynth.json', 'ModuleFactory.json', 'InstrumentCatalog.json']) {
+      fs.copyFileSync(path.join(root, 'assets', resource), path.join(temp, resource));
+    }
     const build = runCommand('swiftc', [...sources, '-o', binary], { encoding: 'utf8' });
     assert.equal(build.status, 0, build.stdout + build.stderr);
     const run = runCommand(binary, [], { encoding: 'utf8' });

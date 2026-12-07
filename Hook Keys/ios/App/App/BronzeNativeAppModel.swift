@@ -1,5 +1,14 @@
 import Foundation
 import SwiftUI
+import AVFAudio
+
+final class BronzeLiveValue<Value: Equatable>: ObservableObject {
+    @Published private(set) var value: Value
+    init(_ value: Value) { self.value = value }
+    func update(_ next: Value) {
+        if next != value { value = next }
+    }
+}
 
 @MainActor
 final class BronzeNativeAppModel: ObservableObject {
@@ -46,7 +55,7 @@ final class BronzeNativeAppModel: ObservableObject {
         var trackID: UUID?
     }
 
-    let bundledLoops = [
+    let bundledLoops: [BundledLoop] = BronzePlayerLayout.mobile ? [] : [
         BundledLoop(id: 1, name: "Beat 4/4", fileName: "Beat 4-4", numerator: 4, denominator: 4),
         BundledLoop(id: 2, name: "Beat 4/4 - 2", fileName: "Beat 4-4 2", numerator: 4, denominator: 4),
         BundledLoop(id: 3, name: "Beat 6/8", fileName: "Beat 6-8", numerator: 6, denominator: 8)
@@ -54,7 +63,11 @@ final class BronzeNativeAppModel: ObservableObject {
     @Published private(set) var selectedLoop: BundledLoop? { didSet { scheduleSessionSave() } }
     @Published private(set) var loadingLoop = false
     @Published private(set) var loopPlaying = false
-    @Published private(set) var loopPosition = 0.0
+    let trackClock = BronzeLiveValue(0.0)
+    private(set) var loopPosition: Double {
+        get { trackClock.value }
+        set { trackClock.update(newValue) }
+    }
     @Published private(set) var loopDuration = 0.0
     private var loopDurations: [Int: Double] = [:]
     private var trackStatusPending = false
@@ -72,8 +85,8 @@ final class BronzeNativeAppModel: ObservableObject {
     @Published private(set) var metronomeDoubleTime = false { didSet { scheduleSessionSave() } }
     @Published private(set) var timeSignatureNumerator = 4 { didSet { scheduleSessionSave() } }
     @Published private(set) var timeSignatureDenominator = 4 { didSet { scheduleSessionSave() } }
-    @Published var moduleLevels = Array(repeating: 0.0, count: 8)
-    @Published private(set) var outputLevels = Array(repeating: 0.0, count: 5)
+    let moduleLevels = (0..<8).map { _ in BronzeLiveValue(SIMD2<Double>.zero) }
+    let outputLevels = (0..<5).map { _ in BronzeLiveValue(0.0) }
     @Published private(set) var catalogDownloadTotal = 0
     @Published private(set) var catalogDownloadCompleted = 0
     @Published private(set) var catalogDownloadName: String?
@@ -113,7 +126,7 @@ final class BronzeNativeAppModel: ObservableObject {
     private var meterFrame = 0
     private var lastMeterTime = ProcessInfo.processInfo.systemUptime
     var compressorMeterModule: Int?
-    @Published private(set) var compressorLevels = [0.0, 0.0]
+    let compressorLevels = (0..<2).map { _ in BronzeLiveValue(0.0) }
     @Published var moduleFaders = Array(repeating: 1.0, count: 8) { didSet { scheduleSessionSave() } }
     @Published private(set) var moduleEnabled = [false, false, false, false, false, false, true, false] { didSet { scheduleSessionSave() } }
     @Published private(set) var soloModule: Int? { didSet { scheduleSessionSave() } }
@@ -122,7 +135,7 @@ final class BronzeNativeAppModel: ObservableObject {
     @Published private(set) var downloadedSoundID: String?
     @Published private(set) var loadingSoundFontModule: Int?
     @Published private(set) var moduleSoundFonts: [UserSoundFont?] = Array(repeating: nil, count: 6) { didSet { scheduleSessionSave() } }
-    @Published private(set) var moduleEnvelopes = Array(repeating: ModuleEnvelope(), count: 8) { didSet { scheduleSessionSave() } }
+    @Published private(set) var moduleEnvelopes = Array(repeating: ModuleEnvelope(), count: 7) + [BronzeSynth().envelope] { didSet { scheduleSessionSave() } }
     @Published private(set) var moduleEqualizers = Array(repeating: BronzeEqualizer(), count: 8) { didSet { scheduleSessionSave() } }
     @Published private(set) var moduleReverbs = Array(repeating: BronzeReverb(), count: 8)
     @Published private(set) var updatingReverb = false
@@ -151,33 +164,30 @@ final class BronzeNativeAppModel: ObservableObject {
     @Published var activeEffect: Int?
     @Published var organDrawbars = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] { didSet { scheduleSessionSave() } }
     @Published private(set) var organRotary = BronzeOrganRotary() { didSet { scheduleSessionSave() } }
-    @Published private(set) var organRotaryFast = false { didSet { scheduleSessionSave() } }
+    var organRotaryFast: Bool { organRotary.speed == 2 }
     @Published private(set) var organCabinetEnabled = true { didSet { scheduleSessionSave() } }
     @Published private(set) var bundledEffectsReady = false
     @Published private(set) var workspace = BronzeUserWorkspace() { didSet { scheduleSessionSave() } }
     @Published private(set) var importingMedia = false
     @Published private(set) var loadingFXBank = false
-    @Published private(set) var effectLevels = Array(repeating: 0.0, count: 12)
+    let effectLevels = (0..<12).map { _ in BronzeLiveValue(0.0) }
     private var readyFX = Set<Int>()
     private var heldKeyboardNotes = Set<Int>()
     private var keyboardNoteRoutes: [Int: Int] = [:]
     private var keyboardPitchRoute: Int?
     private var keyboardModulationRoute: Int?
     private var midiKeyboard = BronzeMIDIKeyboardState()
-    @Published private(set) var midiKeyboardNotes = Set<Int>()
+    let midiKeyboardNotes = BronzeLiveValue(Set<Int>())
     @Published private(set) var presets = BronzeNativeSession().presets
     @Published private(set) var presetBank = 0
     @Published private(set) var activePreset: Int?
-    @Published private(set) var moduleSettingsSources = Array(repeating: "default", count: 8)
-    private var moduleDefaultSettings: [BronzeModuleSettings?] = Array(repeating: nil, count: 8)
-    private var moduleUserSettings: [BronzeModuleSettings?] = Array(repeating: nil, count: 8)
     private let presetWarmQueue = DispatchQueue(label: "bronze.preset.warm", qos: .utility)
-    private var presetWarmTask: Task<Void, Never>?
     @Published private(set) var isApplyingSnapshot = false
     @Published private(set) var persistenceAvailable = false
     struct BackupExport: Identifiable { let url: URL; var id: String { url.path } }
     @Published var backupExport: BackupExport?
     @Published private(set) var backupBusy = false
+    @Published var backupMessage = ""
     @Published var learningTarget: String?
     @Published var rangeLearnModule: Int?
     @Published var rangeLearnLow = true
@@ -207,7 +217,7 @@ final class BronzeNativeAppModel: ObservableObject {
     func toggleGlobalMono() {
         guard !isApplyingSnapshot else { return }
         var next = mixer; next.mono.toggle()
-        for index in 0..<8 {
+        for index in BronzePlayerLayout.moduleIDs {
             var config = modulePerformance[index]; config.dualMono = next.mono
             setPerformance(config, moduleIndex: index)
         }
@@ -234,11 +244,44 @@ final class BronzeNativeAppModel: ObservableObject {
         setPerformance(config, moduleIndex: index); rangeLearnModule = nil
     }
 
-    func pastePreset(_ preset: BronzePresetSlot, at index: Int) {
-        guard presets.indices.contains(index), preset.modules != nil, persistenceAvailable,
-              !isApplyingSnapshot, !updatingEffects, loadingSoundFontModule == nil else { return }
+    func copyPreset(at index: Int) -> BronzePresetSlot? {
+        guard BronzePlayerLayout.containsPreset(index), !isApplyingSnapshot else { return nil }
+        if index == activePreset { storeActivePreset() }
+        return presets[index].modules == nil ? nil : presets[index]
+    }
+
+    func copyBank(_ bank: Int) -> BronzeBankClipboard? {
+        guard (0..<BronzePlayerLayout.bankCount).contains(bank), !isApplyingSnapshot else { return nil }
         storeActivePreset()
-        recallPreset(index, replacement: preset)
+        let start = bank * 16
+        return BronzeBankClipboard(source: bank, name: presetBankName(bank), faders: bankFaders(bank),
+            slots: Array(presets[start..<(start + BronzePlayerLayout.slotsPerBank)]))
+    }
+
+    func pasteBank(_ copy: BronzeBankClipboard, at bank: Int) {
+        guard copy.source != bank, (0..<BronzePlayerLayout.bankCount).contains(bank),
+              copy.slots.count == BronzePlayerLayout.slotsPerBank, persistenceAvailable,
+              !isApplyingSnapshot, !updatingEffects, loadingSoundFontModule == nil else { return }
+        let start = bank * 16
+        let commit = { [self] in
+            presets.replaceSubrange(start..<(start + copy.slots.count), with: copy.slots)
+            workspace.bankFaders = (workspace.bankFaders ?? [:]).merging([bank: copy.faders]) { _, new in new }
+            let defaultNames = ["A", "B", "C", "D", "E", "F"]
+            renamePresetBank(bank, name: copy.name == defaultNames[copy.source] ? defaultNames[bank] : copy.name)
+        }
+        if let active = activePreset, active / 16 == bank {
+            recallPreset(active, replacement: copy.slots[active % 16], faders: copy.faders, onApplied: commit)
+        } else {
+            commit()
+            preparePresetSounds()
+            saveSessionNow()
+        }
+    }
+
+    func pastePreset(_ preset: BronzePresetSlot, at index: Int, onApplied: (() -> Void)? = nil) {
+        guard BronzePlayerLayout.containsPreset(index), presets.indices.contains(index), preset.modules != nil, persistenceAvailable,
+              !isApplyingSnapshot, !updatingEffects, loadingSoundFontModule == nil else { return }
+        recallPreset(index, replacement: preset, onApplied: onApplied)
     }
 
     private func outputDb(_ index: Int) -> Float {
@@ -252,7 +295,12 @@ final class BronzeNativeAppModel: ObservableObject {
         if next.channelCounts == nil { next.channelCounts = Array(repeating: 2, count: 5) }
         next.channelStarts?[index] = start; next.channelCounts?[index] = count
         guard (try? next.validate()) != nil else { return }
-        workspace.mixer = next; applyMixer()
+        workspace.mixer = next
+        if index == 0 {
+            _ = engine.configureTrackOutputChannelStart(start, channelCount: count, gainDb: outputDb(0), enabled: mixer.enabled[0])
+            return
+        }
+        applyMixer()
         if index == 4 {
             for module in modulePerformance.indices where modulePerformance[module].usesDefaultOutput {
                 var config = modulePerformance[module]; config.outputUsesDefault = true
@@ -263,7 +311,7 @@ final class BronzeNativeAppModel: ObservableObject {
             for preset in presets.indices {
                 guard var modules = presets[preset].modules else { continue }
                 for module in modules.indices {
-                    var config = modules[module].performance ?? BronzeModulePerformance()
+                    var config = modules[module].performance ?? BronzeModulePerformance.initial(module)
                     if config.usesDefaultOutput {
                         config.outputUsesDefault = true; config.outputStart = start; config.outputCount = count
                         modules[module].performance = config
@@ -288,10 +336,13 @@ final class BronzeNativeAppModel: ObservableObject {
         _ = engine.setOutputGainDb(outputDb(4), enabled: mixer.enabled[4], channelStart: mixer.channelStart(4), channelCount: mixer.channelCount(4))
         _ = engine.setGlobalTranspose(mixer.octave * 12 + mixer.transpose)
         _ = engine.setMetronomeOutputChannelStart(mixer.channelStart(3), channelCount: mixer.channelCount(3))
-        engine.setSeamlessPresetSwitching(UserDefaults.standard.bool(forKey: "bronze.seamless") && !UserDefaults.standard.bool(forKey: "bronze.lite"))
+        engine.setSeamlessPresetSwitching(UserDefaults.standard.bool(forKey: "bronze.seamless"))
         applyMetronome(restart: false)
     }
     @Published var midiLearnMessage = ""
+    private var mx61Banks: [String: MX61PerformanceBank] = [:]
+    private var presetRecallInProgress = false
+    private var queuedMIDIPreset: Int?
     private var ccPrevious: [String: (Int, Double)] = [:]
     private var pendingSessionSave: DispatchWorkItem?
     private let persistenceQueue = DispatchQueue(label: "app.bronzekeys.native.session", qos: .utility)
@@ -308,14 +359,24 @@ final class BronzeNativeAppModel: ObservableObject {
     private var meterTimer: Timer?
     private var lifecycleObserver: NSObjectProtocol?
     private var disconnectObserver: NSObjectProtocol?
+    #if !targetEnvironment(macCatalyst)
+    private var routeObserver: NSObjectProtocol?
+    private var routeRefresh: Task<Void, Never>?
+    #endif
     private let audioQueue = DispatchQueue(
         label: "app.bronzekeys.native.audio-start",
         qos: .userInitiated
     )
 
-    init() {
-        engine.onMidiControl = { [weak self] _, device, channel, cc, value in
-            DispatchQueue.main.async { self?.receiveControl(device: device, channel: channel, cc: cc, value: value) }
+    private let account: BronzeNativeAccount
+
+    init(account: BronzeNativeAccount) {
+        self.account = account
+        engine.onMidiControl = { [weak self] slot, device, channel, cc, value in
+            DispatchQueue.main.async { self?.receiveControl(slot: slot, device: device, channel: channel, cc: cc, value: value) }
+        }
+        engine.onMidiProgram = { [weak self] _, device, channel, program in
+            DispatchQueue.main.async { self?.receiveProgram(device: device, channel: channel, program: program) }
         }
         engine.onMidiNote = { [weak self] _, device, channel, note, velocity in
             DispatchQueue.main.async {
@@ -338,14 +399,51 @@ final class BronzeNativeAppModel: ObservableObject {
         disconnectObserver = NotificationCenter.default.addObserver(forName: .bronzeKeysStopAllNotes, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.panic() }
         }
+        #if !targetEnvironment(macCatalyst)
+        routeObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance(), queue: .main) { [weak self] notification in
+            guard let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
+            switch reason {
+            case .newDeviceAvailable, .oldDeviceUnavailable, .routeConfigurationChange, .override, .wakeFromSleep:
+                Task { @MainActor in self?.scheduleRouteRefresh() }
+            default: break
+            }
+        }
+        #endif
     }
 
     deinit {
         meterTimer?.invalidate()
         if let disconnectObserver { NotificationCenter.default.removeObserver(disconnectObserver) }
         if let lifecycleObserver { NotificationCenter.default.removeObserver(lifecycleObserver) }
+        #if !targetEnvironment(macCatalyst)
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
+        routeRefresh?.cancel()
+        #endif
         engine.stop()
     }
+
+    #if !targetEnvironment(macCatalyst)
+    private func scheduleRouteRefresh() {
+        guard engineState == .ready else { return }
+        routeRefresh?.cancel()
+        routeRefresh = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
+            guard let self, self.engineState == .ready else { return }
+            let engine = self.engine
+            self.audioQueue.async {
+                let defaults = UserDefaults.standard
+                let frames = defaults.integer(forKey: "bronze.audioBuffer")
+                let rate = defaults.integer(forKey: "bronze.sampleRate")
+                if !engine.refreshAudioRoute(withBufferFrames: [64, 128, 256, 512].contains(frames) ? frames : 256,
+                                             sampleRate: rate == 44100 ? 44100 : 48000) {
+                    NSLog("[BronzeAudio] %@", engine.lastAudioErrorMessage)
+                }
+            }
+        }
+    }
+    #endif
 
     func start() {
         guard engineState == .idle else { return }
@@ -364,9 +462,9 @@ final class BronzeNativeAppModel: ObservableObject {
                     engine.setMidiInputEnabled(true)
                     self.refreshMidiDevices()
                     self.startMeters()
-                    self.loadBundledEffects()
-                    self.refreshUserSoundFonts()
                     self.restoreSession()
+                    self.refreshUserSoundFonts()
+                    self.loadBundledEffects()
                 } else {
                     self.engineState = .failed(message.isEmpty
                         ? "Não foi possível iniciar o áudio nativo."
@@ -383,7 +481,6 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     func suspendForLogout() {
-        presetWarmTask?.cancel()
         catalogDownloadTask?.cancel()
         saveSessionNow(); stopSelectedTrack(); stopPerformanceNotes(); engine.stopAllNotes()
         midiKeyboard.clear(); publishMIDIKeyboard()
@@ -401,6 +498,8 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     func refreshMidiDevices() {
+        mx61Banks.removeAll()
+        queuedMIDIPreset = nil
         // Reconnecting inputs can discard a pending note-off from the old source.
         midiKeyboard.clear(); publishMIDIKeyboard()
         let values = engine.listMidiDevices()
@@ -419,23 +518,26 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     func clearSoundFont(_ index: Int) {
-        guard (0..<6).contains(index), !isApplyingSnapshot, loadingSoundFontModule == nil, !updatingEffects else { return }
+        guard (0..<BronzePlayerLayout.normalModules).contains(index), !isApplyingSnapshot, loadingSoundFontModule == nil, !updatingEffects else { return }
         if moduleEnabled[index] { toggleModuleEnabled(index) }
         engine.unloadSoundFont(fromModule: index)
+        moduleEnvelopes[index].selectSound(drum: false)
         moduleSoundFonts[index] = nil
     }
 
-    func setModuleFader(_ moduleIndex: Int, normalized: Double) {
-        guard moduleFaders.indices.contains(moduleIndex) else { return }
-        guard normalized.isFinite else { return }
-        let normalized = min(1, max(0, normalized))
-        // Curva útil na região baixa: 0 é silêncio e o restante cobre -36…0 dB.
-        let db = normalized <= 0 ? -90 : -36 + Float(normalized) * 36
+    func setModuleFader(_ moduleIndex: Int, value: Double) {
+        guard moduleFaders.indices.contains(moduleIndex), value.isFinite else { return }
+        let value = min(BronzeModuleGain.maximumValue, max(0, value))
+        let db = Float(BronzeModuleGain.decibels(value))
         guard engine.setModuleGainDb(db, moduleIndex: moduleIndex) else {
             controlError = "Não foi possível alterar o volume. Tente novamente."
             return
         }
-        moduleFaders[moduleIndex] = normalized
+        moduleFaders[moduleIndex] = value
+        let bank = activePreset.map { $0 / 16 } ?? presetBank
+        if workspace.bankFaders?[bank]?.mode.sharesVolumes == true {
+            workspace.bankFaders?[bank]?.volumes[moduleIndex] = value
+        }
     }
 
     func selectModule(_ index: Int) {
@@ -495,88 +597,88 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     func importSoundFont(_ source: URL, moduleIndex: Int, catalogSound: BronzeCatalogSound? = nil, completion: @escaping () -> Void = {}) {
-        guard (0..<6).contains(moduleIndex), loadingSoundFontModule == nil, !isApplyingSnapshot,
-              !backupBusy, !updatingEffects, engineState == .ready else {
-            if catalogSound != nil { controlError = "Aguarde a operação atual antes de importar o timbre." }
-            completion(); return
-        }
         guard source.pathExtension.lowercased() == "sf2" else {
             controlError = "Selecione um arquivo .sf2."
             completion()
             return
         }
-        loadingSoundFontModule = moduleIndex
-        let engine = self.engine
-        let scoped = source.startAccessingSecurityScopedResource()
-        audioQueue.async { [weak self] in
+        loadLibrarySoundFont(moduleIndex: moduleIndex, catalogSound: catalogSound, importing: true, completion: completion) {
+            let scoped = source.startAccessingSecurityScopedResource()
             defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-            defer { DispatchQueue.main.async(execute: completion) }
-            var createdDirectory: URL?
+            let directory = try Self.soundFontDirectory().appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let destination = directory.appendingPathComponent(source.lastPathComponent)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             do {
-                let directory = try Self.soundFontDirectory().appendingPathComponent(UUID().uuidString, isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                createdDirectory = directory
-                let destination = directory.appendingPathComponent(source.lastPathComponent)
                 try FileManager.default.copyItem(at: source, to: destination)
-                guard engine.loadSoundFont(atPath: destination.path, moduleIndex: moduleIndex) else {
-                    throw NSError(domain: "BronzeSoundFont", code: 1, userInfo: [
-                        NSLocalizedDescriptionKey: "O arquivo SF2 está inválido ou não pôde ser carregado."
-                    ])
-                }
-                let entry = UserSoundFont(url: destination)
-                DispatchQueue.main.async {
-                    self?.finishSoundFontLoad(entry, moduleIndex: moduleIndex, catalogSound: catalogSound)
-                    if let catalogSound, let self {
-                        var downloads = self.workspace.catalogDownloads ?? [:]
-                        downloads[catalogSound.id] = destination.deletingLastPathComponent().lastPathComponent + "/" + destination.lastPathComponent
-                        self.workspace.catalogDownloads = downloads
-                        var installs = self.workspace.catalogInstalls ?? [:]
-                        installs[catalogSound.id] = BronzeCatalogInstall(version: catalogSound.version, objectKey: catalogSound.objectKey)
-                        self.workspace.catalogInstalls = installs
-                        self.downloadedSoundID = catalogSound.id
-                    }
-                    self?.refreshUserSoundFonts()
-                }
+                return UserSoundFont(url: destination)
             } catch {
-                // Só remove a cópia recém-criada, nunca o documento original.
-                if let createdDirectory { try? FileManager.default.removeItem(at: createdDirectory) }
-                let message = error.localizedDescription
-                DispatchQueue.main.async {
-                    self?.loadingSoundFontModule = nil
-                    self?.controlError = "Falha ao importar: \(message)"
-                }
+                try? FileManager.default.removeItem(at: directory)
+                throw error
             }
         }
     }
 
     func selectUserSoundFont(_ entry: UserSoundFont, moduleIndex: Int, catalogSound: BronzeCatalogSound? = nil) {
-        guard (0..<6).contains(moduleIndex), loadingSoundFontModule == nil,
-              !isApplyingSnapshot, engineState == .ready, userSoundFonts.contains(entry) else { return }
-        loadingSoundFontModule = moduleIndex
-        downloadedSoundID = nil
-        let engine = self.engine
-        audioQueue.async { [weak self] in
-            let loaded = engine.loadSoundFont(atPath: entry.url.path, moduleIndex: moduleIndex)
-            DispatchQueue.main.async {
-                guard let self else { return }
-                if loaded {
-                    self.finishSoundFontLoad(entry, moduleIndex: moduleIndex, catalogSound: catalogSound)
-                } else {
-                    self.loadingSoundFontModule = nil
-                    self.controlError = "Não foi possível carregar \(entry.name). O timbre anterior foi mantido."
-                }
-            }
-        }
+        guard userSoundFonts.contains(entry) else { return }
+        loadLibrarySoundFont(moduleIndex: moduleIndex, catalogSound: catalogSound) { entry }
     }
 
-    private func finishSoundFontLoad(_ entry: UserSoundFont, moduleIndex: Int, catalogSound: BronzeCatalogSound? = nil) {
-        moduleSoundFonts[moduleIndex] = entry
-        loadingSoundFontModule = nil
-        var next = moduleEnabled
-        next[moduleIndex] = true
-        applyModuleActivation(next, solo: soloModule)
-        moduleDefaultSettings[moduleIndex] = catalogSound?.nativeDefaults(moduleIndex: moduleIndex) ?? BronzeModuleSettings.factory(moduleIndex)
-        if moduleSettingsSources[moduleIndex] == "default" { setModuleSettingsSource(moduleIndex, source: "default", force: true) }
+    private func loadLibrarySoundFont(moduleIndex: Int, catalogSound: BronzeCatalogSound?, importing: Bool = false,
+                                      completion: @escaping () -> Void = {}, makeFont: @escaping () throws -> UserSoundFont) {
+        guard (0..<BronzePlayerLayout.normalModules).contains(moduleIndex), loadingSoundFontModule == nil,
+              !isApplyingSnapshot, !updatingEffects, !backupBusy, engineState == .ready else {
+            controlError = "Aguarde o motor ficar pronto para selecionar o timbre."
+            completion()
+            return
+        }
+        let previous = moduleSnapshot()
+        let previousSound = self.catalogSound(forModule: moduleIndex)
+        let engine = self.engine, solo = soloModule, bpm = tempo
+        let numerator = timeSignatureNumerator, denominator = timeSignatureDenominator
+        loadingSoundFontModule = moduleIndex
+        isApplyingSnapshot = true
+        downloadedSoundID = nil
+        controlError = nil
+        audioQueue.async { [weak self] in
+            let result = Result { () -> ([BronzeModuleSnapshot], [UserSoundFont?], UserSoundFont) in
+                let entry = try makeFont()
+                do {
+                    var target = previous
+                    target[moduleIndex] = previous[moduleIndex].selectingLibrarySound(
+                        key: entry.id, sound: catalogSound, previousSound: previousSound, moduleIndex: moduleIndex)
+                    let fonts = try Self.applySnapshot(target, previous: previous, solo: solo, tempo: bpm,
+                        numerator: numerator, denominator: denominator, engine: engine, store: BronzeSessionStore.applicationStore())
+                    return (target, fonts, entry)
+                } catch {
+                    if importing { try? FileManager.default.removeItem(at: entry.url.deletingLastPathComponent()) }
+                    throw error
+                }
+            }
+            DispatchQueue.main.async {
+                defer { completion() }
+                guard let self else { return }
+                self.isApplyingSnapshot = false
+                switch result {
+                case .success(let (modules, fonts, entry)):
+                    self.adoptModules(modules, fonts: fonts, solo: solo)
+                    if importing {
+                        self.userSoundFonts.append(entry)
+                        if let sound = catalogSound {
+                            var downloads = self.workspace.catalogDownloads ?? [:]
+                            downloads[sound.id] = entry.id
+                            self.workspace.catalogDownloads = downloads
+                            var installs = self.workspace.catalogInstalls ?? [:]
+                            installs[sound.id] = BronzeCatalogInstall(version: sound.version, objectKey: sound.objectKey)
+                            self.workspace.catalogInstalls = installs
+                            self.downloadedSoundID = sound.id
+                        }
+                    }
+                case .failure(let error):
+                    self.controlError = error.localizedDescription
+                }
+                self.loadingSoundFontModule = nil
+            }
+        }
     }
 
     nonisolated private static func soundFontDirectory() throws -> URL {
@@ -590,8 +692,14 @@ final class BronzeNativeAppModel: ObservableObject {
         return userSoundFonts.first(where: { $0.id == key })
     }
 
+    func catalogSound(forModule index: Int) -> BronzeCatalogSound? {
+        guard let key = moduleSoundFonts[index]?.id,
+              let soundID = workspace.catalogDownloads?.first(where: { $0.value == key })?.key else { return nil }
+        return account.sound(withID: soundID)
+    }
+
     func catalogNeedsUpdate(_ sound: BronzeCatalogSound) -> Bool {
-        workspace.catalogInstalls?[sound.id]?.matches(sound) != true
+        !sound.objectKey.isEmpty && workspace.catalogInstalls?[sound.id]?.matches(sound) != true
     }
 
     func downloadCatalogSounds(_ sounds: [BronzeCatalogSound], account: BronzeNativeAccount) {
@@ -667,6 +775,7 @@ final class BronzeNativeAppModel: ObservableObject {
         for preset in updatedPresets.indices {
             guard var modules = updatedPresets[preset].modules else { continue }
             for index in modules.indices where modules[index].soundFontKey == font.id {
+                modules[index].envelope.selectSound(drum: false)
                 modules[index].soundFontKey = nil
                 modules[index].enabled = false
             }
@@ -787,6 +896,7 @@ final class BronzeNativeAppModel: ObservableObject {
             controlError = "Não foi possível ajustar o envelope."
             return
         }
+        if moduleIndex == 7 { synth.apply(envelope) }
         moduleEnvelopes[moduleIndex] = envelope
     }
 
@@ -948,29 +1058,22 @@ final class BronzeNativeAppModel: ObservableObject {
             vinylEnabled: effects.vibes.vinylEnabled)
     }
 
-    func setSynth(_ next: BronzeSynth) {
-        guard engineState == .ready, !isApplyingSnapshot else { return }
-        do { try next.validate() } catch { return }
-        guard Self.sendSynth(next, envelope: moduleEnvelopes[7], engine: engine) else {
+    @discardableResult
+    func setSynth(_ next: BronzeSynth) -> Bool {
+        guard engineState == .ready, !isApplyingSnapshot else { return false }
+        do { try next.validate() } catch { return false }
+        guard Self.sendSynth(next, engine: engine) else {
             controlError = "Não foi possível ajustar o synth."
-            return
+            return false
         }
         synth = next
+        moduleEnvelopes[7] = next.envelope
         scheduleSessionSave()
+        return true
     }
 
-    nonisolated private static func sendSynth(_ s: BronzeSynth, envelope e: BronzeEnvelope,
-                                              engine: HookKeysNativeEngine) -> Bool {
-        let a = s.oscillators[0], b = s.oscillators[1], c = s.oscillators[2]
-        return engine.configureSynth(a.shape, oscillator2: b.shape, oscillator3: c.shape,
-            oscillator1Enabled: a.enabled, oscillator2Enabled: b.enabled, oscillator3Enabled: c.enabled,
-            voiceMode: s.mode, lfoTarget: s.lfoTarget,
-            oscillator1Volume: Float(a.volume), oscillator2Volume: Float(b.volume), oscillator3Volume: Float(c.volume),
-            oscillator1DetuneCents: Float(a.detune), oscillator2DetuneCents: Float(b.detune), oscillator3DetuneCents: Float(c.detune),
-            attackMs: Float(e.attackMs), holdMs: Float(e.holdMs), decayMs: Float(e.decayMs), sustain: 1, releaseMs: Float(e.releaseMs),
-            filterCutoffHz: Float(s.cutoff), filterResonance: Float(s.resonance), filterEnvelope: Float(s.filterEnvelope),
-            lfoRateHz: Float(s.lfoRate), lfoDepth: Float(s.lfoDepth), glideMs: Float(s.glide),
-            oscillator1Octave: a.octave, oscillator2Octave: b.octave, oscillator3Octave: c.octave)
+    nonisolated private static func sendSynth(_ sound: BronzeSynth, engine: HookKeysNativeEngine) -> Bool {
+        engine.configureCatSynth(sound.catPatch.map { NSNumber(value: $0) }, holdMs: Float(sound.holdMs))
     }
 
     func selectMetronomeClick(_ sound: Int) {
@@ -1003,7 +1106,7 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     private func refreshPulseClock() {
-        for index in 0..<6 where modulePerformance[index].glideSync {
+        for index in 0..<BronzePlayerLayout.normalModules where modulePerformance[index].glideSync {
             if !Self.sendPerformanceGlide(modulePerformance[index], envelope: moduleEnvelopes[index],
                 moduleIndex: index, tempo: tempo, engine: engine) { controlError = "Não foi possível sincronizar o Glide." }
         }
@@ -1248,9 +1351,14 @@ final class BronzeNativeAppModel: ObservableObject {
         keyboardModulation = min(1, max(0, normalized))
         let route = keyboardInputSlot
         if let previous = keyboardModulationRoute, previous != route {
-            _ = engine.sendMidi(fromSlot: previous, status: 0xB0, data1: 1, data2: 0, timestamp: 0)
+            if engine.sendMidi(fromSlot: previous, status: 0xB0, data1: 1, data2: 0, timestamp: 0) {
+                receiveOrganModulation(0, from: previous)
+            }
         }
-        _ = engine.sendMidi(fromSlot: route, status: 0xB0, data1: 1, data2: Int((keyboardModulation * 127).rounded()), timestamp: 0)
+        let value = Int((keyboardModulation * 127).rounded())
+        if engine.sendMidi(fromSlot: route, status: 0xB0, data1: 1, data2: value, timestamp: 0) {
+            receiveOrganModulation(value, from: route)
+        }
         keyboardModulationRoute = keyboardModulation == 0 ? nil : route
     }
 
@@ -1259,7 +1367,7 @@ final class BronzeNativeAppModel: ObservableObject {
         let slot = keyboardInputSlot
         let device = selected.indices.contains(slot) ? selected[slot] : ""
         let notes = midiKeyboard.notes(forDevice: device)
-        if notes != midiKeyboardNotes { midiKeyboardNotes = notes }
+        midiKeyboardNotes.update(notes)
     }
 
     func setKeyboardNote(_ note: Int, pressed: Bool, velocity: Int) {
@@ -1535,11 +1643,10 @@ final class BronzeNativeAppModel: ObservableObject {
         }
     }
 
-    func saveSynthPreset(_ index: Int, name: String, color: Int) {
-        guard workspace.synthPresets.indices.contains(index), persistenceAvailable, !isApplyingSnapshot else { return }
-        workspace.synthPresets[index] = BronzeSynthPreset(name: BronzeUserWorkspace.name(name, fallback: "Synth \(index + 1)"),
-            sound: synth, envelope: moduleEnvelopes[7], color: min(7, max(0, color)))
-        workspace.activeSynthPreset = index
+    func saveSynthPreset(_ index: Int, name: String, color: Int, copyCurrentSound: Bool = false) {
+        guard persistenceAvailable, !isApplyingSnapshot else { return }
+        workspace.saveSynthPreset(at: index, name: name, color: color, currentSound: synth, copyCurrentSound: copyCurrentSound)
+        saveSessionNow()
     }
 
     func recallSynthPreset(_ index: Int) {
@@ -1547,9 +1654,18 @@ final class BronzeNativeAppModel: ObservableObject {
         let stored = workspace.synthPresets[index]
         let preset = stored.sound == nil ? BronzeSynthPreset.factory(index) : stored
         guard let preset, let next = preset.sound else { return }
-        let envelope = preset.envelope
-        guard Self.sendSynth(next, envelope: envelope, engine: engine) else { controlError = "Não foi possível abrir o preset do Synth."; return }
+        let envelope = next.envelope
+        guard Self.sendSynth(next, engine: engine) else { controlError = "Não foi possível abrir o preset do \(BronzeSynth.displayName)."; return }
         synth = next; moduleEnvelopes[7] = envelope; workspace.activeSynthPreset = index
+    }
+
+    func resetSynthPreset(_ index: Int) {
+        guard persistenceAvailable, !isApplyingSnapshot else { return }
+        var updated = workspace
+        guard let sound = updated.restoreFactorySynthPreset(at: index) else { return }
+        if (workspace.activeSynthPreset ?? 0) == index, !setSynth(sound) { return }
+        workspace = updated
+        saveSessionNow()
     }
 
     func isFXReady(_ index: Int) -> Bool {
@@ -1557,8 +1673,8 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     func selectFXBank(_ bank: Int) {
-        guard (0..<8).contains(bank), !loadingFXBank, !importingMedia else { return }
-        endEffectTouches(); effectLevels = Array(repeating: 0, count: 12)
+        guard (0..<BronzePlayerLayout.fxBankCount).contains(bank), !loadingFXBank, !importingMedia else { return }
+        endEffectTouches(); effectLevels.forEach { $0.update(0) }
         workspace.fxBank = bank
         loadSelectedFXBank()
     }
@@ -1568,7 +1684,7 @@ final class BronzeNativeAppModel: ObservableObject {
         let mapped = Set(midiSettings.notes.filter { $0.kind == 2 }.map { $0.bank * 12 + $0.item })
         let requested = workspace.fxBanks.enumerated().flatMap { bankIndex, bank in
             bank.pads.enumerated().compactMap { index, pad -> (Int, Int, String)? in
-                guard bankIndex != 0, bankIndex == self.workspace.fxBank || mapped.contains(bankIndex * 12 + index),
+                guard bankIndex > 0, bankIndex < BronzePlayerLayout.fxBankCount, bankIndex == self.workspace.fxBank || mapped.contains(bankIndex * 12 + index),
                       let key = pad.key else { return nil }
                 return (bankIndex, index, key)
             }
@@ -1594,7 +1710,7 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     func setEffectPadGain(bank: Int, index: Int, gain: Double) {
-        guard (0..<8).contains(bank), (0..<12).contains(index), gain.isFinite, !importingMedia else { return }
+        guard (0..<BronzePlayerLayout.fxBankCount).contains(bank), (0..<12).contains(index), gain.isFinite, !importingMedia else { return }
         let value = min(0, max(-36, gain))
         guard engine.setEffectPadGainDb(Float(value), bankIndex: bank, itemIndex: index) else { return }
         workspace.fxBanks[bank].pads[index].gainDb = value
@@ -1602,7 +1718,7 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     func editFX(bank: Int, index: Int, name: String, gain: Double, color: Int, triggerMode: String? = nil, gateRelease: String? = nil) {
-        guard (0..<8).contains(bank), (0..<12).contains(index), gain.isFinite, !importingMedia else { return }
+        guard (0..<BronzePlayerLayout.fxBankCount).contains(bank), (0..<12).contains(index), gain.isFinite, !importingMedia else { return }
         workspace.fxBanks[bank].pads[index].name = BronzeUserWorkspace.name(name, fallback: "FX \(index + 1)")
         workspace.fxBanks[bank].pads[index].gainDb = min(0, max(-36, gain))
         workspace.fxBanks[bank].pads[index].color = min(7, max(0, color))
@@ -1614,12 +1730,12 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     func renameFXBank(_ bank: Int, name: String) {
-        guard (1..<8).contains(bank) else { return }
+        guard (1..<BronzePlayerLayout.fxBankCount).contains(bank) else { return }
         workspace.fxBanks[bank].name = BronzeUserWorkspace.name(name, fallback: "FX \(bank + 1)")
     }
 
     func importFX(_ source: URL, bank: Int, index: Int) {
-        guard (1..<8).contains(bank), (0..<12).contains(index), !importingMedia, !loadingFXBank, !isApplyingSnapshot else { return }
+        guard (1..<BronzePlayerLayout.fxBankCount).contains(bank), (0..<12).contains(index), !importingMedia, !loadingFXBank, !isApplyingSnapshot else { return }
         importingMedia = true
         let scoped = source.startAccessingSecurityScopedResource()
         let engine = self.engine
@@ -1685,7 +1801,18 @@ final class BronzeNativeAppModel: ObservableObject {
         guard (try? value.validate()) != nil,
               engine.setOrganRotaryParameters(value.speed, slowHz: Float(value.slowHz), fastHz: Float(value.fastHz), rampSeconds: Float(value.rampSeconds), depth: Float(value.depth)) else { return }
         organRotary = value
-        organRotaryFast = value.speed == 2
+    }
+
+    @discardableResult
+    private func receiveOrganModulation(_ value: Int, from slot: Int) -> Bool {
+        guard engineState == .ready, !isApplyingSnapshot, !backupBusy, moduleReceivesNotes(6),
+              let speed = modulePerformance[6].rotarySpeed(forModulation: value, from: slot) else { return false }
+        if organRotary.speed != speed {
+            var next = organRotary
+            next.speed = speed
+            setOrganRotary(next)
+        }
+        return true
     }
 
     func toggleOrganRotarySpeed() {
@@ -1706,26 +1833,30 @@ final class BronzeNativeAppModel: ObservableObject {
             let elapsed = now - self.lastMeterTime
             self.lastMeterTime = now
             let values = self.engine.moduleMeterLevels()
-            var nextLevels = Array(repeating: 0.0, count: self.moduleLevels.count)
-            for index in nextLevels.indices {
+            for index in BronzePlayerLayout.moduleIDs {
                 let left = index * 2 < values.count ? values[index * 2].doubleValue : 0
                 let right = index * 2 + 1 < values.count ? values[index * 2 + 1].doubleValue : 0
-                nextLevels[index] = BronzeMeterDisplay.smooth(peak: max(left, right), previous: self.moduleLevels[index], elapsed: elapsed)
+                let meter = self.moduleLevels[index]
+                meter.update(SIMD2(
+                    BronzeMeterDisplay.smooth(peak: left, previous: meter.value.x, elapsed: elapsed),
+                    BronzeMeterDisplay.smooth(peak: right, previous: meter.value.y, elapsed: elapsed)
+                ))
             }
-            // Só publicar alterações: silêncio não precisa reconstruir os controles.
-            if self.moduleLevels != nextLevels { self.moduleLevels = nextLevels }
             func peak(_ offset: Int) -> Double {
                 guard values.count > offset + 1 else { return 0 }
                 return max(values[offset].doubleValue, values[offset + 1].doubleValue)
             }
             let fx = self.engine.effectMeterLevels().map(\.doubleValue).max() ?? 0
             let peaks = [peak(18), peak(22), fx, peak(20), peak(16)]
-            let nextOutputs = peaks.indices.map { BronzeMeterDisplay.smooth(peak: peaks[$0], previous: self.outputLevels[$0], elapsed: elapsed) }
-            if self.outputLevels != nextOutputs { self.outputLevels = nextOutputs }
+            for (meter, peak) in zip(self.outputLevels, peaks) {
+                meter.update(BronzeMeterDisplay.smooth(peak: peak, previous: meter.value, elapsed: elapsed))
+            }
             if let module = self.compressorMeterModule {
                 let analysis = self.engine.moduleAnalysis(module)
-                let next = (0..<2).map { BronzeMeterDisplay.smooth(peak: $0 < analysis.count ? analysis[$0].doubleValue : 0, previous: self.compressorLevels[$0], elapsed: elapsed) }
-                if next != self.compressorLevels { self.compressorLevels = next }
+                for (index, meter) in self.compressorLevels.enumerated() {
+                    let peak = index < analysis.count ? analysis[index].doubleValue : 0
+                    meter.update(BronzeMeterDisplay.smooth(peak: peak, previous: meter.value, elapsed: elapsed))
+                }
             }
             self.meterFrame += 1
             if self.meterFrame % 60 == 0 {
@@ -1748,8 +1879,9 @@ final class BronzeNativeAppModel: ObservableObject {
             if self.page == .pads {
                 let levels = self.engine.effectActivity()
                 let start = self.workspace.fxBank * 12
-                let nextLevels = (0..<12).map { start + $0 < levels.count ? levels[start + $0].doubleValue : 0 }
-                if self.effectLevels != nextLevels { self.effectLevels = nextLevels }
+                for (index, meter) in self.effectLevels.enumerated() {
+                    meter.update(start + index < levels.count ? levels[start + index].doubleValue : 0)
+                }
             }
             self.refreshLoopPosition()
         }
@@ -1788,11 +1920,14 @@ final class BronzeNativeAppModel: ObservableObject {
         }
     }
 
+    private var inactiveModules: [Int: BronzeModuleSnapshot] = [:]
+
     private func moduleSnapshot() -> [BronzeModuleSnapshot] {
         (0..<8).map { index in
+            if let parked = inactiveModules[index] { return parked }
             let url = index < 6 ? moduleSoundFonts[index]?.url : nil
             let key = url.map { $0.deletingLastPathComponent().lastPathComponent + "/" + $0.lastPathComponent }
-            return BronzeModuleSnapshot(settingsSource: moduleSettingsSources[index], defaultSettings: moduleDefaultSettings[index], userSettings: moduleUserSettings[index], soundFontKey: key, enabled: moduleEnabled[index],
+            return BronzeModuleSnapshot(soundFontKey: key, enabled: moduleEnabled[index],
                 fader: moduleFaders[index], envelope: moduleEnvelopes[index], equalizer: moduleEqualizers[index],
                 reverb: moduleReverbs[index], delay: moduleDelays[index], soundEffects: moduleSoundEffects[index],
                 synth: index == 7 ? synth : nil, pulse: modulePulses[index], arpeggiator: moduleArpeggiators[index],
@@ -1805,12 +1940,23 @@ final class BronzeNativeAppModel: ObservableObject {
         // A legacy session can have an unslotted current sound. Adopt a free slot
         // before switching so that sound is never silently discarded.
         if activePreset == nil {
-            activePreset = presets.indices.first { presets[$0].modules == nil }
+            let bankSlots = presetBank * 16..<(presetBank + 1) * 16
+            activePreset = bankSlots.first { presets[$0].modules == nil }
+                ?? presets.indices.first { BronzePlayerLayout.containsPreset($0) && presets[$0].modules == nil }
         }
         guard let index = activePreset else { return }
         if presets[index].modules == nil && presets[index].name == "Empty" { presets[index].color = BronzePresetPalette.order[index % 16] }
-        presets[index].modules = moduleSnapshot()
+        presets[index].modules = modulesForSavingPreset(index)
         if presets[index].name == "Empty" { presets[index].name = "Preset" }
+    }
+
+    private func modulesForSavingPreset(_ index: Int) -> [BronzeModuleSnapshot] {
+        var modules = moduleSnapshot()
+        if bankFaders(index / 16).mode.sharesVolumes {
+            let saved = presets[index].modules ?? BronzeModuleSnapshot.defaults
+            for i in modules.indices { modules[i].fader = saved[i].fader }
+        }
+        return modules
     }
 
     private func sessionSnapshot() -> BronzeNativeSession {
@@ -1872,43 +2018,46 @@ final class BronzeNativeAppModel: ObservableObject {
         audioQueue.async { [weak self] in
             do {
                 let store = try BronzeSessionStore.applicationStore()
-                let session = try store.load()
+                let session = try store.load() ?? BronzeNativeSession()
+                #if DEBUG
+                NSLog("[BronzeSession] Restoring %d saved presets", session.presets.filter { $0.modules != nil }.count)
+                #endif
                 var fonts: [UserSoundFont?] = Array(repeating: nil, count: 6)
-                if let session {
-                    fonts = try Self.applySnapshot(session.modules, previous: [],
-                        solo: session.soloModule, tempo: session.tempo, numerator: session.numerator,
-                        denominator: session.denominator, engine: engine, store: store)
+                // The bank can be shown even while the selected sound is loading.
+                // Persistence stays suspended until the complete session is restored.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.workspace = session.workspace ?? BronzeUserWorkspace()
+                    self.workspace.restoreChurchNames()
+                    self.presets = session.presets
+                    self.presetBank = session.bank
+                    self.activePreset = session.activePreset
                 }
+                fonts = try Self.applySnapshot(session.modules, previous: [],
+                    solo: session.soloModule, tempo: session.tempo, numerator: session.numerator,
+                    denominator: session.denominator, engine: engine, store: store)
                 DispatchQueue.main.async {
                     guard let self else { return }
-                    if let session {
-                        self.workspace = session.workspace ?? BronzeUserWorkspace()
-                        self.workspace.restoreChurchNames()
-                        self.adoptModules(session.modules, fonts: fonts, solo: session.soloModule)
-                        self.presets = session.presets
-                        self.presetBank = session.bank
-                        self.activePreset = session.activePreset
-                        self.selectedModule = session.selectedModule
-                        self.organDrawbars = session.organDrawbars.map { Double($0) / 8 }
-                        _ = engine.configureOrganDrawbars(session.organDrawbars.map { NSNumber(value: $0) })
-                        self.organRotaryFast = session.organRotaryFast
-                        self.organCabinetEnabled = session.organCabinetEnabled
-                        self.setOrganRotary(session.organRotary ?? BronzeOrganRotary(speed: session.organRotaryFast ? 2 : 1))
-                        _ = engine.setOrganCabinetEnabled(session.organCabinetEnabled)
-                        self.setTempo(session.tempo)
-                        self.selectMetronomeClick(session.clickSound)
-                        self.setMetronomeOptions(accent: session.metronomeAccent ?? false, doubleTime: session.metronomeDoubleTime ?? false)
-                        self.setLoopClickEnabled(session.loopClickEnabled ?? true)
-                        self.setTimeSignature(numerator: session.numerator, denominator: session.denominator)
-                        self.selectPadBank(session.padBank)
-                        self.setPadFilter(low: true, normalized: session.padLow)
-                        self.setPadFilter(low: false, normalized: session.padHigh)
-                    }
+                    self.adoptModules(session.modules, fonts: fonts, solo: session.soloModule)
+                    self.selectedModule = session.selectedModule
+                    self.organDrawbars = session.organDrawbars.map { Double($0) / 8 }
+                    _ = engine.configureOrganDrawbars(session.organDrawbars.map { NSNumber(value: $0) })
+                    self.organCabinetEnabled = session.organCabinetEnabled
+                    self.setOrganRotary(session.organRotary ?? BronzeOrganRotary(speed: session.organRotaryFast ? 2 : 1))
+                    _ = engine.setOrganCabinetEnabled(session.organCabinetEnabled)
+                    self.setTempo(session.tempo)
+                    self.selectMetronomeClick(session.clickSound)
+                    self.setMetronomeOptions(accent: session.metronomeAccent ?? false, doubleTime: session.metronomeDoubleTime ?? false)
+                    self.setLoopClickEnabled(session.loopClickEnabled ?? true)
+                    self.setTimeSignature(numerator: session.numerator, denominator: session.denominator)
+                    self.selectPadBank(session.padBank)
+                    self.setPadFilter(low: true, normalized: session.padLow)
+                    self.setPadFilter(low: false, normalized: session.padHigh)
                     self.isApplyingSnapshot = false
                     self.applyMixer()
                     self.persistenceAvailable = true
                     // Restore selection, never autoplay a loop, pad, FX or click.
-                    if let id = session?.loopID, let loop = self.bundledLoops.first(where: { $0.id == id }) {
+                    if let id = session.loopID, let loop = self.bundledLoops.first(where: { $0.id == id }) {
                         self.selectLoop(loop)
                     } else if let trackID = self.workspace.selectedTrack {
                         self.selectUserTrack(trackID)
@@ -1919,6 +2068,7 @@ final class BronzeNativeAppModel: ObservableObject {
                 }
             } catch {
                 let message = error.localizedDescription
+                NSLog("[BronzeSession] Restore failed: %@", message)
                 DispatchQueue.main.async {
                     self?.isApplyingSnapshot = false
                     self?.persistenceAvailable = false
@@ -1928,7 +2078,7 @@ final class BronzeNativeAppModel: ObservableObject {
         }
     }
 
-    func exportBackup(userName: String) {
+    func exportBackup() {
         guard persistenceAvailable, !backupBusy, !isApplyingSnapshot, !updatingEffects,
               !importingMedia, !loadingFXBank, loadingSoundFontModule == nil else { return }
         backupBusy = true
@@ -1938,12 +2088,13 @@ final class BronzeNativeAppModel: ObservableObject {
             do {
                 let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                let url = directory.appendingPathComponent(BronzeNativeBackup.fileName(user: userName))
-                do { try BronzeNativeBackup.export(session: session, store: BronzeSessionStore.applicationStore(), destination: url) }
+                let url = directory.appendingPathComponent(BronzePortableBackup.filename)
+                do { try BronzePortableBackup.export(session, store: BronzeSessionStore.applicationStore(), to: url,
+                                                    seamless: UserDefaults.standard.bool(forKey: "bronze.seamless")) }
                 catch { try? FileManager.default.removeItem(at: directory); throw error }
                 DispatchQueue.main.async { self?.backupBusy = false; self?.backupExport = BackupExport(url: url) }
             } catch {
-                DispatchQueue.main.async { self?.backupBusy = false; self?.controlError = "Falha ao criar backup: \(error.localizedDescription)" }
+                DispatchQueue.main.async { self?.backupBusy = false; self?.backupMessage = "Falha ao criar backup: \(error.localizedDescription)" }
             }
         }
     }
@@ -1955,6 +2106,136 @@ final class BronzeNativeAppModel: ObservableObject {
         }
         backupExport = nil
         scheduleSessionSave()
+    }
+
+    func inspectBackup(_ source: URL, account: BronzeNativeAccount) async throws -> String {
+        if source.pathExtension.lowercased() != "zip" { return "Restaurar a sessão deste backup antigo?" }
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        let previous = sessionSnapshot()
+        let missing = try await Task.detached(priority: .utility) {
+            let backup = try BronzePortableBackup(url: source)
+            let installed = backup.installedKeys(in: previous, store: try .applicationStore())
+            return backup.soundIDs.filter { $0.hasPrefix("fixed:") && installed[$0] == nil }.sorted()
+        }.value
+        if missing.isEmpty { return "Importar os bancos, os presets e os efeitos deste arquivo?" }
+        if account.categories.isEmpty { await account.loadCatalog() }
+        let catalog = account.categories.flatMap(\.sounds)
+        let names = missing.prefix(6).map { ref in catalog.first { "fixed:" + $0.id == ref }?.name ?? String(ref.dropFirst(6)) }
+        return "Os timbres que faltam serão baixados da biblioteca (\(missing.count)): " + names.joined(separator: ", ")
+            + (missing.count > names.count ? "…" : ".") + " Se faltar espaço, as posições dos presets que dependem deles serão preservadas."
+    }
+
+    func importBackup(_ source: URL, account: BronzeNativeAccount) {
+        if source.pathExtension.lowercased() != "zip" { restoreBackup(source); return }
+        guard persistenceAvailable, !backupBusy, !isApplyingSnapshot, !updatingEffects, !importingMedia,
+              !loadingFXBank, loadingSoundFontModule == nil, catalogDownloadTask == nil, engineState == .ready else {
+            backupMessage = "Aguarde a operação de áudio ou de biblioteca terminar e tente novamente."
+            return
+        }
+        let previous = sessionSnapshot()
+        let scoped = source.startAccessingSecurityScopedResource()
+        pendingSessionSave?.cancel()
+        backupBusy = true; isApplyingSnapshot = true
+        backupMessage = "Importando backup…"
+        Task {
+            var created: [URL] = []
+            defer {
+                if scoped { source.stopAccessingSecurityScopedResource() }
+                isApplyingSnapshot = false; backupBusy = false
+                preparePresetSounds()
+            }
+            do {
+                let live = try BronzeSessionStore.applicationStore()
+                let (backup, installed) = try await Task.detached(priority: .utility) {
+                    try FileManager.default.createDirectory(at: live.directory, withIntermediateDirectories: true)
+                    let archive = try BronzePortableBackup(url: source)
+                    return (archive, archive.installedKeys(in: previous, store: live))
+                }.value
+                var soundKeys = installed, effectKeys: [String: String] = [:], skippedEffects = Set<String>()
+                var trackKeys: [String: String] = [:]
+                var ws = previous.workspace ?? BronzeUserWorkspace()
+                for id in backup.assets.keys.sorted() where installed[id] == nil {
+                    do {
+                        let key = try await Task.detached(priority: .utility) { try backup.extractAsset(id, store: live) }.value
+                        let url: URL
+                        if id.hasPrefix("user:") { url = try live.soundFontURL(for: key); soundKeys[id] = key }
+                        else {
+                            url = try BronzeUserMediaStore(session: live).url(key)
+                            if id.hasPrefix("track:") { trackKeys[id] = key }
+                            else { effectKeys[id] = key }
+                        }
+                        created.append(url.deletingLastPathComponent())
+                    } catch {
+                        guard !id.hasPrefix("track:"), BronzePortableBackup.isOutOfSpace(error) else { throw error }
+                        if id.hasPrefix("fx:") { skippedEffects.insert(id) }
+                    }
+                }
+                let missing = backup.soundIDs.filter { $0.hasPrefix("fixed:") && soundKeys[$0] == nil }
+                if !missing.isEmpty && account.categories.isEmpty { await account.loadCatalog() }
+                // Each instrument is fetched at most once. A smaller instrument can still fit after a larger one fails.
+                let sounds = account.categories.flatMap(\.sounds).filter { missing.contains("fixed:" + $0.id) }
+                    .sorted { ($0.byteSize ?? 0) < ($1.byteSize ?? 0) }
+                var attempted = Set<String>()
+                for sound in sounds where attempted.insert(sound.id).inserted {
+                    backupMessage = "Baixando \(sound.name)…"
+                    do {
+                        try BronzePortableBackup.checkSpace(for: Int64(sound.byteSize ?? 0), at: live.directory)
+                        let file = try await account.download(sound) { _, _ in }
+                        defer { account.discardDownload(file) }
+                        let key = UUID().uuidString + "/" + file.lastPathComponent
+                        let target = try live.soundFontURL(for: key)
+                        let dir = target.deletingLastPathComponent()
+                        try await Task.detached(priority: .utility) {
+                            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                            do { try FileManager.default.moveItem(at: file, to: target) }
+                            catch { try? FileManager.default.removeItem(at: dir); throw error }
+                        }.value
+                        created.append(dir); soundKeys["fixed:" + sound.id] = key
+                        if ws.catalogDownloads == nil { ws.catalogDownloads = [:] }
+                        if ws.catalogInstalls == nil { ws.catalogInstalls = [:] }
+                        ws.catalogDownloads?[sound.id] = key
+                        ws.catalogInstalls?[sound.id] = BronzeCatalogInstall(version: sound.version, objectKey: sound.objectKey)
+                    } catch is CancellationError { throw CancellationError() }
+                    catch { continue }
+                }
+                var base = previous
+                base.workspace = ws
+                let (session, skipped) = try backup.restored(into: base, soundKeys: soundKeys, effectKeys: effectKeys,
+                                                            trackKeys: trackKeys, skippedEffects: skippedEffects)
+                let engine = self.engine, audio = audioQueue
+                let fonts: [UserSoundFont?] = try await withCheckedThrowingContinuation { continuation in
+                    persistenceQueue.async {
+                        audio.async {
+                            do {
+                                let fonts = try Self.applySnapshot(session.modules, previous: previous.modules, solo: session.soloModule,
+                                    tempo: session.tempo, numerator: session.numerator, denominator: session.denominator, engine: engine, store: live)
+                                do { try live.save(session) } catch {
+                                    _ = try? Self.applySnapshot(previous.modules, previous: session.modules, solo: previous.soloModule,
+                                        tempo: previous.tempo, numerator: previous.numerator, denominator: previous.denominator, engine: engine, store: live)
+                                    throw error
+                                }
+                                continuation.resume(returning: fonts)
+                            } catch { continuation.resume(throwing: error) }
+                        }
+                    }
+                }
+                created.removeAll()
+                if let seamless = backup.state["seamlessPresetSwitching"] as? Bool {
+                    UserDefaults.standard.set(seamless, forKey: "bronze.seamless")
+                    engine.setSeamlessPresetSwitching(seamless)
+                }
+                stopSelectedTrack(); stopPerformanceNotes(); endEffectTouches()
+                adoptModules(session.modules, fonts: fonts, solo: session.soloModule)
+                adoptSessionSettings(session)
+                readyFX.removeAll(); refreshUserSoundFonts(); loadSelectedFXBank()
+                backupMessage = "Backup importado." + (skipped.isEmpty ? "" : " Presets ignorados por falta de timbre (\(skipped.count)): " + skipped.joined(separator: ", ") + ".")
+                    + (skippedEffects.isEmpty ? "" : " Efeitos preservados por falta de espaço: \(skippedEffects.count).")
+            } catch {
+                for dir in created { try? FileManager.default.removeItem(at: dir) }
+                backupMessage = "Não foi possível importar o backup: \(error.localizedDescription)"
+            }
+        }
     }
 
     func restoreBackup(_ source: URL) {
@@ -2017,7 +2298,7 @@ final class BronzeNativeAppModel: ObservableObject {
         selectedModule = session.selectedModule
         organDrawbars = session.organDrawbars.map { Double($0) / 8 }
         _ = engine.configureOrganDrawbars(session.organDrawbars.map { NSNumber(value: $0) })
-        organRotaryFast = session.organRotaryFast; organCabinetEnabled = session.organCabinetEnabled
+        organCabinetEnabled = session.organCabinetEnabled
         setOrganRotary(session.organRotary ?? BronzeOrganRotary(speed: session.organRotaryFast ? 2 : 1)); _ = engine.setOrganCabinetEnabled(session.organCabinetEnabled)
         setTempo(session.tempo); selectMetronomeClick(session.clickSound)
         setMetronomeOptions(accent: session.metronomeAccent ?? false, doubleTime: session.metronomeDoubleTime ?? false)
@@ -2034,21 +2315,50 @@ final class BronzeNativeAppModel: ObservableObject {
 
     var midiSettings: BronzeMIDISettings { workspace.midi ?? BronzeMIDISettings() }
 
-    func setCompatibility(_ enabled: Bool) {
-        var next = midiSettings; next.compatibility = enabled; workspace.midi = next
-        learningTarget = nil; ccPrevious.removeAll()
-        engine.setCompatibilityMode(enabled)
+    func setCompatibility(_ mode: BronzeCompatibilityMode) {
+        guard midiSettings.mode != mode else { return }
+        var next = midiSettings
+        next.mode = mode
+        workspace.midi = next
+        queuedMIDIPreset = nil
+        learningTarget = nil
+        ccPrevious.removeAll()
+        engine.setCompatibilityMode(next.compatibility)
     }
 
     @Published private(set) var midiLearnCandidate: BronzeCCMapping?
     @Published private(set) var midiLearnNoteCandidate: Int?
     private var midiLearnDraftTarget: String?
 
+    private func scopedFaderSlot(_ target: String) -> Int? {
+        guard target.hasPrefix("fader:"), let slot = activePreset,
+              workspace.bankFaders?[slot / 16]?.mode.usesPresetMappings == true else { return nil }
+        return slot
+    }
+
+    func controlMapping(_ target: String) -> BronzeCCMapping? {
+        if let slot = scopedFaderSlot(target) { return presets[slot].faderMappings?[target] }
+        return midiSettings.controls[target]
+    }
+
+    private func writeControlMapping(_ mapping: BronzeCCMapping?, for target: String) {
+        if let slot = scopedFaderSlot(target) {
+            var mappings = presets[slot].faderMappings ?? [:]
+            mappings[target] = mapping
+            presets[slot].faderMappings = mappings.isEmpty ? nil : mappings
+        } else {
+            var settings = midiSettings
+            settings.controls[target] = mapping
+            workspace.midi = settings
+        }
+        scheduleSessionSave()
+    }
+
     func beginMIDILearnDraft(_ target: String) {
         beginMIDILearn(target)
         guard learningTarget == target else { return }
         midiLearnDraftTarget = target
-        midiLearnCandidate = midiSettings.controls[target]
+        midiLearnCandidate = controlMapping(target)
         let parts = target.split(separator: ":").dropFirst().compactMap { Int($0) }
         midiLearnNoteCandidate = parts.count == 3 ? midiSettings.notes.first(where: { $0.kind == parts[0] && $0.bank == parts[1] && $0.item == parts[2] })?.note : nil
     }
@@ -2068,7 +2378,10 @@ final class BronzeNativeAppModel: ObservableObject {
             next.notes.append(BronzeMIDINoteMapping(note: note, kind: parts[0], bank: parts[1], item: parts[2]))
         } else if var map = midiLearnCandidate {
             map.minimum = min(1, max(0, minimum)); map.maximum = min(1, max(map.minimum, maximum)); map.inverted = inverted
-            next.controls[target] = map
+            guard (try? BronzeMIDISettings(controls: [target: map]).validate()) != nil else { return }
+            writeControlMapping(map, for: target)
+            cancelMIDILearnDraft()
+            return
         } else { return }
         guard (try? next.validate()) != nil else { return }
         workspace.midi = next; cancelMIDILearnDraft(); applyMIDISettings()
@@ -2090,20 +2403,24 @@ final class BronzeNativeAppModel: ObservableObject {
         if target.hasPrefix("note:") {
             let parts = target.split(separator: ":").dropFirst().compactMap { Int($0) }
             if parts.count == 3 { next.notes.removeAll { $0.kind == parts[0] && $0.bank == parts[1] && $0.item == parts[2] } }
-        } else { next.controls.removeValue(forKey: target) }
+        } else {
+            writeControlMapping(nil, for: target)
+            learningTarget = nil
+            return
+        }
         workspace.midi = next; learningTarget = nil; applyMIDISettings()
     }
 
     func setCCRange(_ target: String, minimum: Double, maximum: Double, inverted: Bool) {
-        guard var map = midiSettings.controls[target], minimum.isFinite, maximum.isFinite else { return }
+        guard var map = controlMapping(target), minimum.isFinite, maximum.isFinite else { return }
         map.minimum = min(1, max(0, minimum)); map.maximum = min(1, max(map.minimum, maximum)); map.inverted = inverted
-        var next = midiSettings; next.controls[target] = map; workspace.midi = next
+        writeControlMapping(map, for: target)
     }
 
     private func applyMIDISettings() {
         engine.setCompatibilityMode(midiSettings.compatibility)
         engine.clearPerformanceMappings()
-        for mapping in midiSettings.notes {
+        for mapping in midiSettings.notes where mapping.kind != 2 || mapping.bank < BronzePlayerLayout.fxBankCount {
             let gain = mapping.kind == 2 ? workspace.fxBanks[mapping.bank].pads[mapping.item].gainDb : 0
             engine.setPerformanceMapping(note: mapping.note, kind: mapping.kind, bankIndex: mapping.bank,
                 itemIndex: mapping.item, mode: mapping.kind == 2 ? workspace.fxBanks[mapping.bank].pads[mapping.item].mode(bank: mapping.bank) : 0, gainDb: Float(gain))
@@ -2129,36 +2446,62 @@ final class BronzeNativeAppModel: ObservableObject {
         loadSelectedFXBank()
     }
 
-    private func receiveControl(device: String, channel: Int, cc: Int, value: Int) {
-        if cc == 120 || cc == 123 {
-            midiKeyboard.clear(device: device, channel: channel); publishMIDIKeyboard()
+    private func receiveControl(slot: Int, device: String, channel: Int, cc: Int, value: Int) {
+        if channel == 1, cc == 0 || cc == 32 {
+            mx61Banks[device, default: MX61PerformanceBank()].receive(controller: cc, value: value)
+        }
+        let settings = midiSettings
+        if settings.mode == .cc91 && cc == 91 {
+            if (1...BronzePlayerLayout.slotsPerBank).contains(value) {
+                requestMIDIPreset(slot: value - 1)
+            }
+            return
         }
         guard !backupBusy, !isApplyingSnapshot, engineState == .ready else { return }
-        let settings = midiSettings
-        if settings.compatibility {
-            if cc == 91, (1...16).contains(value) { recallPreset(presetBank * 16 + value - 1); return }
-            if [0, 6, 7, 10, 16, 32, 91, 100, 101].contains(cc) { return }
-        }
-        if let target = learningTarget, !target.hasPrefix("note:"), BronzeMIDITarget.all.contains(where: { $0.id == target }) {
+        let wheelControlsRotary = cc == 1 && receiveOrganModulation(value, from: slot)
+        if let target = learningTarget, !target.hasPrefix("note:"), BronzeMIDITarget.available.contains(where: { $0.id == target }) {
             if midiLearnDraftTarget == target {
                 midiLearnCandidate = BronzeCCMapping(device: device, channel: channel, controller: cc)
                 midiLearnMessage = "CC \(cc) recebido · Canal \(channel)"
                 return
             }
-            var next = settings
-            next.controls[target] = BronzeCCMapping(device: device, channel: channel, controller: cc)
-            workspace.midi = next; learningTarget = nil; midiLearnMessage = "CC \(cc), canal \(channel), mapeado."
+            writeControlMapping(BronzeCCMapping(device: device, channel: channel, controller: cc), for: target)
+            learningTarget = nil; midiLearnMessage = "CC \(cc), canal \(channel), mapeado."
             return
         }
         let key = "\(device):\(channel):\(cc)", now = ProcessInfo.processInfo.systemUptime
         let previous = ccPrevious[key]
         ccPrevious[key] = (value, now)
         let pressed = value >= 64 && (previous == nil || previous!.0 < 64 || now - previous!.1 >= 0.16)
-        for target in BronzeMIDITarget.all {
-            guard let mapping = settings.controls[target.id], mapping.device == device,
-                  mapping.channel == channel, mapping.controller == cc,
+        for target in BronzeMIDITarget.available {
+            if wheelControlsRotary && target.id == "rotary" { continue }
+            guard let mapping = controlMapping(target.id), mapping.matches(device: device, channel: channel, controller: cc),
                   target.continuous || pressed, !(settings.compatibility && target.id.hasPrefix("preset-slot:")) else { continue }
             applyMappedControl(target.id, normalized: mapping.normalized(value))
+        }
+    }
+
+    private func receiveProgram(device: String, channel: Int, program: Int) {
+        guard midiSettings.mode == .mx61, let slot = mx61Banks[device]?.presetSlot(channel: channel, program: program) else { return }
+        requestMIDIPreset(slot: slot)
+    }
+
+    private func requestMIDIPreset(slot: Int) {
+        guard !backupBusy, engineState == .ready else { return }
+        let index = presetBank * 16 + slot
+        if presetRecallInProgress {
+            queuedMIDIPreset = index
+        } else if activePreset != index {
+            recallPreset(index)
+        }
+    }
+
+    private func finishPresetRecall() {
+        presetRecallInProgress = false
+        let next = queuedMIDIPreset
+        queuedMIDIPreset = nil
+        if let next, next / 16 == presetBank, activePreset != next, midiSettings.compatibility {
+            recallPreset(next)
         }
     }
 
@@ -2168,10 +2511,11 @@ final class BronzeNativeAppModel: ObservableObject {
         let parameter = parts.count > 2 ? Int(parts[2]) ?? 0 : 0
         switch parts[0] {
         case "tempo": setTempo(tempo + (parts[1] == "+" ? 0.5 : -0.5))
+        case "tap": tapTempo()
         case "click": toggleMetronome()
         case "transport": toggleLoopPlayback()
         case "output": setMixerLevel(module, value: n)
-        case "fader": setModuleFader(module, normalized: n)
+        case "fader": setModuleFader(module, value: n * BronzeModuleGain.maximumValue)
         case "on": toggleModuleEnabled(module)
         case "solo": toggleModuleSolo(module)
         case "preset-slot": recallPreset(presetBank * 16 + module)
@@ -2227,13 +2571,11 @@ final class BronzeNativeAppModel: ObservableObject {
         case "fx":
             guard let kind = BronzeProcessorKind(rawValue: parts[2]), let p = Int(parts[3]) else { return }
             var effects = moduleSoundEffects[module]; effects[kind].values[p] = kind.parameters[p].value(n); setSoundEffects(effects, moduleIndex: module)
-        case "synth":
-            guard let p = BronzeSynthParameter(rawValue: parts[1]) else { return }; var next = synth; next[p] = p.definition.value(n); setSynth(next)
-        case "osc":
+        case "catsynth":
+            guard let i = Int(parts[1]), BronzeCatSynthCatalog.shared.controls.indices.contains(i) else { return }
+            let c = BronzeCatSynthCatalog.shared.controls[i]
             var next = synth
-            if parts[2] == "Volume" { next.oscillators[module].volume = n }
-            else if parts[2] == "Detune" { next.oscillators[module].detune = -100 + n * 200 }
-            else { next.oscillators[module].octave = Int((-3 + n * 6).rounded()) }
+            next.catPatch[i] = c.quantize(c.definition(default: BronzeSynth.factoryValues[i]).value(n) / c.scale)
             setSynth(next)
         case "eqOn": var e = moduleEqualizers[module]; e.enabled.toggle(); setEqualizer(e, moduleIndex: module)
         case "reverbOn": var e = moduleReverbs[module]; e.enabled.toggle(); setReverb(e, moduleIndex: module)
@@ -2247,94 +2589,81 @@ final class BronzeNativeAppModel: ObservableObject {
         }
     }
 
-    func setModuleSettingsSource(_ index: Int, source: String, force: Bool = false) {
-        guard (0..<6).contains(index), ["default", "user"].contains(source),
-              (moduleSettingsSources[index] != source || force), !isApplyingSnapshot,
-              !updatingEffects, loadingSoundFontModule == nil, engineState == .ready else { return }
-        let previous = moduleSnapshot()
-        var modules = previous
-        if source == "default" && moduleSettingsSources[index] == "user" { modules[index].userSettings = BronzeModuleSettings(previous[index]) }
-        let defaults = modules[index].defaultSettings ?? BronzeModuleSettings.factory(index)
-        let settings = source == "default" ? defaults : modules[index].userSettings ?? defaults
-        modules[index] = settings.applying(to: modules[index])
-        modules[index].settingsSource = source
-        let target = modules, engine = self.engine, bpm = tempo, solo = soloModule
-        let numerator = timeSignatureNumerator, denominator = timeSignatureDenominator
-        isApplyingSnapshot = true
-        audioQueue.async { [weak self] in
-            do {
-                let fonts = try Self.applySnapshot(target, previous: previous, solo: solo, tempo: bpm,
-                    numerator: numerator, denominator: denominator, engine: engine, store: BronzeSessionStore.applicationStore())
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    self.adoptModules(target, fonts: fonts, solo: solo)
-                    self.isApplyingSnapshot = false; self.saveSessionNow()
-                }
-            } catch {
-                DispatchQueue.main.async { self?.isApplyingSnapshot = false; self?.controlError = error.localizedDescription }
-            }
-        }
-    }
-
     func presetBankName(_ bank: Int) -> String { workspace.presetBankNames?[bank] ?? ["A", "B", "C", "D", "E", "F"][bank] }
     func renamePresetBank(_ bank: Int, name: String) {
-        guard (0..<6).contains(bank) else { return }
+        guard (0..<BronzePlayerLayout.bankCount).contains(bank) else { return }
         var names = workspace.presetBankNames ?? ["A", "B", "C", "D", "E", "F"]
         names[bank] = String(BronzeUserWorkspace.name(name, fallback: ["A", "B", "C", "D", "E", "F"][bank]).prefix(12))
         workspace.presetBankNames = names
     }
 
+    func bankFaders(_ bank: Int) -> BronzeBankFaders {
+        workspace.bankFaders?[bank] ?? BronzeBankFaders()
+    }
+
+    func setBankFaderMode(_ mode: BronzeBankFaderMode, bank: Int) {
+        guard (0..<BronzePlayerLayout.bankCount).contains(bank), !isApplyingSnapshot else { return }
+        var settings = bankFaders(bank)
+        guard settings.mode != mode else { return }
+        storeActivePreset()
+        let current = activePreset.flatMap { $0 / 16 == bank ? $0 : nil }
+        if mode.sharesVolumes, !settings.mode.sharesVolumes, current != nil {
+            settings.volumes = moduleFaders
+        }
+        let restorePresetLevels = settings.mode.sharesVolumes && !mode.sharesVolumes
+        settings.mode = mode
+        workspace.bankFaders = (workspace.bankFaders ?? [:]).merging([bank: settings]) { _, new in new }
+        if restorePresetLevels, let current, let local = presets[current].modules {
+            for i in BronzePlayerLayout.moduleIDs { setModuleFader(i, value: local[i].fader) }
+        }
+        saveSessionNow()
+    }
+
     func stepPresetBank(_ direction: Int) {
-        selectPresetBank((presetBank + (direction < 0 ? 5 : 1)) % 6)
+        selectPresetBank((presetBank + (direction < 0 ? BronzePlayerLayout.bankCount - 1 : 1)) % BronzePlayerLayout.bankCount)
     }
 
     func selectPresetBank(_ bank: Int) {
-        guard (0..<6).contains(bank), !isApplyingSnapshot else { return }
+        guard (0..<BronzePlayerLayout.bankCount).contains(bank), !isApplyingSnapshot else { return }
         presetBank = bank
         scheduleSessionSave()
         preparePresetSounds()
     }
 
     func savePreset(_ index: Int, name: String, color: Int) {
-        guard presets.indices.contains(index), !isApplyingSnapshot, loadingSoundFontModule == nil,
+        guard BronzePlayerLayout.containsPreset(index), presets.indices.contains(index), !isApplyingSnapshot, loadingSoundFontModule == nil,
               !updatingEffects, persistenceAvailable else { return }
         storeActivePreset()
         let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
         presets[index] = BronzePresetSlot(name: name.isEmpty ? "Preset \(index % 16 + 1)" : name,
-            color: min(15, max(0, color)), modules: moduleSnapshot())
+            color: min(15, max(0, color)), modules: modulesForSavingPreset(index), faderMappings: presets[index].faderMappings)
         activePreset = index
+        let levels = bankFaders(index / 16)
+        if levels.mode.sharesVolumes {
+            for i in BronzePlayerLayout.moduleIDs where moduleFaders[i] != levels.volumes[i] {
+                setModuleFader(i, value: levels.volumes[i])
+            }
+        }
         saveSessionNow()
         preparePresetSounds()
     }
 
     func preparePresetSounds() {
-        presetWarmTask?.cancel()
         guard engineState == .ready, !isApplyingSnapshot,
               UserDefaults.standard.bool(forKey: "bronze.seamless"),
-              !UserDefaults.standard.bool(forKey: "bronze.lite"),
               let store = try? BronzeSessionStore.applicationStore() else { return }
-        var seen = Set<String>()
-        let paths = presets.dropFirst(presetBank * 16).prefix(16).flatMap { $0.modules ?? [] }
-            .compactMap(\.soundFontKey).filter { seen.insert($0).inserted }
-            .compactMap { try? store.soundFontURL(for: $0).path }
-        let engine = self.engine, queue = presetWarmQueue
-        presetWarmTask = Task {
-            for path in paths {
-                guard !Task.isCancelled else { return }
-                // Optional work uses a separate queue: it cannot sit ahead of
-                // preset recall on audioQueue. Runtime admits only banks that fit.
-                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                    queue.async {
-                        _ = engine.preloadSoundFont(atPath: path)
-                        continuation.resume()
-                    }
-                }
-            }
-        }
+        let bank = presets.dropFirst(presetBank * 16).prefix(BronzePlayerLayout.slotsPerBank)
+        let keys = Set(bank.flatMap { preset in
+            (preset.modules ?? []).prefix(BronzePlayerLayout.normalModules).compactMap(\.soundFontKey)
+        })
+        let paths = keys.compactMap { try? store.soundFontURL(for: $0).path }
+        let usesOrgan = bank.contains { $0.modules?.dropFirst(6).first?.enabled == true }
+        let engine = self.engine
+        presetWarmQueue.async { engine.setPresetBankSounds(paths, usesOrgan: usesOrgan) }
     }
 
     func renamePreset(_ index: Int, name: String, color: Int) {
-        guard presets.indices.contains(index),
+        guard BronzePlayerLayout.containsPreset(index), presets.indices.contains(index),
               persistenceAvailable, !isApplyingSnapshot else { return }
         let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
         if !trimmed.isEmpty { presets[index].name = trimmed }
@@ -2342,16 +2671,20 @@ final class BronzeNativeAppModel: ObservableObject {
         saveSessionNow()
     }
 
-    func recallPreset(_ index: Int, replacement: BronzePresetSlot? = nil) {
-        guard presets.indices.contains(index),
+    func recallPreset(_ index: Int, replacement: BronzePresetSlot? = nil,
+                      faders: BronzeBankFaders? = nil, onApplied: (() -> Void)? = nil) {
+        guard BronzePlayerLayout.containsPreset(index), presets.indices.contains(index),
               !isApplyingSnapshot, !updatingEffects, loadingSoundFontModule == nil, engineState == .ready else { return }
         storeActivePreset()
         guard activePreset != index || replacement != nil else { saveSessionNow(); return }
         let target = replacement ?? presets[index]
-        let modules = target.modules ?? BronzeModuleSnapshot.defaults.map { module in
+        let local = target.modules ?? BronzeModuleSnapshot.defaults.map { module in
             var empty = module; empty.enabled = false; return empty
         }
+        let settings = faders ?? bankFaders(index / 16)
+        let modules = settings.playbackModules(local)
         isApplyingSnapshot = true
+        presetRecallInProgress = true
         let previous = moduleSnapshot()
         let engine = self.engine
         let bpm = tempo
@@ -2367,22 +2700,26 @@ final class BronzeNativeAppModel: ObservableObject {
                     self.presets[index] = target
                     self.activePreset = index
                     self.isApplyingSnapshot = false
+                    onApplied?()
+                    self.preparePresetSounds()
                     self.saveSessionNow()
+                    self.finishPresetRecall()
                 }
             } catch {
                 let message = error.localizedDescription
                 DispatchQueue.main.async {
                     self?.isApplyingSnapshot = false
                     self?.controlError = "Não foi possível abrir o preset: \(message) O preset anterior continua ativo."
+                    self?.finishPresetRecall()
                 }
             }
         }
     }
 
     private func adoptModules(_ modules: [BronzeModuleSnapshot], fonts: [UserSoundFont?], solo: Int?) {
-        moduleSettingsSources = modules.map { $0.settingsSource ?? "user" }
-        moduleDefaultSettings = modules.map(\.defaultSettings)
-        moduleUserSettings = modules.map(\.userSettings)
+        for index in modules.indices where !BronzePlayerLayout.moduleIDs.contains(index) {
+            inactiveModules[index] = modules[index]
+        }
         moduleSoundFonts = fonts
         moduleEnabled = modules.map(\.enabled)
         moduleFaders = modules.map(\.fader)
@@ -2395,6 +2732,7 @@ final class BronzeNativeAppModel: ObservableObject {
         moduleSoundEffects = modules.map { $0.soundEffects ?? BronzeSoundEffects() }
         committedSoundEffects = moduleSoundEffects
         synth = modules[7].synth ?? BronzeSynth()
+        moduleEnvelopes[7] = synth.envelope
         modulePulses = modules.map { $0.pulse ?? BronzePulse() }
         moduleArpeggiators = modules.map { $0.arpeggiator ?? BronzeArpeggiator() }
         modulePerformance = modules.enumerated().map { $0.element.performance ?? BronzeModulePerformance.initial($0.offset) }
@@ -2413,9 +2751,15 @@ final class BronzeNativeAppModel: ObservableObject {
     nonisolated private static func applySnapshot(_ modules: [BronzeModuleSnapshot],
         previous: [BronzeModuleSnapshot], solo: Int?, tempo: Double, numerator: Int, denominator: Int,
         engine: HookKeysNativeEngine, store: BronzeSessionStore) throws -> [UserSoundFont?] {
+        func audioSetupError(_ control: String, module: Int?) -> NSError {
+            let location = module.map { " no módulo \(BronzePlayerLayout.moduleNumber($0))" } ?? ""
+            return NSError(domain: "BronzePreset", code: 4, userInfo: [
+                NSLocalizedDescriptionKey: "O motor de áudio recusou \(control)\(location)."
+            ])
+        }
         try BronzeNativeSession.validateModules(modules)
-        let fonts: [UserSoundFont?] = try modules.prefix(6).map { module in
-            guard let key = module.soundFontKey else { return nil }
+        let fonts: [UserSoundFont?] = try modules.prefix(6).enumerated().map { index, module in
+            guard index < BronzePlayerLayout.normalModules, let key = module.soundFontKey else { return nil }
             let url = try store.soundFontURL(for: key)
             guard FileManager.default.fileExists(atPath: url.path) else {
                 throw NSError(domain: "BronzePreset", code: 1, userInfo: [
@@ -2431,48 +2775,52 @@ final class BronzeNativeAppModel: ObservableObject {
         }
         var committed = false
         defer { if !committed { engine.cancelPresetTransition() } }
-        for index in 0..<8 {
+        for index in BronzePlayerLayout.moduleIDs {
             if index < 6 {
                 if let font = fonts[index] {
                     if previous.count != 8 || previous[index].soundFontKey != modules[index].soundFontKey {
-                        guard engine.loadSoundFont(atPath: font.url.path, moduleIndex: index) else { throw BronzeSessionError.invalid }
+                        guard engine.loadSoundFont(atPath: font.url.path, moduleIndex: index) else {
+                            throw NSError(domain: "BronzePreset", code: 3, userInfo: [
+                                NSLocalizedDescriptionKey: "Não foi possível carregar o timbre \(font.url.lastPathComponent) no módulo \(index + 1)."
+                            ])
+                        }
                     }
                 } else { engine.unloadSoundFont(fromModule: index) }
             }
             let module = modules[index]
             guard Self.sendPerformance(module.performance ?? BronzeModulePerformance.initial(index), moduleIndex: index, engine: engine)
-            else { throw BronzeSessionError.invalid }
+            else { throw audioSetupError("configuração MIDI", module: index) }
             guard Self.sendPerformanceGlide(module.performance ?? BronzeModulePerformance.initial(index), envelope: module.envelope,
                 moduleIndex: index, tempo: tempo, engine: engine),
-                Self.sendTone(module.tone ?? BronzeTone(), moduleIndex: index, engine: engine) else { throw BronzeSessionError.invalid }
-            let db = module.fader <= 0 ? Float(-90) : Float(-36 + module.fader * 36)
-            guard engine.setModuleGainDb(db, moduleIndex: index) else { throw BronzeSessionError.invalid }
-            guard Self.sendEqualizer(module.equalizer, moduleIndex: index, engine: engine) else { throw BronzeSessionError.invalid }
+                Self.sendTone(module.tone ?? BronzeTone(), moduleIndex: index, engine: engine) else { throw audioSetupError("glide e filtro", module: index) }
+            let db = Float(BronzeModuleGain.decibels(module.fader))
+            guard engine.setModuleGainDb(db, moduleIndex: index) else { throw audioSetupError("volume", module: index) }
+            guard Self.sendEqualizer(module.equalizer, moduleIndex: index, engine: engine) else { throw audioSetupError("equalizador", module: index) }
             guard engine.configureReverb(index, enabled: module.reverb.enabled,
                 impulse: module.reverb.impulse, mix: Float(module.reverb.mix),
-                decay: Float(module.reverb.decay)) else { throw BronzeSessionError.invalid }
-            guard Self.sendDelay(module.delay, moduleIndex: index, engine: engine) else { throw BronzeSessionError.invalid }
+                decay: Float(module.reverb.decay)) else { throw audioSetupError("reverb", module: index) }
+            guard Self.sendDelay(module.delay, moduleIndex: index, engine: engine) else { throw audioSetupError("delay", module: index) }
             guard Self.sendSoundEffects(module.soundEffects ?? BronzeSoundEffects(), moduleIndex: index, engine: engine)
-            else { throw BronzeSessionError.invalid }
+            else { throw audioSetupError("efeitos", module: index) }
             guard Self.sendPulse(module.pulse ?? BronzePulse(), moduleIndex: index, tempo: tempo,
-                numerator: numerator, denominator: denominator, engine: engine) else { throw BronzeSessionError.invalid }
+                numerator: numerator, denominator: denominator, engine: engine) else { throw audioSetupError("pulse", module: index) }
             guard Self.sendArpeggiator(module.arpeggiator ?? BronzeArpeggiator(), moduleIndex: index, tempo: tempo,
-                numerator: numerator, denominator: denominator, engine: engine) else { throw BronzeSessionError.invalid }
+                numerator: numerator, denominator: denominator, engine: engine) else { throw audioSetupError("arpejador", module: index) }
             if index != 6 {
                 let e = module.envelope
                 guard engine.configureModuleEnvelope(index, attackMs: Float(e.attackMs), holdMs: Float(e.holdMs),
                     decayMs: Float(e.decayMs), releaseMs: Float(e.releaseMs),
                     glideMs: Float((module.performance ?? BronzeModulePerformance.initial(index)).glideTime(bpm: tempo)),
-                    sustainDb: Float(e.sustainDb)) else { throw BronzeSessionError.invalid }
+                    sustainDb: Float(e.sustainDb)) else { throw audioSetupError("envelope", module: index) }
             }
         }
-        guard Self.sendSynth(modules[7].synth ?? BronzeSynth(), envelope: modules[7].envelope, engine: engine)
-        else { throw BronzeSessionError.invalid }
-        let mask = modules.indices.reduce(0) { mask, index in
+        guard Self.sendSynth(modules[7].synth ?? BronzeSynth(), engine: engine)
+        else { throw audioSetupError("sintetizador", module: 7) }
+        let mask = BronzePlayerLayout.moduleIDs.reduce(0) { mask, index in
             (solo.map { $0 == index } ?? modules[index].enabled) ? mask | (1 << index) : mask
         }
         guard engine.setModuleEnabledMask(mask), engine.setTempo(Float(tempo)), engine.commitPresetTransition() else {
-            throw BronzeSessionError.invalid
+            throw audioSetupError("ativação final", module: nil)
         }
         committed = true
         return fonts

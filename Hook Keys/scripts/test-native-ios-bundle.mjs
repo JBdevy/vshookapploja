@@ -36,7 +36,7 @@ function fixture(t) {
   fs.mkdirSync(app);
   for (const [folder, source] of Object.entries({
     'hook-b3': 'native-engine/assets/hook-b3', pads: 'native-engine/assets/pads',
-    loops: 'public/assets/loops', 'fx-1': 'public/assets/fx/fx-1',
+    'fx-1': 'public/assets/fx/fx-1',
   })) {
     fs.mkdirSync(path.join(app, folder));
     for (const file of fs.readdirSync(path.join(root, source))) {
@@ -44,6 +44,7 @@ function fixture(t) {
     }
   }
   fs.writeFileSync(path.join(app, 'App'), Buffer.from('cffaedfe', 'hex'));
+  fs.writeFileSync(path.join(app, 'InstrumentCatalog.json'), '{}');
   return app;
 }
 
@@ -143,7 +144,7 @@ test('bundle recusa recursos web e bibliotecas vinculadas', t => {
   fs.mkdirSync(path.join(app, 'Capacitor.framework'));
   assert.throws(() => verifyNativeBundle(app, () => ''), /Dependência web/);
 });
-test('bundle recusa pad e loop ausentes e efeito vazio', t => {
+test('bundle exige pads, catálogo e efeitos locais e exclui os loops do Catalyst', t => {
   const app = fixture(t);
   const effect = fs.readdirSync(path.join(app, 'fx-1'))[0];
   fs.writeFileSync(path.join(app, 'fx-1', effect), '');
@@ -153,6 +154,9 @@ test('bundle recusa pad e loop ausentes e efeito vazio', t => {
   fs.unlinkSync(path.join(app, 'pads', pad));
   assert.throws(() => verifyNativeBundle(app, () => ''), /ENOENT/);
   fs.writeFileSync(path.join(app, 'pads', pad), 'audio fixture');
-  fs.unlinkSync(path.join(app, 'loops', 'Beat 4-4.mp3'));
+  fs.mkdirSync(path.join(app, 'loops'));
+  assert.throws(() => verifyNativeBundle(app, () => ''), /não deve incluir os loops/);
+  fs.rmdirSync(path.join(app, 'loops'));
+  fs.unlinkSync(path.join(app, 'InstrumentCatalog.json'));
   assert.throws(() => verifyNativeBundle(app, () => ''), /ENOENT/);
 });

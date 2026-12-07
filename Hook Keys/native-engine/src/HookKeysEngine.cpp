@@ -1,4 +1,5 @@
 #include "hook_keys/HookKeysEngine.hpp"
+#include "hook_keys/EqSpectrum.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,6 +18,7 @@ constexpr std::uint8_t kModulationController = 1;
 constexpr std::uint8_t kSustainController = 64;
 constexpr std::uint8_t kAllSoundOffController = 120;
 constexpr std::uint8_t kAllNotesOffController = 123;
+constexpr float kSampleModuleOutputTrim = 1.58489319f; // +4 dB on sample modules 1–4
 constexpr float kModuleLimiterCeiling = 0.97723722096f; // -0.2 dBFS
 constexpr float kModuleLimiterReleaseSeconds = 0.08f;
 
@@ -49,9 +51,11 @@ HookKeysEngine::HookKeysEngine(SynthModules modules, EngineSettings settings)
       -1.0f / (static_cast<float>(settings_.sampleRate) * kModuleLimiterReleaseSeconds));
   scratchLeft_.resize(settings_.maximumBlockFrames);
   scratchRight_.resize(settings_.maximumBlockFrames);
-  for (auto& processor : effects_) {
-    processor.prepare(settings_.sampleRate, &processor == &effects_[6]);
-    processor.setTempo(settings_.tempoBpm);
+  for (std::size_t index = 0; index < kModuleCount; ++index) {
+    if (!playerHasModule(index)) continue;
+    configs_[index].polyphony = defaultModulePolyphony(index);
+    effects_[index].prepare(settings_.sampleRate, index == 6);
+    effects_[index].setTempo(settings_.tempoBpm);
   }
   for (auto& moduleNotes : activeNotes_) {
     for (auto& inputNotes : moduleNotes) inputNotes.fill(-1);
@@ -82,6 +86,7 @@ bool HookKeysEngine::enqueueMidi(MidiMessage message) noexcept {
 
 bool HookKeysEngine::setModuleConfig(std::size_t moduleIndex, ModuleConfig config) noexcept {
   if (moduleIndex >= kModuleCount) return false;
+  if (!playerHasModule(moduleIndex)) return true;
   config.normalize();
   // Linha do Delay e IR do Reverb nascem aqui, na thread de controle, antes
   // de a configuração que os liga chegar ao callback.
@@ -92,6 +97,7 @@ bool HookKeysEngine::setModuleConfig(std::size_t moduleIndex, ModuleConfig confi
 bool HookKeysEngine::setPreparedModuleConfig(std::size_t moduleIndex, ModuleConfig config) noexcept {
   if (!config.nativeArpeggiator.valid() || (moduleIndex == 6 && config.nativeArpeggiator.enabled)) return false;
   if (moduleIndex >= kModuleCount) return false;
+  if (!playerHasModule(moduleIndex)) return true;
   config.normalize();
   return push(EngineCommand::configureModule(moduleIndex, config));
 }
@@ -108,11 +114,11 @@ bool HookKeysEngine::setModuleEnabledMask(std::uint8_t mask) noexcept {
 }
 
 bool HookKeysEngine::prepareModuleReverb(std::size_t moduleIndex, std::uint8_t impulse, float tail) noexcept {
-  return moduleIndex < kModuleCount && effects_[moduleIndex].prepareReverbImpulse(impulse, tail);
+  return moduleIndex < kModuleCount && (!playerHasModule(moduleIndex) || effects_[moduleIndex].prepareReverbImpulse(impulse, tail));
 }
 
 bool HookKeysEngine::prepareModuleDelay(std::size_t moduleIndex) noexcept {
-  return moduleIndex < kModuleCount && effects_[moduleIndex].prepareDelayLines();
+  return moduleIndex < kModuleCount && (!playerHasModule(moduleIndex) || effects_[moduleIndex].prepareDelayLines());
 }
 
 bool HookKeysEngine::setGlobalTranspose(int semitones) noexcept {
@@ -128,7 +134,7 @@ void HookKeysEngine::excludeSharedModuleFromTail(std::size_t moduleIndex) noexce
   if (moduleIndex < kModuleCount) tailExcludedModules_[moduleIndex] = true;
 }
 
-void HookKeysEngine::render(float* left, float* right, std::size_t frames) noexcept {
+void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpectrum* spectrum) noexcept {
   if (left == nullptr || right == nullptr || frames == 0) return;
   std::fill_n(left, frames, 0.0f);
   std::fill_n(right, frames, 0.0f);
@@ -143,16 +149,22 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames) noexc
   std::size_t rendered = 0;
   while (rendered < frames) {
     const auto blockFrames = beginArpeggiatorSlice(std::min(settings_.maximumBlockFrames, frames - rendered));
+    const int spectrumModule = spectrum ? spectrum->captureModule() : -1;
     for (std::size_t index = 0; index < kModuleCount; ++index) {
       // Desligar o módulo só fecha a porta do MIDI: o que já estava soando
       // continua até acabar, então ele segue sendo renderizado.
       auto* synth = modules_[index];
-      if (synth == nullptr || tailExcludedModules_[index]) continue;
+      auto* tap = static_cast<int>(index) == spectrumModule ? spectrum : nullptr;
+      if (synth == nullptr || tailExcludedModules_[index]) {
+        if (tap) tap->append(nullptr, nullptr, blockFrames);
+        continue;
+      }
       if (synth->canSkipRenderingWhenIdle() && !synth->hasActiveVoices() &&
           !effects_[index].requiresSilentProcessing()) {
         // O relógio do fader pertence ao áudio, não às vozes. Se a rampa
         // congelar durante o silêncio, a primeira nota seguinte começa no
         // ganho antigo e faz um vai-e-volta antes de alcançar o valor salvo.
+        if (tap) tap->append(nullptr, nullptr, blockFrames);
         advanceSilentModuleGain(index, blockFrames);
         moduleLimiterGains_[index] = 1.0f;
         continue;
@@ -162,7 +174,7 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames) noexc
       synth->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
       const auto processorLevels = effects_[index].process(
           scratchLeft_.data(), scratchRight_.data(), blockFrames,
-          compressorMeterRequests_[index].exchange(false, std::memory_order_acq_rel));
+          compressorMeterRequests_[index].exchange(false, std::memory_order_acq_rel), tap);
       publishProcessorLevels(index, processorLevels);
       float leftPeak = 0.0f;
       float rightPeak = 0.0f;
@@ -185,7 +197,8 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames) noexc
   }
 }
 
-void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::size_t channels) noexcept {
+void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::size_t channels,
+                                       EqSpectrum* spectrum) noexcept {
   if (output == nullptr || frames == 0 || channels == 0) return;
   channels = std::min<std::size_t>(channels, 32);
   std::fill_n(output, frames * channels, 0.0f);
@@ -195,12 +208,18 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
   std::size_t rendered = 0;
   while (rendered < frames) {
     const auto blockFrames = beginArpeggiatorSlice(std::min(settings_.maximumBlockFrames, frames - rendered));
+    const int spectrumModule = spectrum ? spectrum->captureModule() : -1;
     for (std::size_t index = 0; index < kModuleCount; ++index) {
       auto* synth = modules_[index];
       const auto& config = configs_[index];
-      if (synth == nullptr || tailExcludedModules_[index] || config.outputChannelStart >= channels) continue;
+      auto* tap = static_cast<int>(index) == spectrumModule ? spectrum : nullptr;
+      if (synth == nullptr || tailExcludedModules_[index] || config.outputChannelStart >= channels) {
+        if (tap) tap->append(nullptr, nullptr, blockFrames);
+        continue;
+      }
       if (synth->canSkipRenderingWhenIdle() && !synth->hasActiveVoices() &&
           !effects_[index].requiresSilentProcessing()) {
+        if (tap) tap->append(nullptr, nullptr, blockFrames);
         advanceSilentModuleGain(index, blockFrames);
         moduleLimiterGains_[index] = 1.0f;
         continue;
@@ -210,7 +229,7 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
       synth->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
       const auto processorLevels = effects_[index].process(
           scratchLeft_.data(), scratchRight_.data(), blockFrames,
-          compressorMeterRequests_[index].exchange(false, std::memory_order_acq_rel));
+          compressorMeterRequests_[index].exchange(false, std::memory_order_acq_rel), tap);
       publishProcessorLevels(index, processorLevels);
       const auto first = static_cast<std::size_t>(config.outputChannelStart);
       const bool stereo = config.outputChannelCount == 2 && first + 1 < channels;
@@ -340,7 +359,7 @@ float HookKeysEngine::nextModuleGain(std::size_t index) noexcept {
       currentModuleGains_[index] = configs_[index].gainLinear;
     }
   }
-  return currentModuleGains_[index];
+  return index < 4 ? currentModuleGains_[index] * kSampleModuleOutputTrim : currentModuleGains_[index];
 }
 
 void HookKeysEngine::advanceSilentModuleGain(
@@ -720,7 +739,7 @@ void HookKeysEngine::applyAllNotesOff() noexcept {
     if (modules_[index] != nullptr) modules_[index]->allNotesOff();
     // Panic deve cortar também as caudas de delay/reverb e estados dos demais
     // processadores, em vez de apenas soltar as teclas.
-    effects_[index].reset();
+    if (playerHasModule(index)) effects_[index].reset();
     sustainDown_[index] = false;
     clearActiveNoteState(index);
   }

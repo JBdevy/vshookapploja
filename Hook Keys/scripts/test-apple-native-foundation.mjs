@@ -70,8 +70,10 @@ assert.match(nativeModel, /loadBundledEffects\(\)/);
 assert.match(nativeModel, /applyOrganFactoryDefaults\(\)/);
 assert.match(nativeModel, /configureModuleEnvelope/,
   'os knobs do envelope nativo precisam alterar diretamente o motor C++');
-assert.match(nativeModel, /self\.moduleLevels = nextLevels/,
-  'os oito meters devem publicar uma única atualização SwiftUI por frame');
+assert.match(nativeModel, /let meter = self\.moduleLevels\[index\]\s+meter\.update\(/,
+  'cada medidor atualiza somente seus próprios observadores');
+assert.doesNotMatch(nativeModel, /@Published[^\n]*var moduleLevels/,
+  'os medidores não devem invalidar toda a superfície do player');
 assert.match(nativeRoot, /BronzeSkiaControl/);
 assert.doesNotMatch(nativeRoot, /value:\s*\.constant/,
   'controles da tela nativa não podem ser apenas demonstrativos');
@@ -103,7 +105,9 @@ assert.match(engineHeader, /setOrganCabinetEnabled/);
 assert.match(nativeRoot, /toggleOrganRotarySpeed/);
 assert.match(nativeRoot, /toggleOrganCabinet/);
 assert.match(nativeRoot, /BronzeNativeEqualizerEditor\(model: model, moduleIndex: model.selectedModule\)/);
-assert.match(nativeRoot, /\.onChanged \{ value in[\s\S]*?model.editEQBand/,
+assert.match(nativeControls, /override func touchesMoved[\s\S]*?graph\?\.position/);
+assert.match(nativeControls, /override func touchesMoved[\s\S]*?graph\?\.quality/);
+assert.match(nativeRoot, /BronzeEQGraphInput\(centers: centers[\s\S]*?position: \{ index, location in\s*model.editEQBand/,
   'o arraste precisa enviar o EQ enquanto move, não somente ao soltar');
 assert.match(nativeModel, /equalizer: moduleEqualizers\[index\]/);
 assert.match(nativeModel, /sendEqualizer\(module.equalizer, moduleIndex: index, engine: engine\)/);
@@ -144,9 +148,10 @@ assert.match(nativeModel, /measureBeats: Float\(pulse.measureBeats\(numerator: n
 assert.match(nativeRoot, /BronzeNativeSynthEditor\(model: model\)/);
 assert.match(nativeModel, /synth: index == 7 \? synth : nil/);
 assert.match(nativeModel, /Self.sendSynth\(modules\[7\].synth \?\? BronzeSynth\(\)/);
-assert.match(nativeModel, /oscillator1Octave: a.octave, oscillator2Octave: b.octave, oscillator3Octave: c.octave/);
+assert.match(nativeModel, /engine\.configureCatSynth\(sound\.catPatch\.map \{ NSNumber\(value: \$0\) \}, holdMs: Float\(sound\.holdMs\)\)/);
 assert.match(nativeModel, /decay: Float\(module.reverb.decay\)/);
-assert.match(nativeRoot, /\$0.setDecay\(/);
+assert.match(nativeRoot, /\$0\.setMix\(/);
+assert.doesNotMatch(nativeRoot, /\$0\.setDecay\(/);
 assert.match(nativeRoot, /repetition\?\.cancel\(\)/);
 assert.match(nativeModel, /setModuleEnabledMask\(mask\)/);
 assert.match(engineHeader, /NS_SWIFT_NAME\(setModuleEnabledMask\(_:\)\)/);

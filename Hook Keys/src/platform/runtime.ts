@@ -6,7 +6,7 @@ import { hookKeysNative } from './native/HookKeysNative';
 
 let initialized = false;
 export type AppOrientationMode = 'login' | 'tablet';
-let currentMode: AppOrientationMode = 'login';
+let currentMode: AppOrientationMode = Capacitor.isNativePlatform() ? 'tablet' : 'login';
 let notchRefreshTimers: number[] = [];
 
 type TauriRuntimeWindow = Window & {

@@ -1,4 +1,5 @@
 #include "hook_keys/ModuleEffects.hpp"
+#include "hook_keys/EqSpectrum.hpp"
 #include "hook_keys/ConvolutionIrData.hpp"
 #include "hook_keys/VinylNoiseData.hpp"
 
@@ -251,7 +252,8 @@ bool sameRotary(const RotaryConfig& left, const RotaryConfig& right) noexcept {
   return left.enabled == right.enabled && left.speed == right.speed && left.slowHz == right.slowHz &&
          left.fastHz == right.fastHz && left.rampSeconds == right.rampSeconds &&
          left.depth == right.depth && left.mix == right.mix &&
-         left.modulationEnabled == right.modulationEnabled && left.cabinetEnabled == right.cabinetEnabled;
+         left.modulationEnabled == right.modulationEnabled && left.cabinetEnabled == right.cabinetEnabled &&
+         left.dopplerEnabled == right.dopplerEnabled;
 }
 } // namespace
 
@@ -322,34 +324,36 @@ void ModuleEffects::setConfig(ModuleEffectsConfig config, float tempoBpm) noexce
   const bool equalizerChanged = !sameEq(config_.equalizer, config.equalizer);
   const bool equalizerBypassChanged = config_.equalizer.enabled != config.equalizer.enabled;
   const bool reverbTopologyChanged = config_.reverb.enabled != config.reverb.enabled ||
-      config_.reverb.impulse != config.reverb.impulse || config_.reverb.tail != config.reverb.tail;
+      (config.reverb.enabled &&
+       (config_.reverb.impulse != config.reverb.impulse || config_.reverb.tail != config.reverb.tail));
+  const bool rotaryChanged = !sameRotary(config_.rotary, config.rotary);
   // Qualquer troca de parâmetros pode criar uma descontinuidade na saída:
   // compressor, tamanho do reverb e estados ON/OFF inclusive. Cutoff e bandas
   // do EQ já interpolam seus próprios coeficientes amostra a amostra; aplicar
   // também este offset global em cada passo do arrasto produzia ruído.
   const bool soundChanged = config_.inputGainDb != config.inputGainDb ||
       cutoffBypassChanged || equalizerBypassChanged ||
-      !sameCompressor(config_.compressor, config.compressor) ||
-      !sameDelay(config_.delay, config.delay) || reverbTopologyChanged ||
-      !sameRotary(config_.rotary, config.rotary) ||
-      config_.chorus.enabled != config.chorus.enabled || config_.chorus.rateHz != config.chorus.rateHz ||
-      config_.chorus.depth != config.chorus.depth || config_.chorus.mix != config.chorus.mix ||
+      config_.compressor.enabled != config.compressor.enabled ||
+      config_.delay.enabled != config.delay.enabled || reverbTopologyChanged ||
+      (rotaryChanged && (config_.rotary.enabled || config.rotary.enabled)) ||
+      config_.chorus.enabled != config.chorus.enabled ||
       // Rate e Amount do Vibes têm suavização própria durante o arrasto.
       config_.loFi.enabled != config.loFi.enabled ||
-      config_.loFi.vinylEnabled != config.loFi.vinylEnabled ||
+      (config.loFi.enabled && config_.loFi.vinylEnabled != config.loFi.vinylEnabled) ||
       config_.autoFader.enabled != config.autoFader.enabled ||
-      config_.autoFader.depthDb != config.autoFader.depthDb ||
-      config_.autoFader.beats != config.autoFader.beats ||
+      (config.autoFader.enabled && (config_.autoFader.depthDb != config.autoFader.depthDb ||
+                                    config_.autoFader.beats != config.autoFader.beats)) ||
       config_.tranceGate.enabled != config.tranceGate.enabled ||
-      config_.tranceGate.steps != config.tranceGate.steps ||
-      config_.tranceGate.length != config.tranceGate.length ||
-      config_.tranceGate.beatMultiplier != config.tranceGate.beatMultiplier ||
-      config_.tranceGate.measureBeats != config.tranceGate.measureBeats ||
-      config_.tranceGate.gate != config.tranceGate.gate ||
-      config_.tranceGate.depth != config.tranceGate.depth ||
-      config_.tranceGate.attackMs != config.tranceGate.attackMs ||
-      config_.tranceGate.releaseMs != config.tranceGate.releaseMs ||
-      config_.tranceGate.swing != config.tranceGate.swing;
+      (config.tranceGate.enabled &&
+       (config_.tranceGate.steps != config.tranceGate.steps ||
+        config_.tranceGate.length != config.tranceGate.length ||
+        config_.tranceGate.beatMultiplier != config.tranceGate.beatMultiplier ||
+        config_.tranceGate.measureBeats != config.tranceGate.measureBeats ||
+        config_.tranceGate.gate != config.tranceGate.gate ||
+        config_.tranceGate.depth != config.tranceGate.depth ||
+        config_.tranceGate.attackMs != config.tranceGate.attackMs ||
+        config_.tranceGate.releaseMs != config.tranceGate.releaseMs ||
+        config_.tranceGate.swing != config.tranceGate.swing));
   if (soundChanged && hasProcessedOutput_) effectTransitionPending_ = true;
 
   if (cutoffChanged) {
@@ -362,7 +366,7 @@ void ModuleEffects::setConfig(ModuleEffectsConfig config, float tempoBpm) noexce
   }
   if (!sameDelay(config_.delay, config.delay)) delay_.configure(config.delay, tempoBpm_);
   if (!sameReverb(config_.reverb, config.reverb)) reverb_.configure(config.reverb);
-  if (!sameRotary(config_.rotary, config.rotary)) rotary_.configure(config.rotary);
+  if (rotaryChanged) rotary_.configure(config.rotary);
   if (!config_.tranceGate.enabled && config.tranceGate.enabled) triggerTranceGate();
   gateStep_ %= config.tranceGate.length;
   gateAttackCoefficient_ = static_cast<float>(1.0 - std::exp(-1.0 / (config.tranceGate.attackMs * 0.001 * sampleRate_)));
@@ -390,7 +394,7 @@ void ModuleEffects::setTempo(float tempoBpm) noexcept {
 
 ModuleProcessorLevels ModuleEffects::process(
     float* left, float* right, std::size_t frames,
-    bool captureCompressorLevels) noexcept {
+    bool captureCompressorLevels, EqSpectrum* spectrum) noexcept {
   ModuleProcessorLevels levels{};
   if (left == nullptr || right == nullptr || frames == 0) return levels;
   bool hasTailInput = false;
@@ -422,7 +426,9 @@ ModuleProcessorLevels ModuleEffects::process(
   if (config_.cutoff.enabled && config_.cutoff.frequencyHz < 19999.0f) {
     for (std::size_t frame = 0; frame < frames; ++frame) cutoff_.process(left[frame], right[frame]);
   }
+  if (spectrum) spectrum->captureInput(left, right, frames);
   if (config_.equalizer.enabled) equalizer_.process(left, right, frames);
+  if (spectrum) spectrum->append(left, right, frames);
   if (captureCompressorLevels) {
     for (std::size_t frame = 0; frame < frames; ++frame) {
       levels.compressorInput = std::max(
@@ -517,6 +523,7 @@ void ModuleEffects::processAutoFader(float* left, float* right, std::size_t fram
 
 void ModuleEffects::Chorus::prepare(double nextSampleRate) {
   sampleRate = nextSampleRate;
+  controlSmoothing = 1.0f - std::exp(-1.0f / (0.020f * static_cast<float>(sampleRate)));
   // Base de 12 ms mais 8 ms de excursão: a faixa clássica de chorus.
   const auto capacity = static_cast<std::size_t>(std::ceil(sampleRate * 0.026)) + 4;
   for (auto& buffer : buffers) buffer.assign(capacity, 0.0f);
@@ -524,6 +531,7 @@ void ModuleEffects::Chorus::prepare(double nextSampleRate) {
 }
 
 void ModuleEffects::Chorus::reset() noexcept {
+  initialized = false;
   for (auto& buffer : buffers) std::fill(buffer.begin(), buffer.end(), 0.0f);
   writeIndex = 0;
   phase = 0.0;
@@ -534,10 +542,17 @@ void ModuleEffects::Chorus::process(
   if (!config.enabled || buffers[0].empty()) return;
   const auto capacity = buffers[0].size();
   const auto baseSamples = static_cast<float>(sampleRate * 0.012);
-  const auto sweepSamples = static_cast<float>(sampleRate * 0.008) * config.depth;
+  if (!initialized) {
+    currentDepth = config.depth;
+    currentMix = config.mix;
+    initialized = true;
+  }
   const auto step = static_cast<double>(config.rateHz) / sampleRate;
   float* const channels[2] = {left, right};
   for (std::size_t frame = 0; frame < frames; ++frame) {
+    currentDepth += (config.depth - currentDepth) * controlSmoothing;
+    currentMix += (config.mix - currentMix) * controlSmoothing;
+    const auto sweepSamples = static_cast<float>(sampleRate * 0.008) * currentDepth;
     buffers[0][writeIndex] = left[frame];
     buffers[1][writeIndex] = right[frame];
     for (std::size_t channel = 0; channel < 2; ++channel) {
@@ -551,7 +566,7 @@ void ModuleEffects::Chorus::process(
       const auto fraction = position - std::floor(position);
       const auto voice = buffers[channel][first]
           + (buffers[channel][second] - buffers[channel][first]) * fraction;
-      channels[channel][frame] += (voice - channels[channel][frame]) * config.mix;
+      channels[channel][frame] += (voice - channels[channel][frame]) * currentMix;
     }
     writeIndex = (writeIndex + 1) % capacity;
     phase += step;
@@ -731,6 +746,11 @@ void ModuleEffects::RotarySpeaker::prepare(double nextSampleRate) {
   // Tabelas de distância baseadas no computeOffsets() do OpenB3/Beatrix.
   const auto samplesPerCm = static_cast<float>(sampleRate) / (kAirSpeedMetersPerSecond * 100.0f);
   micDistanceSamples = kMicDistanceCm * samplesPerCm;
+  // The upper horn radiates its high harmonics more narrowly than its body.
+  // This fixed split changes their levels with angle without retuning the note.
+  hornBodyCoefficient = static_cast<float>(-std::expm1(-2.0 * kPi * 1700.0 / sampleRate));
+  const auto crossover = static_cast<float>(std::tan(kPi * 800.0 / sampleRate));
+  organCrossoverCoefficient = crossover / (1.0f + crossover);
   hornReflectionSamples = kHornReflectionCm * samplesPerCm;
   drumReflectionSamples = kDrumReflectionCm * samplesPerCm;
   const auto hornRadius = kHornRadiusCm * samplesPerCm;
@@ -774,10 +794,20 @@ void ModuleEffects::RotarySpeaker::configure(RotaryConfig next) noexcept {
     return 1.0f - std::exp(-1.0f / (std::max(seconds, 0.001f) * static_cast<float>(sampleRate)));
   };
   const auto rampScale = config.rampSeconds / 1.2f;
-  hornAccSmoothing = constant(0.161f * rampScale);
-  hornDecSmoothing = constant(0.321f * rampScale);
-  drumAccSmoothing = constant(4.127f * rampScale);
-  drumDecSmoothing = constant(1.371f * rampScale);
+  if (!config.dopplerEnabled) {
+    // At the factory Ramp setting, the organ reaches 95% of a speed change
+    // in about 2.4 s at the horn and 6.5 s at the drum (Hammond 122 Gentle).
+    // The smaller horn coasts longer when braking than when accelerating.
+    hornAccSmoothing = constant(0.8f * rampScale);
+    hornDecSmoothing = hornAccSmoothing;
+    hornBrakeSmoothing = constant(1.33f * rampScale);
+    drumAccSmoothing = drumDecSmoothing = constant(2.17f * rampScale);
+  } else {
+    hornAccSmoothing = constant(0.161f * rampScale);
+    hornDecSmoothing = hornBrakeSmoothing = constant(0.321f * rampScale);
+    drumAccSmoothing = constant(4.127f * rampScale);
+    drumDecSmoothing = constant(1.371f * rampScale);
+  }
 }
 
 void ModuleEffects::setModulation(std::uint8_t value) noexcept {
@@ -799,6 +829,7 @@ void ModuleEffects::RotarySpeaker::reset() noexcept {
   for (auto& stage : drumLowPass) stage.reset();
   for (auto& stage : hornHighPass) stage.reset();
   hornTone.fill(0.0f);
+  for (auto& state : organCrossoverState) state.fill(0.0f);
 }
 
 float ModuleEffects::RotarySpeaker::displacementAt(
@@ -828,6 +859,7 @@ void ModuleEffects::RotarySpeaker::process(float* left, float* right, std::size_
   const auto targetHz = effectiveSpeed == 0 ? 0.0f : effectiveSpeed == 2 ? config.fastHz : config.slowHz;
   // OpenB3/Beatrix b_whirl: 36/40,32 RPM no Slow e 357,3/423,36 no Fast.
   const auto drumTargetHz = targetHz * (effectiveSpeed == 2 ? (357.3f / 423.36f) : (36.0f / 40.32f));
+  const auto hornSlowing = effectiveSpeed == 0 ? hornBrakeSmoothing : hornDecSmoothing;
   const auto depth = config.depth;
   const auto motionDepth = config.dopplerEnabled ? depth : 0.0f;
   const auto toneScale = static_cast<float>(2.0 * kPi / sampleRate);
@@ -844,9 +876,17 @@ void ModuleEffects::RotarySpeaker::process(float* left, float* right, std::size_
   // Vazamento seco do setBfree (leakLevel 0,15): parte do som escapa da caixa
   // sem passar pelo rotor. É ele que segura a afinação com o Doppler real.
   constexpr float leak = 0.15f;
+  // Squared cardioid front^2 has mean 3/8 and variance 17/128 per turn.
+  // Normalize its mean-square gain so deeper motion retains treble energy.
+  const float hornBodyDepth = 1.6f * depth;
+  const float hornEdgeDepth = 2.2f * depth;
+  const float drumDepth = 0.55f * depth;
+  const float bodyGain = 1.0f / std::sqrt(1.0f + (17.0f / 128.0f) * hornBodyDepth * hornBodyDepth);
+  const float edgeGain = 1.0f / std::sqrt(1.0f + (17.0f / 128.0f) * hornEdgeDepth * hornEdgeDepth);
+  const float drumGainAtCenter = 1.0f / std::sqrt(1.0f + 0.5f * drumDepth * drumDepth);
   const bool dryOnly = config.mix <= 0.0f;
   for (std::size_t frame = 0; frame < frames; ++frame) {
-    hornHz += (targetHz - hornHz) * (targetHz > hornHz ? hornAccSmoothing : hornDecSmoothing);
+    hornHz += (targetHz - hornHz) * (targetHz > hornHz ? hornAccSmoothing : hornSlowing);
     drumHz += (drumTargetHz - drumHz) * (drumTargetHz > drumHz ? drumAccSmoothing : drumDecSmoothing);
     hornPhase += hornHz / sampleRate;
     // A corneta e o tambor de uma Leslie real giram em sentidos opostos.
@@ -855,19 +895,30 @@ void ModuleEffects::RotarySpeaker::process(float* left, float* right, std::size_
     if (drumPhase < 0.0) drumPhase += 1.0;
 
     const std::array<float, 2> dry{left[frame], right[frame]};
-    // Grave só no tambor e agudo só na corneta. Somadas, as duas bandas voltam
-    // ao sinal original com a fase girada (passa-tudo).
-    auto drumLeft = dry[0];
-    auto drumRight = dry[1];
-    for (auto& stage : drumLowPass) stage.process(drumLeft, drumRight);
-    auto hornLeft = dry[0];
-    auto hornRight = dry[1];
-    for (auto& stage : hornHighPass) stage.process(hornLeft, hornRight);
-    drumBuffers[0][writeIndex] = drumLeft;
-    drumBuffers[1][writeIndex] = drumRight;
-    hornBuffers[0][writeIndex] = hornLeft;
-    hornBuffers[1][writeIndex] = hornRight;
-    const std::array<float, 2> reference{drumLeft + hornLeft, drumRight + hornRight};
+    auto drum = dry;
+    auto horn = dry;
+    if (config.dopplerEnabled) {
+      for (auto& stage : drumLowPass) stage.process(drum[0], drum[1]);
+      for (auto& stage : hornHighPass) stage.process(horn[0], horn[1]);
+    } else {
+      // Second-order Linkwitz–Riley. The level sum is flat and both rotors
+      // have the same phase at crossover, even as their relative levels vary.
+      for (std::size_t channel = 0; channel < 2; ++channel) {
+        auto& state = organCrossoverState[channel];
+        const float step1 = organCrossoverCoefficient * (dry[channel] - state[0]);
+        const float low1 = state[0] + step1;
+        state[0] = low1 + step1;
+        const float step2 = organCrossoverCoefficient * (low1 - state[1]);
+        drum[channel] = state[1] + step2;
+        state[1] = drum[channel] + step2;
+        horn[channel] = 2.0f * low1 - dry[channel] - drum[channel];
+      }
+    }
+    for (std::size_t channel = 0; channel < 2; ++channel) {
+      drumBuffers[channel][writeIndex] = drum[channel];
+      hornBuffers[channel][writeIndex] = horn[channel];
+    }
+    const std::array<float, 2> reference{drum[0] + horn[0], drum[1] + horn[1]};
 
     std::array<float, 2> wet{};
     for (std::size_t channel = 0; channel < 2; ++channel) {
@@ -879,19 +930,21 @@ void ModuleEffects::RotarySpeaker::process(float* left, float* right, std::size_
       const auto drumFacing = std::cos(static_cast<float>(2.0 * kPi) * drumTurns);
 
       if (!config.dopplerEnabled) {
-        // Organ: rotate the level of phase-aligned crossover bands. No moving
-        // delay, reflection comb or modulated filter phase can bend the pitch.
-        // A horn has a narrower forward lobe than the bass drum. Shaping the
-        // directivity gives the cabinet a distinct sweep instead of two plain
-        // sine tremolos, while retaining fixed phase and unchanged pitch.
         const auto hornFront = 0.5f + 0.5f * hornFacing;
-        const auto hornGain = 1.0f - depth * 0.78f * (1.0f - hornFront * hornFront);
-        const auto drumFront = 0.5f + 0.5f * drumFacing;
-        const auto drumGain = 1.0f - depth * 0.38f * (1.0f - drumFront);
-        const auto horn = channel == 0 ? hornLeft : hornRight;
-        const auto drum = channel == 0 ? drumLeft : drumRight;
-        const auto rotated = std::tanh((horn * hornGain + drum * drumGain) * drive) / drive;
-        wet[channel] = rotated * (1.0f - leak) + reference[channel] * leak;
+        const auto hornAway = depth * (1.0f - hornFront * hornFront);
+        const auto drumAway = depth * (0.5f - 0.5f * drumFacing);
+        const float lobe = hornFront * hornFront - 0.375f;
+        auto& body = hornTone[channel];
+        body += hornBodyCoefficient * (horn[channel] - body);
+        const auto directHorn = body * ((1.0f + hornBodyDepth * lobe) * bodyGain)
+            + (horn[channel] - body) * ((1.0f + hornEdgeDepth * lobe) * edgeGain);
+        const auto directDrum = drum[channel] * ((1.0f + drumDepth * drumFacing) * drumGainAtCenter);
+
+        // Fixed early reflections pick up the rear-facing sound at a lower
+        // level. Independent rotor angles keep the stereo and mono sweeps.
+        const auto reflectedHorn = read(hornBuffers[channel], hornReflectionSamples) * (0.075f * hornAway);
+        const auto reflectedDrum = read(drumBuffers[channel], drumReflectionSamples) * (0.045f * drumAway);
+        wet[channel] = std::tanh((directHorn + directDrum + reflectedHorn + reflectedDrum) * drive) / drive;
         continue;
       }
 
@@ -981,7 +1034,7 @@ void ModuleEffects::Biquad::configure(const EqBandConfig& config, double sampleR
     case EqBandType::lowShelf: {
       const auto slope = std::clamp(quality, 0.1, 1.0);
       const auto shelfAlpha = sine * 0.5 *
-                              std::sqrt((amplitude + 1.0 / amplitude) * (1.0 / slope - 1.0) + 2.0);
+                              std::sqrt((amplitude + 1.0 / amplitude) * (1.0 / slope - 1.0) + 2.0) / std::max(1.0, quality);
       const auto term = 2.0 * std::sqrt(amplitude) * shelfAlpha;
       nextB0 = amplitude * ((amplitude + 1.0) - (amplitude - 1.0) * cosine + term);
       nextB1 = 2.0 * amplitude * ((amplitude - 1.0) - (amplitude + 1.0) * cosine);
@@ -994,7 +1047,7 @@ void ModuleEffects::Biquad::configure(const EqBandConfig& config, double sampleR
     case EqBandType::highShelf: {
       const auto slope = std::clamp(quality, 0.1, 1.0);
       const auto shelfAlpha = sine * 0.5 *
-                              std::sqrt((amplitude + 1.0 / amplitude) * (1.0 / slope - 1.0) + 2.0);
+                              std::sqrt((amplitude + 1.0 / amplitude) * (1.0 / slope - 1.0) + 2.0) / std::max(1.0, quality);
       const auto term = 2.0 * std::sqrt(amplitude) * shelfAlpha;
       nextB0 = amplitude * ((amplitude + 1.0) + (amplitude - 1.0) * cosine + term);
       nextB1 = -2.0 * amplitude * ((amplitude - 1.0) + (amplitude + 1.0) * cosine);
@@ -1107,6 +1160,8 @@ void ModuleEffects::Equalizer::configure(const EqConfig& config, double sampleRa
         const auto poleAngle = kPi * static_cast<double>(2 * stageIndex + 1) /
                                static_cast<double>(filterOrder * 2);
         stageConfig.quality = static_cast<float>(1.0 / (2.0 * std::cos(poleAngle)));
+        // Vary one pole pair so a resonant cut keeps its selected roll-off.
+        if (stageIndex == 0) stageConfig.quality *= bandConfig.quality / 0.7071f;
       }
       bands[bandIndex][stageIndex].configure(stageConfig, sampleRate);
     }
@@ -1130,12 +1185,20 @@ void ModuleEffects::Equalizer::process(float* left, float* right, std::size_t fr
 
 void ModuleEffects::Compressor::configure(CompressorConfig next, double nextSampleRate) noexcept {
   next.normalize();
+  const bool starting = !config.enabled;
   config = next;
   sampleRate = nextSampleRate;
   attackCoefficient = std::exp(-1.0f / (0.001f * config.attackMs * static_cast<float>(sampleRate)));
   releaseCoefficient = std::exp(-1.0f / (0.001f * config.releaseMs * static_cast<float>(sampleRate)));
   outputGain = decibelsToLinear(config.outputGainDb);
   thresholdLinear = decibelsToLinear(config.thresholdDb);
+  controlSmoothing = 1.0f - std::exp(-1.0f / (0.010f * static_cast<float>(sampleRate)));
+  if (starting) {
+    currentOutputGain = outputGain;
+    currentMix = config.mix;
+    currentThresholdDb = config.thresholdDb;
+    currentSlope = 1.0f / config.ratio - 1.0f;
+  }
 }
 
 void ModuleEffects::Compressor::reset() noexcept {
@@ -1153,17 +1216,21 @@ void ModuleEffects::Compressor::process(float* left, float* right, std::size_t f
 
     // Abaixo do threshold a redução é 0 dB: o ganho é só o de saída, sem
     // log10/pow por amostra durante a maior parte do tempo.
-    auto compressedGain = outputGain;
-    if (envelope > thresholdLinear) {
+    currentOutputGain += (outputGain - currentOutputGain) * controlSmoothing;
+    currentMix += (config.mix - currentMix) * controlSmoothing;
+    currentThresholdDb += (config.thresholdDb - currentThresholdDb) * controlSmoothing;
+    currentSlope += (1.0f / config.ratio - 1.0f - currentSlope) * controlSmoothing;
+    auto compressedGain = currentOutputGain;
+    if (envelope > thresholdLinear || std::abs(currentThresholdDb - config.thresholdDb) > 0.001f) {
       const auto levelDb = 20.0f * std::log10(std::max(envelope, 0.00000001f));
-      const auto aboveThreshold = std::max(0.0f, levelDb - config.thresholdDb);
-      const auto reductionDb = aboveThreshold * (1.0f / config.ratio - 1.0f);
-      compressedGain = decibelsToLinear(reductionDb) * outputGain;
+      const auto aboveThreshold = std::max(0.0f, levelDb - currentThresholdDb);
+      const auto reductionDb = aboveThreshold * currentSlope;
+      compressedGain = decibelsToLinear(reductionDb) * currentOutputGain;
     }
     const auto wetLeft = dryLeft * compressedGain;
     const auto wetRight = dryRight * compressedGain;
-    left[frame] = dryLeft + (wetLeft - dryLeft) * config.mix;
-    right[frame] = dryRight + (wetRight - dryRight) * config.mix;
+    left[frame] = dryLeft + (wetLeft - dryLeft) * currentMix;
+    right[frame] = dryRight + (wetRight - dryRight) * currentMix;
   }
 }
 
@@ -1205,6 +1272,8 @@ void ModuleEffects::StereoDelay::configure(DelayConfig next, float nextTempoBpm)
   config = next;
   setTempo(nextTempoBpm);
   if (!wasEnabled && config.enabled) {
+    currentMix = config.mix;
+    currentFeedback = config.feedback;
     currentDelaySamples = targetDelaySamples();
     // O que ficou na linha é de quando o Delay estava ligado antes.
     freshSamples = 0;
@@ -1257,10 +1326,12 @@ void ModuleEffects::StereoDelay::process(float* left, float* right, std::size_t 
     const auto dryLeft = left[frame];
     const auto dryRight = right[frame];
 
-    leftBuffer[writeIndex] = dryLeft + delayedLeft * config.feedback;
-    rightBuffer[writeIndex] = dryRight + delayedRight * config.feedback;
-    left[frame] = dryLeft + (delayedLeft - dryLeft) * config.mix;
-    right[frame] = dryRight + (delayedRight - dryRight) * config.mix;
+    currentFeedback += (config.feedback - currentFeedback) * smoothing;
+    currentMix += (config.mix - currentMix) * smoothing;
+    leftBuffer[writeIndex] = dryLeft + delayedLeft * currentFeedback;
+    rightBuffer[writeIndex] = dryRight + delayedRight * currentFeedback;
+    left[frame] = dryLeft + (delayedLeft - dryLeft) * currentMix;
+    right[frame] = dryRight + (delayedRight - dryRight) * currentMix;
     writeIndex = (writeIndex + 1) % capacity;
     if (freshSamples < capacity) ++freshSamples;
   }

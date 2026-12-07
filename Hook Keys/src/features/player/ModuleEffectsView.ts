@@ -1,3 +1,4 @@
+import { mobilePlayer } from './PlayerLayout';
 import { createParameterKnobMarkup } from './ParameterKnobView';
 
 export type ModuleEffectKind = 'compressor' | 'reverb' | 'delay' | 'rotary' | 'chorus' | 'lofi' | 'cutoffEnvelope';
@@ -271,7 +272,7 @@ export function createModuleReverbMarkup(settings: Readonly<Record<string, unkno
   const mix = readReverbSpaceMix(settings, space);
   const decay = readReverbSpaceDecay(settings, space);
   const controls: EffectControlDefinition[] = [
-    control('decay', 'Decay', 10, 100, 1, decay, `${Math.round(decay)}%`),
+    ...(mobilePlayer ? [] : [control('decay', 'Decay', 10, 100, 1, decay, `${Math.round(decay)}%`)]),
     control('mix', 'Mix', 0, 100, 1, mix, `${Math.round(mix)}%`),
   ];
   return `

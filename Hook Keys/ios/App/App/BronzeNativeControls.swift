@@ -90,25 +90,29 @@ extension EnvironmentValues {
 }
 
 enum BronzeTheme {
-    static var screenGradient: LinearGradient {
-        LinearGradient(colors: [Color(bronzeHex: 0x1c1c1c), Color(bronzeHex: 0x141414), Color(bronzeHex: 0x0e0e0e)],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-    static var panelGradient: LinearGradient {
-        LinearGradient(colors: [Color(bronzeHex: 0x242424).opacity(0.92), Color(bronzeHex: 0x171717).opacity(0.94)],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
+    static let buttonCornerRadius: CGFloat = 7
+    static let buttonShape = RoundedRectangle(cornerRadius: buttonCornerRadius, style: .continuous)
+    static let surface = Color(bronzeHex: 0x242424)
+    static let configurationField = Color(bronzeHex: 0x494949).opacity(0.76)
+    static let moduleBackground = LinearGradient(
+        colors: [Color(bronzeHex: 0x2B2B2B), surface, Color(bronzeHex: 0x202020)],
+        startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+    static let macModuleBackground = LinearGradient(
+        colors: [Color(bronzeHex: 0x454545), Color(bronzeHex: 0x343434)],
+        startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+    static let musicBackground = Color(bronzeHex: 0x380d1b)
 }
 
 /// Fills the screen behind safe areas and rounded device corners without a frame.
 struct BronzeScreenBackground: View {
     var body: some View {
-        BronzeTheme.screenGradient.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+        BronzeTheme.surface.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
 struct BronzePanel<Content: View>: View {
-    @Environment(\.bronzeConfigurationBorders) private var configurationBorders
     let content: Content
 
     init(@ViewBuilder content: () -> Content) {
@@ -118,22 +122,19 @@ struct BronzePanel<Content: View>: View {
     var body: some View {
         content
             .padding(8)
-            .background(BronzeTheme.panelGradient)
+            .background(BronzeTheme.surface)
             .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(configurationBorders ? Color.bronze.opacity(0.76) : .clear, lineWidth: 1))
     }
 }
 
 extension Color {
     static let bronze = Color(red: 0.80, green: 0.42, blue: 0.18)
     static let bronzeLight = Color(red: 0.94, green: 0.68, blue: 0.40)
-    static let bronzeBackground = Color(bronzeHex: 0x242424)
+    static let bronzeBackground = BronzeTheme.surface
 }
 
 /// Native full piano and the legacy compact C2...C5 layout (called "four" in the original app).
 struct BronzePerformanceKeyboard: UIViewRepresentable {
-    @AppStorage("bronze.keyboardStyle") private var keyboardStyle = 0
-    @AppStorage("bronze.lite") private var lite = false
     #if targetEnvironment(macCatalyst)
     private let fullRange = true
     #else
@@ -150,8 +151,6 @@ struct BronzePerformanceKeyboard: UIViewRepresentable {
 
     func updateUIView(_ view: BronzePerformanceKeyboardView, context: Context) {
         view.onNote = onNote
-        view.keyboardStyle = keyboardStyle
-        view.lite = lite
         view.fullRange = fullRange
         view.midiNotes = midiNotes
     }
@@ -170,8 +169,6 @@ final class BronzePerformanceKeyboardView: UIView {
             rebuildKeyRects()
         }
     }
-    var keyboardStyle = 0 { didSet { if oldValue != keyboardStyle { setNeedsDisplay() } } }
-    var lite = false { didSet { if oldValue != lite { setNeedsDisplay() } } }
     var midiNotes: Set<Int> = [] { didSet { if oldValue != midiNotes { setNeedsDisplay() } } }
     var onNote: ((_ note: Int, _ pressed: Bool, _ velocity: Int) -> Void)?
 
@@ -208,9 +205,8 @@ final class BronzePerformanceKeyboardView: UIView {
         context.setAllowsAntialiasing(true)
         for note in whiteRects.keys.sorted() {
             guard let keyRect = whiteRects[note] else { continue }
-            let held = !lite && ((noteTouchCounts[note] ?? 0) > 0 || midiNotes.contains(note))
+            let held = (noteTouchCounts[note] ?? 0) > 0 || midiNotes.contains(note)
             let colors: [UIColor] = held ? [.init(red: 0.41, green: 0.97, blue: 0.59, alpha: 1), .init(red: 0.08, green: 0.65, blue: 0.29, alpha: 1)]
-                : keyboardStyle == 0 ? [.init(white: 0.7, alpha: 1), .init(white: 0.98, alpha: 1), .init(white: 0.7, alpha: 1)]
                 : [.init(white: 0.02, alpha: 1), .init(white: 0.16, alpha: 1), .init(white: 0.025, alpha: 1)]
             context.saveGState()
             context.clip(to: keyRect.insetBy(dx: 0.6, dy: 0.5))
@@ -227,14 +223,14 @@ final class BronzePerformanceKeyboardView: UIView {
                     at: CGPoint(x: keyRect.minX + 3, y: keyRect.maxY - 17),
                     withAttributes: [
                         .font: UIFont.monospacedSystemFont(ofSize: 9, weight: .bold),
-                        .foregroundColor: keyboardStyle == 0 ? UIColor.darkGray : UIColor.lightGray
+                        .foregroundColor: UIColor.lightGray
                     ]
                 )
             }
         }
         for note in blackRects.keys.sorted() {
             guard let keyRect = blackRects[note] else { continue }
-            let held = !lite && ((noteTouchCounts[note] ?? 0) > 0 || midiNotes.contains(note))
+            let held = (noteTouchCounts[note] ?? 0) > 0 || midiNotes.contains(note)
             let path = UIBezierPath(
                 roundedRect: keyRect.insetBy(dx: 0.5, dy: 0),
                 byRoundingCorners: [.bottomLeft, .bottomRight],
@@ -242,11 +238,9 @@ final class BronzePerformanceKeyboardView: UIView {
             )
             (held
                 ? UIColor(red: 0.34, green: 0.84, blue: 0.47, alpha: 1)
-                : keyboardStyle == 1 ? UIColor(white: 0.9, alpha: 1)
-                : keyboardStyle == 2 ? UIColor(red: 0.8, green: 0.5, blue: 0.2, alpha: 1)
-                : UIColor(white: 0.045, alpha: 1)).setFill()
+                : UIColor(white: 0.9, alpha: 1)).setFill()
             path.fill()
-            UIColor(red: 0.78, green: 0.41, blue: 0.18, alpha: 0.9).setStroke()
+            UIColor.darkGray.setStroke()
             path.lineWidth = 0.8
             path.stroke()
         }
@@ -422,20 +416,29 @@ struct BronzeTapHoldSurface: UIViewRepresentable {
     @Environment(\.isEnabled) private var enabled
     let tap: () -> Void
     let hold: () -> Void
+    var holdDuration: TimeInterval? = nil
+    static var usesSecondaryClick: Bool {
+        #if targetEnvironment(macCatalyst)
+        return true
+        #else
+        return ProcessInfo.processInfo.isiOSAppOnMac
+        #endif
+    }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         let short = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap))
-        #if targetEnvironment(macCatalyst)
-        short.buttonMaskRequired = .primary
-        view.addInteraction(UIContextMenuInteraction(delegate: context.coordinator))
-        #else
+        if Self.usesSecondaryClick {
+            short.buttonMaskRequired = .primary
+            view.addInteraction(UIContextMenuInteraction(delegate: context.coordinator))
+        }
         let long = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.hold(_:)))
-        long.minimumPressDuration = 0.56
+        long.minimumPressDuration = holdDuration ?? 0.56
         long.allowableMovement = 10
-        short.require(toFail: long)
-        view.addGestureRecognizer(long)
-        #endif
+        if !Self.usesSecondaryClick {
+            short.require(toFail: long)
+            view.addGestureRecognizer(long)
+        }
         view.addGestureRecognizer(short)
         view.isAccessibilityElement = false
         return view
@@ -538,9 +541,9 @@ struct BronzeSecondaryClickSurface: UIViewRepresentable {
 #endif
 
 extension View {
-    func bronzeTapHold(tap: @escaping () -> Void, hold: @escaping () -> Void) -> some View {
+    func bronzeTapHold(duration: TimeInterval? = nil, tap: @escaping () -> Void, hold: @escaping () -> Void) -> some View {
         self.allowsHitTesting(false)
-            .overlay(BronzeTapHoldSurface(tap: tap, hold: hold).accessibilityHidden(true))
+            .overlay(BronzeTapHoldSurface(tap: tap, hold: hold, holdDuration: duration).accessibilityHidden(true))
             .accessibilityElement(children: .combine)
             .accessibilityAction { tap() }
     }
@@ -549,6 +552,7 @@ extension View {
 // Keep the menu instance stable while meters publish updates. Replacing an open
 // menu resets its scroll offset on older iOS releases.
 struct BronzeStableMenu: UIViewRepresentable {
+    @Environment(\.bronzeConfigurationBorders) private var inConfiguration
     @Environment(\.isEnabled) private var enabled
     let title: String
     let choices: [String]
@@ -569,6 +573,7 @@ struct BronzeStableMenu: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.select = select
         view.isEnabled = enabled
+        view.backgroundColor = inConfiguration ? UIColor(BronzeTheme.configurationField) : UIColor(white: 0.17, alpha: 1)
         if view.title(for: .normal) != title { view.setTitle(title, for: .normal) }
         guard coordinator.choices != choices || coordinator.selected != selected else { return }
         coordinator.choices = choices; coordinator.selected = selected
@@ -763,8 +768,8 @@ private struct BronzeKnobStepButton: View {
     var body: some View {
         Text(label).font(.bronzeUI(22)).foregroundStyle(.white).frame(width: 34, height: 46)
             .background(LinearGradient(colors: [Color(bronzeHex: 0x343943), Color(bronzeHex: 0x121419)], startPoint: .top, endPoint: .bottom))
-            .clipShape(RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(tint.opacity(0.7)))
+            .clipShape(BronzeTheme.buttonShape)
+            .overlay(BronzeTheme.buttonShape.stroke(tint.opacity(0.7)))
             .brightness(pressed ? 0.2 : 0).contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).updating($touching) { _, active, _ in active = true }.onChanged { _ in
                 guard !pressed else { return }
@@ -845,3 +850,108 @@ struct BronzeTransportSecondaryClick: UIViewRepresentable {
     static func dismantleUIView(_ view: Marker, coordinator: ()) { view.detach() }
 }
 #endif
+
+
+// The held note and the second finger have separate identities. Capturing both at
+// the graph level also lets a second finger start between two band handles.
+struct BronzeEQGraphInput: UIViewRepresentable {
+    let centers: [CGPoint]
+    let select: (Int) -> Void
+    let position: (Int, CGPoint) -> Void
+    let quality: (Int, CGFloat) -> Void
+
+    func makeUIView(context: Context) -> InputView { InputView() }
+    func updateUIView(_ view: InputView, context: Context) { view.graph = self }
+
+    final class InputView: UIView, UIGestureRecognizerDelegate {
+        var graph: BronzeEQGraphInput?
+        private var held: UITouch?
+        private var modifier: UITouch?
+        private var band: Int?
+        private var grabOffset = CGPoint.zero
+        private var lastModifierY: CGFloat = 0
+        private var adjustingQ = false
+
+        init() {
+            super.init(frame: .zero)
+            isMultipleTouchEnabled = true
+            backgroundColor = .clear
+            let scroll = UIPanGestureRecognizer(target: self, action: #selector(scrolled(_:)))
+            scroll.allowedTouchTypes = []
+            scroll.allowedScrollTypesMask = .all
+            scroll.cancelsTouchesInView = false
+            scroll.delaysTouchesBegan = false
+            scroll.delegate = self
+            addGestureRecognizer(scroll)
+        }
+        required init?(coder: NSCoder) { nil }
+
+        private func hitBand(_ point: CGPoint) -> Int? {
+            guard let centers = graph?.centers else { return nil }
+            var best: Int?
+            var distance: CGFloat = 22 * 22
+            for (index, center) in centers.enumerated() {
+                let dx = point.x - center.x, dy = point.y - center.y
+                let d = dx * dx + dy * dy
+                if d <= distance { best = index; distance = d }
+            }
+            return best
+        }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            if held == nil, let graph {
+                for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+                    let point = touch.location(in: self)
+                    guard let index = hitBand(point) else { continue }
+                    held = touch
+                    band = index
+                    grabOffset = CGPoint(x: graph.centers[index].x - point.x, y: graph.centers[index].y - point.y)
+                    graph.select(index)
+                    break
+                }
+            }
+            if held != nil, modifier == nil,
+               let touch = touches.first(where: { $0 !== held && $0.type == .direct }) {
+                modifier = touch
+                lastModifierY = touch.location(in: self).y
+                adjustingQ = true
+            }
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let band else { return }
+            if let modifier, touches.contains(modifier) {
+                let y = modifier.location(in: self).y
+                graph?.quality(band, lastModifierY - y)
+                lastModifierY = y
+            } else if !adjustingQ, let held, touches.contains(held) {
+                let point = held.location(in: self)
+                graph?.position(band, CGPoint(x: point.x + grabOffset.x, y: point.y + grabOffset.y))
+            }
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { release(touches) }
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { release(touches) }
+        private func release(_ touches: Set<UITouch>) {
+            if let held, touches.contains(held) {
+                self.held = nil
+                modifier = nil
+                band = nil
+                adjustingQ = false
+            } else if let modifier, touches.contains(modifier) {
+                self.modifier = nil
+            }
+        }
+
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool { held != nil }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+        @objc private func scrolled(_ sender: UIPanGestureRecognizer) {
+            guard let band, held != nil, sender.state == .began || sender.state == .changed else { return }
+            adjustingQ = true
+            let delta = sender.translation(in: self).y
+            sender.setTranslation(.zero, in: self)
+            if delta != 0 { graph?.quality(band, -delta) }
+        }
+    }
+}

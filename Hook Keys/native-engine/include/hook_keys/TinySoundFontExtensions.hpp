@@ -25,6 +25,10 @@ struct HookKeysGlideState {
 };
 
 struct tsf;
+#include <memory>
+namespace hook_keys { class ProgressiveSamples; }
+tsf* hook_keys_tsf_open_partial(const char* path, std::size_t budget) noexcept;
+std::shared_ptr<hook_keys::ProgressiveSamples> hook_keys_tsf_promote(tsf* synth);
 bool hook_keys_tsf_note_on_with_auto_glide(tsf* synth, HookKeysGlideState& state,
     int channel, std::uint8_t note, float velocity, float milliseconds,
     const hook_keys::CutoffConfig* cutoff = nullptr, std::uint8_t filterVelocity = 127,

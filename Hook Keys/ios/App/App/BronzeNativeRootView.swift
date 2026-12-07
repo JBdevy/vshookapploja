@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct BronzeNativeRootView: View {
-    @StateObject private var model = BronzeNativeAppModel()
+    @StateObject private var model: BronzeNativeAppModel
     @ObservedObject var account: BronzeNativeAccount
     private struct LibraryTarget: Identifiable { let id: Int }
     @State private var libraryTarget: LibraryTarget?
@@ -14,57 +14,56 @@ struct BronzeNativeRootView: View {
     #if DEBUG && targetEnvironment(macCatalyst)
     @State private var smokeLearn = false
     #endif
-    @State private var showAccount = false
     @State private var showModuleEditor = false
     @State private var showOrgan = false
     @State private var showTracks = false
     @State private var showSettings = false
-    @State private var welcomePending = true
+    @State private var welcomePending = !BronzePlayerLayout.mobile
     @State private var loadingFinished = false
-    private enum ModulePage: Equatable { case performance, tone, envelope, equalizer, reverb, delay, synth, pulse, arpeggiator, processor(BronzeProcessorKind) }
+    private enum ModulePage: Equatable {
+        case performance, tone, general, envelope, equalizer, reverb, delay, synth, pulse, arpeggiator, processor(BronzeProcessorKind)
+
+        static func initial(for module: Int) -> Self { module == 7 ? .general : .envelope }
+    }
     @State private var confirmModuleReset = false
+    @State private var synthResetIndex = 0
     @State private var performanceSection = 1
     @State private var modulePage: ModulePage = .envelope
 
     init(account: BronzeNativeAccount) {
         self.account = account
+        _model = StateObject(wrappedValue: BronzeNativeAppModel(account: account))
     }
 
     var body: some View {
         ZStack {
             BronzeScreenBackground()
-            if account.restoring { ProgressView("Validando acesso…").tint(.bronze) }
-            else if !account.authorized { BronzeNativeLoginView(account: account) }
-            else {
-                if case .failed(let message) = model.engineState {
-                    failureView(message)
-                } else if model.engineState == .ready && loadingFinished {
-                    ZStack {
-                        playerView
-                            .allowsHitTesting(!welcomePending)
-                            .accessibilityHidden(welcomePending)
-                        if welcomePending {
-                            BronzeNativeWelcomeView(name: BronzeNativeWelcomeView.displayName(account.session?.account)) {
-                                welcomePending = false
-                            }
-                            .zIndex(1)
+            if case .failed(let message) = model.engineState {
+                failureView(message)
+            } else if model.engineState == .ready && loadingFinished {
+                ZStack {
+                    playerView
+                        .allowsHitTesting(!welcomePending)
+                        .accessibilityHidden(welcomePending)
+                    if welcomePending {
+                        BronzeNativeWelcomeView(name: "Músico") {
+                            welcomePending = false
                         }
+                        .zIndex(1)
                     }
-                } else {
-                    BronzeNativeLoadingView(isReady: model.engineState == .ready) {
-                        loadingFinished = true
-                    }
+                }
+            } else {
+                BronzeNativeLoadingView(isReady: model.engineState == .ready) {
+                    loadingFinished = true
                 }
             }
         }
         .preferredColorScheme(.dark)
-        .task { await account.restore(); if account.authorized { model.start() } }
-        .onChange(of: account.authorized) { authorized in
-            welcomePending = true
-            loadingFinished = false
-            if authorized { model.start() } else { model.suspendForLogout() }
+        .task {
+            model.start()
+            await account.loadCatalog()
         }
-        .onChange(of: model.engineState) { state in if state == .idle && account.authorized { model.start() } }
+        .onChange(of: model.engineState) { state in if state == .idle { model.start() } }
         .onDisappear { model.stopPerformanceNotes() }
         #if DEBUG && targetEnvironment(macCatalyst)
         .onReceive(NotificationCenter.default.publisher(for: BronzeMacSmoke.navigate)) { message in
@@ -88,9 +87,8 @@ struct BronzeNativeRootView: View {
             BronzeNativePresetEditor(model: model, index: target.id)
         }
         .fullScreenCover(item: $fxTarget) { target in BronzeNativeFXEditor(model: model, initialIndex: target.id) }
-        .sheet(isPresented: $showBackup) { BronzeNativeBackupPanel(model: model, userName: account.session?.account.name ?? "Usuario") }
+        .sheet(isPresented: $showBackup) { BronzeNativeBackupPanel(model: model, account: account) }
         .sheet(isPresented: $showMIDI) { BronzeNativeMIDIPanel(model: model) }
-        .fullScreenCover(isPresented: $showAccount) { BronzeNativeAccountView(account: account, model: model) }
         .alert("Controle do módulo", isPresented: Binding(
             get: { model.controlError != nil },
             set: { if !$0 { model.controlError = nil } }
@@ -106,7 +104,7 @@ struct BronzeNativeRootView: View {
             Text("Não foi possível preparar o Bronze Keys")
                 .font(.title2.bold())
             Text(message).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button("Tentar novamente") { loadingFinished = false; welcomePending = true; model.retry() }
+            Button("Tentar novamente") { loadingFinished = false; welcomePending = !BronzePlayerLayout.mobile; model.retry() }
                 .buttonStyle(BronzeButtonStyle(active: true))
         }
         .padding(30)
@@ -114,18 +112,17 @@ struct BronzeNativeRootView: View {
 
     private var playerView: some View {
         BronzeNativePlayerView(model: model, openModule: { index in
-            model.selectModule(index); modulePage = .envelope; showModuleEditor = true
+            model.selectModule(index); modulePage = .initial(for: index); showModuleEditor = true
         }, openSound: { index in
             model.selectModule(index)
             if index == 6 { showOrgan = true }
             else if index == 7 { modulePage = .synth; showModuleEditor = true }
             else { libraryTarget = LibraryTarget(id: index) }
         }, openPreset: { presetTarget = LibraryTarget(id: $0) },
-        openTracks: { showTracks = true }, openSettings: { showSettings = true },
-        openAccount: { showAccount = true }) { performancePads }
+        openTracks: { showTracks = true }, openSettings: { showSettings = true }) { performancePads }
         .fullScreenCover(isPresented: $showModuleEditor) {
             if modulePage == .synth {
-                BronzeNativeModal(title: "Synth", scrollable: false) { BronzeFittedEditor { BronzeNativeSynthEditor(model: model) } }
+                BronzeNativeModal(title: BronzeSynth.displayName, scrollable: false) { BronzeNativeSynthEditor(model: model) }
             } else {
                 moduleEditor.environment(\.bronzeConfigurationBorders, true)
             }
@@ -136,18 +133,19 @@ struct BronzeNativeRootView: View {
         .fullScreenCover(isPresented: $showTracks) {
             loopLibrary
         }
-        .fullScreenCover(isPresented: $showSettings) { BronzeNativeSettingsView(model: model) }
+        .fullScreenCover(isPresented: $showSettings) { BronzeNativeSettingsView(model: model, account: account) }
     }
 
     private var moduleEditor: some View {
         GeometryReader { bounds in
         let compact = bounds.size.height < 480
         VStack(spacing: compact ? 4 : 10) {
-            Text(model.selectedModule == 6 ? "Organ" : model.selectedModule == 7 ? "Synth" : model.moduleSoundFonts[model.selectedModule]?.name ?? "Módulo \(model.selectedModule + 1)")
+            Text(model.selectedModule == 6 ? "Organ" : model.selectedModule == 7 ? BronzeSynth.displayName : model.moduleSoundFonts[model.selectedModule]?.name ?? "Módulo \(model.selectedModule + 1)")
                 .font(.bronzeUI(compact ? 12 : 17)).lineLimit(1).frame(height: compact ? 16 : 24)
             BronzeModuleRoutingHeader(model: model, index: model.selectedModule)
             HStack(spacing: 2) {
-                moduleTab("Envelope", page: .envelope, color: .bronze)
+                if model.selectedModule == 7 { moduleTab("Geral", page: .general, color: .bronze) }
+                else { moduleTab("Envelope", page: .envelope, color: .bronze) }
                 moduleTab("EQ", page: .equalizer, color: .cyan)
                 if model.selectedModule != 6 { moduleTab("Compressor", page: .processor(.compressor), color: .yellow) }
                 moduleTab("Chorus", page: .processor(.chorus), color: .purple)
@@ -186,35 +184,37 @@ struct BronzeNativeRootView: View {
             case .delay:
                 BronzeNativeDelayEditor(model: model, moduleIndex: model.selectedModule)
                     .id(model.selectedModule)
-            case .envelope:
+            case .general, .envelope:
                 BronzeModuleEnvelopeGrid(model: model, index: model.selectedModule) { modulePage = .tone }
             }
             }.environment(\.bronzeContentSize, workspace.size)
-            }.frame(maxHeight: .infinity).modifier(BronzeDefaultSettingsLock(active: defaultModuleSettings))
+            }.frame(maxHeight: .infinity)
             if model.selectedModule != 6 && modulePage != .performance && modulePage != .synth && modulePage != .equalizer {
                 BronzeModulePerformanceCards(model: model, index: model.selectedModule) { section in performanceSection = section; modulePage = .performance }
-                    .modifier(BronzeDefaultSettingsLock(active: defaultModuleSettings))
             }
             HStack(spacing: compact ? 6 : 12) {
                 Button("Voltar") {
-                    if modulePage == .performance || modulePage == .tone { modulePage = .envelope }
+                    if modulePage == .performance || modulePage == .tone { modulePage = .initial(for: model.selectedModule) }
                     else { showModuleEditor = false }
                 }.buttonStyle(BronzeConfigActionStyle(kind: .back))
                 if let enabled = modulePageEnabled {
                     Button(enabled ? "ON" : "OFF") { setModulePageEnabled(!enabled) }
-                        .buttonStyle(BronzeConfigActionStyle(kind: enabled ? .on : .off)).modifier(BronzeDefaultSettingsLock(active: defaultModuleSettings))
+                        .buttonStyle(BronzeConfigActionStyle(kind: enabled ? .on : .off))
                 }
-                if !defaultModuleSettings {
-                    Button("Reset") { confirmModuleReset = true }
-                        .buttonStyle(BronzeConfigActionStyle(kind: .reset))
+                Button("Reset") {
+                    synthResetIndex = model.workspace.activeSynthPreset ?? 0
+                    confirmModuleReset = true
                 }
+                    .buttonStyle(BronzeConfigActionStyle(kind: .reset))
             }.frame(height: compact ? 38 : 54)
         }
         .environment(\.bronzeContentSize, bounds.size)
         }.padding(10).background(BronzeScreenBackground()).preferredColorScheme(.dark)
-            .alert("Restaurar os parâmetros desta página?", isPresented: $confirmModuleReset) {
+            .alert(modulePage == .synth ? "Restaurar o preset “\(model.workspace.synthPresets[synthResetIndex].displayName(at: synthResetIndex))”?" : "Restaurar os parâmetros desta página?", isPresented: $confirmModuleReset) {
                 Button("Cancelar", role: .cancel) {}
                 Button("Restaurar", role: .destructive) { resetModulePage() }
+            } message: {
+                if modulePage == .synth { Text("O som, o nome e a cor deste preset voltarão aos valores de fábrica.") }
             }
     }
 
@@ -224,7 +224,6 @@ struct BronzeNativeRootView: View {
             .frame(maxWidth: .infinity)
     }
 
-    private var defaultModuleSettings: Bool { model.selectedModule < 6 && model.moduleSettingsSources[model.selectedModule] == "default" }
     private var modulePageEnabled: Bool? {
         let i = model.selectedModule
         switch modulePage {
@@ -251,16 +250,38 @@ struct BronzeNativeRootView: View {
     }
     private func resetModulePage() {
         let i = model.selectedModule
+        let catalogSound = model.catalogSound(forModule: i)
+        let catalogDefaults = catalogSound?.moduleDefaults(moduleIndex: i)
+        let factory = catalogDefaults ?? BronzeModuleSettings.factory(i)
         switch modulePage {
-        case .equalizer: model.setEqualizer(BronzeEqualizer(), moduleIndex: i)
-        case .reverb: model.setReverb(BronzeReverb(), moduleIndex: i)
-        case .delay: model.setDelay(BronzeDelay(), moduleIndex: i)
-        case .processor(let kind): var v = model.moduleSoundEffects[i]; v[kind] = BronzeProcessor(kind); model.setSoundEffects(v, moduleIndex: i)
-        case .pulse: model.setPulse(BronzePulse(), moduleIndex: i)
-        case .arpeggiator: model.setArpeggiator(BronzeArpeggiator(), moduleIndex: i)
-        case .tone: model.setTone(BronzeTone(), moduleIndex: i)
+        case .equalizer: model.setEqualizer(factory.equalizer, moduleIndex: i)
+        case .reverb: model.setReverb(factory.reverb, moduleIndex: i)
+        case .delay: model.setDelay(factory.delay, moduleIndex: i)
+        case .processor(let kind): var v = model.moduleSoundEffects[i]; v[kind] = (factory.soundEffects ?? BronzeSoundEffects())[kind]; model.setSoundEffects(v, moduleIndex: i)
+        case .pulse: model.setPulse(factory.pulse ?? BronzePulse(), moduleIndex: i)
+        case .arpeggiator: model.setArpeggiator(factory.arpeggiator ?? BronzeArpeggiator(), moduleIndex: i)
+        case .tone: model.setTone(factory.tone ?? BronzeTone(), moduleIndex: i)
+        case .general:
+            let initial = factory.tone ?? BronzeTone()
+            var tone = model.moduleTones[i]
+            tone[.cutoff] = initial[.cutoff]
+            tone[.gain] = initial[.gain]
+            model.setTone(tone, moduleIndex: i)
+            var performance = model.modulePerformance[i]
+            performance.velocityIgnoreAbove = (factory.performance ?? BronzeModulePerformance.initial(i)).velocityIgnoreAbove
+            model.setPerformance(performance, moduleIndex: i)
         case .envelope:
-            let initial = BronzeEnvelope()
+            var initial = factory.envelope
+            if catalogSound?.isDrum == true {
+                initial.releaseMs = BronzeEnvelope.maximumReleaseMs
+            }
+            if let catalogDefaults {
+                let module = BronzeModuleSnapshot(performance: model.modulePerformance[i])
+                if let performance = catalogDefaults.applying(to: module).performance {
+                    model.setPerformance(performance, moduleIndex: i)
+                }
+                if let tone = catalogDefaults.tone { model.setTone(tone, moduleIndex: i) }
+            }
             for p in BronzeNativeAppModel.EnvelopeParameter.allCases {
                 let value: Double
                 switch p {
@@ -273,12 +294,18 @@ struct BronzeNativeRootView: View {
                 model.setEnvelopeValue(p, moduleIndex: i, normalized: value)
             }
         case .performance:
-            var v = model.modulePerformance[i]; let initial = BronzeModulePerformance.initial(i)
+            var v = model.modulePerformance[i]; let initial = factory.performance ?? BronzeModulePerformance.initial(i)
             if performanceSection == 1 { v.velocityCurve = initial.velocityCurve; v.velocityMode = initial.velocityMode; v.velocityCeiling = initial.velocityCeiling }
             else if performanceSection == 2 { v.modulationMode = initial.modulationMode; v.modulationRate = initial.modulationRate; v.modulationIntensity = initial.modulationIntensity }
-            else { v.glideMs = initial.glideMs; v.glideSync = initial.glideSync; v.portamento = initial.portamento; v.glideVelocityGate = initial.glideVelocityGate }
+            else {
+                v.glideMs = initial.glideMs
+                v.glideSync = initial.glideSync
+                v.portamento = initial.portamento
+                v.glideVelocityGate = initial.glideVelocityGate
+                v.noSens = initial.noSens
+            }
             model.setPerformance(v, moduleIndex: i)
-        case .synth: break
+        case .synth: model.resetSynthPreset(synthResetIndex)
         }
     }
 
@@ -321,13 +348,15 @@ struct BronzeNativeRootView: View {
     private var performancePads: some View {
         GeometryReader { geometry in
             let compact = geometry.size.height < 360
+            let contentWidth: CGFloat = BronzePlayerLayout.runsOnMac ? min(geometry.size.width * 0.90, 1350) : .infinity
             VStack(spacing: 10) {
                 HStack(spacing: 10) {
                     VStack(spacing: 5) {
                         VStack(spacing: 3) {
                             ForEach(0..<2, id: \.self) { bank in
                                 Button("Pads \(bank + 1)") { model.selectPadBank(bank) }
-                                    .buttonStyle(BronzeDeckButtonStyle(palette: bank == 0 ? .bronze : .purple, selected: model.selectedPadBank == bank, size: compact ? 8 : 10))
+                                    .buttonStyle(BronzeDeckButtonStyle(palette: bank == 0 ? .bronze : .purple, selected: model.selectedPadBank == bank, size: BronzePlayerLayout.performanceButtonFontSize(compact ? 8 : 10)))
+                                    .frame(maxWidth: BronzePlayerLayout.runsOnMac ? 116 : .infinity)
                                     .frame(height: compact ? 32 : 38)
                             }
                         }
@@ -343,8 +372,8 @@ struct BronzeNativeRootView: View {
                                     let index = row * 6 + column
                                     Button { model.togglePad(index) } label: {
                                         VStack(spacing: 5) {
-                                            Text(noteName(index, relative: false)).font(.bronzeUI(compact ? 20 : 30))
-                                            Text(noteName(index, relative: true)).font(.bronzeUI(compact ? 10 : 14))
+                                            Text(noteName(index, relative: false)).font(.bronzeUI(BronzePlayerLayout.performanceButtonFontSize(compact ? 20 : 30)))
+                                            Text(noteName(index, relative: true)).font(.bronzeUI(BronzePlayerLayout.performanceButtonFontSize(compact ? 10 : 14)))
                                         }
                                     }.modifier(BronzeLearnOnHold(model: model, target: "note:1:\(model.selectedPadBank):\(index)", tapAction: { model.togglePad(index) }))
                                         .buttonStyle(BronzeDeckButtonStyle(palette: model.isPadActive(index) ? .green : model.selectedPadBank == 0 ? .bronze : .purple, selected: model.isPadActive(index)))
@@ -353,12 +382,13 @@ struct BronzeNativeRootView: View {
                             }
                         }
                     }
-                }.padding(compact ? 5 : 8).modifier(BronzeDeckSurface()).frame(height: max(compact ? 136 : 160, geometry.size.height * 0.32))
+                }.frame(maxWidth: contentWidth).frame(maxWidth: .infinity)
+                    .padding(compact ? 5 : 8).modifier(BronzeDeckSurface()).frame(height: max(compact ? 136 : 160, geometry.size.height * 0.32))
                 VStack(spacing: 8) {
                     HStack(spacing: 6) {
-                        ForEach(0..<8, id: \.self) { bank in
+                        ForEach(0..<BronzePlayerLayout.fxBankCount, id: \.self) { bank in
                             Button(model.workspace.fxBanks[bank].name) { model.selectFXBank(bank) }
-                                .buttonStyle(BronzeDeckButtonStyle(palette: bank == model.workspace.fxBank ? .green : .purple, selected: bank == model.workspace.fxBank, size: compact ? 9 : 12))
+                                .buttonStyle(BronzeDeckButtonStyle(palette: bank == model.workspace.fxBank ? .green : .purple, selected: bank == model.workspace.fxBank, size: BronzePlayerLayout.performanceButtonFontSize(compact ? 9 : 12)))
                                 .overlay(alignment: .top) { if effectEditMode && bank == model.workspace.fxBank { editBadge } }
                                 .bronzeTapHold(tap: { model.selectFXBank(bank) }, hold: {
                                     model.endEffectTouches(); model.selectFXBank(bank); effectEditMode.toggle()
@@ -381,18 +411,21 @@ struct BronzeNativeRootView: View {
                             }
                         }
                     }.disabled(model.loadingFXBank)
-                }.padding(10).modifier(BronzeDeckSurface()).frame(maxHeight: .infinity)
+                }.frame(maxWidth: contentWidth).frame(maxWidth: .infinity)
+                    .padding(10).modifier(BronzeDeckSurface()).frame(maxHeight: .infinity)
             }
         }.onDisappear { model.endEffectTouches() }
     }
 
     private func effectPad(_ index: Int, compact: Bool) -> some View {
         let pad = model.workspace.fxBanks[model.workspace.fxBank].pads[index]
-        let face = Text(pad.name).font(.bronzeUI(compact ? 11 : 16)).lineLimit(2)
+        let face = Text(pad.name).font(.bronzeUI(BronzePlayerLayout.performanceButtonFontSize(compact ? 11 : 16))).lineLimit(2)
+            .multilineTextAlignment(.center).minimumScaleFactor(BronzePlayerLayout.runsOnMac ? 0.85 : 1)
+            .padding(.horizontal, BronzePlayerLayout.runsOnMac ? 4 : 0)
             .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(LinearGradient(colors: [BronzePresetPalette.colors[pad.color], BronzePresetPalette.colors[pad.color].opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing))
-            .clipShape(RoundedRectangle(cornerRadius: 9))
-            .overlay { if model.effectLevels[index] > 0 { BronzePresetHighlight() } }
+            .clipShape(BronzeTheme.buttonShape)
+            .overlay { BronzeLiveContent(source: model.effectLevels[index]) { if $0 > 0 { BronzePresetHighlight() } } }
             .overlay(alignment: .top) { if effectEditMode { editBadge } }
         return Group {
             if effectEditMode {
@@ -445,14 +478,14 @@ struct BronzeNativeRootView: View {
     private var presetGrid: some View {
         VStack(spacing: 7) {
             HStack(spacing: 8) {
-                ForEach(0..<6, id: \.self) { bank in
+                ForEach(0..<BronzePlayerLayout.bankCount, id: \.self) { bank in
                     Button(["A", "B", "C", "D", "E", "F"][bank]) { model.selectPresetBank(bank) }
                         .buttonStyle(BronzeButtonStyle(active: model.presetBank == bank))
                         .overlay { if model.presetBank == bank { BronzePresetHighlight() } }
                 }
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 8), spacing: 5) {
-                ForEach((model.presetBank * 16)..<(model.presetBank * 16 + 16), id: \.self) { index in
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: BronzePlayerLayout.columns), spacing: 5) {
+                ForEach((model.presetBank * 16)..<(model.presetBank * 16 + BronzePlayerLayout.slotsPerBank), id: \.self) { index in
                     presetButton(index)
                 }
             }
@@ -476,7 +509,7 @@ struct BronzeNativeRootView: View {
             .foregroundStyle(model.activePreset == index ? Color.black : Color.white)
             .frame(maxWidth: .infinity, minHeight: 42)
             .background(model.activePreset == index ? BronzePresetPalette.colors[preset.color] : Color(white: 0.38))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .clipShape(BronzeTheme.buttonShape)
             .overlay { if model.activePreset == index { BronzePresetHighlight() } }
         }
         .buttonStyle(.plain)
@@ -518,14 +551,13 @@ struct BronzeNativeDelayEditor: View {
                         .font(.bronzeUI(size.height < 250 ? 16 : 23)).foregroundStyle(Color.bronzeLight)
                         .frame(maxWidth: .infinity).frame(height: size.height < 250 ? 26 : 44)
                         .background(Color(bronzeHex: 0x060d11)).cornerRadius(7)
-                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.bronze))
                 }.frame(width: max(80, size.width * 0.29 - 20))
                 HStack(spacing: 2) {
                     parameter(.feedback, color: .pink)
                     parameter(.mix, color: .yellow)
                     parameter(.milliseconds, color: .purple)
                 }
-            }.modifier(BronzeEffectSurface(tint: .orange, fill: 0x642f08))
+            }.modifier(BronzeEffectSurface(tint: .clear, fill: 0x642f08))
         }.onChange(of: delay.sync) { _ in tap.reset() }.onDisappear { tap.reset() }
     }
     private func parameter(_ parameter: BronzeDelayParameter, color: Color) -> some View {
@@ -558,9 +590,6 @@ struct BronzeNativeReverbEditor: View {
                     BronzeParameterCard(title: "Mix", text: String(format: "%.0f%%", reverb.mix * 100),
                         value: Binding(get: { reverb.mix }, set: { n in change { $0.setMix(n) } }), tint: .green)
                         .modifier(BronzeConfigLearn(model: model, target: "reverb:\(moduleIndex):0"))
-                    BronzeParameterCard(title: "Decay", text: String(format: "%.0f%%", reverb.decay * 100),
-                        value: Binding(get: { (reverb.decay - 0.1) / 0.9 }, set: { n in change { $0.setDecay(0.1 + n * 0.9) } }), tint: .cyan, step: 0.01 / 0.9)
-                        .modifier(BronzeConfigLearn(model: model, target: "reverb:\(moduleIndex):1"))
                 }
             }.modifier(BronzeEffectSurface(tint: .blue, fill: 0x1b3769))
         }
@@ -586,7 +615,7 @@ struct BronzeNativeValueKnob: View {
 struct BronzeNativeToneEditor: View {
     @ObservedObject var model: BronzeNativeAppModel
     let moduleIndex: Int
-    @State private var tab = 1
+    @State private var tab = 0
     private var tone: BronzeTone { model.moduleTones[moduleIndex] }
     private let curves = [[0,16,44,84,127], [0,32,64,96,127], [0,52,84,108,127]]
     private var velocityMode: Int { tone.velocityMode ?? curves.firstIndex(of: tone.velocity) ?? (Set(tone.velocity).count == 1 ? 3 : 4) }
@@ -838,7 +867,7 @@ struct BronzeNativeArpeggiatorEditor: View {
                     Button(["Up", "Down", "Up/Down", "Ordem", "Random"][mode]) { edit { $0.mode = mode } }
                         .buttonStyle(BronzeDeckButtonStyle(palette: arp.mode == mode ? .green : .dark, selected: arp.mode == mode, size: 10))
                 }
-            }.frame(height: size.height < 240 ? 24 : 36)
+            }.frame(height: BronzePlayerLayout.runsOnMac ? 40 : size.height < 240 ? 24 : 36)
             if arp.sync {
                 VStack(spacing: 3) {
                     ForEach(0..<2, id: \.self) { row in
@@ -850,13 +879,13 @@ struct BronzeNativeArpeggiatorEditor: View {
                             }
                         }
                     }
-                }.frame(height: size.height < 240 ? 44 : 72)
+                }.frame(height: BronzePlayerLayout.runsOnMac ? 84 : size.height < 240 ? 44 : 72)
                     .contextMenu { Button("Rate livre") { edit { $0.sync = false } } }
             } else {
                 HStack {
                     BronzeParameterCard(title: "Rate", text: String(format: "%.0f ms", arp.rateMs), value: Binding(get: { (arp.rateMs - 20) / 1980 }, set: { n in edit { $0.rateMs = 20 + n * 1980 } }), tint: .pink, step: 1.0 / 1980).modifier(BronzeConfigLearn(model: model, target: "arp:\(moduleIndex):rate"))
                     Button("Sync") { edit { $0.sync = true } }.buttonStyle(BronzeDeckButtonStyle(palette: .grey)).frame(width: 80)
-                }.frame(height: size.height < 240 ? 44 : 72)
+                }.frame(height: BronzePlayerLayout.runsOnMac ? 84 : size.height < 240 ? 44 : 72)
             }
             HStack(spacing: 3) { ForEach(0..<16, id: \.self) { _ in Capsule().fill(Color.purple.opacity(0.3)) } }.frame(height: 3).padding(.vertical, 3)
             GeometryReader { g in
@@ -880,14 +909,21 @@ struct BronzeNativeArpeggiatorEditor: View {
                             }
                         }
                         VStack(spacing: 2) {
-                            BronzeDial(value: Binding(get: { arp.autoFaderDepthDb / 40 }, set: { n in edit { $0.autoFaderDepthDb = n * 40 } }), tint: .cyan, label: "Depth do Auto Fader", displayValue: String(format: "−%.1f dB", arp.autoFaderDepthDb), step: 0.5 / 40).modifier(BronzeConfigLearn(model: model, target: "arp:\(moduleIndex):depth"))
-                                .frame(width: size.height < 240 ? 28 : 50, height: size.height < 240 ? 28 : 50)
+                            BronzeSkiaControl(kind: .fader, value: Binding(get: { arp.autoFaderDepthDb / 40 },
+                                set: { n in edit { $0.autoFaderDepthDb = (n * 80).rounded() / 2 } }),
+                                accent: .systemCyan, accessibilityLabel: "Depth do Auto Fader")
+                                .frame(width: size.height < 240 ? 28 : 42)
+                                .modifier(BronzeConfigLearn(model: model, target: "arp:\(moduleIndex):depth"))
                             Text(String(format: "−%.1f dB", arp.autoFaderDepthDb)).font(.bronzeUI(8)).foregroundStyle(.cyan)
                         }
-                    }.padding(5).frame(width: g.size.width * 0.34).background(.black.opacity(0.4)).cornerRadius(4).overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.bronze.opacity(0.6)))
+                    }.padding(5).frame(width: g.size.width * 0.34).background(.black.opacity(0.4)).cornerRadius(4)
                 }
             }
-        }.modifier(BronzeEffectSurface(tint: .pink, fill: 0x38212f))
+        }
+        .frame(maxWidth: BronzePlayerLayout.runsOnMac ? 1080 : .infinity,
+               maxHeight: BronzePlayerLayout.runsOnMac ? 310 : .infinity)
+        .modifier(BronzeEffectSurface(tint: .pink, fill: 0x38212f))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     private func edit(_ change: (inout BronzeArpeggiator) -> Void) { var next = arp; change(&next); model.setArpeggiator(next, moduleIndex: moduleIndex) }
 }
@@ -919,7 +955,7 @@ struct BronzeNativePulseEditor: View {
                     BronzeParameterCard(title: "Rate", text: pulse.sync ? String(format: "%.0f BPM", model.tempo) : String(format: "%.0f ms", pulse.rateMs), value: Binding(
                         get: { (pulse.rateMs - 20) / 1980 }, set: { n in edit { $0.rateMs = 20 + n * 1980 } }), tint: .green, step: 1.0 / 1980).modifier(BronzeConfigLearn(model: model, target: "pulse:\(moduleIndex):rate")).disabled(pulse.sync)
                 }.frame(maxWidth: .infinity)
-            }.frame(height: size.height < 250 ? 56 : 88)
+            }.frame(height: BronzePlayerLayout.runsOnMac ? 86 : size.height < 250 ? 56 : 88)
             VStack(spacing: 3) {
                 ForEach(0..<2, id: \.self) { row in
                     HStack(spacing: 3) {
@@ -931,7 +967,7 @@ struct BronzeNativePulseEditor: View {
                         }
                     }
                 }
-            }.frame(height: size.height < 250 ? 38 : 62)
+            }.frame(height: BronzePlayerLayout.runsOnMac ? 78 : size.height < 250 ? 38 : 62)
             HStack(spacing: 2) {
                 ForEach(Array(BronzePulseParameter.allCases.enumerated()), id: \.element.id) { offset, parameter in
                     BronzeParameterCard(title: parameter.definition.name, text: parameter.definition.text(pulse[parameter]), value: Binding(
@@ -939,7 +975,11 @@ struct BronzeNativePulseEditor: View {
                         .modifier(BronzeConfigLearn(model: model, target: "pulse:\(moduleIndex):\(parameter.rawValue)"))
                 }
             }
-        }.modifier(BronzeEffectSurface(tint: .orange, fill: 0x36261c))
+        }
+        .frame(maxWidth: BronzePlayerLayout.runsOnMac ? 1080 : .infinity,
+               maxHeight: BronzePlayerLayout.runsOnMac ? 330 : .infinity)
+        .modifier(BronzeEffectSurface(tint: .clear, fill: 0x36261c))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     private func edit(_ change: (inout BronzePulse) -> Void) { var next = pulse; change(&next); model.setPulse(next, moduleIndex: moduleIndex) }
 }
@@ -947,96 +987,167 @@ struct BronzeNativePulseEditor: View {
 private struct BronzeSynthPresetTarget: Identifiable { let id: Int }
 
 struct BronzeNativeSynthEditor: View {
-    @Environment(\.bronzeContentSize) private var size
     @ObservedObject var model: BronzeNativeAppModel
-    @State private var oscillatorIndex = 0
+    @State private var selectedOscillator = 0
     @State private var confirmReset = false
+    @State private var resetIndex = 0
     @State private var presetToEdit: BronzeSynthPresetTarget?
-    private var oscillator: BronzeOscillator { model.synth.oscillators[oscillatorIndex] }
-    private var rowHeight: CGFloat { max(44, (size.height - 72) / 4) }
-    private var dialSize: CGFloat { min(86, max(20, rowHeight - 30)) }
+    private let catalog = BronzeCatSynthCatalog.shared
+    private let accent = Color.purple
+
     var body: some View {
-        VStack(spacing: 3) {
-            HStack(spacing: 4) {
-                ForEach(0..<3, id: \.self) { index in
-                    Button("OSC \(index + 1)") { oscillatorIndex = index }
-                        .buttonStyle(BronzeDeckButtonStyle(palette: [.green, .pink, .blue][index], selected: oscillatorIndex == index))
+        GeometryReader { geometry in
+            let compact = geometry.size.height < 400
+            let gap: CGFloat = compact ? 4 : 8
+            let height: CGFloat = compact ? 32 : 44
+            let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 4),
+                                count: geometry.size.width < 540 ? 4 : 8)
+            VStack(spacing: gap) {
+                LazyVGrid(columns: columns, spacing: 4) {
+                    ForEach(catalog.presets.indices, id: \.self) { index in
+                        let stored = model.workspace.synthPresets[index]
+                        let selected = (model.workspace.activeSynthPreset ?? 0) == index
+                        Button { model.recallSynthPreset(index) } label: {
+                            BronzeSynthPresetFace(name: stored.displayName(at: index), color: stored.color,
+                                                  selected: selected, size: compact ? 10 : 14)
+                        }
+                            .buttonStyle(.plain)
+                            .frame(height: height)
+                            .bronzeTapHold(tap: { model.recallSynthPreset(index) }, hold: { presetToEdit = BronzeSynthPresetTarget(id: index) })
+                            .accessibilityAction(named: Text("Editar preset")) { presetToEdit = BronzeSynthPresetTarget(id: index) }
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityValue(catalog.presetColor(stored.color).name)
+                            .accessibilityIdentifier("bronze.synth.preset.\(index + 1)")
+                    }
                 }
-            }.frame(height: 28)
-            HStack(spacing: 4) {
-                ForEach(0..<5, id: \.self) { index in
-                    let preset = model.workspace.synthPresets[index]
-                    Button(preset.sound == nil ? "Preset \(index + 1)" : preset.name) { model.recallSynthPreset(index) }
-                        .buttonStyle(BronzeDeckButtonStyle(palette: .grey, selected: model.workspace.activeSynthPreset == index, size: 10))
-                        .bronzeTapHold(tap: { model.recallSynthPreset(index) }, hold: { presetToEdit = BronzeSynthPresetTarget(id: index) })
-                        .accessibilityIdentifier("bronze.synth.preset.\(index)")
+                if catalog.sections.indices.contains(selectedOscillator) {
+                    GeometryReader { board in
+                        let columns = board.size.width >= 640 || board.size.width > board.size.height ? 3 : 2
+                        let fixed = catalog.sections.indices.dropFirst(3)
+                        let rows = (1 + fixed.count + columns - 1) / columns
+                        let cardHeight = max(1, (board.size.height - CGFloat(rows - 1) * gap) / CGFloat(rows))
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: gap), count: columns), spacing: gap) {
+                            sectionView(catalog.sections[selectedOscillator], oscillator: true)
+                                .frame(height: cardHeight)
+                            ForEach(fixed, id: \.self) { index in
+                                sectionView(catalog.sections[index])
+                                    .frame(height: cardHeight)
+                            }
+                        }
+                    }
+                } else {
+                    Text("Controles indisponíveis").frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                Button(model.synth.mode == 0 ? "Poly" : "Mono") { edit { $0.mode = $0.mode == 0 ? 1 : 0 } }.buttonStyle(BronzeDeckButtonStyle(palette: .grey, size: 10))
-                Button("Legato") { edit { $0.mode = $0.mode == 2 ? 1 : 2 } }.buttonStyle(BronzeDeckButtonStyle(palette: model.synth.mode == 2 ? .green : .grey, selected: model.synth.mode == 2, size: 10))
-            }.frame(height: 28)
-            HStack(spacing: 3) {
-                VStack(spacing: 2) {
-                    HStack(spacing: 3) {
-                        BronzeOscillatorWaveform(shape: oscillator.shape)
-                        Button(oscillator.enabled ? "ON" : "OFF") { editOscillator { $0.enabled.toggle() } }
-                            .buttonStyle(BronzeDeckButtonStyle(palette: oscillator.enabled ? .green : .red, size: 10)).frame(width: 40)
-                    }.frame(height: max(18, rowHeight / 2 - 5))
-                    HStack(spacing: 2) { ForEach(0..<4, id: \.self) { shape in
-                        Button(BronzeSynth.shapes[shape]) { editOscillator { $0.shape = shape } }.buttonStyle(BronzeDeckButtonStyle(palette: oscillator.shape == shape ? .green : .grey, selected: oscillator.shape == shape, size: 9))
-                    }}.frame(height: max(20, rowHeight / 2 - 7))
-                }.padding(4).frame(maxWidth: .infinity).frame(height: rowHeight).modifier(BronzeDeckSurface(radius: 3))
-                synthCell(.init("Volume OSC \(oscillatorIndex + 1)", 0, 1, 1, .amplitude), value: Binding(get: { oscillator.volume }, set: { value in editOscillator { $0.volume = value } }), tint: .orange).modifier(BronzeConfigLearn(model: model, target: "osc:\(oscillatorIndex):Volume"))
-                synthCell(.init("Detune OSC \(oscillatorIndex + 1)", -100, 100, 0, .rawCents), value: Binding(get: { oscillator.detune }, set: { value in editOscillator { $0.detune = value } }), tint: .green).modifier(BronzeConfigLearn(model: model, target: "osc:\(oscillatorIndex):Detune"))
-                VStack(spacing: 4) {
-                    Text("OSC \(oscillatorIndex + 1) · \(oscillator.octave)").font(.bronzeUI(11))
-                    HStack(spacing: 3) {
-                        Button("OCT −") { editOscillator { $0.octave = max(-3, $0.octave - 1) } }
-                        Button("OCT +") { editOscillator { $0.octave = min(3, $0.octave + 1) } }
-                    }.buttonStyle(BronzeDeckButtonStyle(palette: .grey, size: 10)).frame(height: 24)
-                }.frame(maxWidth: .infinity).frame(height: rowHeight).modifier(BronzeDeckSurface(radius: 3))
-            }
-            HStack(spacing: 3) {
-                ForEach(Array([BronzeNativeAppModel.EnvelopeParameter.attack, .hold, .decay, .release].enumerated()), id: \.offset) { index, parameter in
-                    VStack(spacing: 2) {
-                        Text(parameter.rawValue).font(.bronzeUI(11))
-                        BronzeDial(value: Binding(get: { model.envelopeValue(parameter, moduleIndex: 7) }, set: { model.setEnvelopeValue(parameter, moduleIndex: 7, normalized: $0) }), tint: [.cyan, .pink, .orange, .green][index], label: parameter.rawValue, displayValue: model.envelopeValueText(parameter, moduleIndex: 7)).frame(width: dialSize, height: dialSize)
-                            .modifier(BronzeConfigLearn(model: model, target: "env:7:\(BronzeNativeAppModel.EnvelopeParameter.allCases.firstIndex(of: parameter) ?? 0)"))
-                        Text(model.envelopeValueText(parameter, moduleIndex: 7)).font(.bronzeUI(10))
-                    }.frame(maxWidth: .infinity).frame(height: rowHeight).modifier(BronzeDeckSurface(radius: 3))
+                Button("Reset Preset") {
+                    resetIndex = model.workspace.activeSynthPreset ?? 0
+                    confirmReset = true
                 }
+                    .buttonStyle(BronzeDeckButtonStyle(palette: .grey, size: compact ? 12 : 15))
+                    .frame(width: 135, height: height)
             }
-            HStack(spacing: 3) {
-                parameter(.cutoff, tint: .cyan); parameter(.resonance, tint: .pink); parameter(.filterEnvelope, tint: .orange)
-                VStack(spacing: 4) {
-                    Text("LFO destino").font(.bronzeUI(11))
-                    HStack(spacing: 2) { ForEach(0..<3, id: \.self) { target in
-                        Button(BronzeSynth.targets[target]) { edit { $0.lfoTarget = target } }.buttonStyle(BronzeDeckButtonStyle(palette: model.synth.lfoTarget == target ? .green : .grey, selected: model.synth.lfoTarget == target, size: 9))
-                    }}.frame(height: 24)
-                }.frame(maxWidth: .infinity).frame(height: rowHeight).modifier(BronzeDeckSurface(radius: 3))
-            }
-            HStack(spacing: 3) {
-                parameter(.lfoRate, tint: .cyan); parameter(.lfoDepth, tint: .pink); parameter(.glide, tint: .cyan)
-                Button("Reset Synth") { confirmReset = true }.buttonStyle(BronzeDeckButtonStyle(palette: .grey)).frame(maxWidth: .infinity).frame(height: rowHeight)
-            }
-        }.frame(maxWidth: .infinity)
+        }
         .fullScreenCover(item: $presetToEdit) { target in BronzeNativeSynthPresetEditor(model: model, index: target.id) }
-        .confirmationDialog("Restaurar os parâmetros do Synth?", isPresented: $confirmReset, titleVisibility: .visible) {
-            Button("Restaurar", role: .destructive) { model.setSynth(BronzeSynth()) }
+        .alert("Restaurar o preset “\(model.workspace.synthPresets[resetIndex].displayName(at: resetIndex))”?", isPresented: $confirmReset) {
             Button("Cancelar", role: .cancel) {}
+            Button("Restaurar", role: .destructive) { model.resetSynthPreset(resetIndex) }
+        } message: {
+            Text("O som, o nome e a cor deste preset voltarão aos valores de fábrica.")
         }
     }
-    private func parameter(_ parameter: BronzeSynthParameter, tint: Color) -> some View {
-        synthCell(parameter.definition, value: Binding(get: { model.synth[parameter] }, set: { value in edit { $0[parameter] = value } }), tint: tint).modifier(BronzeConfigLearn(model: model, target: "synth:\(parameter.rawValue)"))
+
+    private func sectionView(_ section: BronzeCatSynthCatalog.Section, oscillator: Bool = false) -> some View {
+        GeometryReader { geometry in
+            let compact = geometry.size.height < 168
+            VStack(alignment: .leading, spacing: compact ? 3 : 6) {
+                if oscillator {
+                    HStack(spacing: 3) {
+                        ForEach(catalog.sections.indices.prefix(3), id: \.self) { index in
+                            let group = catalog.sections[index]
+                            Button(group.tab ?? group.name) { selectedOscillator = index }
+                                .buttonStyle(BronzeDeckButtonStyle(palette: index == selectedOscillator ? .purple : .grey,
+                                                                   selected: index == selectedOscillator, size: compact ? 10 : 14))
+                                .accessibilityLabel(group.name)
+                                .accessibilityAddTraits(index == selectedOscillator ? .isSelected : [])
+                                .accessibilityIdentifier("bronze.synth.page.\(index)")
+                        }
+                    }.frame(height: compact ? 23 : 32)
+                } else {
+                    Text(section.name).font(.bronzeUI(compact ? 10 : 15))
+                        .foregroundStyle(.white).accessibilityAddTraits(.isHeader)
+                }
+                if section.indices.first == 18 || section.indices.first == 22 {
+                    envelopeGraph(section.indices[0]).frame(height: min(84, geometry.size.height * 0.19))
+                }
+                ForEach(section.indices.filter { catalog.controls[$0].choices != nil }, id: \.self) { i in
+                    HStack(spacing: 4) {
+                        ForEach(Array((catalog.controls[i].choices ?? []).enumerated()), id: \.offset) { choice, title in
+                            Button(title) { set(i, Double(choice)) }
+                                .buttonStyle(BronzeDeckButtonStyle(palette: .grey, selected: Int(model.synth.catPatch[i]) == choice, size: compact ? 10 : 14))
+                        }
+                    }.frame(height: compact ? 22 : 32)
+                }
+                parameterGrid(section)
+            }
+            .padding(compact ? 3 : 7)
+            .background(BronzeTheme.configurationField, in: RoundedRectangle(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(accent.opacity(0.45)).allowsHitTesting(false) }
+        }
     }
-    private func synthCell(_ definition: BronzeProcessorParameter, value: Binding<Double>, tint: Color) -> some View {
-        VStack(spacing: 2) {
-            Text(definition.name).font(.bronzeUI(11)).lineLimit(1).minimumScaleFactor(0.7)
-            BronzeDial(value: Binding(get: { definition.normalized(value.wrappedValue) }, set: { value.wrappedValue = definition.value($0) }), tint: tint, label: definition.name, definition: definition).frame(width: dialSize, height: dialSize)
-            Text(definition.text(value.wrappedValue)).font(.bronzeUI(10)).foregroundStyle(tint)
-        }.frame(maxWidth: .infinity).frame(height: rowHeight).modifier(BronzeDeckSurface(radius: 3))
+
+    private func parameterGrid(_ section: BronzeCatSynthCatalog.Section) -> some View {
+        var parameters = section.indices.filter { catalog.controls[$0].choices == nil }
+        // Hold is stored separately from the indexed patch, between Attack and Decay.
+        if let decay = parameters.firstIndex(of: 19) { parameters.insert(-1, at: decay) }
+        return GeometryReader { geometry in
+            let columns = max(1, geometry.size.width < 450 && geometry.size.height > geometry.size.width * 0.7
+                              ? min(3, parameters.count) : parameters.count)
+            let rows = max(1, (parameters.count + columns - 1) / columns)
+            let gap: CGFloat = 4
+            let height = max(1, (geometry.size.height - CGFloat(rows - 1) * gap) / CGFloat(rows))
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: gap), count: columns), spacing: gap) {
+                ForEach(parameters, id: \.self) { index in
+                    Group {
+                        if index == -1 { BronzeEnvelopeControl(model: model, index: 7, parameter: .hold, color: accent, expanded: true) }
+                        else { parameter(index) }
+                    }.frame(height: height)
+                }
+            }
+        }
     }
-    private func edit(_ change: (inout BronzeSynth) -> Void) { var next = model.synth; change(&next); model.setSynth(next) }
-    private func editOscillator(_ change: (inout BronzeOscillator) -> Void) { edit { change(&$0.oscillators[oscillatorIndex]) } }
+    @ViewBuilder private func parameter(_ i: Int) -> some View {
+        if (18...21).contains(i) {
+            let parameters: [BronzeNativeAppModel.EnvelopeParameter] = [.attack, .decay, .sustain, .release]
+            BronzeEnvelopeControl(model: model, index: 7, parameter: parameters[i - 18], color: accent, expanded: true)
+        } else {
+            let c = catalog.controls[i]
+            let d = c.definition(default: BronzeSynth.factoryValues[i])
+            let value = model.synth.catPatch[i] * c.scale
+            BronzeParameterCard(title: c.name, text: d.text(value), value: Binding(
+                get: { d.normalized(model.synth.catPatch[i] * c.scale) },
+                set: { set(i, d.value($0) / c.scale) }), tint: accent, border: accent, definition: d, expanded: true)
+                .modifier(BronzeConfigLearn(model: model, target: "catsynth:\(i)"))
+        }
+    }
+    private func set(_ i: Int, _ value: Double) {
+        var next = model.synth
+        next.catPatch[i] = catalog.controls[i].quantize(value)
+        model.setSynth(next)
+    }
+    private func envelopeGraph(_ i: Int) -> some View {
+        let v = model.synth.catPatch
+        let hold = i == 18 ? model.synth.holdMs / 1000 : 0
+        let duration = max(0.001, v[i] + hold + v[i+1] + v[i+3] + 0.3)
+        return Canvas { ctx, size in
+            let sx = size.width / duration
+            let points: [(Double, Double)] = [(0,0),(v[i],1),(v[i]+hold,1),(v[i]+hold+v[i+1],v[i+2]),(duration-v[i+3],v[i+2]),(duration,0)]
+            var path = Path()
+            for (j, p) in points.enumerated() {
+                let pt = CGPoint(x: p.0 * sx, y: (1-p.1) * (size.height-2)+1)
+                if j == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+            }
+            ctx.stroke(path, with: .color(accent), lineWidth: 2)
+        }.accessibilityHidden(true)
+    }
 }
 
 struct BronzeNativeProcessorEditor: View {
@@ -1054,12 +1165,11 @@ struct BronzeNativeProcessorEditor: View {
                     Text(settings.values.count > 1 ? String(format: "%.1f:1", settings.values[1]) : "4.0:1")
                         .font(.bronzeUI(26)).minimumScaleFactor(0.5).lineLimit(1).padding(10)
                         .background(Color(bronzeHex: 0x142431)).cornerRadius(18)
-                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.bronze, lineWidth: 2))
                     Spacer(minLength: 0)
                     Capsule().fill(Color.orange).frame(width: 65, height: 3)
                 }.padding(10).frame(maxWidth: 180, maxHeight: .infinity)
                     .background(LinearGradient(colors: [Color(bronzeHex: 0x4a4650), Color(bronzeHex: 0x17151a)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .cornerRadius(24).overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.bronze.opacity(0.7)))
+                    .cornerRadius(24)
                 compressorMeter("Output", index: 1)
             }
             VStack(spacing: 2) {
@@ -1068,15 +1178,17 @@ struct BronzeNativeProcessorEditor: View {
                 }
                 if kind == .compressor { HStack(spacing: 2) { ForEach([2, 3, 5], id: \.self) { index in control(index) } } }
             }
-        }.modifier(BronzeEffectSurface(tint: kind == .chorus ? .purple : .bronze, fill: kind == .chorus ? 0x291d41 : 0x403629))
+        }.modifier(BronzeEffectSurface(tint: kind == .chorus ? .purple : .clear, fill: kind == .chorus ? 0x291d41 : 0x403629))
             .onAppear { if kind == .compressor { model.compressorMeterModule = moduleIndex } }
             .onDisappear { if kind == .compressor { model.compressorMeterModule = nil } }
     }
     private func compressorMeter(_ title: String, index: Int) -> some View {
-        VStack(spacing: 4) {
-            Text(title).font(.bronzeUI(9))
-            BronzeMiniMeter(level: model.compressorLevels[index]).frame(width: 12)
-            Text(model.compressorLevels[index] > 0 ? String(format: "%.0f dB", 20 * log10(model.compressorLevels[index])) : "−∞ dB").font(.bronzeUI(8))
+        BronzeLiveContent(source: model.compressorLevels[index]) { level in
+            VStack(spacing: 4) {
+                Text(title).font(.bronzeUI(9))
+                BronzeMiniMeter(level: level).frame(width: 12)
+                Text(level > 0 ? String(format: "%.0f dB", 20 * log10(level)) : "−∞ dB").font(.bronzeUI(8))
+            }
         }.frame(width: 42)
     }
     private func control(_ index: Int) -> some View {
@@ -1127,14 +1239,20 @@ struct BronzeNativeEqualizerEditor: View {
             }
             Spacer(minLength: 0)
             HStack(spacing: 2) {
-                Text(band.isCut ? "Slope" : "Q").font(.bronzeUI(8))
-                Slider(value: Binding(get: { band.isCut ? Double(band.cutStages - 1) / 7 : band.normalized(.quality) }, set: { n in
-                    model.editEQBand(index, moduleIndex: moduleIndex) {
-                        if $0.isCut { $0.cutStages = 1 + Int((n * 7).rounded()) }
-                        else { $0.setNormalized(.quality, n) }
-                    }
-                })).tint(.orange).accessibilityLabel("\(band.isCut ? "Inclinação" : "Q") da banda \(index + 1)")
-                Text(band.isCut ? "\(band.cutStages * 12)" : band.text(.quality)).font(.bronzeUI(8)).frame(width: 24)
+                Text("Q").font(.bronzeUI(8))
+                Slider(value: Binding(get: { band.normalized(.quality) }, set: { value in
+                    model.editEQBand(index, moduleIndex: moduleIndex) { $0.setNormalized(.quality, value) }
+                })).tint(bandColors[index]).accessibilityLabel("Fator Q da banda \(index + 1)")
+                Text(band.text(.quality)).font(.bronzeUI(9)).frame(width: 26)
+                if band.isCut {
+                    Menu(band.cutStages == 8 ? "Brickwall" : "\(band.cutStages * 12) dB/oct") {
+                        ForEach(1...8, id: \.self) { stages in
+                            Button(stages == 8 ? "Brickwall" : "\(stages * 12) dB/oct") {
+                                model.editEQBand(index, moduleIndex: moduleIndex) { $0.cutStages = stages }
+                            }
+                        }
+                    }.font(.bronzeUI(8)).fixedSize().accessibilityLabel("Inclinação do corte")
+                }
             }.frame(height: small ? 18 : 22)
             if index == 0 || index == 4 {
                 HStack(spacing: 2) {
@@ -1146,8 +1264,8 @@ struct BronzeNativeEqualizerEditor: View {
                 }.frame(height: small ? 20 : 26)
             }
         }.padding(5).frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(bronzeHex: 0x170f1e)).cornerRadius(5)
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.bronze.opacity(selectedBand == index ? 0.9 : 0.5)))
+            .background(BronzeTheme.configurationField).cornerRadius(5)
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(selectedBand == index ? Color.white.opacity(0.85) : .clear))
     }
 
     // Native response graph with directly draggable band handles.
@@ -1157,7 +1275,8 @@ struct BronzeNativeEqualizerEditor: View {
             let height = max(1, geometry.size.height - 28)
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 6).fill(Color(bronzeHex: 0x19171d))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.bronze.opacity(0.8)))
+                BronzeEQSpectrum(engine: model.engine, moduleIndex: moduleIndex)
+                    .padding(14).allowsHitTesting(false).accessibilityHidden(true)
                 Canvas { context, size in
                     var grid = Path()
                     for frequency in [20.0, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000] {
@@ -1172,45 +1291,132 @@ struct BronzeNativeEqualizerEditor: View {
                         grid.move(to: CGPoint(x: 14, y: y)); grid.addLine(to: CGPoint(x: width + 14, y: y))
                     }
                     context.stroke(grid, with: .color(.white.opacity(0.09)), lineWidth: 1)
-                    var curve = Path()
-                    for step in 0...300 {
-                        let fraction = Double(step) / 300
+                    let bands = equalizer.bands
+                    var individual = Array(repeating: Path(), count: bands.count)
+                    var response = Path()
+                    let steps = min(350, max(120, Int(width / 2)))
+                    for step in 0...steps {
+                        let fraction = Double(step) / Double(steps)
                         let frequency = 20 * pow(1000, fraction)
-                        let gain = equalizer.bands.reduce(0.0) { $0 + $1.responseDb(at: frequency) }
-                        let point = CGPoint(x: 14 + width * fraction, y: 14 + height * (24 - min(24, max(-24, gain))) / 48)
-                        if step == 0 { curve.move(to: point) } else { curve.addLine(to: point) }
+                        let x = 14 + width * fraction
+                        var total = 0.0
+                        for (index, band) in bands.enumerated() {
+                            let gain = band.responseDb(at: frequency)
+                            total += gain
+                            let point = CGPoint(x: x, y: 14 + height * (24 - min(24, max(-24, gain))) / 48)
+                            if step == 0 { individual[index].move(to: point) } else { individual[index].addLine(to: point) }
+                        }
+                        let point = CGPoint(x: x, y: 14 + height * (24 - min(24, max(-24, total))) / 48)
+                        if step == 0 { response.move(to: point) } else { response.addLine(to: point) }
                     }
-                    context.stroke(curve, with: .color(.orange), lineWidth: 2)
-                    curve.addLine(to: CGPoint(x: width + 14, y: height + 14)); curve.addLine(to: CGPoint(x: 14, y: height + 14)); curve.closeSubpath()
-                    context.fill(curve, with: .color(.orange.opacity(0.20)))
+                    for (index, line) in individual.enumerated() {
+                        var fill = line
+                        fill.addLine(to: CGPoint(x: 14 + width, y: 14 + height / 2))
+                        fill.addLine(to: CGPoint(x: 14, y: 14 + height / 2))
+                        fill.closeSubpath()
+                        context.fill(fill, with: .color(bandColors[index].opacity(0.11)))
+                        context.stroke(line, with: .color(bandColors[index].opacity(0.65)), lineWidth: 1)
+                    }
+                    context.stroke(response, with: .color(Color(bronzeHex: 0xffc52a)), lineWidth: 2)
                     for db in [-24, -12, 0, 12, 24] {
                         context.draw(Text(db > 0 ? "+\(db)" : "\(db)").font(.system(size: 8)).foregroundColor(.white.opacity(0.7)),
                                      at: CGPoint(x: 3, y: 14 + height * Double(24 - db) / 48), anchor: .leading)
                     }
                 }.allowsHitTesting(false)
-                ForEach(0..<5, id: \.self) { index in
-                    let point = equalizer.bands[index]
-                    Circle().fill(bandColors[index])
-                        .overlay(Circle().stroke(.white.opacity(0.9), lineWidth: 1).padding(7))
-                        .frame(width: 28, height: 28)
-                        .padding(6).shadow(color: bandColors[index], radius: index == selectedBand ? 5 : 2)
-                        .position(x: 14 + width * CGFloat(point.normalized(.frequency)),
-                                  y: 14 + height * CGFloat(point.isCut ? 0.5 : 1 - point.normalized(.gain)))
-                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("eqBandPad"))
-                            .onChanged { value in
-                                selectedBand = index
-                                model.editEQBand(index, moduleIndex: moduleIndex) { band in
-                                    band.setNormalized(.frequency, Double((value.location.x - 14) / width))
-                                    if !band.isCut { band.setNormalized(.gain, 1 - Double((value.location.y - 14) / height)) }
-                                }
-                            })
-                        .accessibilityLabel("Banda \(index + 1)")
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction { selectedBand = index }
+                let centers = equalizer.bands.map { band in
+                    CGPoint(x: 14 + width * band.normalized(.frequency),
+                            y: 14 + height * (band.isCut ? 0.5 : 1 - band.normalized(.gain)))
                 }
+                ForEach(centers.indices, id: \.self) { index in
+                    Circle().fill(bandColors[index])
+                        .overlay(Circle().stroke(.white.opacity(index == selectedBand ? 1 : 0.65), lineWidth: index == selectedBand ? 2 : 1))
+                        .frame(width: 14, height: 14)
+                        .position(centers[index])
+                        .accessibilityLabel("Banda \(index + 1)")
+                        .accessibilityValue("Q \(equalizer.bands[index].text(.quality))")
+                        .accessibilityAdjustableAction { direction in
+                            model.editEQBand(index, moduleIndex: moduleIndex) { $0.step(.quality, direction: direction == .increment ? 1 : -1) }
+                        }
+                }
+                BronzeEQGraphInput(centers: centers, select: { selectedBand = $0 }, position: { index, location in
+                    model.editEQBand(index, moduleIndex: moduleIndex) { band in
+                        band.setNormalized(.frequency, (location.x - 14) / width)
+                        if !band.isCut { band.setNormalized(.gain, 1 - (location.y - 14) / height) }
+                    }
+                }, quality: { index, delta in
+                    model.editEQBand(index, moduleIndex: moduleIndex) { band in
+                        band.setNormalized(.quality, band.normalized(.quality) + delta / 240)
+                    }
+                }).accessibilityHidden(true)
             }.coordinateSpace(name: "eqBandPad")
         }
         .accessibilityLabel("Posição das bandas: frequência horizontal e ganho vertical")
+    }
+}
+
+private struct BronzeEQSpectrum: View {
+    let engine: HookKeysNativeEngine
+    let moduleIndex: Int
+    @State private var levels: [Float] = []
+
+    var body: some View {
+        let frame = levels
+        return Canvas(rendersAsynchronously: true) { context, size in
+            let bins = frame.count / 2
+            guard bins > 1, size.width > 0, size.height > 0 else { return }
+            let outputColor = Color(bronzeHex: 0x69ed91)
+            let stroke = StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round)
+            for trace in [1, 0] {
+                let offset = trace * bins
+                guard frame[offset..<(offset + bins)].contains(where: { $0 > 0.1 / 102 }) else { continue }
+                let step = size.width / CGFloat(bins - 1)
+                func y(_ i: Int) -> CGFloat { size.height * (1 - CGFloat(frame[offset + i])) }
+                func tangent(_ i: Int) -> CGFloat {
+                    if i == 0 { return y(1) - y(0) }
+                    if i == bins - 1 { return y(i) - y(i - 1) }
+                    let left = y(i) - y(i - 1), right = y(i + 1) - y(i)
+                    return left * right > 0 ? 2 * left * right / (left + right) : 0
+                }
+                var line = Path()
+                var previousY = y(0), previousTangent = tangent(0)
+                line.move(to: CGPoint(x: 0, y: previousY))
+                for i in 1..<bins {
+                    let x = CGFloat(i) * step, currentY = y(i), currentTangent = tangent(i)
+                    line.addCurve(to: CGPoint(x: x, y: currentY),
+                                  control1: CGPoint(x: x - 2 * step / 3, y: previousY + previousTangent / 3),
+                                  control2: CGPoint(x: x - step / 3, y: currentY - currentTangent / 3))
+                    previousY = currentY
+                    previousTangent = currentTangent
+                }
+                if trace == 1 {
+                    var fill = line
+                    fill.addLine(to: CGPoint(x: size.width, y: size.height))
+                    fill.addLine(to: CGPoint(x: 0, y: size.height))
+                    fill.closeSubpath()
+                    context.fill(fill, with: .color(outputColor.opacity(0.12)))
+                }
+                context.stroke(line, with: .color(trace == 1 ? outputColor.opacity(0.75) : .white.opacity(0.38)), style: stroke)
+            }
+        }
+        .task(id: moduleIndex) {
+            levels = []
+            while !Task.isCancelled {
+                if UIApplication.shared.applicationState == .background {
+                    do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+                    continue
+                }
+                let start = DispatchTime.now().uptimeNanoseconds
+                let next = await Task.detached(priority: .userInitiated) { [engine, moduleIndex] in
+                    engine.eqSpectrum(moduleIndex).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+                }.value
+                if Task.isCancelled { return }
+                if !next.isEmpty && next != levels { levels = next }
+                let elapsed = DispatchTime.now().uptimeNanoseconds - start
+                if elapsed < 33_333_333 {
+                    do { try await Task.sleep(nanoseconds: 33_333_333 - elapsed) } catch { return }
+                }
+            }
+        }
     }
 }
 
@@ -1227,7 +1433,7 @@ struct BronzeRepeatButton: View {
         Text(label).font(.bronzeUI(configurationControls ? 18 : 12))
             .frame(width: configurationControls && contentSize.height > 300 ? 40 : 24, height: configurationControls && contentSize.height > 300 ? 40 : 24)
             .background(Color.bronze.opacity(pressing ? 0.8 : 0.3))
-            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .clipShape(BronzeTheme.buttonShape)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).updating($pressing) { _, state, _ in state = true })
             .onChange(of: pressing) { down in
@@ -1262,13 +1468,12 @@ enum BronzePresetPalette {
 }
 
 struct BronzePresetHighlight: View {
-    @AppStorage("bronze.lite") private var lite = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion || lite)) { context in
-            let phase = reduceMotion || lite ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3) / 3
-            RoundedRectangle(cornerRadius: 6)
-                .stroke(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red],
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion)) { context in
+            let phase = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3) / 3
+            BronzeTheme.buttonShape
+                .strokeBorder(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red],
                     center: .center, angle: .degrees(phase * 360)), lineWidth: 3)
                 .opacity(reduceMotion ? 1 : 0.72 + 0.28 * cos(phase * .pi * 2))
         }
@@ -1309,8 +1514,8 @@ struct BronzeNativePresetEditor: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 8), spacing: 8) {
                     ForEach(0..<16, id: \.self) { value in
                         Button { color = value } label: {
-                            RoundedRectangle(cornerRadius: 6).fill(BronzePresetPalette.colors[value]).frame(height: 30)
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(color == value ? Color.white : .clear, lineWidth: 2))
+                            BronzeTheme.buttonShape.fill(BronzePresetPalette.colors[value]).frame(height: 30)
+                                .overlay(BronzeTheme.buttonShape.strokeBorder(color == value ? Color.white : .clear, lineWidth: 2))
                         }.buttonStyle(.plain).accessibilityLabel("Cor \(value + 1)")
                     }
                 }
@@ -1318,7 +1523,7 @@ struct BronzeNativePresetEditor: View {
                     Button { showLearn = true } label: {
                         VStack(spacing: 3) {
                             Text("Learn CC")
-                            Text(model.midiSettings.controls[target].map { "CC \($0.controller)" } ?? "Ainda não mapeado").font(.bronzeUI(10))
+                            Text(model.controlMapping(target).map { "CC \($0.controller)" } ?? "Ainda não mapeado").font(.bronzeUI(10))
                         }
                     }.buttonStyle(BronzeDeckButtonStyle(palette: .bronze))
                     Button("Clean") { clearMapping = true }.buttonStyle(BronzeDeckButtonStyle(palette: .red)).frame(width: 90)
@@ -1357,10 +1562,10 @@ struct BronzeButtonStyle: ButtonStyle {
             .padding(.horizontal, 6)
             .background(LinearGradient(colors: (active ? BronzeDeckPalette.green : BronzeDeckPalette.grey).colors.prefix(2).map { $0 }, startPoint: .topLeading, endPoint: .bottomTrailing))
             .overlay(
-                RoundedRectangle(cornerRadius: 6)
+                BronzeTheme.buttonShape
                     .stroke(active ? Color.white : Color.purple.opacity(0.35), lineWidth: active ? 1.5 : 1)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .clipShape(BronzeTheme.buttonShape)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
     }
 }
@@ -1378,15 +1583,16 @@ struct BronzeCompactButtonStyle: ButtonStyle {
             .padding(.horizontal, 4)
             .background(LinearGradient(colors: (active ? BronzeDeckPalette.green : BronzeDeckPalette.grey).colors.prefix(2).map { $0 }, startPoint: .topLeading, endPoint: .bottomTrailing))
             .overlay(
-                RoundedRectangle(cornerRadius: 5)
+                BronzeTheme.buttonShape
                     .stroke(active ? Color.white : Color.purple.opacity(0.35), lineWidth: 1)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .clipShape(BronzeTheme.buttonShape)
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
     }
 }
 
 struct BronzeNativeSoundFontLibrary: View {
+    private static let userColor: UInt32 = 0x7254bb
     @ObservedObject var model: BronzeNativeAppModel
     @ObservedObject var account: BronzeNativeAccount
     let moduleIndex: Int
@@ -1399,8 +1605,16 @@ struct BronzeNativeSoundFontLibrary: View {
     @State private var removeUserFont: BronzeNativeAppModel.UserSoundFont?
     @State private var userBytes = 0.0
     @State private var selecting = false
-    private var categories: [BronzeCatalogCategory] { account.categories.filter { $0.visibleModule == nil || $0.visibleModule == moduleIndex + 1 } }
-    private var allSounds: [BronzeCatalogSound] { account.categories.flatMap(\.sounds) }
+    private var categories: [BronzeCatalogCategory] {
+        account.categories.compactMap { category in
+            guard category.visibleModule == nil || category.visibleModule == moduleIndex + 1 else { return nil }
+            if category.sounds.isEmpty { return category }
+            var visible = category
+            visible.sounds = category.sounds.filter { !$0.objectKey.isEmpty || model.catalogFont($0.id) != nil }
+            return visible.sounds.isEmpty ? nil : visible
+        }
+    }
+    private var allSounds: [BronzeCatalogSound] { account.categories.flatMap(\.sounds).filter { !$0.objectKey.isEmpty } }
     private var allDownloaded: Bool { !allSounds.isEmpty && allSounds.allSatisfy { model.catalogFont($0.id) != nil && !model.catalogNeedsUpdate($0) } }
     private var totalBytes: Double { userBytes + allSounds.reduce(0) { $0 + Double($1.byteSize ?? 0) } }
     private var busy: Bool { model.loadingSoundFontModule != nil || model.isApplyingSnapshot || model.backupBusy || model.updatingEffects }
@@ -1433,12 +1647,15 @@ struct BronzeNativeSoundFontLibrary: View {
                 HStack(alignment: .top, spacing: compact ? 6 : 12) {
                     ScrollView {
                         VStack(spacing: 5) {
-                            categoryButton("User", id: "User", color: 0x7254bb, height: compact ? 34 : 42)
+                            categoryButton("User", id: "User", color: Self.userColor, height: compact ? 34 : 42)
                             Divider().overlay(Color.gray)
                             ForEach(Array(categories.enumerated()), id: \.element.id) { index, value in
                                 categoryButton("\(index + 1) - \(value.name)", id: value.id, color: value.color, height: compact ? 34 : 42)
                             }
-                            if categories.isEmpty { Text(account.catalogBusy ? "Carregando…" : "Conecte-se para carregar as categorias.").font(.bronzeUI(10)).foregroundStyle(.secondary) }
+                            if categories.isEmpty {
+                                Text(account.catalogBusy ? "Carregando…" : account.message)
+                                    .font(.bronzeUI(10)).foregroundStyle(.secondary)
+                            }
                         }
                     }.frame(width: compact ? 125 : 200)
                     VStack(spacing: 6) {
@@ -1453,11 +1670,11 @@ struct BronzeNativeSoundFontLibrary: View {
                                 let height: CGFloat = compact ? 40 : 46
                                 ScrollView {
                                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
-                                        ForEach(Array(model.userOnlySoundFonts.enumerated()), id: \.element.id) { index, entry in
+                                        ForEach(model.userOnlySoundFonts, id: \.id) { entry in
                                             Button { selecting = true; model.selectUserSoundFont(entry, moduleIndex: moduleIndex) } label: {
                                                 Text(entry.name).font(.bronzeUI(compact ? 11 : 14)).lineLimit(2).frame(maxWidth: .infinity).frame(height: height)
-                                                    .foregroundStyle(.black).modifier(BronzeCatalogSurface(color: BronzePresetPalette.colors[index % 16]))
-                                                    .cornerRadius(5).overlay { if model.moduleSoundFonts[moduleIndex] == entry { BronzePresetHighlight().allowsHitTesting(false) } }
+                                                    .foregroundStyle(.black).modifier(BronzeCatalogSurface(color: Color(bronzeHex: Self.userColor)))
+                                                    .overlay { if model.moduleSoundFonts[moduleIndex] == entry { BronzePresetHighlight().allowsHitTesting(false) } }
                                             }.buttonStyle(.plain)
                                                 .bronzeTapHold(tap: { selecting = true; model.selectUserSoundFont(entry, moduleIndex: moduleIndex) }, hold: { removeUserFont = entry })
                                         }
@@ -1468,7 +1685,7 @@ struct BronzeNativeSoundFontLibrary: View {
                             Button { showingImporter = true } label: { HStack { Text("Add SF2"); Spacer(); Text("+").font(.bronzeUI(24)) } }
                                 .buttonStyle(BronzeDeckButtonStyle(palette: .green)).frame(height: compact ? 34 : 46)
                         } else {
-                            BronzeNativeCatalogList(model: model, account: account, moduleIndex: moduleIndex, categoryID: category,
+                            BronzeNativeCatalogList(model: model, moduleIndex: moduleIndex, sounds: categories.first(where: { $0.id == category })?.sounds ?? [],
                                 preview: { selectedSound = $0 }, selected: { selecting = true })
                         }
                     }.padding(8).frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.22)).cornerRadius(6)
@@ -1480,12 +1697,15 @@ struct BronzeNativeSoundFontLibrary: View {
             if let sound = selectedSound {
                 ZStack {
                     Color.black.opacity(0.75).ignoresSafeArea()
-                    BronzeNativeSoundPreview(model: model, account: account, sound: sound) { selectedSound = nil }
-                        .padding(18).frame(maxWidth: 640).background(BronzeTheme.panelGradient).cornerRadius(10).padding(24)
+                    BronzeNativeSoundPreview(model: model, account: account, sound: sound, select: { font in
+                        selecting = true
+                        model.selectUserSoundFont(font, moduleIndex: moduleIndex, catalogSound: sound)
+                    }, close: { selectedSound = nil })
+                        .padding(18).frame(maxWidth: 640).background(BronzeTheme.surface).cornerRadius(10).padding(24)
                 }.accessibilityIdentifier("bronze.library.preview")
             }
             if model.loadingSoundFontModule == moduleIndex {
-                ZStack { Color.black.opacity(0.75).ignoresSafeArea(); ProgressView("Carregando timbre…").padding(30).background(BronzeTheme.panelGradient).cornerRadius(8) }
+                ZStack { Color.black.opacity(0.75).ignoresSafeArea(); ProgressView("Carregando timbre…").padding(30).background(BronzeTheme.surface).cornerRadius(8) }
             }
         }
         .onAppear {
@@ -1528,7 +1748,7 @@ struct BronzeNativeSoundFontLibrary: View {
             Text(title).font(.bronzeUI(12)).lineLimit(2)
             .frame(maxWidth: .infinity).frame(height: height).foregroundStyle(category == id ? .black : .white)
             .modifier(BronzeCatalogSurface(color: Color(bronzeHex: category == id ? 0x2cf604 : color)))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(category == id ? .white : .clear, lineWidth: 2).allowsHitTesting(false))
+            .overlay(BronzeTheme.buttonShape.strokeBorder(category == id ? .white : .clear, lineWidth: 2).allowsHitTesting(false))
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }

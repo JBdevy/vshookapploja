@@ -54,6 +54,26 @@ OSStatus setDeviceBufferFrames(AVAudioEngine *engine, NSInteger requested) {
   UInt32 frames = static_cast<UInt32>(std::clamp<NSInteger>(requested, 64, 512));
   return AudioObjectSetPropertyData(device, &address, 0, nullptr, sizeof(frames), &frames);
 }
+#else
+bool isWiredOutput(AVAudioSessionPortDescription *port) {
+  AVAudioSessionPort type = port.portType;
+  return [type isEqual:AVAudioSessionPortUSBAudio] || [type isEqual:AVAudioSessionPortHeadphones]
+      || [type isEqual:AVAudioSessionPortLineOut] || [type isEqual:AVAudioSessionPortHDMI]
+      || [type isEqual:AVAudioSessionPortDisplayPort] || [type isEqual:AVAudioSessionPortThunderbolt]
+      || [type isEqual:AVAudioSessionPortFireWire] || [type isEqual:AVAudioSessionPortPCI]
+      || [type isEqual:AVAudioSessionPortAVB];
+}
+
+void requestWiredChannels(AVAudioSession *session) {
+  for (AVAudioSessionPortDescription *port in session.currentRoute.outputs) {
+    if (!isWiredOutput(port)) continue;
+    const NSInteger channels = std::min<NSInteger>(32, session.maximumOutputNumberOfChannels);
+    if (channels > 0 && session.preferredOutputNumberOfChannels != channels) {
+      [session setPreferredOutputNumberOfChannels:channels error:nil];
+    }
+    break;
+  }
+}
 #endif
 
 constexpr std::size_t kRenderChunkFrames = 512;
@@ -67,7 +87,7 @@ struct MidiParser final {
 struct AudioState final {
   std::atomic<hook_keys::NativeEngineRuntime*> activeRuntime{nullptr};
   std::atomic<bool> callbackSeen{false};
-  std::unique_ptr<hook_keys::NativeEngineRuntime> runtime;
+  std::shared_ptr<hook_keys::NativeEngineRuntime> runtime;
   double sampleRate = 48000.0;
   std::array<float, kRenderChunkFrames * 32> interleaved{};
 };
@@ -280,6 +300,11 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
   NSArray *_selectedDeviceIds;
   std::atomic<bool> _compatibilityMode;
   NSInteger _requestedOutputChannels;
+#if !TARGET_OS_MACCATALYST
+  NSArray<NSString *> *_runningOutputUIDs;
+  double _runningOutputRate;
+  NSString *_wiredOutputUID;
+#endif
   NSString *_lastAudioErrorMessage;
   NSString *_startupStage;
 }
@@ -337,8 +362,15 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
   try {
     @try {
       const BOOL started = [self startAudioWithBufferFrames:bufferFrames sampleRate:requestedSampleRate];
-      if (started) [self recordStartupStage:@"áudio iniciado"];
-      else NSLog(@"[BronzeStartup] %@", _lastAudioErrorMessage);
+      if (started) {
+#if !TARGET_OS_MACCATALYST
+        AVAudioSession *session = AVAudioSession.sharedInstance;
+        _runningOutputUIDs = [session.currentRoute.outputs valueForKey:@"UID"];
+        _runningOutputRate = session.sampleRate;
+        if (_wiredOutputUID && ![_runningOutputUIDs containsObject:_wiredOutputUID]) _wiredOutputUID = nil;
+#endif
+        [self recordStartupStage:@"áudio iniciado"];
+      } else NSLog(@"[BronzeStartup] %@", _lastAudioErrorMessage);
       return started;
     } @catch (NSException *exception) {
       _lastAudioErrorMessage = [NSString stringWithFormat:@"%@: %@ — %@",
@@ -390,6 +422,9 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
       [self setAudioErrorStage:@"ativar sessão existente" error:restartError];
       return NO;
     }
+#if !TARGET_OS_MACCATALYST
+    requestWiredChannels(session);
+#endif
     // A troca de rota (placa plugada depois do boot, por exemplo) muda a
     // quantidade de canais da saída. Um gerador de 2 canais passando pelo mixer
     // não chega a uma placa de 4+; refaz o nó com o formato atual da saída.
@@ -437,12 +472,19 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
     [self setAudioErrorStage:@"ativar sessão" error:sessionError];
     return NO;
   }
+#if !TARGET_OS_MACCATALYST
+  requestWiredChannels(session);
+#endif
 
   // A taxa da sessão é uma preferência negociada. O callback precisa usar o
   // mesmo relógio do DSP, não um formato implícito escolhido pelo mainMixer.
   [self recordStartupStage:@"consultar formato da saída"];
   _audioEngine = [[AVAudioEngine alloc] init];
+#if TARGET_OS_MACCATALYST
   AVAudioFormat *outputFormat = [_audioEngine.outputNode inputFormatForBus:0];
+#else
+  AVAudioFormat *outputFormat = [_audioEngine.outputNode outputFormatForBus:0];
+#endif
   const double sampleRate = outputFormat.sampleRate > 0
       ? outputFormat.sampleRate : (session.sampleRate > 0 ? session.sampleRate : 48000.0);
   const auto channelCount = std::clamp<AVAudioChannelCount>(outputFormat.channelCount, 1, 32);
@@ -450,13 +492,13 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
   auto state = std::make_shared<AudioState>();
   state->sampleRate = sampleRate;
   [self recordStartupStage:@"preparar motor C++"];
-  state->runtime = std::make_unique<hook_keys::NativeEngineRuntime>(sampleRate, kRenderChunkFrames);
+  state->runtime = std::make_shared<hook_keys::NativeEngineRuntime>(sampleRate, kRenderChunkFrames);
   state->runtime->setMidiInputEnabled(false);
   for (NSInteger index = 0; index < 9; ++index) {
-    [self recordStartupStage:[NSString stringWithFormat:@"carregar Bronze B3 %ld/9", static_cast<long>(index + 1)]];
+    [self recordStartupStage:[NSString stringWithFormat:@"registrar Bronze B3 %ld/9", static_cast<long>(index + 1)]];
     NSString *name = [NSString stringWithFormat:@"drawbar-%ld", static_cast<long>(index)];
     NSString *path = [NSBundle.mainBundle pathForResource:name ofType:@"sf2" inDirectory:@"hook-b3"];
-    if (path.length == 0 || !state->runtime->loadOrganVoice(
+    if (path.length == 0 || !state->runtime->registerOrganVoice(
             static_cast<std::size_t>(index), path.UTF8String)) {
       state->runtime.reset();
       _audioEngine = nil;
@@ -520,6 +562,9 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
         // Até estéreo o mixer adapta a saída (mono, Bluetooth, troca de rota) sem
         // reinterpretar os quadros do gerador em outra taxa.
         [_audioEngine connect:_sourceNode to:_audioEngine.mainMixerNode format:renderFormat];
+        if ([_audioEngine inputConnectionPointForNode:_audioEngine.outputNode inputBus:0].node != _audioEngine.mainMixerNode) {
+          [_audioEngine connect:_audioEngine.mainMixerNode to:_audioEngine.outputNode format:nil];
+        }
       } else {
         // Acima de estéreo o mainMixer não distribui canais discretos e a placa
         // ficava muda: o gerador já entrega cada canal pronto e vai direto à saída.
@@ -558,6 +603,13 @@ static NSString *describeFormat(AVAudioFormat *format) {
 - (BOOL)refreshAudioRouteWithBufferFrames:(NSInteger)bufferFrames sampleRate:(double)sampleRate {
   {
     std::scoped_lock lock(_controlMutex);
+#if !TARGET_OS_MACCATALYST
+    AVAudioSession *session = AVAudioSession.sharedInstance;
+    if (!_audioState || !_audioEngine) return NO;
+    if (_audioEngine.isRunning && _runningOutputRate == session.sampleRate &&
+        [_runningOutputUIDs isEqualToArray:[session.currentRoute.outputs valueForKey:@"UID"]] &&
+        [_sourceNode outputFormatForBus:0].channelCount == session.outputNumberOfChannels) return YES;
+#endif
     if (_audioState) _audioState->activeRuntime.store(nullptr, std::memory_order_release);
     [_audioEngine pause];
   }
@@ -596,9 +648,15 @@ static NSString *describeFormat(AVAudioFormat *format) {
   }
   return result;
 #else
-  NSMutableArray *result = [NSMutableArray array];
-  for (AVAudioSessionPortDescription *port in AVAudioSession.sharedInstance.currentRoute.outputs) {
-    [result addObject:@{@"id": port.UID, @"name": port.portName, @"channels": @(port.channels.count)}];
+  AVAudioSession *session = AVAudioSession.sharedInstance;
+  const NSInteger channels = std::max<NSInteger>(1, session.outputNumberOfChannels);
+  NSMutableArray *result = [NSMutableArray arrayWithObject:
+      @{@"id": @"", @"name": @"Padrão do sistema", @"channels": @(channels)}];
+  for (AVAudioSessionPortDescription *port in session.currentRoute.outputs) {
+    if (isWiredOutput(port) && port.UID.length) {
+      [result addObject:@{@"id": port.UID, @"name": port.portName,
+          @"channels": @(port.channels.count ?: channels)}];
+    }
   }
   return result;
 #endif
@@ -614,7 +672,14 @@ static NSString *describeFormat(AVAudioFormat *format) {
   if (device == kAudioObjectUnknown || AudioObjectGetPropertyData(device, &address, 0, nullptr, &bytes, &uid) != noErr || uid == nullptr) return @"";
   return CFBridgingRelease(uid);
 #else
-  return AVAudioSession.sharedInstance.currentRoute.outputs.firstObject.UID ?: @"";
+  std::scoped_lock lock(_controlMutex);
+  if (_wiredOutputUID) {
+    for (AVAudioSessionPortDescription *port in AVAudioSession.sharedInstance.currentRoute.outputs) {
+      if ([port.UID isEqualToString:_wiredOutputUID]) return _wiredOutputUID;
+    }
+    _wiredOutputUID = nil;
+  }
+  return @"";
 #endif
 }
 
@@ -628,6 +693,24 @@ static NSString *describeFormat(AVAudioFormat *format) {
     if (status == noErr) return YES;
     _lastAudioErrorMessage = [NSString stringWithFormat:@"Não foi possível selecionar a saída de áudio (Core Audio: %d).", (int)status];
     return NO;
+  }
+  _lastAudioErrorMessage = @"O dispositivo de áudio não está mais conectado.";
+#else
+  std::scoped_lock lock(_controlMutex);
+  _lastAudioErrorMessage = @"";
+  if (deviceId.length == 0) {
+    _wiredOutputUID = nil;
+    return YES;
+  }
+  // A playback session follows the system output. Only expose physical outputs
+  // that iOS actually routed, including output-only DACs with no matching input.
+  AVAudioSession *session = AVAudioSession.sharedInstance;
+  for (AVAudioSessionPortDescription *port in session.currentRoute.outputs) {
+    if (isWiredOutput(port) && [port.UID isEqualToString:deviceId]) {
+      requestWiredChannels(session);
+      _wiredOutputUID = [deviceId copy];
+      return YES;
+    }
   }
   _lastAudioErrorMessage = @"O dispositivo de áudio não está mais conectado.";
 #endif
@@ -778,6 +861,15 @@ static NSString *describeFormat(AVAudioFormat *format) {
   return levels;
 }
 
+- (NSData *)eqSpectrum:(NSInteger)moduleIndex {
+  std::unique_lock lock(_controlMutex, std::try_to_lock);
+  if (!lock.owns_lock() || !_audioState || !_audioState->runtime) return [NSData data];
+  const auto runtime = _audioState->runtime;
+  lock.unlock();
+  const auto levels = runtime->readEqSpectrum(static_cast<int>(moduleIndex));
+  return [NSData dataWithBytes:levels.data() length:levels.size() * sizeof(float)];
+}
+
 - (NSArray<NSNumber *> *)moduleAnalysis:(NSInteger)moduleIndex {
   std::unique_lock lock(_controlMutex, std::try_to_lock);
   NSMutableArray<NSNumber *> *values = [NSMutableArray arrayWithCapacity:hook_keys::HookKeysEngine::kAnalysisValueCount];
@@ -865,8 +957,8 @@ static NSString *describeFormat(AVAudioFormat *format) {
   effects.tranceGate.enabled = false;
   effects.rotary.enabled = true;
   effects.rotary.speed = 1; // Slow
-  effects.rotary.slowHz = 1.2f;
-  effects.rotary.fastHz = 10.0f;
+  effects.rotary.slowHz = 2.0f;
+  effects.rotary.fastHz = 7.75f;
   effects.rotary.rampSeconds = 1.2f;
   effects.rotary.depth = 1.0f;
   effects.rotary.mix = 1.0f;
@@ -1258,65 +1350,12 @@ static NSString *describeFormat(AVAudioFormat *format) {
   return runtime->setTranceGate(static_cast<std::size_t>(moduleIndex), config);
 }
 
-- (BOOL)configureSynth:(NSInteger)oscillator1
-                           oscillator2:(NSInteger)oscillator2
-                           oscillator3:(NSInteger)oscillator3
-                    oscillator1Enabled:(BOOL)oscillator1Enabled
-                    oscillator2Enabled:(BOOL)oscillator2Enabled
-                    oscillator3Enabled:(BOOL)oscillator3Enabled
-                              voiceMode:(NSInteger)voiceMode
-                              lfoTarget:(NSInteger)lfoTarget
-                      oscillator1Volume:(float)oscillator1Volume
-                      oscillator2Volume:(float)oscillator2Volume
-                      oscillator3Volume:(float)oscillator3Volume
-                 oscillator1DetuneCents:(float)oscillator1DetuneCents
-                 oscillator2DetuneCents:(float)oscillator2DetuneCents
-                 oscillator3DetuneCents:(float)oscillator3DetuneCents
-                               attackMs:(float)attackMs
-                                 holdMs:(float)holdMs
-                                decayMs:(float)decayMs
-                                sustain:(float)sustain
-                              releaseMs:(float)releaseMs
-                         filterCutoffHz:(float)filterCutoffHz
-                        filterResonance:(float)filterResonance
-                         filterEnvelope:(float)filterEnvelope
-                              lfoRateHz:(float)lfoRateHz
-                               lfoDepth:(float)lfoDepth
-                                glideMs:(float)glideMs
-                      oscillator1Octave:(NSInteger)oscillator1Octave
-                      oscillator2Octave:(NSInteger)oscillator2Octave
-                      oscillator3Octave:(NSInteger)oscillator3Octave {
+- (BOOL)configureCatSynth:(NSArray<NSNumber *> *)patch holdMs:(float)holdMs {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  if (runtime == nullptr) return NO;
-  hook_keys::AnalogSynthConfig config;
-  config.oscillator1 = static_cast<std::uint8_t>(std::clamp<NSInteger>(oscillator1, 0, 3));
-  config.oscillator2 = static_cast<std::uint8_t>(std::clamp<NSInteger>(oscillator2, 0, 3));
-  config.oscillator3 = static_cast<std::uint8_t>(std::clamp<NSInteger>(oscillator3, 0, 3));
-  config.oscillator1Enabled = oscillator1Enabled;
-  config.oscillator2Enabled = oscillator2Enabled;
-  config.oscillator3Enabled = oscillator3Enabled;
-  config.voiceMode = static_cast<std::uint8_t>(std::clamp<NSInteger>(voiceMode, 0, 2));
-  config.lfoTarget = static_cast<std::uint8_t>(std::clamp<NSInteger>(lfoTarget, 0, 2));
-  config.oscillator1Volume = oscillator1Volume;
-  config.oscillator2Volume = oscillator2Volume;
-  config.oscillator3Volume = oscillator3Volume;
-  config.oscillator1DetuneCents = oscillator1DetuneCents;
-  config.oscillator2DetuneCents = oscillator2DetuneCents;
-  config.oscillator3DetuneCents = oscillator3DetuneCents;
-  config.attackMs = attackMs;
+  hook_keys::CatSynthSettings config;
+  if (!runtime || patch.count != config.patch.size()) return NO;
+  for (NSUInteger i = 0; i < patch.count; ++i) config.patch[i] = patch[i].floatValue;
   config.holdMs = holdMs;
-  config.decayMs = decayMs;
-  config.sustain = sustain;
-  config.releaseMs = releaseMs;
-  config.filterCutoffHz = filterCutoffHz;
-  config.filterResonance = filterResonance;
-  config.filterEnvelope = filterEnvelope;
-  config.lfoRateHz = lfoRateHz;
-  config.lfoDepth = lfoDepth;
-  config.glideMs = glideMs;
-  config.oscillator1Octave = static_cast<std::int8_t>(std::clamp<NSInteger>(oscillator1Octave, -3, 3));
-  config.oscillator2Octave = static_cast<std::int8_t>(std::clamp<NSInteger>(oscillator2Octave, -3, 3));
-  config.oscillator3Octave = static_cast<std::int8_t>(std::clamp<NSInteger>(oscillator3Octave, -3, 3));
   return runtime->setSynthConfig(config);
 }
 
@@ -1559,24 +1598,19 @@ static NSString *describeFormat(AVAudioFormat *format) {
 }
 
 - (void)setSeamlessPresetSwitching:(BOOL)enabled {
-  auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  // 2 GB iPad: 512 MB, enough for S6 Grand + Felt Upright, whose samples
-  // are shared with live voices rather than copied by the cache. Stay bounded.
-  // Reported RAM can be slightly below the nominal device capacity. Round to
-  // 64 MiB so a 2 GB model does not accidentally reject a 249 MiB piano again.
-  constexpr std::size_t quantum = 64u * 1024u * 1024u;
-  const auto quarterRAM = static_cast<std::size_t>(NSProcessInfo.processInfo.physicalMemory / 4);
-  const auto budget = std::clamp<std::size_t>(((quarterRAM + quantum - 1) / quantum) * quantum,
-      128u * 1024u * 1024u, 768u * 1024u * 1024u);
-  if (runtime) runtime->setSeamlessPresetSwitching(enabled, budget);
-}
-
-- (BOOL)preloadSoundFontAtPath:(NSString *)path {
   std::shared_ptr<AudioState> state;
   { std::scoped_lock lock(_controlMutex); state = _audioState; }
-  // Pin lifetime across logout/restart without holding the control mutex
-  // while a large SF2 is read. Preparation never changes the sounding preset.
-  return state && state->runtime && state->runtime->preloadSoundFont(path.UTF8String);
+  if (state && state->runtime) state->runtime->setSeamlessPresetSwitching(enabled);
+}
+
+- (void)setPresetBankSounds:(NSArray<NSString *> *)paths usesOrgan:(BOOL)usesOrgan {
+  std::shared_ptr<AudioState> state;
+  { std::scoped_lock lock(_controlMutex); state = _audioState; }
+  if (!state || !state->runtime) return;
+  std::vector<std::string> files;
+  files.reserve(paths.count);
+  for (NSString *path in paths) if (path.length) files.emplace_back(path.UTF8String);
+  state->runtime->setPresetBankSounds(std::move(files), usesOrgan);
 }
 
 - (void)stopAllNotes {
@@ -1652,11 +1686,8 @@ static NSString *describeFormat(AVAudioFormat *format) {
 - (void)dispatchMidiStatus:(uint8_t)status data1:(uint8_t)data1 data2:(uint8_t)data2
                       slot:(NSInteger)slot timestamp:(uint64_t)timestamp {
   const NSInteger type = status & 0xf0;
-  const bool blockedCompatibilityMessage = _compatibilityMode.load(std::memory_order_acquire) &&
-      (type == 0xc0 || (type == 0xb0 &&
-       (data1 == 0 || data1 == 6 || data1 == 7 || data1 == 10 || data1 == 16 ||
-        data1 == 32 || data1 == 91 || data1 == 100 || data1 == 101)));
-  if (!blockedCompatibilityMessage) {
+  const bool blockedProgramChange = type == 0xc0 && _compatibilityMode.load(std::memory_order_acquire);
+  if (!blockedProgramChange) {
     [self sendMidiFromSlot:slot status:status data1:data1 data2:data2 timestamp:timestamp];
   }
   NSString *deviceId = slot < _selectedDeviceIds.count && [_selectedDeviceIds[slot] isKindOfClass:NSString.class]
@@ -1667,6 +1698,8 @@ static NSString *describeFormat(AVAudioFormat *format) {
     self.onMidiNote(slot, deviceId, channel, data1, velocity);
   } else if (type == 0xb0 && self.onMidiControl) {
     self.onMidiControl(slot, deviceId, channel, data1, data2);
+  } else if (type == 0xc0 && self.onMidiProgram) {
+    self.onMidiProgram(slot, deviceId, channel, data1);
   } else if (type == 0xe0 && self.onMidiPitch) {
     self.onMidiPitch(slot, deviceId, channel, (data1 & 0x7f) | ((data2 & 0x7f) << 7));
   }

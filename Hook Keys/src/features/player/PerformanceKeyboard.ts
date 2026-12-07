@@ -159,6 +159,11 @@ export class PerformanceKeyboardController {
     this.root.removeEventListener('pointerup', this.handlePointerEnd);
     this.root.removeEventListener('pointercancel', this.handlePointerEnd);
     this.root.removeEventListener('lostpointercapture', this.handlePointerEnd);
+    this.releaseTouches();
+    this.noteKeys.clear();
+  }
+
+  releaseTouches(): void {
     for (const pointerId of this.activePointers.keys()) {
       this.changePointerNote(pointerId, null);
       if (this.root.hasPointerCapture(pointerId)) this.root.releasePointerCapture(pointerId);
@@ -168,7 +173,7 @@ export class PerformanceKeyboardController {
     this.pointerStartX.clear();
     this.pointerCurrentX.clear();
     this.twoFingerGesturePointers.clear();
-    this.noteKeys.clear();
+    this.twoFingerGestureTriggered = false;
     if (this.spreadCommitTimer !== null) window.clearTimeout(this.spreadCommitTimer);
     this.spreadCommitTimer = null;
   }

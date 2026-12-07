@@ -3,12 +3,27 @@ import Foundation
 // Pure Foundation data: shared by the Apple hosts, with no UI/audio dependency.
 struct BronzeEnvelope: Codable, Equatable, Sendable {
     var attackMs = 0.0
+    static let maximumReleaseMs = 25_000.0
     var releaseMs = 300.0
+    var releaseBeforeDrumMs: Double?
     var holdMs = 15_000.0
     var decayMs = 25_000.0
     var sustainDb = 0.0
 
+    mutating func selectSound(drum: Bool) {
+        if drum {
+            if releaseBeforeDrumMs == nil { releaseBeforeDrumMs = releaseMs }
+            releaseMs = Self.maximumReleaseMs
+        } else if let previous = releaseBeforeDrumMs {
+            releaseMs = previous
+            releaseBeforeDrumMs = nil
+        }
+    }
+
     func validate() throws {
+        if let previous = releaseBeforeDrumMs, !(0...Self.maximumReleaseMs).contains(previous) {
+            throw BronzeSessionError.invalid
+        }
         for (value, range) in [(attackMs, 0.0...15_000), (holdMs, 0.0...15_000),
                                (decayMs, 0.0...25_000), (releaseMs, 0.0...25_000),
                                (sustainDb, -60.0...0)] {
@@ -94,10 +109,11 @@ struct BronzeReverb: Codable, Equatable, Sendable {
     var mixes = [0.2, 0.2, 0.2, 0.2]
     var decays = [1.0, 1.0, 1.0, 1.0]
     var mix: Double { mixes[impulse] }
-    var decay: Double { decays[impulse] }
+    var decay: Double { BronzePlayerLayout.mobile ? 1 : decays[impulse] }
 
     mutating func select(_ index: Int) {
-        guard mixes.indices.contains(index) else { return }
+        guard mixes.indices.contains(index), mixes.indices.contains(impulse) else { return }
+        mixes[index] = mix
         impulse = index
     }
 
@@ -221,7 +237,7 @@ enum BronzeProcessorKind: String, CaseIterable, Identifiable, Sendable {
 }
 
 struct BronzeProcessorParameter: Sendable {
-    enum Unit: Equatable, Sendable { case decibels, ratio, milliseconds, hertz, frequency, percent, cents, rawCents, amplitude, octaves }
+    enum Unit: Equatable, Sendable { case decibels, ratio, milliseconds, hertz, frequency, percent, cents, rawCents, amplitude, octaves, semitones }
     let name: String
     let minimum: Double
     let maximum: Double
@@ -246,6 +262,7 @@ struct BronzeProcessorParameter: Sendable {
         switch unit {
         case .milliseconds, .frequency: increment = (sign > 0 ? value >= 1000 : value > 1000) ? 100 : 10
         case .percent, .cents, .hertz, .amplitude: increment = 0.01
+        case .semitones: increment = maximum <= 2 ? 0.01 : 1
         case .rawCents: increment = 1
         case .decibels, .ratio, .octaves: increment = 0.1
         }
@@ -255,6 +272,7 @@ struct BronzeProcessorParameter: Sendable {
         switch unit {
         case .decibels: return String(format: "%.1f dB", value)
         case .ratio: return String(format: "%.1f:1", value)
+        case .semitones: return String(format: "%g st", value)
         case .octaves: return String(format: "%.1f oct", value)
         case .milliseconds: return value >= 1000 ? String(format: "%.1f s", value / 1000) : String(format: "%.0f ms", value)
         case .hertz: return String(format: "%.2f Hz", value)
@@ -295,68 +313,99 @@ struct BronzeSoundEffects: Codable, Equatable, Sendable {
     }
 }
 
-struct BronzeOscillator: Codable, Equatable, Sendable {
-    var shape = 1
-    var enabled = true
-    var volume = 1.0
-    var detune = 0.0
-    var octave = 0
-}
-
-enum BronzeSynthParameter: String, CaseIterable, Identifiable, Sendable {
-    case cutoff = "Cutoff", resonance = "Resonance", filterEnvelope = "Filter Env"
-    case lfoRate = "LFO Rate", lfoDepth = "LFO Depth", glide = "Glide"
-    var id: String { rawValue }
-    var definition: BronzeProcessorParameter {
-        switch self {
-        case .cutoff: return .init(rawValue, 20, 20000, 20000, .frequency)
-        case .resonance: return .init(rawValue, 0, 0.98, 0.18, .percent)
-        case .filterEnvelope: return .init(rawValue, -1, 1, 0.24, .percent)
-        case .lfoRate: return .init(rawValue, 0.05, 30, 6.85, .hertz)
-        case .lfoDepth: return .init(rawValue, 0, 1, 0, .percent)
-        case .glide: return .init(rawValue, 0, 5000, 45, .milliseconds)
+struct BronzeCatSynthCatalog: Decodable, Sendable {
+    struct PresetColor: Decodable, Sendable { let name: String; let hex: String }
+    struct Preset: Decodable, Sendable {
+        let name: String
+        let color: Int
+        let holdMs: Double
+        let values: [Double]
+    }
+    struct Section: Decodable, Sendable {
+        let name: String
+        let tab: String?
+        let indices: [Int]
+    }
+    struct Control: Decodable, Sendable {
+        let name: String
+        let min, max, scale: Double
+        let unit: String
+        let choices: [String]?
+        func definition(default initial: Double) -> BronzeProcessorParameter {
+            let displayUnit: BronzeProcessorParameter.Unit
+            switch unit {
+            case "frequency": displayUnit = .frequency
+            case "hertz": displayUnit = .hertz
+            case "milliseconds": displayUnit = .milliseconds
+            case "rawCents": displayUnit = .rawCents
+            case "amplitude": displayUnit = .amplitude
+            case "semitones", "bend": displayUnit = .semitones
+            default: displayUnit = .percent
+            }
+            return .init(name, min * scale, max * scale, initial * scale, displayUnit)
+        }
+        func quantize(_ v: Double) -> Double {
+            let value = Swift.min(max, Swift.max(min, v))
+            return choices != nil || unit == "semitones" || unit == "rawCents" ? value.rounded() : value
         }
     }
+    let bankRevision: Int
+    let presets: [Preset]
+    let presetColors: [PresetColor]
+    let controls: [Control]
+    let sections: [Section]
+    static let shared: Self = {
+        let url = Bundle.main.url(forResource: "CatSynth", withExtension: "json")
+        if let url, let data = try? Data(contentsOf: url), let catalog = try? JSONDecoder().decode(Self.self, from: data),
+           catalog.controls.count == 34, catalog.presets.count == 8, catalog.presetColors.count == 8,
+           catalog.presets.allSatisfy({ $0.values.count == 34 && catalog.presetColors.indices.contains($0.color) && (0...15000).contains($0.holdMs) }) { return catalog }
+        let fallback = Preset(name: "Sine moog", color: 3, holdMs: 15000, values: [
+            0, 1, -12, 0, 0, 1, 0, 0, 0, 1, 12, 0, 0, 18000, 0.22, 0, 0, 0.4,
+            0.008, 25, 0.72, 0.03, 0.011, 0.28, 0.4, 0.24, 0, 4.7, 0.05, 0, 0.035, 0, 1, 1,
+        ])
+        return Self(bankRevision: 1, presets: [fallback],
+                    presetColors: [PresetColor(name: "Verde", hex: "#66d88c")], controls: [], sections: [])
+    }()
+    func presetColor(_ index: Int) -> PresetColor { presetColors[presetColors.indices.contains(index) ? index : 0] }
 }
 
 struct BronzeSynth: Codable, Equatable, Sendable {
-    static let shapes = ["Sine", "Saw", "Square", "Triangle"]
-    static let modes = ["Poly", "Mono", "Legato"]
-    static let targets = ["Pitch", "Filter", "Volume"]
-    var oscillators = [BronzeOscillator(), BronzeOscillator(shape: 2, detune: 7), BronzeOscillator(detune: -7)]
-    var mode = 1
-    var lfoTarget = 1
-    var cutoff = 20000.0
-    var resonance = 0.18
-    var filterEnvelope = 0.24
-    var lfoRate = 6.85
-    var lfoDepth = 0.0
-    var glide = 45.0
-    subscript(_ parameter: BronzeSynthParameter) -> Double {
-        get {
-            switch parameter {
-            case .cutoff: return cutoff; case .resonance: return resonance; case .filterEnvelope: return filterEnvelope
-            case .lfoRate: return lfoRate; case .lfoDepth: return lfoDepth; case .glide: return glide
-            }
-        }
-        set {
-            switch parameter {
-            case .cutoff: cutoff = newValue; case .resonance: resonance = newValue; case .filterEnvelope: filterEnvelope = newValue
-            case .lfoRate: lfoRate = newValue; case .lfoDepth: lfoDepth = newValue; case .glide: glide = newValue
-            }
-        }
+    static let displayName = "Bronze Synth"
+    static var factoryValues: [Double] { BronzeCatSynthCatalog.shared.presets[0].values }
+    var catPatch: [Double]
+    var holdMs: Double
+    init() {
+        let preset = BronzeCatSynthCatalog.shared.presets[0]
+        self.init(catPatch: preset.values, holdMs: preset.holdMs)
+    }
+    init(catPatch: [Double], holdMs: Double = 0) {
+        self.catPatch = catPatch
+        self.holdMs = holdMs
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let saved = try c.decodeIfPresent([Double].self, forKey: .catPatch)
+        catPatch = saved ?? Self.factoryValues
+        holdMs = try c.decodeIfPresent(Double.self, forKey: .holdMs) ?? (saved == nil ? BronzeCatSynthCatalog.shared.presets[0].holdMs : 0)
+        try validate()
     }
     func validate() throws {
-        guard oscillators.count == 3, (0...2).contains(mode), (0...2).contains(lfoTarget) else { throw BronzeSessionError.invalid }
-        for oscillator in oscillators {
-            guard (0...3).contains(oscillator.shape), (-3...3).contains(oscillator.octave),
-                  oscillator.volume.isFinite, (0...1).contains(oscillator.volume),
-                  oscillator.detune.isFinite, (-100...100).contains(oscillator.detune) else { throw BronzeSessionError.invalid }
+        guard catPatch.count == 34, catPatch.allSatisfy(\.isFinite), holdMs.isFinite,
+              (0...15000).contains(holdMs) else { throw BronzeSessionError.invalid }
+        for (i, c) in BronzeCatSynthCatalog.shared.controls.enumerated() {
+            guard (c.min...c.max).contains(catPatch[i]) else { throw BronzeSessionError.invalid }
         }
-        for parameter in BronzeSynthParameter.allCases {
-            let spec = parameter.definition
-            guard self[parameter].isFinite, (spec.minimum...spec.maximum).contains(self[parameter]) else { throw BronzeSessionError.invalid }
-        }
+    }
+    var envelope: BronzeEnvelope {
+        BronzeEnvelope(attackMs: catPatch[18] * 1000, releaseMs: catPatch[21] * 1000, holdMs: holdMs,
+                       decayMs: catPatch[19] * 1000, sustainDb: max(-60, 20 * log10(max(catPatch[20], 0.001))))
+    }
+    mutating func apply(_ e: BronzeEnvelope) {
+        catPatch[18] = e.attackMs / 1000
+        catPatch[19] = e.decayMs / 1000
+        catPatch[20] = e.sustainDb <= -60 ? 0 : pow(10, e.sustainDb / 20)
+        catPatch[21] = e.releaseMs / 1000
+        holdMs = e.holdMs
     }
 }
 
@@ -464,8 +513,13 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     func glideTime(bpm: Double) -> Double { glideSync ? (60000 / min(600, max(60, bpm.isFinite ? bpm : 120)).rounded()).rounded() : glideMs }
     static func initial(_ moduleIndex: Int) -> Self {
         var value = Self()
+        if moduleIndex < 4 || moduleIndex == 7 { value.polyphony = 64 }
         if moduleIndex == 6 { value.modulationMode = 4; value.noSens = true }
         return value
+    }
+    func rotarySpeed(forModulation value: Int, from slot: Int) -> Int? {
+        guard modulation, modulationMode == 4, input == -1 || input == slot || slot == 3 else { return nil }
+        return value >= 64 ? 2 : 1
     }
     var routingValues: [Int] { [input, lowNote, highNote, octave, polyphony, outputStart, outputCount, mode] }
     var velocityValues: [Int] { velocityCurve + [velocityIgnoreAbove, velocityCeiling] }
@@ -581,13 +635,36 @@ struct BronzeModuleSettings: Codable, Equatable, Sendable {
             result.performance?.input = original.input
             result.performance?.outputStart = original.outputStart
             result.performance?.outputCount = original.outputCount
+            result.performance?.outputUsesDefault = original.outputUsesDefault
+            result.performance?.dualMono = original.dualMono
+            result.performance?.sustain = original.sustain
+            result.performance?.modulation = original.modulation
             result.performance?.lowNote = original.lowNote
             result.performance?.highNote = original.highNote
             result.performance?.octave = original.octave
         }
         return result
     }
+    private struct FactoryEntry: Decodable {
+        let apple: BronzeModuleSettings
+        let organ: FactoryOrgan?
+    }
+    struct FactoryOrgan: Decodable {
+        let drawbars: [Int]
+        let rotary: BronzeOrganRotary
+        let cabinet: Bool
+    }
+    static var factoryOrgan: FactoryOrgan {
+        factoryBank["organ"]?.organ ?? FactoryOrgan(drawbars: [8, 8, 8, 0, 0, 0, 0, 0, 0], rotary: .init(), cabinet: true)
+    }
+    private static let factoryBank: [String: FactoryEntry] = {
+        guard let url = Bundle.main.url(forResource: "ModuleFactory", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let bank = try? JSONDecoder().decode([String: FactoryEntry].self, from: data) else { return [:] }
+        return bank
+    }()
     static func factory(_ index: Int) -> Self {
+        if index < 7, let settings = factoryBank[index == 6 ? "organ" : "instrument"]?.apple { return settings }
         var module = BronzeModuleSnapshot()
         module.performance = BronzeModulePerformance.initial(index)
         module.performance?.modulationMode = index == 6 ? 4 : 0
@@ -605,10 +682,17 @@ struct BronzeModuleSettings: Codable, Equatable, Sendable {
     }
 }
 
+// Session and bank files store unity as 1. Keep that reference when extending the travel above 0 dB.
+enum BronzeModuleGain {
+    static let maximumDB = 6.0
+    static let maximumValue = (36 + maximumDB) / 36
+    static func decibels(_ value: Double) -> Double { value <= 0 ? -90 : 36 * value - 36 }
+    static func value(decibels: Double) -> Double { min(maximumValue, max(0, (decibels + 36) / 36)) }
+}
+
 struct BronzeModuleSnapshot: Codable, Equatable, Sendable {
-    var settingsSource: String?
-    var defaultSettings: BronzeModuleSettings?
-    var userSettings: BronzeModuleSettings?
+    // Older snapshots also stored a mode and alternate settings. The active values
+    // were always serialized below, so both old modes restore the sound as played.
     // Relative UUID/file.sf2; absolute sandbox paths change after reinstall/update.
     var soundFontKey: String?
     var enabled = false
@@ -625,9 +709,16 @@ struct BronzeModuleSnapshot: Codable, Equatable, Sendable {
     var performance: BronzeModulePerformance?
     var tone: BronzeTone?
 
+    mutating func useFactorySynth() {
+        let sound = BronzeSynth()
+        synth = sound
+        envelope = sound.envelope
+    }
+
     static var defaults: [Self] {
         (0..<8).map { index in
-            var module = Self()
+            var module = BronzeModuleSettings.factory(index).applying(to: Self())
+            if index == 7 { module.useFactorySynth() }
             module.enabled = index == 6
             return module
         }
@@ -638,12 +729,20 @@ struct BronzePresetSlot: Codable, Equatable, Sendable {
     var name = "Empty"
     var color = 0
     var modules: [BronzeModuleSnapshot]?
+    var faderMappings: [String: BronzeCCMapping]?
+}
+
+struct BronzeBankClipboard {
+    let source: Int
+    let name: String
+    let faders: BronzeBankFaders
+    let slots: [BronzePresetSlot]
 }
 
 struct BronzeOrganRotary: Codable, Equatable, Sendable {
     var speed = 1
-    var slowHz = 1.2
-    var fastHz = 10.0
+    var slowHz = 2.0
+    var fastHz = 7.75
     var rampSeconds = 1.2
     var depth = 1.0
     func validate() throws {
@@ -653,7 +752,23 @@ struct BronzeOrganRotary: Codable, Equatable, Sendable {
     }
 }
 
+enum BronzePlayerLayout {
+    static let mobile = true
+    static let moduleIDs = [0, 1, 2, 3, 6, 7]
+    static let normalModules = 4
+    static let bankCount = 4
+    static let slotsPerBank = 16
+    static let columns = slotsPerBank / 2
+    static let fxBankCount = 6
+    // Saved presets use sixteen positions per bank in existing projects.
+    static func containsPreset(_ id: Int) -> Bool {
+        id >= 0 && id / 16 < bankCount && id % 16 < slotsPerBank
+    }
+    static func moduleNumber(_ id: Int) -> Int { (moduleIDs.firstIndex(of: id) ?? id) + 1 }
+}
+
 struct BronzeNativeSession: Codable, Equatable, Sendable {
+    var synthBankRevision: Int? = BronzeCatSynthCatalog.shared.bankRevision
     var workspace: BronzeUserWorkspace?
     var modules = BronzeModuleSnapshot.defaults
     var presets = (0..<96).map { BronzePresetSlot(color: $0 % 8) }
@@ -662,10 +777,10 @@ struct BronzeNativeSession: Codable, Equatable, Sendable {
     var selectedModule = 0
     var soloModule: Int?
     // Organ performance state is global, deliberately outside preset slots.
-    var organDrawbars = [8, 8, 8, 0, 0, 0, 0, 0, 0]
-    var organRotaryFast = false
-    var organRotary: BronzeOrganRotary?
-    var organCabinetEnabled = true
+    var organDrawbars = BronzeModuleSettings.factoryOrgan.drawbars
+    var organRotaryFast = BronzeModuleSettings.factoryOrgan.rotary.speed == 2
+    var organRotary: BronzeOrganRotary? = BronzeModuleSettings.factoryOrgan.rotary
+    var organCabinetEnabled = BronzeModuleSettings.factoryOrgan.cabinet
     var tempo = 120.0
     var clickSound = 1
     var metronomeAccent: Bool?
@@ -677,6 +792,29 @@ struct BronzeNativeSession: Codable, Equatable, Sendable {
     var padLow = 0.0
     var padHigh = 1.0
     var loopID: Int?
+
+    mutating func updateSynthBankIfNeeded() -> Bool {
+        let revision = BronzeCatSynthCatalog.shared.bankRevision
+        guard (synthBankRevision ?? 0) < revision else { return false }
+        workspace?.synthPresets = BronzeUserWorkspace.factorySynthPresets
+        workspace?.activeSynthPreset = 0
+        if modules.indices.contains(7) { modules[7].useFactorySynth() }
+        for index in presets.indices where presets[index].modules?.indices.contains(7) == true {
+            presets[index].modules?[7].useFactorySynth()
+        }
+        synthBankRevision = revision
+        return true
+    }
+
+    mutating func prepareForPlayer() {
+        guard BronzePlayerLayout.mobile else { return }
+        if bank >= BronzePlayerLayout.bankCount { bank = 0 }
+        if let slot = activePreset, !BronzePlayerLayout.containsPreset(slot) { activePreset = nil }
+        if !BronzePlayerLayout.moduleIDs.contains(selectedModule) { selectedModule = 0 }
+        if let id = soloModule, !BronzePlayerLayout.moduleIDs.contains(id) { soloModule = nil }
+        loopID = nil
+        workspace?.prepareForPlayer()
+    }
 
     func validate() throws {
         try workspace?.validate()
@@ -696,16 +834,17 @@ struct BronzeNativeSession: Codable, Equatable, Sendable {
                 throw BronzeSessionError.invalid
             }
             if let modules = preset.modules { try Self.validateModules(modules) }
+            if let mappings = preset.faderMappings, !mappings.isEmpty {
+                guard mappings.keys.allSatisfy({ $0.hasPrefix("fader:") }) else { throw BronzeSessionError.invalid }
+                try BronzeMIDISettings(controls: mappings).validate()
+            }
         }
     }
 
     static func validateModules(_ modules: [BronzeModuleSnapshot]) throws {
         guard modules.count == 8 else { throw BronzeSessionError.invalid }
         for (index, module) in modules.enumerated() {
-            guard module.fader.isFinite, (0...1).contains(module.fader) else { throw BronzeSessionError.invalid }
-            guard module.settingsSource.map({ ["default", "user"].contains($0) }) ?? true else { throw BronzeSessionError.invalid }
-            try module.defaultSettings?.validate(index: index)
-            try module.userSettings?.validate(index: index)
+            guard module.fader.isFinite, (0...BronzeModuleGain.maximumValue).contains(module.fader) else { throw BronzeSessionError.invalid }
             try module.envelope.validate()
             try module.equalizer.validate()
             try module.reverb.validate()
@@ -768,10 +907,14 @@ struct BronzeSessionStore: Sendable {
     }
 
     func load() throws -> BronzeNativeSession? {
-        guard FileManager.default.fileExists(atPath: sessionURL.path) else { return nil }
-        let data = try Data(contentsOf: sessionURL)
-        let session = try JSONDecoder().decode(BronzeNativeSession.self, from: data)
+        let data: Data
+        do { data = try Data(contentsOf: sessionURL) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+        var session = try JSONDecoder().decode(BronzeNativeSession.self, from: data)
+        let updatedSynth = session.updateSynthBankIfNeeded()
         try session.validate()
+        session.prepareForPlayer()
+        if updatedSynth { try save(session) }
         return session
     }
 
@@ -787,10 +930,16 @@ struct BronzeSessionStore: Sendable {
 extension BronzeEQBand {
     func responseDb(at frequency: Double, sampleRate: Double = 48000) -> Double {
         if isCut {
-            if cutStages >= 8 { return (type == 0 ? frequency < self.frequency : frequency > self.frequency) ? -240 : 0 }
-            let ratio = type == 0 ? self.frequency / frequency : frequency / self.frequency
-            let exponent = 4 * Double(min(7, max(1, cutStages))) * log(max(1e-8, ratio))
-            return -10 / log(10) * (exponent > 50 ? exponent : log1p(exp(exponent)))
+            let stages = min(8, max(1, cutStages))
+            let center = min(sampleRate * 0.45, self.frequency)
+            let x = tan(.pi * frequency / sampleRate) / tan(.pi * center / sampleRate)
+            let ratio = type == 0 ? 1 / x : x
+            if stages == 8 && ratio > 1 { return -240 }
+            let base = stages == 8 ? 0 : -10 * log10(1 + pow(ratio, Double(4 * stages)))
+            let neutral = 1 / (2 * cos(.pi / Double(4 * stages)))
+            let q = min(12, max(0.1, neutral * quality / 0.7071))
+            let real = 1 - x * x
+            return base + 20 * log10(hypot(real, x / neutral) / hypot(real, x / q))
         }
         let w = 2 * Double.pi * frequency / sampleRate
         let center = 2 * Double.pi * min(sampleRate * 0.49, self.frequency) / sampleRate
@@ -799,7 +948,7 @@ extension BronzeEQBand {
         var a0 = 1 + alpha / a, a1 = -2 * c, a2 = 1 - alpha / a
         if type == 1 || type == 3 {
             let slope = min(1, max(0.1, quality))
-            let t = sqrt(a) * sin(center) * sqrt((a + 1 / a) * (1 / slope - 1) + 2)
+            let t = sqrt(a) * sin(center) * sqrt((a + 1 / a) * (1 / slope - 1) + 2) / max(1, quality)
             if type == 1 {
                 b0 = a * ((a + 1) - (a - 1) * c + t); b1 = 2 * a * ((a - 1) - (a + 1) * c); b2 = a * ((a + 1) - (a - 1) * c - t)
                 a0 = (a + 1) + (a - 1) * c + t; a1 = -2 * ((a - 1) + (a + 1) * c); a2 = (a + 1) + (a - 1) * c - t

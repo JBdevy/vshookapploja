@@ -179,7 +179,7 @@ function patternKnob(
   return `
     <label class="pattern-knob module-effect-knob" style="--knob-angle:${-135 + progress * 270}deg;--knob-progress:${progress}">
       <span>${label}</span>
-      <span class="module-effect-knob__face" aria-hidden="true"><i></i></span>
+      <span class="pattern-knob-dial" aria-hidden="true"><span class="module-effect-knob__face"><i></i></span></span>
       <input type="range" min="${minimum}" max="${maximum}" step="${step}" value="${value}" data-pattern-kind="${kind}" data-pattern-parameter="${parameter}" aria-label="${label}" aria-valuetext="${formatted}">
       <output>${formatted}</output>
     </label>

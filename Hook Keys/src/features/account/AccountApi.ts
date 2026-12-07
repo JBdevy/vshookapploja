@@ -1,20 +1,8 @@
 import type { HttpClient } from '../../shared/api/HttpClient';
-import type { SoundCatalogPayload } from '../sound-library/SoundCatalog';
 
 export interface AppSettingsResponse {
   ok: true;
   compatibilityVideoUrl: string;
-}
-
-export interface SoundCatalogResponse {
-  ok: true;
-  catalog: SoundCatalogPayload;
-}
-
-export interface SoundAssetUrlResponse {
-  ok: true;
-  url: string;
-  expiresIn: number;
 }
 
 export interface AccountProfile {
@@ -32,25 +20,6 @@ export class AccountApi {
     return this.http.request('/api/orangekey/account/app-settings', {
       method: 'GET',
       token,
-    });
-  }
-
-  getSoundCatalog(token: string): Promise<SoundCatalogResponse> {
-    return this.http.request('/api/orangekey/account/sound-catalog', {
-      method: 'GET',
-      token,
-    });
-  }
-
-  getSoundAssetUrl(
-    token: string,
-    objectKey: string,
-    kind: 'sf2' | 'preview',
-  ): Promise<SoundAssetUrlResponse> {
-    return this.http.request('/api/orangekey/account/sound-assets/url', {
-      method: 'POST',
-      token,
-      body: { objectKey, kind },
     });
   }
 

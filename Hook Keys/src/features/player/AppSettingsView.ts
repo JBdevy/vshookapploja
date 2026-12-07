@@ -1,3 +1,4 @@
+import { mobilePlayer } from './PlayerLayout';
 import type { MidiInputDevice } from '../midi/MidiInputService';
 import type { PerformanceKeyboardStyle, PlayerBottomView } from './PerformanceKeyboard';
 import { createAudioRouteOptions, type AudioBusRouting, type AudioOutputDevice } from '../audio/AudioOutputService';
@@ -48,8 +49,10 @@ const KEYBOARD_STYLE_CHOICES: ReadonlyArray<readonly [PerformanceKeyboardStyle, 
   ['hook', 'Bronze'],
 ];
 
+export type PresetCompatibilityMode = 0 | 1 | 2;
+
 export function createAppSettingsMarkup(
-  compatibilityMode: boolean,
+  compatibilityMode: PresetCompatibilityMode,
   seamlessPresetSwitching: boolean,
   bottomView: PlayerBottomView,
   allowKeyboardView: boolean,
@@ -60,7 +63,7 @@ export function createAppSettingsMarkup(
   showLiteMode: boolean = true,
 ): string {
   return `
-    <section class="app-settings-panel app-settings-panel--main" aria-label="Configurações">
+    <section class="app-settings-panel app-settings-panel--main" aria-label="Settings do aplicativo">
       <button class="app-settings-navigation-card" type="button" data-settings-page="midi">
         <strong>Dispositivos MIDI</strong>
         <small>Teclados e controladores MIDI conectados</small>
@@ -71,13 +74,13 @@ export function createAppSettingsMarkup(
         <small>Placa de áudio, buffer e canais de saída</small>
       </button>
 
-      <label class="app-settings-toggle app-settings-toggle--compatibility">
-        <span>
-          <strong>Modo compatibilidade</strong>
-          <small>Para teclados que não são controladores MIDI.</small>
-        </span>
-        <input type="checkbox" data-setting="compatibility-mode"${compatibilityMode ? ' checked' : ''}>
-        <i aria-hidden="true"></i>
+      <label class="app-settings-field">
+        <span>Modo de compatibilidade</span>
+        <select data-setting="compatibility-mode">
+          <option value="0"${compatibilityMode === 0 ? ' selected' : ''}>Desligado</option>
+          <option value="1"${compatibilityMode === 1 ? ' selected' : ''}>Modo 1 · CC 91</option>
+          <option value="2"${compatibilityMode === 2 ? ' selected' : ''}>Modo 2 · MX61</option>
+        </select>
       </label>
 
       <label class="app-settings-toggle app-settings-toggle--seamless-presets">
@@ -85,20 +88,25 @@ export function createAppSettingsMarkup(
           <strong>Troca de preset sem corte</strong>
           <small>Maior consumo de RAM.</small>
         </span>
-        <input type="checkbox" data-setting="seamless-preset-switching"${seamlessPresetSwitching ? ' checked' : ''}${liteMode ? ' disabled' : ''}>
+        <input type="checkbox" data-setting="seamless-preset-switching"${seamlessPresetSwitching ? ' checked' : ''}${!mobilePlayer && liteMode ? ' disabled' : ''}>
         <i aria-hidden="true"></i>
       </label>
 
-      ${showLiteMode ? `<label class="app-settings-toggle app-settings-toggle--lite-mode">
+      <button class="app-settings-navigation-card" type="button" data-modal-action="make-backup"><strong>Exportar backup</strong></button>
+      <button class="app-settings-navigation-card" type="button" data-modal-action="restore-backup"><strong>Importar backup</strong></button>
+      <input type="file" accept=".zip,application/zip,.json,application/json" data-player-backup-file hidden>
+      <output class="app-settings-backup-result" aria-live="polite" data-user-profile-message></output>
+
+      ${showLiteMode && !mobilePlayer ? `<label class="app-settings-toggle app-settings-toggle--lite-mode">
         <span>
           <strong>Modo Lite</strong>
-          <small>Para aparelhos antigos ou mais fracos. As teclas param de acender e a troca sem corte fica desligada.</small>
+          <small>${mobilePlayer ? 'Reduz o uso de memória e desliga a troca sem corte.' : 'Para aparelhos antigos ou mais fracos. As teclas param de acender e a troca sem corte fica desligada.'}</small>
         </span>
         <input type="checkbox" data-setting="lite-mode"${liteMode ? ' checked' : ''}>
         <i aria-hidden="true"></i>
       </label>` : ''}
 
-      ${!showKeyboardSettings ? '' : allowKeyboardView ? `<article class="app-settings-display-card">
+      ${mobilePlayer || !showKeyboardSettings ? '' : allowKeyboardView ? `<article class="app-settings-display-card">
         <strong>Mostrar</strong>
         <div role="group" aria-label="Conteúdo exibido abaixo dos módulos">
           <button type="button" data-setting-view="presets" class="${bottomView === 'presets' ? 'is-selected' : ''}" aria-pressed="${bottomView === 'presets'}">Presets</button>
@@ -132,7 +140,7 @@ export function createMidiSettingsMarkup(
           </select>
         </label>
       `).join('')}
-
+      ${mobilePlayer ? '<div><button class="app-settings-navigation-card" type="button" data-bluetooth-midi>Buscar MIDI Bluetooth</button><span role="status" data-bluetooth-status></span></div>' : ''}
     </section>
   `;
 }
@@ -143,6 +151,7 @@ export function createAudioSettingsMarkup(
   audioRouting: AudioBusRouting,
   bufferSize: BufferSize,
   sampleRate: SampleRate,
+  openedChannelCount?: number,
 ): string {
   const bufferOptions = BUFFER_SIZES.map((size) =>
     `<option value="${size}"${size === bufferSize ? ' selected' : ''}>${size}</option>`,
@@ -151,7 +160,7 @@ export function createAudioSettingsMarkup(
     `<option value="${rate}"${rate === sampleRate ? ' selected' : ''}>${rate === 44_100 ? '44.100 Hz' : '48.000 Hz'}</option>`
   )).join('');
   const selectedAudioDevice = audioDevices.find(({ id }) => id === selectedAudioDeviceId);
-  const channelCount = selectedAudioDevice?.channels ?? 2;
+  const channelCount = openedChannelCount ?? selectedAudioDevice?.channels ?? 2;
   const audioDeviceOptions = audioDevices.map((device) => `
     <option value="${escapeHtml(device.id)}"${device.id === selectedAudioDeviceId ? ' selected' : ''}>${escapeHtml(device.name)} · ${device.channels} canais</option>
   `).join('');
@@ -183,13 +192,7 @@ export function createAudioSettingsMarkup(
 
       ${routeField('timbres', 'Saídas - Módulos')}
 
-      <!-- Playlist sai sempre em 1+2: o seletor só mostra a saída. -->
-      <label class="app-settings-field app-settings-field--audio-route" data-audio-route-field="music">
-        <span>Saídas - Playlist</span>
-        <select data-setting="music-route" disabled aria-disabled="true">
-          <option value="stereo:0" selected>1+2</option>
-        </select>
-      </label>
+      ${routeField('music', 'Saídas - Playlist')}
 
       ${routeField('pads', 'Saídas - Pads')}
       ${routeField('effects', 'Saídas - Effects')}

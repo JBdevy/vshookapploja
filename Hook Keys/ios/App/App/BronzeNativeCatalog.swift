@@ -4,13 +4,17 @@ import CoreFoundation
 struct BronzeCatalogSound: Identifiable, Sendable {
     let id: String
     let name: String
+    let categoryID: String
     let objectKey: String
     let version: Int
     let byteSize: Int?
     let sha256: String?
+    var legacyObjectKey: String?
     var previewObjectKey: String?
     var publishedAt: String?
     var color: UInt32 = 0x35d273
+    var isDrum = false
+    var applyModuleDefaults = false
     var defaultsData: Data?
 }
 
@@ -18,7 +22,7 @@ struct BronzeCatalogCategory: Identifiable, Sendable {
     let id: String
     let name: String
     let visibleModule: Int?
-    let sounds: [BronzeCatalogSound]
+    var sounds: [BronzeCatalogSound]
     var color: UInt32 = 0xcd7f32
 }
 
@@ -26,7 +30,7 @@ struct BronzeCatalogInstall: Codable, Equatable, Sendable {
     let version: Int
     let objectKey: String
     func matches(_ sound: BronzeCatalogSound) -> Bool {
-        version == sound.version && objectKey == sound.objectKey
+        version == sound.version && (objectKey == sound.objectKey || objectKey == sound.legacyObjectKey)
     }
 }
 
@@ -47,6 +51,7 @@ enum BronzeNativeCatalog {
             let id = try text(category["id"], limit: 120), name = try text(category["name"], limit: 80)
             guard categoryIDs.insert(id).inserted else { throw Invalid.payload }
             let order = try positiveInteger(category["order"], fallback: categoryIndex + 1)
+            let categoryColor = color(category["color"], fallback: 0xcd7f32)
             let visible: Int?
             if category["visibleModule"] == nil || category["visibleModule"] is NSNull { visible = nil }
             else {
@@ -64,7 +69,7 @@ enum BronzeNativeCatalog {
                 guard soundIDs.insert(soundID).inserted else { throw Invalid.payload }
                 let primary = (sound["sf2ObjectKey"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let reference: Any? = primary?.isEmpty == false ? primary : sound["sf2Url"]
-                let key = try text(reference, limit: 2048)
+                let key = sound["localOnly"] as? Bool == true ? "" : try text(reference, limit: 2048)
                 let bytes: Int?
                 if sound["byteSize"] == nil || sound["byteSize"] is NSNull { bytes = nil }
                 else { bytes = try positiveInteger(sound["byteSize"], fallback: 1) }
@@ -74,8 +79,11 @@ enum BronzeNativeCatalog {
                     guard hash.count == 64, hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { throw Invalid.payload }
                     sha = hash
                 }
-                var value = BronzeCatalogSound(id: soundID, name: try text(sound["name"], limit: 120), objectKey: key,
-                    version: try positiveInteger(sound["assetVersion"], fallback: revision), byteSize: bytes, sha256: sha, color: color(sound["color"], fallback: 0x35d273))
+                var value = BronzeCatalogSound(id: soundID, name: try text(sound["name"], limit: 120), categoryID: id, objectKey: key,
+                    version: try positiveInteger(sound["assetVersion"], fallback: revision), byteSize: bytes, sha256: sha, color: categoryColor)
+                value.isDrum = id.lowercased() == "drum" || ["drum", "bateria"].contains(name.lowercased())
+                value.applyModuleDefaults = category["applyModuleDefaults"] as? Bool == true
+                value.legacyObjectKey = sound["legacyObjectKey"] as? String
                 let previewKey = (sound["previewObjectKey"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let previewURL = (sound["previewUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let preview = previewKey?.isEmpty == false ? previewKey : previewURL, !preview.isEmpty {
@@ -89,7 +97,7 @@ enum BronzeNativeCatalog {
                 sounds.append((try positiveInteger(sound["order"], fallback: soundIndex + 1), soundIndex, value))
             }
             sounds.sort { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 < $1.0 }
-            sortedCategories.append((order, categoryIndex, BronzeCatalogCategory(id: id, name: name, visibleModule: visible, sounds: sounds.map { $0.2 }, color: color(category["color"], fallback: 0xcd7f32))))
+            sortedCategories.append((order, categoryIndex, BronzeCatalogCategory(id: id, name: name, visibleModule: visible, sounds: sounds.map { $0.2 }, color: categoryColor)))
         }
         sortedCategories.sort { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 < $1.0 }
         return sortedCategories.map { $0.2 }
@@ -121,9 +129,34 @@ enum BronzeNativeCatalog {
 }
 
 extension BronzeCatalogSound {
+    func moduleDefaults(moduleIndex: Int) -> BronzeModuleSettings? {
+        guard applyModuleDefaults else { return nil }
+        return nativeDefaults(moduleIndex: moduleIndex)
+    }
+
     func nativeDefaults(moduleIndex: Int) -> BronzeModuleSettings {
-        var settings = BronzeModuleSettings.factory(moduleIndex)
-        guard let defaultsData, let values = try? JSONSerialization.jsonObject(with: defaultsData) as? [String: Any] else { return settings }
+        guard let defaultsData, let values = try? JSONSerialization.jsonObject(with: defaultsData) as? [String: Any] else { return .factory(moduleIndex) }
+        return BronzeModuleSettings.fromPortable(values, moduleIndex: moduleIndex)
+    }
+}
+
+extension BronzeModuleSnapshot {
+    func selectingLibrarySound(key: String, sound: BronzeCatalogSound?, previousSound: BronzeCatalogSound?,
+                               moduleIndex: Int) -> Self {
+        var result = self
+        if soundFontKey == nil || previousSound?.categoryID != sound?.categoryID {
+            let defaults = sound?.moduleDefaults(moduleIndex: moduleIndex) ?? .factory(moduleIndex)
+            result = defaults.applying(to: self)
+        }
+        result.soundFontKey = key
+        result.enabled = true
+        return result
+    }
+}
+
+extension BronzeModuleSettings {
+    static func fromPortable(_ values: [String: Any], moduleIndex: Int) -> Self {
+        var settings = Self.factory(moduleIndex)
         func number(_ dictionary: [String: Any], _ key: String, _ fallback: Double, _ range: ClosedRange<Double>) -> Double {
             guard let n = dictionary[key] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return fallback }
             return min(range.upperBound, max(range.lowerBound, n.doubleValue))
@@ -131,7 +164,11 @@ extension BronzeCatalogSound {
         settings.envelope.attackMs = number(values, "attackMs", settings.envelope.attackMs, 0...15000)
         settings.envelope.holdMs = number(values, "holdMs", settings.envelope.holdMs, 0...15000)
         settings.envelope.decayMs = number(values, "decayMs", settings.envelope.decayMs, 0...25000)
-        settings.envelope.releaseMs = number(values, "releaseMs", settings.envelope.releaseMs, 0...25000)
+        let releaseRange = 0...BronzeEnvelope.maximumReleaseMs
+        settings.envelope.releaseMs = number(values, "releaseMs", settings.envelope.releaseMs, releaseRange)
+        if values["releaseBeforeDrumMs"] != nil {
+            settings.envelope.releaseBeforeDrumMs = number(values, "releaseBeforeDrumMs", settings.envelope.releaseMs, releaseRange)
+        }
         settings.envelope.sustainDb = number(values, "sustainDb", settings.envelope.sustainDb, -60...0)
         settings.equalizer.enabled = values["eqEnabled"] as? Bool ?? settings.equalizer.enabled
         var performance = settings.performance ?? BronzeModulePerformance.initial(moduleIndex)

@@ -8,30 +8,31 @@ struct BronzeSynthPreset: Codable, Equatable, Sendable {
 }
 
 extension BronzeSynthPreset {
-    // Same five factory sounds as the current SynthModuleView reference.
-    static func factory(_ index: Int) -> Self? {
-        guard (0..<5).contains(index) else { return nil }
-        var sound = BronzeSynth()
-        sound.oscillators = Array(repeating: BronzeOscillator(), count: 3)
-        sound.lfoTarget = 0; sound.lfoDepth = 0; sound.lfoRate = 6.85
-        sound.mode = [0, 0, 2, 0, 2][index]
-        sound.glide = [205, 205, 0, 129, 0][index]
-        sound.cutoff = [20000, 49.09, 20000, 308.3, 20000][index]
-        sound.resonance = [0, 0, 0.18, 0.31, 0][index]
-        sound.filterEnvelope = [1, 1, 0.24, 0.14, 0.24][index]
-        sound.oscillators[0].shape = [0, 1, 0, 1, 0][index]
-        sound.oscillators[1].shape = [0, 1, 0, 1, 2][index]
-        sound.oscillators[1].octave = [1, 0, 1, 0, 0][index]
-        sound.oscillators[1].enabled = index != 4
-        if index < 2 {
-            sound.oscillators[0].volume = pow(10, (-9 + (89.0 - 72) / 28 * 9) / 20)
-            sound.oscillators[1].volume = pow(10, -13.5 / 20)
+    func displayName(at index: Int) -> String {
+        let presets = BronzeCatSynthCatalog.shared.presets
+        if sound == nil, presets.indices.contains(index), name == "Empty" {
+            return presets[index].name
         }
-        if index == 3 { sound.lfoTarget = 1 }
-        var envelope = BronzeEnvelope()
-        envelope.attackMs = index < 2 ? 8 : 0
-        envelope.releaseMs = [85, 85, 25, 49, 47][index]
-        return Self(name: "Preset \(index + 1)", sound: sound, envelope: envelope, color: index)
+        return name
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        name = try fields.decodeIfPresent(String.self, forKey: .name) ?? "Empty"
+        color = try fields.decodeIfPresent(Int.self, forKey: .color) ?? 0
+        envelope = try fields.decodeIfPresent(BronzeEnvelope.self, forKey: .envelope) ?? BronzeEnvelope()
+        if fields.contains(.sound), try !fields.decodeNil(forKey: .sound) {
+            enum PatchKey: String, CodingKey { case catPatch }
+            let patch = try fields.nestedContainer(keyedBy: PatchKey.self, forKey: .sound)
+            if patch.contains(.catPatch) { sound = try fields.decode(BronzeSynth.self, forKey: .sound) }
+        }
+    }
+
+    static func factory(_ index: Int) -> Self? {
+        let bank = BronzeCatSynthCatalog.shared.presets
+        guard bank.indices.contains(index) else { return nil }
+        let sound = BronzeSynth(catPatch: bank[index].values, holdMs: bank[index].holdMs)
+        return Self(name: bank[index].name, sound: sound, envelope: sound.envelope, color: bank[index].color)
     }
 }
 
@@ -97,15 +98,55 @@ struct BronzeFXBank: Codable, Equatable, Sendable {
     var pads = (0..<12).map { BronzeUserFX(name: "FX \($0 + 1)", color: $0 % 8) }
 }
 
+enum BronzeBankFaderMode: String, Codable, CaseIterable {
+    case standard = "default"
+    case master
+    case remap1 = "bank2" // Stored key of the original Bank mode.
+    case remap2
+
+    var sharesVolumes: Bool { self == .master || self == .remap2 }
+    var usesPresetMappings: Bool { self == .remap1 || self == .remap2 }
+
+    var label: String {
+        switch self {
+        case .standard: return "Default"
+        case .master: return "Master"
+        case .remap1: return "Remap 1"
+        case .remap2: return "Remap 2"
+        }
+    }
+}
+
+struct BronzeBankFaders: Codable, Equatable, Sendable {
+    var mode: BronzeBankFaderMode = .standard
+    var volumes = Array(repeating: 1.0, count: 8)
+
+    func playbackModules(_ modules: [BronzeModuleSnapshot]) -> [BronzeModuleSnapshot] {
+        guard mode.sharesVolumes, volumes.count == modules.count else { return modules }
+        return zip(modules, volumes).map { module, level in
+            var result = module
+            result.fader = level
+            return result
+        }
+    }
+}
+
 struct BronzeUserWorkspace: Codable, Equatable, Sendable {
+    var bankFaders: [Int: BronzeBankFaders]?
     var presetBankNames: [String]?
     var playlistSidebar: BronzePlaylistSidebarSettings?
     var mixer: BronzeMixerSettings?
     var catalogDownloads: [String: String]?
     var catalogInstalls: [String: BronzeCatalogInstall]?
     var midi: BronzeMIDISettings?
-    var synthPresets = (0..<16).map { BronzeSynthPreset(color: $0 % 8) }
-    var activeSynthPreset: Int?
+    // Keep Android-only controls when a portable backup is opened and exported on Apple.
+    var portableAndroidSettings: Data?
+    static let factorySynthPresets = (0..<16).map { index in
+        BronzeSynthPreset.factory(index) ?? BronzeSynthPreset(color: index % 8)
+    }
+    var synthPresets = factorySynthPresets
+    var activeSynthPreset: Int? = 0
+
     var playlists: [BronzeUserPlaylist] = []
     // Library files are independent of playlists, as in the Android manager.
     // Optional for old sessions; existing playlist files appear in All too.
@@ -123,7 +164,7 @@ struct BronzeUserWorkspace: Codable, Equatable, Sendable {
         return playlists.first { $0.id == id }
     }
     // nil is the immutable bundled playlist. IDs survive reordering/removal.
-    var selectedPlaylist: UUID?
+    var selectedPlaylist: UUID? = BronzePlayerLayout.mobile ? Self.libraryPlaylistID : nil
     var selectedTrack: UUID?
     static let churchNames = ["Kick", "Bump", "SineDrop", "BourineFx", "ClapFx", "ClapVerb", "ClapBourine", "PluckFx", "ClipVerb", "Carillon", "DoupFx", "Reverse"]
     var fxBanks = (0..<8).map { bank in
@@ -132,7 +173,35 @@ struct BronzeUserWorkspace: Codable, Equatable, Sendable {
         })
     }
 
+    mutating func saveSynthPreset(at index: Int, name: String, color: Int, currentSound: BronzeSynth, copyCurrentSound: Bool = false) {
+        guard synthPresets.indices.contains(index) else { return }
+        var preset = synthPresets[index]
+        preset.name = Self.name(name, fallback: preset.displayName(at: index))
+        preset.color = min(7, max(0, color))
+        if index == (activeSynthPreset ?? 0) || copyCurrentSound {
+            preset.sound = currentSound
+            preset.envelope = currentSound.envelope
+            activeSynthPreset = index
+        }
+        synthPresets[index] = preset
+    }
+
+    mutating func restoreFactorySynthPreset(at index: Int) -> BronzeSynth? {
+        guard synthPresets.indices.contains(index), let preset = BronzeSynthPreset.factory(index) else { return nil }
+        synthPresets[index] = preset
+        return preset.sound
+    }
+
+    mutating func prepareForPlayer() {
+        guard BronzePlayerLayout.mobile else { return }
+        if fxBank >= BronzePlayerLayout.fxBankCount { fxBank = 0 }
+        if selectedPlaylist == nil { selectedPlaylist = Self.libraryPlaylistID }
+        if playlistSidebar?.scope == "bundled" { playlistSidebar?.scope = "all" }
+        for index in playlists.indices { playlists[index].isLoop = false }
+    }
+
     mutating func restoreChurchNames() {
+        prepareForPlayer()
         guard fxBanks.count == 8, fxBanks[0].pads.count == 12 else { return }
         for index in 0..<12 where fxBanks[0].pads[index].name == "FX \(index + 1)" {
             fxBanks[0].pads[index].name = Self.churchNames[index]
@@ -141,6 +210,10 @@ struct BronzeUserWorkspace: Codable, Equatable, Sendable {
     var fxBank = 0
 
     func validate() throws {
+        for (bank, faders) in bankFaders ?? [:] {
+            guard (0..<6).contains(bank), faders.volumes.count == 8,
+                  faders.volumes.allSatisfy({ $0.isFinite && (0...BronzeModuleGain.maximumValue).contains($0) }) else { throw BronzeSessionError.invalid }
+        }
         if let presetBankNames {
             guard presetBankNames.count == 6 else { throw BronzeSessionError.invalid }
             for name in presetBankNames { try Self.validateName(name); guard name.count <= 12 else { throw BronzeSessionError.invalid } }
@@ -238,6 +311,9 @@ struct BronzeCCMapping: Codable, Equatable, Sendable {
     var minimum = 0.0
     var maximum = 1.0
     var inverted = false
+    func matches(device inputDevice: String, channel inputChannel: Int, controller inputCC: Int) -> Bool {
+        controller == inputCC && (channel == 0 || channel == inputChannel) && (device.isEmpty || device == inputDevice)
+    }
     func normalized(_ value: Int) -> Double {
         let n = Double(min(127, max(0, value))) / 127
         return minimum + (inverted ? 1 - n : n) * (maximum - minimum)
@@ -251,8 +327,36 @@ struct BronzeMIDINoteMapping: Codable, Equatable, Sendable {
     var item: Int
 }
 
+enum BronzeCompatibilityMode: Int, Codable, CaseIterable, Sendable {
+    case off, cc91, mx61
+
+    var title: String {
+        switch self {
+        case .off: return "Desligado"
+        case .cc91: return "Modo 1 · CC 91"
+        case .mx61: return "Modo 2 · MX61"
+        }
+    }
+}
+
+struct MX61PerformanceBank {
+    private var msb: Int?
+    private var lsb: Int?
+
+    mutating func receive(controller: Int, value: Int) {
+        if controller == 0 { msb = value }
+        if controller == 32 { lsb = value }
+    }
+
+    func presetSlot(channel: Int, program: Int) -> Int? {
+        guard channel == 1, msb == 63, lsb == 80, (16...31).contains(program) else { return nil }
+        return program - 16
+    }
+}
+
 struct BronzeMIDISettings: Codable, Equatable, Sendable {
-    var compatibility = false
+    var mode: BronzeCompatibilityMode = .off
+    var compatibility: Bool { mode != .off }
     var controls: [String: BronzeCCMapping] = [:]
     var notes: [BronzeMIDINoteMapping] = []
     func validate() throws {
@@ -260,7 +364,7 @@ struct BronzeMIDISettings: Codable, Equatable, Sendable {
         guard controls.count <= allowed.count, notes.count <= 128,
               Set(notes.map(\.note)).count == notes.count else { throw BronzeSessionError.invalid }
         for (target, map) in controls {
-            guard allowed.contains(target), map.device.count <= 256, (1...16).contains(map.channel), (0...127).contains(map.controller),
+            guard allowed.contains(target), map.device.count <= 256, (1...16).contains(map.channel) || (map.channel == 0 && map.device.isEmpty), (0...127).contains(map.controller),
                   map.minimum.isFinite, map.maximum.isFinite, (0...1).contains(map.minimum), (map.minimum...1).contains(map.maximum) else { throw BronzeSessionError.invalid }
         }
         for note in notes {
@@ -270,17 +374,43 @@ struct BronzeMIDISettings: Codable, Equatable, Sendable {
     }
 }
 
+extension BronzeMIDISettings {
+    private enum CodingKeys: String, CodingKey { case compatibility, presetCompatibilityMode, controls, notes }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        if let saved = try values.decodeIfPresent(BronzeCompatibilityMode.self, forKey: .presetCompatibilityMode) {
+            mode = saved
+        } else {
+            mode = try values.decodeIfPresent(Bool.self, forKey: .compatibility) == true ? .cc91 : .off
+        }
+        controls = try values.decode([String: BronzeCCMapping].self, forKey: .controls)
+        notes = try values.decode([BronzeMIDINoteMapping].self, forKey: .notes)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(mode, forKey: .presetCompatibilityMode)
+        try values.encode(mode == .cc91, forKey: .compatibility)
+        try values.encode(controls, forKey: .controls)
+        try values.encode(notes, forKey: .notes)
+    }
+}
+
 struct BronzeMIDITarget: Identifiable, Equatable {
     let id: String
     let name: String
     var continuous = false
-    static let all: [Self] = {
+    static let all = makeTargets(mobile: false)
+    static let available = BronzePlayerLayout.mobile ? makeTargets(mobile: true) : all
+
+    private static func makeTargets(mobile: Bool) -> [Self] {
         var result: [Self] = [Self(id: "tempo:-", name: "BPM −0,5"), Self(id: "tempo:+", name: "BPM +0,5"),
-            Self(id: "click", name: "Metrônomo ON/OFF"), Self(id: "transport", name: "Play / Stop"),
+            Self(id: "tap", name: "Tap Tempo"), Self(id: "click", name: "Metrônomo ON/OFF"), Self(id: "transport", name: "Play / Stop"),
             Self(id: "padLow", name: "Pads · Low", continuous: true), Self(id: "padHigh", name: "Pads · High", continuous: true)]
         for bus in 0..<5 { result.append(Self(id: "output:\(bus)", name: "Volume · \(["Playlist", "Pads", "Effects", "Metrônomo", "Módulos"][bus])", continuous: true)) }
-        for module in 0..<8 {
-            let prefix = "Módulo \(module + 1) · "
+        for module in mobile ? BronzePlayerLayout.moduleIDs : Array(0..<8) {
+            let prefix = "Módulo \(mobile ? BronzePlayerLayout.moduleNumber(module) : module + 1) · "
             for (key, title, continuous) in [("fader", "Volume", true), ("on", "ON/OFF", false), ("solo", "Solo", false)] {
                 result.append(Self(id: "\(key):\(module)", name: prefix + title, continuous: continuous))
             }
@@ -299,7 +429,7 @@ struct BronzeMIDITarget: Identifiable, Equatable {
             for band in 0..<5 { for parameter in 0..<3 {
                 result.append(Self(id: "eq:\(module):\(band):\(parameter)", name: prefix + "EQ \(band + 1) · \(["Freq", "Gain", "Q"][parameter])", continuous: true))
             } }
-            for parameter in 0..<2 {
+            for parameter in 0..<(mobile ? 1 : 2) {
                 result.append(Self(id: "reverb:\(module):\(parameter)", name: prefix + "Reverb · \(parameter == 0 ? "Mix" : "Decay")", continuous: true))
             }
             for parameter in 0..<3 {
@@ -317,24 +447,26 @@ struct BronzeMIDITarget: Identifiable, Equatable {
                 result.append(Self(id: "\(effect):\(module)", name: prefix + effect))
             }
         }
-        for index in 0..<16 { result.append(Self(id: "preset-slot:\(index)", name: "Preset \(index + 1) · Banco selecionado")) }
+        for index in 0..<(mobile ? BronzePlayerLayout.slotsPerBank : 16) { result.append(Self(id: "preset-slot:\(index)", name: "Preset \(index + 1) · Banco selecionado")) }
         result.append(Self(id: "bank-step:-1", name: "Banco anterior"))
         result.append(Self(id: "bank-step:1", name: "Próximo banco"))
-        for index in 0..<6 { result.append(Self(id: "bank:\(index)", name: "Banco \(["A", "B", "C", "D", "E", "F"][index])")) }
+        for index in 0..<(mobile ? BronzePlayerLayout.bankCount : 6) { result.append(Self(id: "bank:\(index)", name: "Banco \(["A", "B", "C", "D", "E", "F"][index])")) }
         for index in 0..<9 { result.append(Self(id: "drawbar:\(index)", name: "B3 · Drawbar \(index + 1)", continuous: true)) }
         for key in ["Slow", "Fast", "Acceleration", "Depth"] { result.append(Self(id: "rotaryParam:0:\(key)", name: "Rotary · " + key, continuous: true)) }
         result.append(Self(id: "rotary", name: "B3 · Slow/Fast")); result.append(Self(id: "cabinet", name: "B3 · Gabinet"))
-        for parameter in BronzeSynthParameter.allCases { result.append(Self(id: "synth:\(parameter.rawValue)", name: "Synth · " + parameter.rawValue, continuous: true)) }
-        for oscillator in 0..<3 { for parameter in ["Volume", "Detune", "Octave"] {
-            result.append(Self(id: "osc:\(oscillator):\(parameter)", name: "OSC \(oscillator + 1) · " + parameter, continuous: true))
-        } }
+        for section in BronzeCatSynthCatalog.shared.sections {
+            for index in section.indices {
+                let name = BronzeCatSynthCatalog.shared.controls[index].name
+                result.append(Self(id: "catsynth:\(index)", name: "\(section.name) · \(name)", continuous: true))
+            }
+        }
         return result
-    }()
+    }
 }
 
 struct BronzeUserMediaStore: Sendable {
     let session: BronzeSessionStore
-    static let extensions = ["mp3", "wav", "m4a", "aif", "aiff", "caf"]
+    static let extensions = ["mp3", "wav", "wave", "m4a", "aif", "aiff", "caf", "flac", "aac", "ogg", "opus"]
     var directory: URL { session.directory.appendingPathComponent("UserMedia", isDirectory: true) }
     static func validateKey(_ key: String) throws {
         let parts = key.split(separator: "/", omittingEmptySubsequences: false)

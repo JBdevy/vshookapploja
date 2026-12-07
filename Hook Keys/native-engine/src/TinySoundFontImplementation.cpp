@@ -3,6 +3,8 @@
 // interpolates the envelope gain inside that block (see tsf.h), so this keeps
 // Note Off smooth without overrunning the audio callback on layered chords.
 #define TSF_RENDER_EFFECTSAMPLEBLOCK 64
+#include "ProgressiveSamples.hpp"
+#define HOOK_KEYS_PROGRESSIVE_SF2
 #define TSF_IMPLEMENTATION
 #include "tsf.h"
 #include "hook_keys/TinySoundFontExtensions.hpp"
@@ -251,5 +253,58 @@ extern "C" void hook_keys_tsf_use_embedded_volume_envelope(tsf* synth) noexcept 
 
 extern "C" std::size_t hook_keys_tsf_sample_bytes(const tsf* synth) noexcept {
   if (synth == nullptr) return 0;
+  if (synth->samplePages) return (*synth->samplePages)->sampleBytes();
   return static_cast<std::size_t>(synth->fontSampleCount) * sizeof(TSF_SAMPLE_TYPE);
+}
+
+tsf* hook_keys_tsf_open_partial(const char* path, std::size_t budget) noexcept {
+  tsf* font = nullptr;
+  try {
+    using Samples = hook_keys::ProgressiveSamples;
+    auto file = std::make_shared<Samples::File>(nullptr);
+    file->handle = std::fopen(path, "rb");
+    if (!file->handle) return nullptr;
+    tsf_stream stream{file->handle,
+      [](void* f, void* dst, unsigned n) { return tsf_stream_stdio_read(static_cast<FILE*>(f), dst, n); },
+      [](void* f, unsigned n) { return Samples::File::seek(static_cast<FILE*>(f), n, SEEK_CUR) == 0 ? 1 : 0; }};
+    long long offset = -1;
+    font = tsf_load_internal(&stream, &offset);
+    if (!font) return nullptr;
+    if (Samples::File::seek(file->handle, 0, SEEK_END) || Samples::File::position(file->handle) < offset + 2LL * font->fontSampleCount) {
+      tsf_close(font); return nullptr;
+    }
+    auto samples = std::make_shared<Samples>(file, offset, font->fontSampleCount);
+    // The Bronze Keys keyboard labels MIDI 0 as C-2 and MIDI 60 as C3.
+    constexpr int firstStandbyKey = 36; // C1
+    constexpr int lastStandbyKey = 84;  // C5, inclusive
+    std::vector<std::pair<int, int>> order;
+    std::vector<Samples::Attack> standby, other;
+    if (font->presetNum > 0) {
+      // The playable module selects TSF preset zero, including multi-program SoundFonts.
+      const auto& preset = font->presets[0];
+      for (int i = 0; i < preset.regionNum; ++i) {
+        const auto& r = preset.regions[i];
+        if (r.offset >= r.end || r.end > font->fontSampleCount) continue;
+        const int distance = std::max({0, int(r.lokey) - 60, 60 - int(r.hikey)});
+        order.emplace_back(distance, i);
+      }
+      std::sort(order.begin(), order.end());
+      for (const auto& entry : order) {
+        const auto& r = preset.regions[entry.second];
+        auto& attacks = r.lokey <= lastStandbyKey && r.hikey >= firstStandbyKey ? standby : other;
+        attacks.push_back({r.offset, r.end});
+      }
+    }
+    samples->prioritizeAttacks(standby, other);
+    if (!samples->warm(budget)) { tsf_close(font); return nullptr; }
+    font->samplePages = new std::shared_ptr<Samples>(std::move(samples));
+    return font;
+  } catch (...) { tsf_close(font); return nullptr; }
+}
+
+std::shared_ptr<hook_keys::ProgressiveSamples> hook_keys_tsf_promote(tsf* synth) {
+  if (!synth || !synth->samplePages) return {};
+  auto pages = hook_keys::ProgressiveSamples::forPlayback(*synth->samplePages);
+  *synth->samplePages = pages;
+  return pages;
 }

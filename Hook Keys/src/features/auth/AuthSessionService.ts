@@ -87,6 +87,10 @@ export class AuthSessionService {
     };
   }
 
+  readStoredSession(): Promise<AuthenticatedSession | null> {
+    return this.vault.readSession();
+  }
+
   async restoreSession(): Promise<AuthenticatedSession | null> {
     const cached = await this.vault.readSession();
     if (!cached?.token) return null;

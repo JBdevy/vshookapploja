@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
+import { Window } from 'happy-dom';
 import ts from 'typescript';
 
 function transpile(path, modules = {}) {
@@ -60,7 +61,9 @@ test('compressor meters stop requesting analysis and reset immediately when disa
 const glideView = transpile('../src/features/player/GlideView.ts', {
   './ParameterKnobView': knobView,
 });
+const catCatalog = JSON.parse(readFileSync(new URL('../assets/CatSynth.json', import.meta.url)));
 const synthView = transpile('../src/features/player/SynthModuleView.ts', {
+  '../../../assets/CatSynth.json': { default: catCatalog },
   './ParameterKnobView': knobView,
   './GlideView': glideView,
 });
@@ -89,7 +92,8 @@ const settingsView = transpile('../src/features/player/ModuleSettingsView.ts', {
   },
 });
 const appSettingsView = transpile('../src/features/player/AppSettingsView.ts', {
-  '../audio/AudioOutputService': { createAudioRouteOptions: () => '<option>1+2</option>' },
+  './PlayerLayout': { mobilePlayer: true },
+  '../audio/AudioOutputService': audioOutput,
 });
 
 test('shared knob generates empty, half-full and full value bars with one common face', () => {
@@ -102,53 +106,24 @@ test('shared knob generates empty, half-full and full value bars with one common
   }
 });
 
-test('every Synth parameter uses exactly the same knob face as timbre parameters', () => {
-  const synthMarkup = synthView.createSynthModuleMarkup({});
-  const moduleMarkup = settingsView.createModuleSettingsMarkup([], [], null, {}, 120, 2, '1+2');
-  const faces = (markup) => [...markup.matchAll(/<span class="module-envelope-knob__face"[^>]*><i><\/i><\/span>/g)].map(([face]) => face);
-  assert.equal(faces(synthMarkup).length, 19, 'Synth knobs plus velocity, volume and Detune per OSC');
-  assert.equal(faces(moduleMarkup).length, 10, 'timbre knobs plus Sustain, Limite Velocity and Gain');
-  assert.match(moduleMarkup, /data-module-sustain aria-label="Sustain do envelope"/);
-  assert(faces(synthMarkup).every((face) => face === faces(moduleMarkup)[0]));
-  assert.doesNotMatch(synthMarkup, /module-effect-knob|synth-knob|conic-gradient|border/);
-  assert.equal([...synthMarkup.matchAll(/data-synth-parameter=/g)].length, 19);
-  assert.doesNotMatch(synthMarkup, /Mix OSC 2|data-synth-parameter="oscillatorMix"/);
-  assert.match(synthMarkup, /Volume OSC 1/);
-  assert.match(synthMarkup, /Volume OSC 2/);
+test('CatSynth renders each parameter once and uses the same knobs as the timbre editor', () => {
+  const editor = new Window().document.createElement('div');
+  editor.innerHTML = synthView.createSynthModuleMarkup({});
+  for (const [index, spec] of catCatalog.controls.entries()) {
+    const card = editor.querySelectorAll('[data-' + (spec.choices ? 'cat-choice' : 'synth-parameter') + '="cat' + index + '"]');
+    assert.equal(card.length, 1, spec.name);
+    assert.equal(card[0].getAttribute('aria-label'), spec.name);
+    if (!spec.choices) assert(card[0].parentElement.querySelector('.module-envelope-knob__face'));
+  }
+  assert(editor.querySelector('[data-synth-parameter="holdMs"]'));
 });
 
-test('Synth keeps one shared control layout on desktop and app', () => {
-  const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
-  assert.doesNotMatch(css,
-    /\.synth-editor__header\s*\{\s*grid-template-columns:\s*minmax\(180px,[^}]+\}/,
-    'wide desktop must not move OSC tabs beside the preset row');
-  assert.doesNotMatch(css,
-    /\.player-modal--module-synth \.synth-card--oscillator\s*\{\s*grid-column:\s*span 3;/,
-    'the app must not replace the shared OSC card flow');
-  assert.doesNotMatch(css,
-    /\.player-modal--module-synth \.synth-editor__grid\s*\{[^}]*grid-template-columns:\s*repeat\(6,/,
-    'the compact app rule may resize controls but cannot replace the desktop grid');
-  assert.match(css,
-    /\.synth-oscillator-page \.synth-card--oscillator\s*\{[^}]*grid-column:\s*span 2;[^}]*grid-row:\s*span 2;/,
-    'the oscillator card must fill the left side of both rows');
-  assert.match(css,
-    /\.synth-oscillator-page \.synth-card--octaves\s*\{\s*grid-column:\s*3 \/ -1;/,
-    'the rectangular OCT card must fill the space below Volume and Detune');
-  assert.match(css,
-    /filterEnvelope[^}]+\{\s*grid-column:\s*span 2;/,
-    'Filter Env must close its four-column row');
-  assert.match(css,
-    /\.synth-editor__grid > \.module-glide-card\s*\{\s*grid-column:\s*1 \/ -1;/,
-    'Glide must use the whole final row instead of leaving empty cells');
-  assert.match(css,
-    /\.player-modal--module-synth \.player-modal__header\s*\{\s*display:\s*none;/,
-    'the redundant Synth title must not consume vertical space');
-  assert.match(css,
-    /\.player-modal--module-synth \.player-modal__surface\s*\{[^}]*grid-template-rows:\s*minmax\(0, 1fr\) auto;/,
-    'body and footer must use the two real modal rows after removing the title');
-  assert.match(css,
-    /\.player-modal--module-synth \.synth-editor\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;/,
-    'the Synth editor must not draw a second contour inside the modal');
+test('each synth section and each control have their own visible panel', () => {
+  const editor = new Window().document.createElement('div');
+  editor.innerHTML = synthView.createSynthModuleMarkup({});
+  assert.deepEqual([...editor.querySelectorAll('.cat-section h3')].map(el => el.textContent), catCatalog.sections.slice(3).map(s => s.name));
+  assert.equal(editor.querySelectorAll('.cat-control').length, catCatalog.controls.length + 1);
+  assert.equal(editor.querySelectorAll('[data-cat-envelope]').length, 2);
 });
 
 test('Glide Sync follows one BPM beat without pattern divisions and preserves manual time', () => {
@@ -157,8 +132,8 @@ test('Glide Sync follows one BPM beat without pattern divisions and preserves ma
   assert.doesNotMatch(manual, /data-glide-power/, 'sem ON/OFF: 0 ms é o Glide desligado');
   assert.equal(glideView.readGlideMs({}), 0, 'módulos nascem com Glide em 0 ms');
   const order = (markup) => [...markup.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map(([, label]) => label);
-  assert.equal(JSON.stringify(order(manual)), JSON.stringify(['Sync', 'Auto', 'Config', 'No Sens']));
-  assert.equal(JSON.stringify(order(glideView.createGlideCardMarkup({}, 120, 'synth'))), JSON.stringify(['Sync', 'Auto', 'Config', 'No Sens']),
+  assert.equal(JSON.stringify(order(manual)), JSON.stringify(['Sync', 'Auto', 'Settings', 'No Sens']));
+  assert.equal(JSON.stringify(order(glideView.createGlideCardMarkup({}, 120, 'synth'))), JSON.stringify(['Sync', 'Auto', 'Settings', 'No Sens']),
     'o card de Glide é igual nos módulos e no Synth');
   assert.match(manual, /data-glide-no-sens aria-pressed="false"/, 'timbres nascem sem No Sens');
   assert.match(glideView.createGlideCardMarkup({}, 120, 'synth'), /data-glide-no-sens aria-pressed="true"/, 'o Synth nasce com No Sens');
@@ -209,23 +184,15 @@ test('modules 1 through 7 expose equal Velocity, Glide and Mod cards with LFO Pi
   assert.match(css, /\.module-settings-bottom-row:has\(\.module-mod-card\)[^{]*\{[^}]*repeat\(3, minmax\(0, 1fr\)\)/s);
 });
 
-test('Modo Lite: so no App, com descricao, e nao convive com a troca sem corte', () => {
-  const app = appSettingsView.createAppSettingsMarkup(false, true, 'presets', false, 1, 'standard', true, false, true);
-  assert.match(app, /data-setting="lite-mode"/);
-  assert.match(app, /Modo Lite/);
-  assert.match(app, /aparelhos antigos/);
-  // Desligado, a troca sem corte segue livre.
+test('A troca sem corte continua disponível no mobile, inclusive com uma preferência Lite antiga', () => {
+  const app = appSettingsView.createAppSettingsMarkup(0, true, 'presets', false, 1, 'standard', true, false, true);
+  assert.doesNotMatch(app, /data-setting="lite-mode"|Modo Lite/);
+  assert.match(app, /data-setting="seamless-preset-switching" checked/);
   assert.doesNotMatch(app, /data-setting="seamless-preset-switching"[^>]*disabled/);
-  const lite = appSettingsView.createAppSettingsMarkup(false, false, 'presets', false, 1, 'standard', true, true, true);
-  assert.match(lite, /data-setting="lite-mode" checked/);
-  assert.match(lite, /data-setting="seamless-preset-switching" disabled/, 'com o Lite ligado ela fica travada');
-  // Desktop nao tem Modo Lite.
-  const desktop = appSettingsView.createAppSettingsMarkup(false, false, 'presets', false, 1, 'standard', true, false, false);
-  assert.doesNotMatch(desktop, /data-setting="lite-mode"/);
-  // O celular escolhe MIDI e estilo do teclado como o desktop.
-  assert.match(desktop, /data-desktop-keyboard-midi-slot="3"/);
-  assert.match(desktop, /data-keyboard-style="hook"/);
-  assert.match(desktop, /data-keyboard-style="black"/);
+  const lite = appSettingsView.createAppSettingsMarkup(0, false, 'presets', false, 1, 'standard', true, true, true);
+  assert.doesNotMatch(lite, /data-setting="lite-mode"/);
+  assert.doesNotMatch(lite, /data-setting="seamless-preset-switching"[^>]*disabled/);
+  assert.doesNotMatch(app, /data-desktop-keyboard-midi-slot|data-keyboard-style/);
 });
 
 test('Buffer Size keeps driver details out of the commercial interface', () => {
@@ -236,18 +203,18 @@ test('Buffer Size keeps driver details out of the commercial interface', () => {
   assert.doesNotMatch(markup, /ms|samples|latência/i);
 });
 
-test('Config Áudio lists Metrônomo as a route and Playlist fixed on 1+2', () => {
-  const routing = { timbres: 'stereo:0', pads: 'stereo:0', effects: 'stereo:0', metronome: 'stereo:0' };
-  const markup = appSettingsView.createAudioSettingsMarkup([{ id: 'x', name: 'Interface', channels: 8 }], 'x', routing, 256);
+test('Settings de áudio permite escolher as saídas de Metrônomo e Playlist', () => {
+  const routing = { timbres: 'stereo:0', music: 'stereo:4', pads: 'stereo:0', effects: 'stereo:0', metronome: 'stereo:0' };
+  const markup = appSettingsView.createAudioSettingsMarkup([{ id: 'x', name: 'Interface', channels: 8 }], 'x', routing, 256, 48_000);
   assert.match(markup, /data-audio-bus="metronome"/);
   assert.match(markup, /Saídas - Metrônomo/);
-  assert.doesNotMatch(markup, /data-audio-bus="music"/, 'Playlist não é uma rota que se escolhe');
-  const music = /<select data-setting="music-route"([^>]*)>([\s\S]*?)<\/select>/.exec(markup);
-  assert(music, 'Saídas - Playlist aparece');
   assert.match(markup, /Saídas - Playlist/);
-  assert.match(music[1], /disabled/, 'sem opção de mudar');
-  assert.equal(music[2].match(/<option/g).length, 1, 'uma única opção, mesmo com 8 canais');
-  assert.match(music[2], />1\+2</);
+  const document = new Window().document;
+  document.body.innerHTML = markup;
+  const music = document.querySelector('[data-setting="audio-route"][data-audio-bus="music"]');
+  assert(music && !music.disabled, 'a saída da Playlist pode ser alterada');
+  assert.equal(music.querySelector('option[selected]')?.value, 'stereo:4', 'a Playlist exibe a saída 5+6 salva');
+  assert([...music.options].some(option => option.value === 'mono:7'), 'a última saída mono está disponível');
 
   // Saídas - Módulos: mesmas opções das outras saídas, e a ordem da tela é a
   // mesma do HTML (Dispositivo/Buffer, Módulos/Playlist, Pads/Effects,
@@ -258,7 +225,7 @@ test('Config Áudio lists Metrônomo as a route and Playlist fixed on 1+2', () =
   const pads = /<select data-setting="audio-route" data-audio-bus="pads">([\s\S]*?)<\/select>/.exec(markup);
   assert.equal(timbres[1].match(/<option/g).length, pads[1].match(/<option/g).length);
   const order = [...markup.matchAll(/data-(?:audio-route-field|setting)="([a-z-]+)"/g)]
-    .map(([, name]) => name).filter((name) => name !== 'audio-route' && name !== 'music-route');
+    .map(([, name]) => name).filter((name) => name !== 'audio-route');
   assert.deepEqual(order, ['audio-device', 'buffer-size', 'timbres', 'music', 'pads', 'effects', 'metronome', 'sample-rate']);
 
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
@@ -321,7 +288,7 @@ test('Velocity do filtro: nasce desligado em 100 Hz e trabalha do Cutoff dele at
     /class="is-active" data-module-setting-action="open-filter-velocity"/, 'ligado, o botão Velocity do Cutoff acende');
 });
 
-test('EQ: a curva do shelf segue a mesma inclinação do motor (Q vira o slope, até 1)', () => {
+test('EQ: a curva do shelf acompanha inclinação e ressonância', () => {
   const bands = settingsView.readModuleEqBands(undefined);
   assert.equal(bands[0].q, 1);
   assert.equal(bands[4].q, 1);
@@ -330,16 +297,10 @@ test('EQ: a curva do shelf segue a mesma inclinação do motor (Q vira o slope, 
   bands[4].q = 0.5;
   assert.notEqual(settingsView.createEqCurve(bands, 420, 170), standard, 'Q abaixo de 1 suaviza o shelf desenhado');
   bands[4].q = 4;
-  assert.equal(settingsView.createEqCurve(bands, 420, 170), standard, 'acima de 1 o motor limita o slope em 1');
+  assert.notEqual(settingsView.createEqCurve(bands, 420, 170), standard, 'Q acima de 1 aumenta a ressonância do shelf');
 });
 
-test('desktop opens at the requested 1128 × 673 size and Param clips every preview inside its available grid row', () => {
-  const config = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
-  const window = config.app.windows[0];
-  assert.deepEqual(
-    { width: window.width, height: window.height, minWidth: window.minWidth, minHeight: window.minHeight },
-    { width: 1128, height: 673, minWidth: 900, minHeight: 520 },
-  );
+test('Param clips every preview inside its available grid row', () => {
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
   assert.match(css, /\.player-modal--module-settings \.module-settings-panel\s*\{[^}]*grid-template-rows: auto auto minmax\(0, 1fr\) auto;[^}]*overflow: hidden;/s);
   assert.match(css, /\.module-effect-controls--chorus\s*\{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/s);
@@ -356,55 +317,27 @@ test('desktop opens at the requested 1128 × 673 size and Param clips every prev
   assert.match(css, /html\[data-runtime="desktop"\] \.player-screen--tablet \.player-presets--combined\s*\{[^}]*grid-template-rows:/s);
 });
 
-test('new module and Synth defaults use zero Attack, 300 ms Release and maximum Hold/Decay/Cutoff, with Sustain fixed at 0 dB', () => {
-  assert.deepEqual({ ...settingsView.MODULE_ENVELOPE_DEFAULTS }, { attackMs: 0, releaseMs: 300, holdMs: 15000, decayMs: 25000 });
-  const defaults = synthView.readSynthSettings({});
-  assert.equal(defaults.attackMs, 0);
-  assert.equal(defaults.releaseMs, 300);
-  assert.equal(defaults.holdMs, 15000);
-  assert.equal(defaults.decayMs, 25000);
-  assert.equal(defaults.filterCutoffHz, 20000);
-  assert.equal(defaults.sustain, 100);
-  for (const sustain of [undefined, 0, 50, 100, 999]) {
-    const saved = synthView.readSynthSettings({ sustain, attackMs: 25, holdMs: 500, decayMs: 1500, releaseMs: 175, filterCutoffHz: 9000 });
-    assert.equal(saved.sustain, 100, 'old presets cannot alter the fixed Sustain');
-    assert.equal(saved.releaseMs, 175, 'other saved parameters stay untouched');
-    assert.equal(saved.attackMs, 25);
-    assert.equal(saved.filterCutoffHz, 9000);
-    assert.doesNotMatch(synthView.createSynthModuleMarkup(saved), /data-synth-parameter="sustain"|>Sustain</);
+test('factory modules use the saved instrument and B3 settings, and the Synth starts with the saved Sine moog patch', () => {
+  const factory = JSON.parse(readFileSync(new URL('../assets/ModuleFactory.json', import.meta.url)));
+  for (const [group, expected] of [[factory.instrument, 270], [factory.organ, 140]]) {
+    assert.equal(group.settings.releaseMs, expected);
+    assert.equal(group.apple.envelope.releaseMs, expected);
+    assert.equal(group.settings.filterVelocityEnabled, false);
+    assert.equal(group.apple.tone.velocityEnabled, false);
   }
-  const source = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
-  const ast = ts.createSourceFile('PlayerScreen.ts', source, ts.ScriptTarget.Latest, true);
-  const factory = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === 'createDefaultModuleSettings');
-  const context = {
-    exports: {}, ...settingsView, ...synthView, ...glideView,
-    readModuleRotarySettings: () => ({}), readModuleLoFiSettings: () => ({}), DEFAULT_ARPEGGIATOR_SETTINGS: {},
-    FACTORY_MODULE_REVERB: { enabled: true, decay: 10, dampen: 50, size: 0, mix: 50 },
-    readTranceGateSettings: () => ({}),
-    DEFAULT_VELOCITY_CURVE: { points: [], userPoints: [] },
-  };
-  vm.runInNewContext(ts.transpileModule(`${factory.getText(ast)}\nexport { createDefaultModuleSettings };`, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText, context);
-  const module = context.exports.createDefaultModuleSettings();
-  assert.equal(module.polyphony, 128);
-  assert.equal(module.releaseMs, 300);
-  assert.equal(module.cutoffHz, 20000);
-  assert.equal(module.sustain, 100);
-  // O Synth nasce no Preset 1 de fábrica, com os cinco slots preenchidos.
-  assert.equal(module.synthActivePreset, 1);
-  assert.equal(JSON.stringify(module.synth), JSON.stringify(synthView.FACTORY_SYNTH_PRESETS[0]));
-  assert.equal(module.synthPresets.length, 5);
-  module.synthPresets.forEach((preset, index) => {
-    assert.equal(JSON.stringify(preset), JSON.stringify(synthView.FACTORY_SYNTH_PRESETS[index]));
-  });
-  module.synthPresets[0].releaseMs = 999;
-  assert.equal(synthView.FACTORY_SYNTH_PRESETS[0].releaseMs, 85, 'novos módulos recebem cópias editáveis');
-  assert.doesNotMatch(source, /sustain: \[0, 100\]/);
+  const sound = synthView.factorySynthPreset(1);
+  assert.deepEqual(Array.from(sound.catPatch), catCatalog.presets[0].values);
+  assert.equal(catCatalog.presets[0].name, 'Sine moog');
+  assert.equal(sound.voiceMode, 'mono');
+  assert.deepEqual([sound.catPatch[2], sound.catPatch[6], sound.catPatch[10]], [-12, 0, 12]);
+  assert.equal(sound.holdMs, 15000);
+  assert.ok(Math.abs(synthView.synthEnvelope(sound).releaseMs - 30) < 1e-9);
+  assert.equal(synthView.readSynthSettings({ catPatch: sound.catPatch }).holdMs, 0);
+  assert.equal(synthView.readSynthSettings({}).holdMs, sound.holdMs);
 });
 
 test('Reverb preview shows the selected convolution IR and the shared Mix knob', () => {
-  const effects = transpile('../src/features/player/ModuleEffectsView.ts', { './ParameterKnobView': knobView });
+  const effects = transpile('../src/features/player/ModuleEffectsView.ts', { './ParameterKnobView': knobView, './PlayerLayout': { mobilePlayer: true } });
   const markup = effects.createModuleEffectCardsMarkup({ reverb: { decay: 20, dampen: 0, size: 50, mix: 100 } }, 120);
   const preview = markup.match(/<div class="module-reverb-preview"[^>]*>([\s\S]*?)<\/div>/)[1];
   const knobs = [...preview.matchAll(/class="module-envelope-knob" style="--knob-angle:[^;]*;--knob-progress:([^"]+)"/g)];
@@ -419,127 +352,67 @@ test('Reverb preview shows the selected convolution IR and the shared Mix knob',
   assert.match(css, /\.module-effect-preview-knob \.module-envelope-knob\s*\{[^}]*pointer-events: none;/);
 });
 
-function createRange(parameter, min, max, scale = '') {
-  const properties = new Map();
-  const attributes = new Map();
-  const knob = { style: { setProperty(name, value) { properties.set(name, value); } } };
-  const output = { value: '' };
-  const card = { querySelector(selector) { assert.equal(selector, 'output'); return output; } };
-  const input = {
-    min: String(min), max: String(max), value: String(min),
-    dataset: { synthParameter: parameter, synthScale: scale },
-    closest(selector) {
-      if (selector === '.synth-card') return card;
-      assert.equal(selector, '.module-envelope-knob');
-      return knob;
-    },
-    setAttribute(name, value) { attributes.set(name, value); },
-  };
-  return { input, output, attributes, properties };
-}
-
-test('moving a Synth knob updates its bar, pointer, card value and enlarged accessible value together', () => {
-  for (const [parameter, min, max, unit] of [
-    ['oscillator1DetuneCents', -100, 100, ' cent'],
-    ['oscillator2DetuneCents', -100, 100, ' cent'],
-    ['oscillator3DetuneCents', -100, 100, ' cent'],
-    ['filterEnvelope', -100, 100, '%'], ['filterResonance', 0, 98, '%'],
-  ]) {
-    const range = createRange(parameter, min, max);
-    for (const progress of [0, .5, 1]) {
-      const value = min + (max - min) * progress;
-      range.input.value = String(value);
-      assert.equal(synthView.updateSynthRangeOutput(range.input), value);
-      assert.equal(range.properties.get('--knob-progress'), String(progress));
-      assert.equal(range.properties.get('--knob-angle'), `${-135 + progress * 270}deg`);
-      assert.equal(range.output.value, `${Math.round(value)}${unit}`);
-      assert.equal(range.attributes.get('aria-valuetext'), range.output.value);
-    }
+test('knobs update the common value bar, label and assistive text on input', () => {
+  const doc = new Window().document;
+  const editor = doc.createElement('div');
+  editor.innerHTML = synthView.createSynthModuleMarkup({});
+  for (const position of [0, 50, 100]) {
+    const input = editor.querySelector('[data-synth-parameter="cat3"]');
+    input.value = String(position);
+    assert.equal(synthView.updateSynthRangeOutput(input), position);
+    const knob = input.closest('.module-envelope-knob');
+    assert.equal(Number(knob.style.getPropertyValue('--knob-progress')), (position + 100) / 200);
+    assert.equal(input.closest('article').querySelector('output').value, position + ' ct');
+    assert.equal(input.getAttribute('aria-valuetext'), position + ' ct');
   }
 });
 
-test('both oscillator volumes have independent values, mute at zero and top out at 0 dB', () => {
-  for (const parameter of ['oscillator1Volume', 'oscillator2Volume']) {
-    const range = createRange(parameter, 0, 100);
-    for (const [value, formatted] of [[0, '−∞ dB'], [1, '-86.3 dB'], [4, '-75.0 dB'], [8, '-60.0 dB'], [24, '-36.0 dB'], [48, '-18.0 dB'], [60, '-13.5 dB'], [72, '-9.0 dB'], [100, '0.0 dB']]) {
-      range.input.value = String(value);
-      assert.equal(synthView.updateSynthRangeOutput(range.input), value);
-      assert.equal(range.properties.get('--knob-progress'), String(value / 100));
-      assert.equal(range.output.value, formatted);
-      assert.equal(range.attributes.get('aria-valuetext'), formatted);
-    }
+test('the three oscillator levels and tunings are independent', () => {
+  const sound = synthView.factorySynthPreset(1);
+  for (const [index, value] of [[1, .25], [5, 0], [9, .5], [2, -12], [6, 12], [10, 24]]) {
+    const previous = [...sound.catPatch];
+    synthView.writeSynthParameter(sound, 'cat' + index, value);
+    previous[index] = value;
+    assert.deepEqual(Array.from(sound.catPatch), previous);
   }
-  // O giro segue a curva em dB do fader dos modulos, nao um ganho linear.
-  assert.equal(synthView.oscillatorVolumeGain(0), 0);
-  assert.equal(synthView.oscillatorVolumeGain(100), 1);
-  assert(Math.abs(synthView.oscillatorVolumeGain(72) - 10 ** (-9 / 20)) < 1e-9);
-  assert(Math.abs(synthView.oscillatorVolumeGain(1) - 10 ** (-86.25 / 20)) < 1e-9, 'antes de -inf o knob passa por -90 dB');
-  const defaults = synthView.readSynthSettings({});
-  assert.equal(defaults.oscillator1Volume, 100);
-  assert.equal(defaults.oscillator2Volume, 100);
-  const stored = synthView.readSynthSettings({ oscillator1Volume: 15, oscillator2Volume: 80, oscillator2Enabled: false });
-  assert.equal(stored.oscillator1Volume, 15);
-  assert.equal(stored.oscillator2Volume, 80);
-  const restored = synthView.readSynthSettings(JSON.parse(JSON.stringify(stored)));
-  assert.equal(restored.oscillator1Volume, 15);
-  assert.equal(restored.oscillator2Volume, 80);
-  assert.equal(restored.oscillator2Enabled, false);
 });
 
-test('legacy Mix presets migrate without overriding the independent volumes in new backups', () => {
-  const legacy = synthView.readSynthSettings({ oscillatorMix: 35 });
-  assert.equal(legacy.oscillator1Volume, 65);
-  assert.equal(legacy.oscillator2Volume, 35);
-  assert(!('oscillatorMix' in legacy));
-  assert.equal(synthView.readSynthSettings({ oscillatorMix: 35, oscillator2Enabled: false }).oscillator1Volume, 100);
-  assert.equal(synthView.readSynthSettings({ oscillatorMix: 35, oscillator1Enabled: false }).oscillator2Volume, 100);
-  const mixed = synthView.readSynthSettings({ oscillatorMix: 35, oscillator1Volume: 0, oscillator2Volume: 100 });
-  assert.equal(mixed.oscillator1Volume, 0);
-  assert.equal(mixed.oscillator2Volume, 100);
-  const bounded = synthView.readSynthSettings({ oscillator1Volume: -10, oscillator2Volume: 130 });
-  assert.equal(bounded.oscillator1Volume, 0);
-  assert.equal(bounded.oscillator2Volume, 100);
+test('old synth settings open the new first patch and current patches round-trip', () => {
+  const sound = synthView.readSynthSettings({ oscillatorMix: 60 });
+  assert.deepEqual(Array.from(sound.catPatch), catCatalog.presets[0].values);
+  synthView.writeSynthParameter(sound, 'cat2', 12);
+  assert.equal(JSON.stringify(synthView.readSynthSettings(JSON.parse(JSON.stringify(sound)))), JSON.stringify(sound));
 });
 
-test('time, frequency and logarithmic cutoff keep their formatted value while filling the common bar', () => {
-  for (const [parameter, max] of [['attackMs', 15000], ['holdMs', 15000], ['decayMs', 25000], ['releaseMs', 25000], ['glideMs', 5000]]) {
-    const range = createRange(parameter, 0, max);
-    range.input.value = String(max);
-    synthView.updateSynthRangeOutput(range.input);
-    assert.equal(range.properties.get('--knob-progress'), '1');
-    assert.equal(range.attributes.get('aria-valuetext'), range.output.value);
-    assert.match(range.output.value, / s$/);
-  }
-  const cutoff = createRange('filterCutoffHz', 0, 100, 'cutoff');
-  for (const [position, frequency, formatted] of [[0, 20, '20 Hz'], [50, 20 * Math.sqrt(1000), '632 Hz'], [100, 20000, '20.0 kHz']]) {
-    cutoff.input.value = String(position);
-    assert.equal(synthView.updateSynthRangeOutput(cutoff.input), frequency);
-    assert.equal(cutoff.properties.get('--knob-progress'), String(position / 100));
-    assert.equal(cutoff.output.value, formatted);
-    assert.equal(cutoff.attributes.get('aria-valuetext'), formatted);
-  }
-  const lfo = createRange('lfoRateHz', .05, 30);
-  lfo.input.value = '30';
-  synthView.updateSynthRangeOutput(lfo.input);
-  assert.equal(lfo.output.value, '30.00 Hz');
-  assert.equal(lfo.properties.get('--knob-progress'), '1');
+test('changing Release in Config or the Synth changes the same milliseconds', () => {
+  const sound = synthView.factorySynthPreset(1);
+  synthView.setSynthEnvelopeValue(sound, 'releaseMs', 300);
+  assert.equal(sound.catPatch[21], .3);
+  const editor = new Window().document.createElement('div');
+  editor.innerHTML = synthView.createSynthModuleMarkup(sound);
+  const slider = editor.querySelector('[data-synth-parameter="cat21"]');
+  assert.equal(slider.value, '300');
+  slider.value = '310';
+  synthView.writeSynthParameter(sound, 'cat21', synthView.updateSynthRangeOutput(slider));
+  assert.equal(synthView.synthEnvelope(sound).releaseMs, 310);
+  assert.equal(slider.getAttribute('aria-valuetext'), '310 ms');
+  const cutoff = editor.querySelector('[data-synth-parameter="cat13"]');
+  cutoff.value = '500';
+  assert(Math.abs(synthView.updateSynthRangeOutput(cutoff) - Math.sqrt(20 * 18000)) < .001);
 });
 
-test('preset 1 is selected by default; other selections replace it and remain separate from Legato', () => {
-  for (const active of [undefined, 2, 5]) {
-    const markup = synthView.createSynthModuleMarkup({}, [], active);
-    const presets = [...markup.matchAll(/<button\b[^>]*data-synth-preset="(\d)"[^>]*>/g)];
-    assert.equal(presets.length, 5);
-    const selected = presets.filter(([button]) => /aria-pressed="true"/.test(button));
-    assert.equal(selected.length, 1);
-    assert.equal(Number(selected[0][1]), active ?? 1);
-    assert.match(selected[0][0], /is-selected/);
-    assert.match(markup, /class="synth-preset-group"[\s\S]*?<\/div>\s*<div class="synth-mode-controls">\s*<button[^>]*data-synth-voice-mode[^>]*>Mono<\/button>\s*<button class="synth-legato-button/);
+test('only the selected CatSynth preset is highlighted', () => {
+  const editor = new Window().document.createElement('div');
+  for (const i of [1, 4, 8]) {
+    editor.innerHTML = synthView.createSynthModuleMarkup({}, [], i);
+    const active = editor.querySelectorAll('button[aria-pressed="true"]');
+    assert.equal(active.length, 1);
+    assert.equal(active[0].textContent, catCatalog.presets[i - 1].name);
   }
 });
 
 test('Vibes has Rate, microtonal Amount and an independently switched vinyl-noise level', () => {
-  const effects = transpile('../src/features/player/ModuleEffectsView.ts', { './ParameterKnobView': knobView });
+  const effects = transpile('../src/features/player/ModuleEffectsView.ts', { './ParameterKnobView': knobView, './PlayerLayout': { mobilePlayer: true } });
   const settings = effects.readModuleLoFiSettings({ enabled: true, rateHz: 2.5, amountSemitones: 0, vinylEnabled: false, noiseDb: -18 });
   assert.equal(settings.enabled, true);
   assert.equal(settings.rateHz, 2.5);
@@ -558,26 +431,134 @@ test('Vibes has Rate, microtonal Amount and an independently switched vinyl-nois
   assert.equal(effects.formatModuleEffectValue('lofi', 'noiseDb', -18), '-18.0 dB');
 });
 
-test('Synth preset names are customizable, bounded and escaped in button markup', () => {
-  const markup = synthView.createSynthModuleMarkup({}, [true, true], 2, 120, [
-    'Lead Laranja',
-    '<Azul & Rosa>',
-    '1234567890123456789012345',
-  ]);
-  assert.match(markup, /data-synth-preset="1"[^>]*>Lead Laranja<\/button>/);
-  assert.match(markup, /data-synth-preset="2"[^>]*>&lt;Azul &amp; Rosa&gt;<\/button>/);
-  assert.match(markup, /data-synth-preset="3"[^>]*>12345678901234567890<\/button>/);
-  assert.doesNotMatch(markup, /<Azul & Rosa>/);
-  assert.match(markup, /data-synth-preset="4"[^>]*>Preset 4<\/button>/);
+test('custom preset names are displayed as text and untouched slots retain their factory names', () => {
+  const editor = new Window().document.createElement('div');
+  editor.innerHTML = synthView.createSynthModuleMarkup({}, [], 1, 120, ['Lead', '<Azul & Rosa>']);
+  const buttons = [...editor.querySelectorAll('[data-synth-preset]')];
+  assert.equal(buttons[1].textContent, '<Azul & Rosa>');
+  assert.equal(buttons[1].childElementCount, 0);
+  assert.equal(buttons[2].textContent, catCatalog.presets[2].name);
 });
 
-test('Synth mode is beside Legato and the Synth Param also gets a Chorus', () => {
-  for (const mode of ['mono', 'poly']) {
-    const markup = synthView.createSynthModuleMarkup({ voiceMode: mode });
-    assert.match(markup, new RegExp(`synth-voice-mode-button is-${mode}`));
-    assert.match(markup, /data-synth-voice-mode[\s\S]*?data-synth-toggle="legato"/);
+function synthPresetHandler(document, names) {
+  const source = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
+  const ast = ts.createSourceFile('PlayerScreen.ts', source, ts.ScriptTarget.Latest, true);
+  const player = ast.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'PlayerScreen');
+  const methods = player.members.filter(node => ts.isMethodDeclaration(node) && names.includes(node.name.getText(ast)));
+  const context = { exports: {}, document, ...synthView,
+    isRecord: value => value !== null && typeof value === 'object',
+    boundedNumber: (value, min, max, fallback) => Math.max(min, Math.min(max, value ?? fallback)) };
+  vm.runInNewContext(ts.transpileModule('export class Handler {' + methods.map(node => node.getText(ast)).join('\n') + '}', {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, context);
+  return new context.exports.Handler();
+}
+
+test('a synth preset color previews before Save and survives rendering the saved session', () => {
+  const document = new Window().document;
+  const editor = document.createElement('div');
+  const { presetColors } = catCatalog;
+  const defaults = Array.from(synthView.readSynthPresetColors([null, -1, 99]));
+  assert.deepEqual(defaults, catCatalog.presets.map(preset => preset.color));
+  const module = { settings: { synthActivePreset: 1, synth: { holdMs: 37 } } };
+  const handler = synthPresetHandler(document, ['commitSynthPresetName', 'synthPresetNames']);
+  handler.getActivePresetState = () => ({ modules: { 7: module } });
+  let saved;
+  handler.schedulePlayerStateSave = () => { saved = JSON.stringify(module.settings); };
+
+  const slot = 2;
+  const name = catCatalog.presets[slot - 1].name;
+  editor.innerHTML = synthView.createSynthPresetAppearance(name, defaults[slot - 1]);
+  const swatches = [...editor.querySelectorAll('input[type=radio]')];
+  assert.deepEqual(swatches.map(input => input.getAttribute('aria-label')), presetColors.map(color => color.name));
+  assert.equal(swatches[slot - 1].checked, true);
+  swatches[6].checked = true;
+  editor.querySelector('[data-synth-preset-name-input]').value = '<Meu preset>';
+  synthView.updateSynthPresetPreview(editor, name);
+  assert.equal(editor.querySelector('output').textContent, '<Meu preset>');
+  assert.equal(editor.querySelector('output').style.getPropertyValue('--synth-accent'), presetColors[6].hex);
+  assert.equal(editor.querySelector('[data-synth-color-name]').textContent, presetColors[6].name);
+  assert.equal(saved, undefined);
+  handler.commitSynthPresetName(editor, slot);
+
+  const restored = JSON.parse(saved);
+  assert.equal(restored.synthActivePreset, 1);
+  assert.deepEqual(restored.synth, { holdMs: 37 });
+  assert.deepEqual(restored.synthPresetColors, defaults.map((v, i) => i === slot - 1 ? 6 : v));
+  editor.innerHTML = synthView.createSynthModuleMarkup({}, [], restored.synthActivePreset, 120, restored.synthPresetNames, 0, restored.synthPresetColors);
+  const button = editor.querySelector('[data-synth-preset="2"]');
+  assert.equal(button.getAttribute('aria-pressed'), 'false');
+  assert.equal(button.style.getPropertyValue('--synth-accent'), presetColors[6].hex);
+  assert.equal(button.textContent, '<Meu preset>');
+});
+
+test('saving and confirming a factory reset changes only the chosen Bronze Synth preset', () => {
+  const document = new Window().document;
+  const modal = document.createElement('div');
+  modal.innerHTML = '<div class="player-modal__surface"></div>';
+  document.body.append(modal);
+  const handler = synthPresetHandler(document, ['commitSynthPresetName', 'persistActiveSynthPreset', 'synthPresetSlots',
+    'synthPresetNames', 'showSynthPresetResetConfirmation', 'resetSynthPresetToFactory']);
+  const settings = synthView.factorySynthBankSettings();
+  const module = { settings };
+  handler.getActivePresetState = () => ({ modules: { 7: module } });
+  let disk, syncs = 0;
+  handler.schedulePlayerStateSave = () => { disk = JSON.stringify(settings); };
+  handler.scheduleNativeEngineSync = () => { syncs++; };
+  handler.renderSynthEditor = handler.setStatus = () => {};
+  settings.synthActivePreset = 2;
+  settings.synth = synthView.factorySynthPreset(2);
+  settings.synth.catPatch[13] = 2840;
+  settings.synth.holdMs = 1234;
+  const identity = document.createElement('div');
+  identity.innerHTML = synthView.createSynthPresetAppearance('Meu baixo', 7);
+  handler.commitSynthPresetName(identity, 2);
+  const saved = JSON.parse(disk);
+  assert.equal(saved.synthPresets[1].catPatch[13], 2840);
+  assert.equal(saved.synthPresets[1].holdMs, 1234);
+  assert.equal(saved.synthPresetNames[1], 'Meu baixo');
+  assert.equal(saved.synthPresetColors[1], 7);
+  settings.synthPresets[2].catPatch[13] = 4321;
+  settings.synthPresetNames[2] = 'Outra corda';
+  settings.synthPresetColors[2] = 6;
+  const before = JSON.stringify(settings);
+  const choose = action => modal.querySelector('[data-synth-reset-choice="' + action + '"]').click();
+  handler.showSynthPresetResetConfirmation(modal);
+  assert.match(modal.querySelector('[role=alertdialog]').textContent, /Meu baixo/);
+  choose('cancel');
+  assert.equal(JSON.stringify(settings), before);
+  assert.equal(syncs, 0);
+  handler.showSynthPresetResetConfirmation(modal);
+  choose('confirm');
+  const restored = JSON.parse(disk);
+  const original = JSON.parse(before);
+  const factory = JSON.parse(JSON.stringify(synthView.factorySynthBankSettings()));
+  for (const key of ['synthPresets', 'synthPresetNames', 'synthPresetColors']) {
+    original[key][1] = factory[key][1];
+    assert.deepEqual(restored[key], original[key], key);
   }
-  const effects = transpile('../src/features/player/ModuleEffectsView.ts', { './ParameterKnobView': knobView });
+  assert.deepEqual(restored.synth, factory.synthPresets[1]);
+  assert.equal(restored.holdMs, factory.synthPresets[1].holdMs);
+  assert.equal(syncs, 1);
+  handler.showSynthPresetResetConfirmation(modal);
+  settings.synthActivePreset = 3;
+  settings.synth = synthView.readSynthSettings(settings.synthPresets[2]);
+  const other = JSON.stringify(settings);
+  choose('confirm');
+  assert.equal(JSON.stringify(settings), other);
+  assert.equal(syncs, 1);
+});
+
+test('Synth retains its Chorus shortcut and its patch voice-mode selector', () => {
+  const editor = new Window().document.createElement('div');
+  editor.innerHTML = synthView.createSynthModuleMarkup({});
+  const mode = editor.querySelector('[data-cat-choice="cat33"]');
+  assert.equal(mode.getAttribute('role'), 'radiogroup');
+  assert.deepEqual([...mode.querySelectorAll('label')].map(option => option.textContent), ['Poly', 'Mono']);
+  const choices = [...mode.querySelectorAll('input[type="radio"]')];
+  assert.deepEqual(choices.map(option => option.value), ['0', '1']);
+  assert.equal(choices.filter(option => option.checked).length, 1);
+  const effects = transpile('../src/features/player/ModuleEffectsView.ts', { './ParameterKnobView': knobView, './PlayerLayout': { mobilePlayer: true } });
   const shortcuts = effects.createModuleEffectCardsMarkup({}, 120, 'synth');
   // O compressor não tem prévia em lugar nenhum e o Chorus fica abaixo dele.
   assert.doesNotMatch(shortcuts, /module-compressor-preview/);
@@ -585,190 +566,81 @@ test('Synth mode is beside Legato and the Synth Param also gets a Chorus', () =>
   assert.match(shortcuts, /open-compressor">Compressor<\/button>\s*<button[^>]*open-chorus">Chorus<\/button>/);
 });
 
-test('common CSS retains the dynamic fill and green selection, without a Synth-only fixed face', () => {
+test('common knobs retain the dynamic fill and synth presets show their color with a distinct selection outline', () => {
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
   assert.match(css, /\.player-output-knob__face::before,\s*\.module-envelope-knob__face::before,\s*\.module-effect-knob__face::before,\s*\.knob-focus__face::before\s*\{[\s\S]*?conic-gradient\([\s\S]*?var\(--knob-progress, 0\) \* 1turn\)/);
   // Synth-specific layout sizing is allowed, but its knob face must stay shared.
   const selectors = [...css.matchAll(/([^{}]+)\{/g)].map(([, selector]) => selector.trim());
   assert(!selectors.some((selector) => selector.includes('synth') && /knob[^\s,]*__face/.test(selector)));
-  assert.match(css, /\.synth-preset-button\.is-selected\s*\{[\s\S]*?background: linear-gradient\(180deg, #39df7d, #0b873f\)/);
-  assert.match(css, /\.synth-oscillator-tabs \[data-synth-oscillator-tab\]\.is-selected,[\s\S]*?\.synth-preset-button\.is-selected,[\s\S]*?\.player-presets \.player-preset-button\.is-selected,[\s\S]*?\.player-navigation__bank-button\[data-action="show-bank"\]\.is-selected[\s\S]*?animation: active-page-selection-pulse/);
+  assert.match(css, /\.cat-presets button\[data-synth-preset\],[^{}]*\.synth-preset-preview\s*\{[^}]*background:[^}]*var\(--synth-tint\)/);
+  assert.match(css, /\.cat-presets button\[aria-pressed="true"\]\s*\{[^}]*box-shadow:[^}]*white/);
+  assert.match(css, /\.player-preset-button\.is-selected::after\s*\{[^}]*conic-gradient[^}]*animation: preset-rim-rotation/);
+  assert.match(css, /bank-button\[data-action="show-bank"\]\.is-selected\s*\{[^}]*border: 2px solid white/);
   assert.match(css, /@keyframes active-page-selection-pulse\s*\{[\s\S]*?filter: brightness\(1\.32\) saturate\(1\.12\)/);
 });
 
-test('each native bridge forwards all three independent oscillator volumes rather than a crossfade', () => {
-  for (const path of [
-    '../src/platform/native/HookKeysNative.ts',
-    '../src/features/player/PlayerScreen.ts',
-    '../native-engine/include/hook_keys/AnalogSynthModule.hpp',
-    '../src-tauri/src/native_engine_bridge.cpp',
-    '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
-    '../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java',
-    '../ios/App/App/HookKeysNativeEngine.h',
-    '../ios/App/App/HookKeysNativeEngine.mm',
-  ]) {
-    const source = readFileSync(new URL(path, import.meta.url), 'utf8');
-    assert(source.includes('oscillator1Volume'), `${path} must forward volume 1`);
-    assert(source.includes('oscillator2Volume'), `${path} must forward volume 2`);
-    assert(source.includes('oscillator3Volume'), `${path} must forward volume 3`);
-    assert(source.includes('oscillator1DetuneCents'), `${path} must forward detune 1`);
-    assert(source.includes('oscillator2DetuneCents'), `${path} must forward detune 2`);
-    assert(source.includes('oscillator3DetuneCents'), `${path} must forward detune 3`);
-    assert(!source.includes('oscillatorMix'), `${path} must not keep the crossfade`);
+test('both native hosts forward the full CatSynth patch and Hold to the same engine', () => {
+  const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+  assert.match(source('../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java'), /nativeConfigureSynth\(floatArray\(patch, 34, Float.NaN\), call.getFloat\("holdMs"/);
+  assert.match(source('../android/app/src/main/cpp/HookKeysNativeBridge.cpp'), /GetFloatArrayRegion\(patch, 0,[^;]*config.patch.data\(\)/);
+  assert.match(source('../ios/App/App/BronzeNativeAppModel.swift'), /configureCatSynth\(sound.catPatch.map[^\n]+holdMs/);
+  assert.match(source('../native-engine/src/NativeEngineRuntime.cpp'), /make_unique<CatSynthModule>/);
+});
+
+test('time and pitch controls clamp at the CatSynth limits', () => {
+  const sound = synthView.factorySynthPreset(1);
+  for (const [key, value, result] of [['cat2', 36, 24], ['cat6', -36, -24], ['cat30', 2, .8], ['cat3', -150, -100]]) {
+    synthView.writeSynthParameter(sound, key, value);
+    assert.equal(sound.catPatch[+key.slice(3)], result);
   }
-  const rust = readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8');
-  assert(rust.includes('oscillator1_volume'));
-  assert(rust.includes('oscillator2_volume'));
-  assert(rust.includes('oscillator3_volume'));
-  assert(rust.includes('oscillator1_detune_cents'));
-  assert(rust.includes('oscillator2_detune_cents'));
-  assert(rust.includes('oscillator3_detune_cents'));
-  assert(!rust.includes('oscillator_mix'));
+  assert.equal(sound.glideMs, 800);
 });
 
-test('independent oscillator octaves default to zero, stay within -3..+3 and survive preset serialization', () => {
-  const defaults = synthView.readSynthSettings({});
-  assert.equal(defaults.oscillator1Octave, 0);
-  assert.equal(defaults.oscillator2Octave, 0);
-  const saved = synthView.readSynthSettings({ oscillator1Octave: -3, oscillator2Octave: 2, oscillator1Volume: 35 });
-  const restored = synthView.readSynthSettings(JSON.parse(JSON.stringify(saved)));
-  assert.equal(restored.oscillator1Octave, -3);
-  assert.equal(restored.oscillator2Octave, 2);
-  assert.equal(restored.oscillator1Volume, 35);
-  assert.equal(synthView.readSynthSettings({ oscillator1Octave: -9, oscillator2Octave: 9 }).oscillator1Octave, -3);
-  assert.equal(synthView.readSynthSettings({ oscillator1Octave: 1.7 }).oscillator1Octave, 2);
-  const markup = synthView.createSynthModuleMarkup(saved);
-  assert.match(markup, /synth-card--octaves[\s\S]*?data-synth-parameter="glideMs"/);
-  const buttons = [...markup.matchAll(/<button[^>]*data-synth-octave="([^"]+)"[^>]*data-synth-octave-direction="(-?1)"[^>]*>/g)];
-  assert.equal(buttons.length, 6);
-  assert.match(buttons[0][0], /disabled/);
-  assert.doesNotMatch(buttons[1][0], /disabled/);
-  assert.match(markup, /data-synth-octave-value="oscillator2Octave">\+2/);
+test('editing one envelope only changes its own graph', () => {
+  const editor = new Window().document.createElement('div');
+  const sound = synthView.factorySynthPreset(1);
+  editor.innerHTML = synthView.createSynthModuleMarkup(sound);
+  const [amp, filter] = editor.querySelectorAll('[data-cat-envelope]');
+  const ampBefore = amp.getAttribute('points'), filterBefore = filter.getAttribute('points');
+  synthView.setSynthEnvelopeValue(sound, 'holdMs', 950);
+  synthView.updateSynthEnvelopeGraph(editor, sound);
+  assert.notEqual(amp.getAttribute('points'), ampBefore);
+  assert.equal(filter.getAttribute('points'), filterBefore);
 });
 
-test('actual octave handler updates only the requested oscillator and persists without rebuilding the modal', () => {
-  const source = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
-  const ast = ts.createSourceFile('PlayerScreen.ts', source, ts.ScriptTarget.Latest, true);
-  const player = ast.statements.find((node) => ts.isClassDeclaration(node) && node.name?.text === 'PlayerScreen');
-  const method = player.members.find((node) => ts.isMethodDeclaration(node) && node.name?.getText(ast) === 'shiftSynthOctave');
-  const context = { exports: {}, readSynthSettings: synthView.readSynthSettings };
-  vm.runInNewContext(ts.transpileModule(`export class Handler { ${method.getText(ast)} }`, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText, context);
-  const handler = new context.exports.Handler();
-  const module = { settings: { synth: synthView.readSynthSettings({ oscillator2Octave: -2 }) } };
-  handler.getActivePresetState = () => ({ modules: [...Array(7), module] });
-  let changes = 0;
-  handler.markPlayerStateChanged = () => changes++;
-  const output = {};
-  const buttons = [-1, 1].map((direction) => ({
-    dataset: { synthOctaveDirection: String(direction) },
-    attributes: {}, selected: false,
-    classList: { toggle(_name, selected) { buttons[direction < 0 ? 0 : 1].selected = selected; } },
-    setAttribute(name, value) { this.attributes[name] = value; },
-  }));
-  const modal = { querySelector: () => output, querySelectorAll: () => buttons };
-  for (let i = 0; i < 4; ++i) handler.shiftSynthOctave(modal, 'oscillator1Octave', 1);
-  assert.equal(module.settings.synth.oscillator1Octave, 3);
-  assert.equal(module.settings.synth.oscillator2Octave, -2);
-  assert.equal(output.textContent, '+3');
-  assert.equal(buttons[1].disabled, true);
-  assert.equal(buttons[1].selected, true);
-  assert.equal(buttons[0].selected, false);
-  assert.equal(changes, 3);
-  for (let i = 0; i < 7; ++i) handler.shiftSynthOctave(modal, 'oscillator1Octave', -1);
-  assert.equal(module.settings.synth.oscillator1Octave, -3);
-  assert.equal(buttons[0].disabled, true);
-  assert.equal(buttons[0].selected, true);
-  assert.equal(buttons[1].selected, false);
-  assert.equal(changes, 9);
-  for (let i = 0; i < 3; ++i) handler.shiftSynthOctave(modal, 'oscillator1Octave', 1);
-  assert.equal(module.settings.synth.oscillator1Octave, 0);
-  assert.equal(buttons[0].selected, false);
-  assert.equal(buttons[1].selected, false);
-  assert.equal(buttons[0].attributes['aria-pressed'], 'false');
-  assert.equal(buttons[1].attributes['aria-pressed'], 'false');
-});
-
-test('all platform bridges forward independent octaves to the native DSP', () => {
-  for (const path of [
-    '../src/platform/native/HookKeysNative.ts', '../src/features/player/PlayerScreen.ts',
-    '../native-engine/include/hook_keys/AnalogSynthModule.hpp', '../src-tauri/src/native_engine_bridge.cpp',
-    '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
-    '../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java',
-    '../ios/App/App/HookKeysNativeEngine.h', '../ios/App/App/HookKeysNativeEngine.mm',
-  ]) {
-    const source = readFileSync(new URL(path, import.meta.url), 'utf8');
-    assert(source.includes('oscillator1Octave'), path);
-    assert(source.includes('oscillator2Octave'), path);
-    assert(source.includes('oscillator3Octave'), path);
+test('eight editable factory patches match the bank without mutating its source', () => {
+  assert.equal(synthView.SYNTH_PRESET_COUNT, 8);
+  for (const [i, preset] of catCatalog.presets.entries()) {
+    const sound = synthView.factorySynthPreset(i + 1);
+    assert.deepEqual(Array.from(sound.catPatch), preset.values);
+    assert.equal(sound.holdMs, preset.holdMs);
+    sound.catPatch[1] = -1;
+    assert.equal(synthView.factorySynthPreset(i + 1).catPatch[1], preset.values[1]);
   }
-  const rust = readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8');
-  assert.match(rust, /config\.oscillator1_octave,\s*config\.oscillator2_octave,\s*config\.oscillator3_octave,/);
 });
 
-test('Synth layout gives controls natural height and keeps presets and footer outside the inner scroll', () => {
-  const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
-  assert.match(css, /\.synth-editor__header\s*\{[^}]*display: grid;[^}]*min-width: 0;/);
-  assert.match(css, /data-synth-oscillator-tab="1"\]:not\(\.is-selected\)[\s\S]*?--button-border: var\(--gold-border\)/);
-  assert.match(css, /data-synth-oscillator-tab="2"\]:not\(\.is-selected\)[\s\S]*?#ff73c8/);
-  assert.match(css, /data-synth-oscillator-tab="3"\]:not\(\.is-selected\)[\s\S]*?#59b9ff/);
-  assert.match(css, /data-synth-oscillator-tab\]\.is-selected[\s\S]*?--button-border:\s*#fff/);
-  assert.doesNotMatch(css, /\.synth-editor__header-controls\s*\{[^}]*width: (?:84|88)%;/);
-  assert.match(css, /grid-template-rows: repeat\(3, max-content\);/);
-  assert.match(css, /grid-template-rows: max-content repeat\(3, minmax\(var\(--synth-row-min-height\), 1fr\)\) minmax\(max-content, 1fr\);/);
-  assert.match(css, /\.player-modal--module-synth \.synth-editor__grid\s*\{[^}]*overflow-y: auto;/);
-  assert.match(css, /@media \(orientation: landscape\) and \(min-width: 560px\)\s*\{\s*\.player-modal--module-synth \.synth-editor__grid\s*\{\s*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);/);
+test('a previous synth bank is replaced once across active sound, slots and button appearance', () => {
+  const old = { synth: synthView.factorySynthPreset(7), synthPresets: [], synthActivePreset: 7,
+    synthPresetNames: ['Old sound'], synthPresetColors: [7], outputRoute: '3+4' };
+  const settings = { ...old };
+  synthView.restoreSynthBank(settings, old);
+  assert.deepEqual(Array.from(settings.synth.catPatch), catCatalog.presets[0].values);
+  assert.deepEqual(Array.from(settings.synthPresetNames), catCatalog.presets.map(p => p.name));
+  assert.deepEqual(Array.from(settings.synthPresetColors), catCatalog.presets.map(p => p.color));
+  assert.deepEqual(Array.from(settings.synthPresets, p => Array.from(p.catPatch)), catCatalog.presets.map(p => p.values));
+  assert.equal(settings.synthActivePreset, 1);
+  assert.equal(settings.outputRoute, '3+4');
+  settings.synthPresetNames[2] = 'Meu lead';
+  settings.synth = synthView.factorySynthPreset(3);
+  settings.synthActivePreset = 3;
+  const next = { ...settings };
+  synthView.restoreSynthBank(next, settings);
+  assert.equal(next.synthPresetNames[2], 'Meu lead');
+  assert.equal(next.synthActivePreset, 3);
+  assert.deepEqual(Array.from(next.synth.catPatch), catCatalog.presets[2].values);
 });
 
-test('OCT active sign is restored in markup and remains green even at -3/+3 limits', () => {
-  for (const value of [-3, -1, 0, 1, 3]) {
-    const markup = synthView.createSynthModuleMarkup({ oscillator1Octave: value });
-    const buttons = [...markup.matchAll(/<button[^>]*data-synth-octave="oscillator1Octave"[^>]*>/g)].map(([button]) => button);
-    assert.equal(/aria-pressed="true"/.test(buttons[0]), value < 0);
-    assert.equal(/aria-pressed="true"/.test(buttons[1]), value > 0);
-    assert.equal(/class="is-selected"/.test(buttons[0]), value < 0);
-    assert.equal(/class="is-selected"/.test(buttons[1]), value > 0);
-  }
-  const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
-  assert.match(css, /\.synth-octave-row button\[data-synth-octave\]\.is-selected:disabled\s*\{[^}]*--button-color-a: var\(--module-button-green-a\) !important;[^}]*color: #f1fff6 !important;/);
-});
-
-test('the five factory Synth presets match the sounds configured in the app', () => {
-  const presets = synthView.FACTORY_SYNTH_PRESETS;
-  assert.equal(presets.length, synthView.SYNTH_PRESET_COUNT);
-  assert.equal(synthView.SYNTH_PRESET_COUNT, 5);
-  const pick = (preset, keys) => Object.fromEntries(keys.map((key) => [key, preset[key]]));
-  const keys = ['oscillator1', 'oscillator2', 'oscillator1Enabled', 'oscillator2Enabled', 'voiceMode', 'legato',
-    'oscillator1Volume', 'oscillator2Volume', 'oscillator1DetuneCents', 'oscillator2DetuneCents', 'oscillator3DetuneCents', 'attackMs', 'holdMs', 'decayMs', 'releaseMs',
-    'filterCutoffHz', 'filterResonance', 'filterEnvelope', 'lfoTarget', 'lfoRateHz', 'lfoDepth',
-    'glideMs', 'glideSync', 'oscillator1Octave', 'oscillator2Octave'];
-  const expected = [
-    ['sine', 'sine', true, true, 'poly', false, 89, 60, 0, 0, 0, 8, 15000, 25000, 85, 20000, 0, 100, 'pitch', 6.85, 0, 205, false, 0, 1],
-    ['saw', 'saw', true, true, 'poly', false, 89, 60, 0, 0, 0, 8, 15000, 25000, 85, 49.09, 0, 100, 'pitch', 6.85, 0, 205, false, 0, 0],
-    ['sine', 'sine', true, true, 'mono', true, 100, 100, 0, 0, 0, 0, 15000, 25000, 25, 20000, 18, 24, 'pitch', 6.85, 0, 0, false, 0, 1],
-    ['saw', 'saw', true, true, 'poly', false, 100, 100, 0, 0, 0, 0, 15000, 25000, 49, 308.3, 31, 14, 'filter', 6.85, 0, 129, false, 0, 0],
-    ['sine', 'square', true, false, 'mono', true, 100, 100, 0, 0, 0, 0, 15000, 25000, 47, 20000, 0, 24, 'pitch', 6.85, 0, 0, false, 0, 0],
-  ];
-  expected.forEach((values, index) => {
-    assert.equal(JSON.stringify(pick(presets[index], keys)), JSON.stringify(Object.fromEntries(keys.map((key, i) => [key, values[i]]))),
-      `Preset ${index + 1} de fábrica`);
-    // O preset tem de sobreviver intacto a um salvamento/restauração.
-    assert.equal(JSON.stringify(synthView.readSynthSettings(JSON.parse(JSON.stringify(presets[index])))), JSON.stringify(presets[index]));
-  });
-  // Volumes da tela: -3.5 dB e -13.5 dB.
-  const volume = createRange('oscillator1Volume', 0, 100);
-  for (const [position, formatted] of [[89, '-3.5 dB'], [60, '-13.5 dB']]) {
-    volume.input.value = String(position);
-    synthView.updateSynthRangeOutput(volume.input);
-    assert.equal(volume.output.value, formatted);
-  }
-  const copy = synthView.factorySynthPreset(4);
-  copy.releaseMs = 1;
-  assert.equal(presets[3].releaseMs, 49, 'factorySynthPreset returns an editable copy');
-});
-
-test('Param 1-7 has Limite Velocity beside Cutoff; the Synth has one limit per oscillator', () => {
+test('Velocity limit remains in Config beside Cutoff for timbres and Synth', () => {
   const markup = settingsView.createModuleSettingsMarkup([], [], null, { velocityLimit: 100 }, 120, 2, '1+2');
   assert.match(markup, /module-envelope-grid[\s\S]*?data-module-cutoff[\s\S]*?data-module-velocity-limit-card/,
     'Limite Velocity fica na página Envelope, logo depois do Cutoff');
@@ -781,24 +653,37 @@ test('Param 1-7 has Limite Velocity beside Cutoff; the Synth has one limit per o
   assert.match(markup, /value="100"\s+data-module-velocity-limit/);
   assert.match(settingsView.createModuleSettingsMarkup([], [], null, {}, 120, 2, '1+2'), /value="127"\s+data-module-velocity-limit/, 'Limite Velocity nasce em 127');
   const synthParam = settingsView.createModuleSettingsMarkup([], [], null, {}, 120, 2, '1+2', 'synth');
-  assert.doesNotMatch(synthParam, /data-module-velocity-limit/, 'o Param do Synth não tem Limite Velocity');
-  const synth = synthView.createSynthModuleMarkup({ oscillator2VelocityLimit: 90 });
-  assert.match(synth, /value="127"\s+data-synth-parameter="oscillator1VelocityLimit"/);
-  assert.match(synth, /value="90"\s+data-synth-parameter="oscillator2VelocityLimit"/);
-  assert.match(synth, /value="127"\s+data-synth-parameter="oscillator3VelocityLimit"/);
-  const saved = synthView.readSynthSettings({ oscillator1VelocityLimit: 300, oscillator2VelocityLimit: 64 });
-  assert.equal(saved.oscillator1VelocityLimit, 127);
-  assert.equal(saved.oscillator2VelocityLimit, 64);
-  for (const preset of synthView.FACTORY_SYNTH_PRESETS) {
-    assert.equal(preset.oscillator1VelocityLimit, 127);
-    assert.equal(preset.oscillator2VelocityLimit, 127);
-    assert.equal(preset.oscillator3VelocityLimit, 127);
+  assert.match(synthParam, /data-module-velocity-limit/);
+  assert.match(synthParam, /data-module-settings-page="general"[^>]*class="is-selected"/);
+  assert.doesNotMatch(synthParam, /data-module-sustain|data-module-settings-page="envelope"/);
+  const normalModule = settingsView.createModuleSettingsMarkup(
+    [], [], null, {}, 120, 2, '1+2', 'chorus', 'envelope');
+  assert.doesNotMatch(normalModule, /data-module-settings-mode|is-default-mode/);
+  assert.match(normalModule, /data-module-setting-action="open-polyphony"/);
+});
+
+test('Bronze Synth alterna só os osciladores e mantém os parâmetros comuns no lugar', () => {
+  const editor = new Window().document.createElement('div');
+  editor.innerHTML = synthView.createSynthModuleMarkup({}, [], 3, 120, [], 2);
+  assert.equal(synthView.SYNTH_NAME, 'Bronze Synth');
+  assert.deepEqual(Array.from(editor.querySelectorAll('[data-synth-page]'), b => b.textContent), ['OSC 1', 'OSC 2', 'OSC 3']);
+  assert.equal(editor.querySelector('[aria-current="page"]').dataset.synthPage, '2');
+  const common = [...editor.querySelectorAll('.cat-section h3')].map(title => title.parentElement);
+  assert.equal(common.length, 5);
+  const filter = common[0].querySelector('[data-synth-parameter]');
+  filter.value = '351';
+  for (let i = 0; i < 3; i++) {
+    assert.equal(synthView.selectSynthPage(editor, i), true);
+    assert.ok(common.every(section => editor.contains(section) && !section.closest('[hidden]')));
+    assert.equal(common[0].querySelector('[data-synth-parameter]'), filter);
+    assert.equal(filter.value, '351');
+    const sections = editor.querySelectorAll('[data-synth-section]:not([hidden])');
+    assert.equal(sections.length, 1);
+    assert.equal(sections[0].dataset.synthSection, String(i));
+    assert.equal(sections[0].id, editor.querySelector('[aria-current="page"]').getAttribute('aria-controls'));
+    assert.equal(editor.querySelector('[data-synth-preset][aria-pressed="true"]').dataset.synthPreset, '3');
   }
-  const defaultParam = settingsView.createModuleSettingsMarkup(
-    [], [], null, {}, 120, 2, '1+2', 'chorus', 'envelope', 'default');
-  assert.match(defaultParam, /data-module-settings-mode="default" aria-pressed="true"/);
-  assert.match(defaultParam, /data-module-settings-mode="user" aria-pressed="false"/);
-  assert.match(defaultParam, /module-settings-panel[^>]*is-default-mode/);
-  const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
-  assert.match(css, /\.module-settings-panel\.is-default-mode :is\([\s\S]*?filter: grayscale\(1\) brightness\(\.58\);/);
+  for (const invalid of [-1, 3, 99]) assert.equal(synthView.selectSynthPage(editor, invalid), false);
+  editor.innerHTML = synthView.createSynthModuleMarkup({}, [], 1, 120, [], 7);
+  assert.equal(editor.querySelector('[aria-current="page"]').dataset.synthPage, '0');
 });

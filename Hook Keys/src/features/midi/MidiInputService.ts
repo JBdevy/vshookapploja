@@ -23,6 +23,14 @@ export interface MidiControlChangeInput {
 
 type MidiNoteHandler = (input: MidiNoteInput) => void;
 type MidiControlChangeHandler = (input: MidiControlChangeInput) => void;
+export interface MidiProgramChangeInput {
+  channel: number;
+  inputId: string;
+  program: number;
+  bankMSB?: number;
+  bankLSB?: number;
+}
+
 export interface MidiPitchBendInput {
   channel: number;
   inputId: string | null;
@@ -60,8 +68,8 @@ export class MidiInputService {
   private access: MIDIAccess | null = null;
   private accessRequest: Promise<boolean> | null = null;
   private selectedInputIds = new Set<string>();
+  private readonly channelOneBanks = new Map<string, { msb?: number; lsb?: number }>();
   private selectedInputOrder: (string | null)[] = [null, null, null];
-  private compatibilityMode = false;
   private nativeDevices: NativeMidiDevice[] = [];
   private nativeRefreshTimer: number | null = null;
 
@@ -96,6 +104,11 @@ export class MidiInputService {
     });
   };
 
+  private readonly handleNativeProgramChange = (event: Event) => {
+    const detail = (event as CustomEvent<{ channel: number; inputId: string; program: number }>).detail;
+    if (detail) this.emitProgramChange(detail.channel, detail.inputId, detail.program);
+  };
+
   private readonly handleNativePitchBend = (event: Event) => {
     const detail = (event as CustomEvent<NativeMidiControlChangeDetail>).detail;
     if (!detail || !Number.isFinite(detail.value)) return;
@@ -112,12 +125,14 @@ export class MidiInputService {
     private readonly onControlChange: MidiControlChangeHandler = () => {},
     private readonly onDevicesChanged: () => void = () => {},
     private readonly onPitchBend: (input: MidiPitchBendInput) => void = () => {},
+    private readonly onProgramChange: (input: MidiProgramChangeInput) => void = () => {},
   ) {}
 
   mount(): void {
     window.addEventListener('hookkeys:native-midi-note', this.handleNativeNote);
     window.addEventListener('hookkeys:native-midi-control-change', this.handleNativeControlChange);
     window.addEventListener('hookkeys:native-midi-pitch-bend', this.handleNativePitchBend);
+    window.addEventListener('hookkeys:native-midi-program-change', this.handleNativeProgramChange);
     window.addEventListener('hookkeys:native-midi-devices-changed', this.handleNativeDevicesChanged);
     if (hookKeysNative.isAvailable()) {
       void this.requestAccess();
@@ -136,6 +151,7 @@ export class MidiInputService {
     window.removeEventListener('hookkeys:native-midi-note', this.handleNativeNote);
     window.removeEventListener('hookkeys:native-midi-control-change', this.handleNativeControlChange);
     window.removeEventListener('hookkeys:native-midi-pitch-bend', this.handleNativePitchBend);
+    window.removeEventListener('hookkeys:native-midi-program-change', this.handleNativeProgramChange);
     window.removeEventListener('hookkeys:native-midi-devices-changed', this.handleNativeDevicesChanged);
     if (this.access) {
       this.access.onstatechange = null;
@@ -143,6 +159,7 @@ export class MidiInputService {
         input.onmidimessage = null;
       });
     }
+    this.channelOneBanks.clear();
     this.access = null;
     this.accessRequest = null;
     if (this.nativeRefreshTimer !== null) window.clearInterval(this.nativeRefreshTimer);
@@ -177,7 +194,10 @@ export class MidiInputService {
       .then((access) => {
         this.access = access;
         this.connectInputs();
-        access.onstatechange = () => this.connectInputs();
+        access.onstatechange = (event) => {
+          if (event.port?.state === 'disconnected') this.channelOneBanks.delete(event.port.id);
+          this.connectInputs();
+        };
         return true;
       })
       .catch(() => false)
@@ -198,6 +218,16 @@ export class MidiInputService {
     inputId: string | null = null,
   ): void {
     this.emitControlChange({ channel, controller, inputId, value });
+  }
+
+  mappingDeviceKey(inputId: string | null): string | null {
+    if (inputId === null || !/^\d+$/.test(inputId)) return inputId;
+    // Android may assign a different numeric ID after reconnecting a USB keyboard.
+    const device = this.nativeDevices.find(entry => entry.id === inputId);
+    if (device?.name && !this.nativeDevices.some(entry => entry.id !== inputId && entry.name === device.name)) {
+      return `usb:${device.name}`;
+    }
+    return inputId;
   }
 
   getInputDevices(): MidiInputDevice[] {
@@ -222,12 +252,11 @@ export class MidiInputService {
     this.selectedInputIds = new Set(
       this.selectedInputOrder.filter((id): id is string => id !== null),
     );
+    for (const id of this.channelOneBanks.keys()) {
+      if (!this.selectedInputIds.has(id)) this.channelOneBanks.delete(id);
+    }
     this.connectInputs();
     if (hookKeysNative.isAvailable()) void hookKeysNative.setMidiInputs(this.selectedInputOrder);
-  }
-
-  setCompatibilityMode(enabled: boolean): void {
-    this.compatibilityMode = enabled;
   }
 
   private connectInputs(): void {
@@ -244,6 +273,9 @@ export class MidiInputService {
     const nextKey = devices.map(({ id, name }) => `${id}\u0000${name}`).join('\u0001');
     this.nativeDevices = devices;
     if (previousKey === nextKey) return;
+    for (const id of this.channelOneBanks.keys()) {
+      if (!devices.some(device => device.id === id)) this.channelOneBanks.delete(id);
+    }
     if (reconnectSelection) await hookKeysNative.setMidiInputs(this.selectedInputOrder);
     this.onDevicesChanged();
   }
@@ -252,8 +284,13 @@ export class MidiInputService {
     const status = data[0];
     const data1 = data[1];
     const data2 = data[2];
-    if (status === undefined || data1 === undefined || data2 === undefined) return;
+    if (status === undefined || data1 === undefined) return;
     const messageType = status & 0xf0;
+    if (messageType === 0xc0) {
+      this.emitProgramChange((status & 0x0f) + 1, inputId, data1);
+      return;
+    }
+    if (data2 === undefined) return;
     if (messageType === 0xe0) {
       this.emitPitchBend({ channel: (status & 0x0f) + 1, inputId, value: (data1 & 0x7f) | ((data2 & 0x7f) << 7) });
       return;
@@ -286,18 +323,20 @@ export class MidiInputService {
       inputId: input.inputId,
       value: Math.min(127, Math.max(0, Math.round(input.value))),
     };
-    if (this.compatibilityMode) {
-      if (normalized.controller === 91) {
-        // Reverb 1..16 use the contiguous free CC102..117 range. The original
-        // CC91 never reaches the module's reverb send in compatibility mode.
-        if (normalized.value >= 1 && normalized.value <= 16) {
-          this.onControlChange({ ...normalized, controller: 101 + normalized.value, value: 127 });
-        }
-        return;
-      }
-      if ([0, 6, 7, 10, 16, 32, 100, 101].includes(normalized.controller)) return;
+    if (normalized.channel === 1 && normalized.inputId && this.selectedInputIds.has(normalized.inputId)
+        && (normalized.controller === 0 || normalized.controller === 32)) {
+      const bank = this.channelOneBanks.get(normalized.inputId) ?? {};
+      if (normalized.controller === 0) bank.msb = normalized.value;
+      else bank.lsb = normalized.value;
+      this.channelOneBanks.set(normalized.inputId, bank);
     }
     this.onControlChange(normalized);
+  }
+
+  private emitProgramChange(channel: number, inputId: string, program: number): void {
+    if (!this.selectedInputIds.has(inputId) || !Number.isInteger(program) || program < 0 || program > 127) return;
+    const bank = channel === 1 ? this.channelOneBanks.get(inputId) : undefined;
+    this.onProgramChange({ channel, inputId, program, bankMSB: bank?.msb, bankLSB: bank?.lsb });
   }
 
   private emitPitchBend(input: MidiPitchBendInput): void {

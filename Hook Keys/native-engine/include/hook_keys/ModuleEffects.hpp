@@ -12,6 +12,8 @@
 
 namespace hook_keys {
 
+class EqSpectrum;
+
 struct ModuleProcessorLevels final {
   float compressorInput = 0.0f;
   float compressorOutput = 0.0f;
@@ -41,7 +43,7 @@ public:
   void triggerTranceGate() noexcept;
   ModuleProcessorLevels process(
       float* left, float* right, std::size_t frames,
-      bool captureCompressorLevels = false) noexcept;
+      bool captureCompressorLevels = false, EqSpectrum* spectrum = nullptr) noexcept;
   [[nodiscard]] bool requiresSilentProcessing() const noexcept {
     // Delay e Reverb continuam para renderizar a cauda. Vibes continua para
     // manter o ruído de superfície do vinil mesmo entre uma nota e outra.
@@ -100,6 +102,11 @@ private:
     float attackCoefficient = 0.0f;
     float releaseCoefficient = 0.0f;
     float outputGain = 1.0f;
+    float currentOutputGain = 1.0f;
+    float currentMix = 1.0f;
+    float currentThresholdDb = 0.0f;
+    float currentSlope = 0.0f;
+    float controlSmoothing = 0.0f;
     // Abaixo do threshold o ganho e so o de saida: pula log10/pow por amostra.
     float thresholdLinear = 1.0f;
 
@@ -128,6 +135,8 @@ private:
     // dentro do callback e sem repetir ecos velhos.
     std::size_t freshSamples = 0;
     float currentDelaySamples = 1.0f;
+    float currentMix = 0.0f;
+    float currentFeedback = 0.0f;
 
     void prepare(double nextSampleRate);
     bool prepareLines() noexcept;
@@ -232,6 +241,9 @@ private:
     std::array<float, kDisplacementSize> hornDisplacement{};
     std::array<float, kDisplacementSize> drumDisplacement{};
     float micDistanceSamples = 0.0f;
+    float hornBodyCoefficient = 0.0f;
+    float organCrossoverCoefficient = 0.0f;
+    std::array<std::array<float, 2>, 2> organCrossoverState{};
     float hornReflectionSamples = 0.0f;
     float drumReflectionSamples = 0.0f;
     std::size_t writeIndex = 0;
@@ -243,6 +255,7 @@ private:
     // é pesado e faz o contrário (setBfree: 0,161/0,321 s e 4,127/1,371 s).
     float hornAccSmoothing = 0.0f;
     float hornDecSmoothing = 0.0f;
+    float hornBrakeSmoothing = 0.0f;
     float drumAccSmoothing = 0.0f;
     float drumDecSmoothing = 0.0f;
     // Crossover Linkwitz-Riley de 4ª ordem em 800 Hz (dois Butterworth em série).
@@ -265,6 +278,10 @@ private:
   // Chorus: uma linha de atraso por lado, com os dois LFOs em quadratura para
   // o som abrir no estéreo.
   struct Chorus final {
+    bool initialized = false;
+    float currentMix = 0.0f;
+    float currentDepth = 0.0f;
+    float controlSmoothing = 0.0f;
     double sampleRate = 48000.0;
     std::array<std::vector<float>, 2> buffers;
     std::size_t writeIndex = 0;

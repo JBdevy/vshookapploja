@@ -1,3 +1,4 @@
+import { mobilePlayer, moduleNumbers, moduleIndices, presetColumns as PRESETS_PER_ROW, presetCount as PRESET_COUNT } from './PlayerLayout';
 import type { HookKeysAccount } from '../auth/types';
 import {
   createGlideCardMarkup,
@@ -29,6 +30,7 @@ import { createModuleFaderMarkup, formatFaderDb, MODULE_FADER_MAX_DB, MODULE_FAD
 import {
   createAudioSettingsMarkup,
   createAppSettingsMarkup,
+  type PresetCompatibilityMode,
   createMidiSettingsMarkup,
   DEFAULT_BUFFER_SIZE,
   DEFAULT_SAMPLE_RATE,
@@ -51,12 +53,13 @@ import {
 import {
   createSoundCategoryContentMarkup,
   createSoundSelectionMarkup,
+  USER_SOUNDFONT_COLOR,
   type SoundCategoryId,
 } from './SoundSelectionView';
 import { isSoundCategoryId } from '../sound-library/SoundCategories';
 import { SoundLibraryStore } from '../sound-library/SoundLibraryStore';
-import { SoundCatalog, type FixedSoundDefinition, type PerformanceAssetDefinition, type SoundCatalogPayload } from '../sound-library/SoundCatalog';
-import { SoundCatalogCache } from '../sound-library/SoundCatalogCache';
+import { SoundCatalog, type FixedSoundDefinition, type PerformanceAssetDefinition } from '../sound-library/SoundCatalog';
+import { bundledSoundCatalog } from '../sound-library/BundledSoundCatalog';
 import { HttpSoundAssetGateway } from '../sound-library/SoundAssetGateway';
 import { SoundLibraryEngine } from '../sound-library/SoundLibraryEngine';
 import { PresetBackupPlanner, type MissingUserSoundfont } from '../sound-library/PresetBackupPlanner';
@@ -70,7 +73,7 @@ import {
 import { openOnScreenAccentOptions } from '../../shared/ui/OnScreenKeyboard';
 import {
   createEqCurve,
-  createEqShadowPath,
+  createEqShapeControl,
   cutoffFrequencyFromRatio,
   createModuleEqMarkup,
   createModuleModulationCardMarkup,
@@ -80,19 +83,20 @@ import {
   isModuleSettingsPage,
   moduleSettingsPagePower,
   moduleSettingsPages,
+  modulePolyphony,
   createFilterVelocityCutoffMarkup,
   DEFAULT_FILTER_VELOCITY_CUTOFF_HZ,
   filterVelocityEnginePoints,
   readFilterVelocityCutoffHz,
   readFilterVelocityEnabled,
   updateFilterVelocityPowerMarkup,
+  eqSpectrumPath,
   eqFrequencyFromRatio,
   eqGainFromRatio,
   eqXFromFrequency,
   eqYFromGain,
   formatEqFrequency,
   formatEqGain,
-  formatEqCutSlope,
   formatCutoffFrequency,
   formatEnvelopeTime,
   isAllowedEqBandType,
@@ -118,7 +122,6 @@ import {
   type ModuleEqBand,
   type ModuleEnvelopeParameter,
   type ModuleModulationMode,
-  type ModuleSettingsMode,
   type ModuleSettingsPage,
 } from './ModuleSettingsView';
 import {
@@ -204,6 +207,7 @@ import {
   type AudioOutputDevice,
 } from '../audio/AudioOutputService';
 import { hookKeysNative } from '../../platform/native/HookKeysNative';
+import { backupSoundIDs, portableBackupName, readPortableBackup, restoreAvailablePresets, writePortableBackup } from '../account/PortablePlayerBackup';
 import { isDesktopRuntime } from '../../platform/runtime';
 import { Capacitor } from '@capacitor/core';
 import { ApiError } from '../../shared/api/ApiError';
@@ -220,21 +224,29 @@ import { performanceNotesLabel } from './PerformanceChordDisplay';
 import {
   createOrganMarkup, ORGAN_DRAWBAR_MAX, ORGAN_DRAWBARS, readOrganSettings,
 } from './OrganView';
+import moduleFactory from '../../../assets/ModuleFactory.json';
 import { createTranceGateMarkup, readTranceGateSettings, tranceGateStepBeats } from './TranceGateView';
 import {
   createSynthModuleMarkup,
-  FACTORY_SYNTH_PRESETS,
+  createSynthPresetAppearance,
+  readSynthPresetColors,
+  updateSynthPresetPreview,
+  selectSynthPage,
+  SYNTH_NAME,
+  factorySynthBankSettings,
+  restoreSynthBank,
   factorySynthPreset,
-  formatOscillatorVolume,
-  oscillatorVolumeGain,
+  formatSynthValue,
+  patchValueAtProgress,
   readSynthSettings,
+  synthFactoryNames,
   SYNTH_PRESET_COUNT,
-  synthLfoTargetIndex,
-  synthOscillatorIndex,
   updateSynthRangeOutput,
-  type SynthLfoTarget,
+  updateSynthEnvelopeGraph,
+  writeSynthParameter,
+  synthEnvelope,
+  setSynthEnvelopeValue,
   type SynthModuleSettings,
-  type SynthOscillator,
 } from './SynthModuleView';
 import {
   ARPEGGIATOR_MODES,
@@ -256,27 +268,49 @@ import {
 } from './PatternPlaybackController';
 
 type LogoutCallback = () => Promise<void>;
-type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'sound-selection' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'preset-paste-confirm' | 'module-config-copy-confirm';
+type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'sound-selection' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm';
 type BankId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
-type FaderBehaviorMode = 'default' | 'master' | 'bank2';
+const faderModeLabels = { default: 'Default', master: 'Master', bank2: 'Remap 1', remap2: 'Remap 2' } as const;
+type FaderBehaviorMode = keyof typeof faderModeLabels;
+
+function isFaderBehaviorMode(value: unknown): value is FaderBehaviorMode {
+  return typeof value === 'string' && Object.hasOwn(faderModeLabels, value);
+}
 type PlayerView = 'bank' | 'pads-effects';
 
 function faderModeUsesPersistentVolumes(mode: FaderBehaviorMode): boolean {
-  return mode === 'master';
+  return mode === 'master' || mode === 'remap2';
 }
 
 function faderModeUsesPresetMappings(mode: FaderBehaviorMode): boolean {
-  return mode === 'bank2';
+  return mode === 'bank2' || mode === 'remap2';
 }
 
 function faderModeLabel(mode: FaderBehaviorMode): string {
-  return mode === 'master' ? 'Master' : mode === 'bank2' ? 'Bank' : 'Default';
+  return faderModeLabels[mode];
+}
+
+function bankModeOptions(mode: FaderBehaviorMode): string {
+  return Object.entries(faderModeLabels).map(([option, label]) =>
+    `<button type="button" role="radio" data-bank-fader-mode="${option}" aria-checked="${mode === option}"
+      class="${mode === option ? 'is-selected' : ''}">${label}</button>`
+  ).join('');
 }
 
 interface ModalRoute {
   kind: ModalKind;
   moduleNumber: number | null;
   trigger: HTMLElement;
+  draft?: { field: string; value: string; bankAdvanced: boolean };
+  learnDraft?: { target: CcLearnTarget; controller: number | null; source: CcSource | null;
+    options: CcMappingOptions; endpoint: 'minimum' | 'maximum' };
+}
+
+interface PresetFaderMapping {
+  module: number;
+  cc: number;
+  options?: CcMappingOptions;
+  source?: CcSource;
 }
 
 interface BankState {
@@ -307,8 +341,6 @@ interface ModulePresetState {
   timbreColor: string | null;
   volumeDb: number;
   settings: Record<string, unknown>;
-  settingsMode: ModuleSettingsMode;
-  userSettings: Record<string, unknown> | null;
 }
 
 type NoteRangeBound = 'low' | 'high';
@@ -365,6 +397,11 @@ interface EqBandDrag {
   moduleNumber: number;
   plot: HTMLElement;
   pointerId: number;
+  offsetX: number;
+  offsetY: number;
+  qualityPointer: number | null;
+  lastQualityY: number;
+  adjustingQuality: boolean;
 }
 
 interface KnobDrag {
@@ -396,6 +433,15 @@ type CcLearnTarget =
   | { kind: 'bank-step'; direction: -1 | 1 }
   | { kind: 'pad'; bank: PadBankId; note: string }
   | { kind: 'effect'; bank: EffectBankId; effectNumber: number };
+
+interface CcSource {
+  channel: number;
+  device: string | null;
+}
+
+function matchingCcSources(first?: CcSource | null, second?: CcSource | null): boolean {
+  return !first || !second || (first.channel === second.channel && first.device === second.device);
+}
 
 interface CcMappingOptions {
   inverted: boolean;
@@ -456,27 +502,9 @@ function formatCcLimit(target: CcLearnTarget, limitPercent: number): string {
   if (control.startsWith('organ:drawbar:')) return String(Math.round(ORGAN_DRAWBAR_MAX * progress));
 
   if (control.startsWith('synth:')) {
-    const parameter = control.slice('synth:'.length);
-    const ranges: Record<string, readonly [number, number]> = {
-      oscillator1Volume: [0, 100], oscillator2Volume: [0, 100], oscillator3Volume: [0, 100],
-      oscillator1DetuneCents: [-100, 100], oscillator2DetuneCents: [-100, 100], oscillator3DetuneCents: [-100, 100],
-      attackMs: [0, 15_000], holdMs: [0, 15_000], decayMs: [0, 25_000], releaseMs: [0, 25_000],
-      filterCutoffHz: [20, 20_000], filterResonance: [0, 98], filterEnvelope: [-100, 100],
-      lfoRateHz: [0.05, 30], lfoDepth: [0, 100], glideMs: [0, 5_000],
-    };
-    const range = ranges[parameter];
-    if (!range) return `${limitPercent}%`;
-    const value = parameter === 'filterCutoffHz'
-      ? 20 * (1_000 ** progress)
-      : range[0] + (range[1] - range[0]) * progress;
-    if (parameter === 'oscillator1Volume' || parameter === 'oscillator2Volume' || parameter === 'oscillator3Volume') {
-      return formatOscillatorVolume(value);
-    }
-    if (parameter.endsWith('Ms')) return formatEnvelopeTime(value);
-    if (parameter === 'filterCutoffHz') return formatCutoffFrequency(value);
-    if (parameter === 'lfoRateHz') return `${value.toFixed(2)} Hz`;
-    if (parameter.endsWith('DetuneCents')) return `${Math.round(value)} cent`;
-    return `${Math.round(value)}%`;
+    const key = control.slice(6);
+    const value = patchValueAtProgress(key, progress);
+    return value === undefined ? '' : formatSynthValue(key, value);
   }
 
   if (control.startsWith('arpeggiator:')) {
@@ -571,9 +599,6 @@ function bundledFxOneUrl(effectNumber: number): string | null {
 
 interface AccountControls {
   listDevices: () => Promise<DeviceOverviewResponse>;
-  getCompatibilityVideoUrl: () => Promise<string>;
-  getSoundCatalog: () => Promise<SoundCatalogPayload>;
-  getSoundAssetUrl: (objectKey: string, kind: 'sf2' | 'preview') => Promise<string>;
   getProfile: () => Promise<AccountProfile>;
   saveProfilePhoto: (imageDataUrl: string) => Promise<AccountProfile>;
   saveProfileName: (name: string) => Promise<AccountProfile>;
@@ -582,6 +607,7 @@ interface AccountControls {
   finishCurrentDeviceRemoval: () => Promise<void>;
 }
 
+// Storage width stays compatible with saved Organ and Synth module IDs.
 const MODULE_COUNT = 8;
 // 0..2 are physical devices, 3 is the on-screen keyboard and 4..11 are
 // generated arpeggiator inputs. 0xff is the engine's explicit "all physical
@@ -591,9 +617,6 @@ const ALL_MIDI_INPUTS = 0xff;
 // 60 é C3, portanto MIDI 21..108 aparece como A-1..C7.
 const DEFAULT_MODULE_LOW_NOTE = 21;
 const DEFAULT_MODULE_HIGH_NOTE = 108;
-// Dezesseis presets por banco, em duas fileiras de oito, nos seis bancos.
-const PRESET_COUNT = 16;
-const PRESETS_PER_ROW = 8;
 const EFFECT_PAD_MIN_DB = -60;
 // Longest a knob or button change waits before it reaches the audio engine.
 const NATIVE_SYNC_INTERVAL_MS = 24;
@@ -608,16 +631,8 @@ const MOBILE_MODULE_METER_INTERVAL_MS = 90;
 const MOBILE_LITE_MODULE_METER_INTERVAL_MS = 180;
 const EFFECT_PAD_MAX_DB = 0;
 const KNOB_FOCUS_IDLE_MS = 2_000;
-const BANK_IDS: readonly BankId[] = ['A', 'B', 'C', 'D', 'E', 'F'];
+const BANK_IDS: readonly BankId[] = mobilePlayer ? ['A', 'B', 'C', 'D'] : ['A', 'B', 'C', 'D', 'E', 'F'];
 
-function isHttpAssetReference(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' || url.protocol === 'http:';
-  } catch {
-    return false;
-  }
-}
 
 const PRESET_COLORS = [
   ['#ff453a', '#e0251d'],
@@ -636,13 +651,6 @@ const PRESET_COLORS = [
   ['#ff6347', '#dc3a25'],
   ['#ffb51b', '#df8000'],
   ['#55e268', '#28b83c'],
-] as const;
-
-const USER_SOUNDFONT_COLORS = [
-  ['#ff5b38', '#65170b'], ['#ff8a22', '#6c2c06'], ['#ffc329', '#6b4a04'], ['#a8d82e', '#384f08'],
-  ['#35d273', '#0a4f29'], ['#19c9aa', '#075147'], ['#19bfe8', '#07495f'], ['#3288ff', '#0a3269'],
-  ['#5b68ff', '#202768'], ['#8957f2', '#342168'], ['#b84ce8', '#4d1764'], ['#e649ba', '#611546'],
-  ['#ff4777', '#6c142d'], ['#ff684e', '#701f13'], ['#e89b31', '#62400d'], ['#57c957', '#174f1a'],
 ] as const;
 
 // Ordem embaralhada e estável: os cards parecem aleatórios sem trocar de cor
@@ -681,7 +689,7 @@ function ccLearnTargetLabel(target: CcLearnTarget): string {
   if (target.kind === 'module-control') return `Módulo ${target.moduleNumber} · ${target.label}`;
   if (target.kind === 'output-volume') {
     const label = target.bus === 'effects'
-      ? 'Efects'
+      ? 'Effects'
       : target.bus === 'music'
         ? 'Músicas'
         : `${target.bus[0]?.toUpperCase() ?? ''}${target.bus.slice(1)}`;
@@ -719,7 +727,7 @@ function isCcMappingKey(value: string): boolean {
   if (/^module:[1-8]$/.test(value)) return true;
   if (/^module-control:7:rotary:(slowHz|fastHz|rampSeconds|depth|mix|toggle|speed:(brake|slow|fast))$/.test(value)) return true;
   if (/^module-control:7:organ:drawbar:[0-8]$/.test(value)) return true;
-  if (/^module-control:[1-8]:(attackMs|releaseMs|holdMs|decayMs|cutoff|(compressor|reverb|delay|chorus|lofi|cutoffEnvelope):[A-Za-z]+|synth:[A-Za-z]+|arpeggiator:(octaves|gate|swing))$/.test(value)) return true;
+  if (/^module-control:[1-8]:(attackMs|releaseMs|holdMs|decayMs|cutoff|(compressor|reverb|delay|chorus|lofi|cutoffEnvelope):[A-Za-z]+|synth:(?:cat[0-9]+|holdMs)|arpeggiator:(octaves|gate|swing))$/.test(value)) return true;
   if (/^octave:[1-8]:(up|down)$/.test(value)) return true;
   if (/^power:[1-8]$/.test(value)) return true;
   if (/^solo:[1-8]$/.test(value)) return true;
@@ -728,13 +736,14 @@ function isCcMappingKey(value: string): boolean {
   if (value === 'pads:low-cutoff' || value === 'pads:high-cutoff') return true;
   if (value === 'metronome:volume' || value === 'metronome:tap' || value === 'metronome:toggle'
       || value === 'metronome:increase' || value === 'metronome:decrease') return true;
-  if (/^synth-preset:[1-5]$/.test(value)) return true;
+  if (/^synth-preset:[1-8]$/.test(value)) return true;
   if (/^pad:[AB]:(C|C#|D|D#|E|F|F#|G|G#|A|A#|B)$/.test(value)) return true;
   if (/^effect:[1-8]:([1-9]|1[0-2])$/.test(value)) return true;
   return /^preset:([1-9]|1[0-6])$/.test(value) || /^bank:[A-F]$/.test(value) || /^bank-step:(-1|1)$/.test(value);
 }
 
 function ccMappingConflictScope(key: string): string {
+  if (key.startsWith('pad:') || key.startsWith('effect:')) return 'notes';
   const bankFader = /^module-bank:([A-F]):([1-9]|1[0-6]):[1-8]$/.exec(key);
   return bankFader ? `bank-faders:${bankFader[1]}:${bankFader[2]}` : 'global';
 }
@@ -743,7 +752,7 @@ function createEffectPadStates(bank?: EffectBankId): EffectPadState[] {
   return Array.from({ length: EFFECT_COUNT }, (_, index) => ({
     active: false,
     audioFileName: null,
-    colorIndex: index % EFFECT_PAD_COLORS.length,
+    colorIndex: index % (mobilePlayer ? 8 : EFFECT_PAD_COLORS.length),
     gateRelease: 'infinite',
     name: bank === '1'
       ? bundledFxOne(index + 1)?.name ?? `Efeito ${index + 1}`
@@ -774,20 +783,20 @@ function createModuleMarkup(moduleNumber: number): string {
         type="button"
         data-action="open-module-settings"
         data-module="${moduleNumber}"
-        aria-label="Parâmetros do módulo ${moduleNumber}"
-      >Config</button>
+        aria-label="Settings · Módulo ${displayName}"
+      >Settings</button>
 
       <button
         class="player-module__sound-button"
         type="button"
         data-action="${synthModule ? 'open-synth' : organModule ? 'open-organ' : 'open-sound-selection'}"
         data-module="${moduleNumber}"
-        aria-label="${synthModule ? 'Abrir editor do Synth'
+        aria-label="${synthModule ? 'Abrir editor do ' + SYNTH_NAME
           : organModule ? 'Abrir os drawbars do Organ'
           : `Escolher timbre do módulo ${moduleNumber}. Atual: ${emptySoundName}`}"
       >
         <span class="player-module__sound-label${synthModule || organModule ? '' : ' is-empty'}">${
-          synthModule ? 'Synth' : organModule ? 'Organ' : '+'}</span>
+          synthModule ? SYNTH_NAME : organModule ? 'Organ' : '+'}</span>
       </button>
 
       <div class="player-module__control-body">
@@ -945,10 +954,13 @@ function createSoundDownloadMarkup(sound: FixedSoundDefinition | null, installed
         </div>
       ` : ''}
       ${installed ? `
-        <button class="sound-download__remove" type="button" data-modal-action="uninstall-sound">Desinstalar</button>
+        <div class="sound-download__buttons">
+          <button class="sound-download__install" type="button" data-modal-action="select-installed-sound">Selecionar</button>
+          <button class="sound-download__remove" type="button" data-modal-action="uninstall-sound">Apagar</button>
+        </div>
       ` : `
         <div class="sound-download__buttons">
-          <button class="sound-download__preview" type="button" data-modal-action="preview-sound"${sound.previewObjectKey ? '' : ' disabled'}><b aria-hidden="true">▶</b><span>Ouvir preview</span></button>
+          ${mobilePlayer ? '' : `<button class="sound-download__preview" type="button" data-modal-action="preview-sound"${sound.previewObjectKey ? '' : ' disabled'}><b aria-hidden="true">▶</b><span>Ouvir preview</span></button>`}
           <button class="sound-download__install" type="button" data-modal-action="download-sound"${sound.sf2ObjectKey && !downloading ? '' : ' disabled'}>${downloading ? 'Baixando…' : 'Baixar'}</button>
         </div>
         <div class="sound-download__progress" data-sound-download-progress aria-hidden="true"><i></i></div>
@@ -958,7 +970,7 @@ function createSoundDownloadMarkup(sound: FixedSoundDefinition | null, installed
           ? 'Arquivos ainda não publicados'
           : !sound.sf2ObjectKey
             ? 'SF2 ainda não publicado'
-            : !sound.previewObjectKey
+            : !mobilePlayer && !installed && !sound.previewObjectKey
               ? 'Preview ainda não publicado'
               : downloading
                 ? 'Baixando… acompanhe o progresso no topo da tela.'
@@ -985,7 +997,7 @@ function createPerformanceDownloadMarkup(asset: PerformanceAssetDefinition | nul
 
 function cutoffConfigTabsMarkup(active: 'velocity' | 'env-filter'): string {
   return `
-    <div class="cutoff-config-tabs" role="tablist" aria-label="Config do Cutoff">
+    <div class="cutoff-config-tabs" role="tablist" aria-label="Settings do Cutoff">
       <button type="button" data-cutoff-config-tab="velocity" class="${active === 'velocity' ? 'is-selected' : ''}" role="tab" aria-selected="${active === 'velocity'}">Velocity</button>
       <button type="button" data-cutoff-config-tab="env-filter" class="${active === 'env-filter' ? 'is-selected' : ''}" role="tab" aria-selected="${active === 'env-filter'}">Env-Filter</button>
     </div>
@@ -1031,14 +1043,12 @@ function createBankState(selectedPreset: number | null = null): BankState {
         timbreColor: null,
         volumeDb: 0,
         settings: createDefaultModuleSettings(moduleIndex),
-        settingsMode: moduleIndex < 6 ? 'default' : 'user',
-        userSettings: null,
       })),
     })),
   };
 }
 
-// Uma linha só: Copy/Paste, os seis bancos e, no app, o botão que troca os
+// Uma linha só: Copy/Paste, os bancos e, no app, o botão que troca os
 // presets pelo Keyboard. No desktop o Keyboard fica sempre à mostra, então lá
 // esse botão não existe.
 function createBankNavigationMarkup(withViewToggle: boolean): string {
@@ -1062,8 +1072,8 @@ function createBankNavigationMarkup(withViewToggle: boolean): string {
       aria-label="Copiar o preset selecionado"
     >Copy</button>
     ${banks}
-    <button class="player-navigation__button player-navigation__bank-step" type="button" data-action="step-bank" data-direction="-1" aria-label="Banco anterior">‹</button>
-    <button class="player-navigation__button player-navigation__bank-step" type="button" data-action="step-bank" data-direction="1" aria-label="Próximo banco">›</button>
+    ${mobilePlayer ? '' : `<button class="player-navigation__button player-navigation__bank-step" type="button" data-action="step-bank" data-direction="-1" aria-label="Banco anterior">‹</button>
+    <button class="player-navigation__button player-navigation__bank-step" type="button" data-action="step-bank" data-direction="1" aria-label="Próximo banco">›</button>`}
     ${withViewToggle ? `
       <button
         class="player-navigation__button player-presets__view-button"
@@ -1071,7 +1081,7 @@ function createBankNavigationMarkup(withViewToggle: boolean): string {
         data-action="toggle-bottom-view"
         data-bottom-view="presets"
         aria-label="Mostrando os presets. Tocar para mostrar o Keyboard"
-      >Presets</button>
+      >Keyboard</button>
     ` : ''}
   `;
 }
@@ -1151,8 +1161,7 @@ export class PlayerScreen {
   };
   private readonly faders = new Map<number, ModuleFader>();
   private readonly soundLibrary: SoundLibraryStore;
-  private readonly soundCatalogCache: SoundCatalogCache;
-  private soundCatalog: SoundCatalog;
+  private readonly soundCatalog = bundledSoundCatalog;
   private soundLibraryEngine: SoundLibraryEngine;
   private installedFixedSoundIds = new Set<string>();
   // Timbres que o usuário já abriu ao menos uma vez: perdem a faixa RGB e o
@@ -1224,6 +1233,11 @@ export class PlayerScreen {
     }
   }, (input) => {
     this.handleMidiPitchBend(input);
+  }, (input) => {
+    if (this.liveMidiEnabled && this.compatibilityMode === 2 && input.channel === 1
+        && input.bankMSB === 63 && input.bankLSB === 80 && input.program >= 16 && input.program <= 31) {
+      this.activateMappedPreset(this.activeBank, input.program - 15);
+    }
   });
   private mounted = false;
   private logoutBusy = false;
@@ -1246,6 +1260,7 @@ export class PlayerScreen {
   private readonly organDrawbarDrags = new Map<number, { track: HTMLElement; moduleNumber: number }>();
   // Página aberta no Config. O topo e o rodapé do painel não mudam; só o miolo.
   // Cada módulo lembra a própria página; abrir outro módulo começa na primeira.
+  private synthPage = 0;
   private moduleConfigPage: ModuleSettingsPage = 'envelope';
   private readonly moduleConfigPages = new Map<number, ModuleSettingsPage>();
   // O visor flutuante do knob fica mais um instante depois que o dedo sai:
@@ -1274,26 +1289,29 @@ export class PlayerScreen {
   private readonly ccControlHoldGesture = new LongPressGesture();
   private readonly knobCcLearnGesture = new LongPressGesture(2_000, 8);
   private readonly faderDoubleTap = new DoubleTapTracker();
-  // Preset copiado pelo Copy, esperando o Paste. declinedTarget: o preset em
-  // que o usuário cancelou a confirmação; tocar Paste de novo nele cancela tudo.
+  private bankClipboard: { source: BankId; bank: BankState; mappings: PresetFaderMapping[][] } | null = null;
   private presetClipboard: {
     preset: PresetState;
+    mappings: PresetFaderMapping[];
     bank: BankId;
     presetNumber: number;
-    declinedTarget: string | null;
   } | null = null;
   private readonly metronomeHoldGesture = new LongPressGesture();
   private readonly tempoHoldGesture = new LongPressGesture();
   private readonly keyboardAccentGesture = new LongPressGesture(520, 8);
   private pendingCcLearn: CcLearnTarget | null = null;
   private pendingCcController: number | null = null;
+  private pendingCcSource: CcSource | null = null;
   private pendingCcInverted = false;
   private pendingCcMinimumPercent = 0;
   private pendingCcMaximumPercent = 100;
   private pendingCcLimitEndpoint: 'minimum' | 'maximum' = 'maximum';
   private pendingCcClear: CcLearnTarget | null = null;
   private readonly ccMappings = new Map<string, number>();
+  private appleSettings?: Record<string, unknown>;
+  private appleMidi?: Record<string, unknown>;
   private readonly ccMappingOptions = new Map<string, CcMappingOptions>();
+  private readonly ccMappingSources = new Map<string, CcSource>();
   private readonly lastCcValues = new Map<string, { value: number; receivedAt: number }>();
   private effectEditHoldGesture: EffectEditHoldGesture | null = null;
   private effectEditMode = false;
@@ -1321,6 +1339,7 @@ export class PlayerScreen {
   private moduleMeterTimer: number | null = null;
   private ramMeterTimer: number | null = null;
   private readonly moduleMeterDb = Array.from({ length: 8 }, () => [MODULE_FADER_MIN_DB, MODULE_FADER_MIN_DB]);
+  private readonly outputMeterFills = new Map<string, HTMLElement[]>();
   private readonly outputMeterDb: Record<string, number[]> = {
     music: [-60, -60], pads: [-60, -60], effects: [-60, -60], click: [-60, -60], modules: [-60, -60],
   };
@@ -1348,20 +1367,20 @@ export class PlayerScreen {
   private readonly audioOutput = new AudioOutputService();
   private audioDevices: AudioOutputDevice[] = [];
   private selectedAudioDeviceId = '';
+  private openedAudioDevice: { id: string; channels: number } | null = null;
   private audioRouting: AudioBusRouting = { ...DEFAULT_AUDIO_ROUTING };
   private bufferSize: BufferSize = DEFAULT_BUFFER_SIZE;
   private sampleRate: SampleRate = DEFAULT_SAMPLE_RATE;
   private lastProcessCpuReadAt = 0;
-  private compatibilityMode = false;
+  private compatibilityMode: PresetCompatibilityMode = 0;
   private seamlessPresetSwitching = false;
   // Modo Lite: as teclas do teclado param de acender ao toque. É o que pesa
   // num iPad antigo, e ele não convive com a troca de preset sem corte.
   private liteMode = false;
   private bottomView: PlayerBottomView = 'presets';
   private keyboardMidiSlot = 1;
-  private keyboardStyle: PerformanceKeyboardStyle = 'standard';
-  private pendingCompatibilityMode: boolean | null = null;
-  private compatibilityVideoUrl = '';
+  private keyboardStyle: PerformanceKeyboardStyle = mobilePlayer ? 'black' : 'standard';
+  private pendingCompatibilityMode: PresetCompatibilityMode | null = null;
   // Controles de entrada globais: são somados antes da distribuição para os
   // módulos e nunca alteram o Oct particular salvo em cada um.
   private globalOctaveShift = 0;
@@ -1399,16 +1418,15 @@ export class PlayerScreen {
     private readonly root: HTMLElement,
     private readonly account: HookKeysAccount,
     private readonly onLogout: LogoutCallback,
-    private readonly accountControls: AccountControls,
+    private readonly accountControls: AccountControls | null,
     private readonly playerState: PlayerStateService,
     private readonly playerBackup: PlayerBackupService,
+    private readonly storageOwner = account.email,
   ) {
-    this.soundLibrary = new SoundLibraryStore(account.email);
-    this.soundCatalogCache = new SoundCatalogCache(account.email);
-    this.soundCatalog = new SoundCatalog(this.soundCatalogCache.read());
+    this.soundLibrary = new SoundLibraryStore(storageOwner);
     this.soundLibraryEngine = this.createSoundLibraryEngine(this.soundCatalog);
-    this.trackLibrary = new TrackLibraryStore(account.email);
-    this.effectAudioLibrary = new EffectAudioStore(account.email);
+    this.trackLibrary = new TrackLibraryStore(storageOwner);
+    this.effectAudioLibrary = new EffectAudioStore(storageOwner);
     this.linkOrganSettingsToGlobal();
   }
 
@@ -1416,10 +1434,21 @@ export class PlayerScreen {
     if (this.mounted) return;
     this.mounted = true;
 
-    const modules = Array.from(
-      { length: MODULE_COUNT },
-      (_, index) => createModuleMarkup(index + 1),
-    ).join('');
+    const moduleDivider = mobilePlayer ? '<span class="player-module-divider" aria-hidden="true"></span>' : '';
+    const modules = moduleNumbers.map(createModuleMarkup).join(moduleDivider);
+    const stereoControl = `<button
+                class="player-global-pitch__button player-global-pitch__output-mode${this.moduleOutputMono ? ' is-mono' : ''}"
+                type="button"
+                data-action="toggle-module-output-mode"
+                aria-pressed="${this.moduleOutputMono}"
+                aria-label="Saída dos módulos em ${this.moduleOutputMono ? 'Mono dual' : 'Stereo'}. Alternar para ${this.moduleOutputMono ? 'Stereo' : 'Mono dual'}"
+              >${this.moduleOutputMono ? 'MONO' : 'STEREO'}</button>`;
+    const settingsControl = `<button
+                class="player-navigation__button player-navigation__settings-button"
+                type="button"
+                data-action="open-app-settings"
+                aria-label="Settings do aplicativo"
+              ><svg class="player-header-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Z"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4.9a7.5 7.5 0 0 0-2.6-1.5L14 2.4h-4l-.4 2.5a7.5 7.5 0 0 0-2.6 1.5l-2.4-.9-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-.9a7.5 7.5 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 2.6-1.5l2.4.9 2-3.4-2-1.6Z"/></svg></button>`;
 
     this.root.innerHTML = `
       <main class="app-screen player-screen player-screen--tablet${this.cellularLayout ? ' player-screen--cellular' : ''} is-bank-view" data-player-screen="${this.instanceId}">
@@ -1474,14 +1503,8 @@ export class PlayerScreen {
                 >${this.globalTransposeSemitones > 0 ? `TRS + ${this.globalTransposeSemitones}` : 'TRS +'}</button>
               </div>
               <span class="player-global-pitch__separator" aria-hidden="true">|</span>
-              <button
-                class="player-global-pitch__button player-global-pitch__output-mode${this.moduleOutputMono ? ' is-mono' : ''}"
-                type="button"
-                data-action="toggle-module-output-mode"
-                aria-pressed="${this.moduleOutputMono}"
-                aria-label="Saída dos módulos em ${this.moduleOutputMono ? 'Mono dual' : 'Stereo'}. Alternar para ${this.moduleOutputMono ? 'Stereo' : 'Mono dual'}"
-              >${this.moduleOutputMono ? 'MONO' : 'STEREO'}</button>
-              <span class="player-global-pitch__separator" aria-hidden="true">|</span>
+              ${mobilePlayer ? '' : `${stereoControl}
+              <span class="player-global-pitch__separator" aria-hidden="true">|</span>`}
               <button
                 class="player-global-pitch__button player-panic-button"
                 type="button"
@@ -1490,13 +1513,7 @@ export class PlayerScreen {
               >PANIC</button>
             </div>
             <div class="player-top-actions">
-              <button
-                class="player-navigation__button player-navigation__settings-button"
-                type="button"
-                data-action="open-app-settings"
-                aria-label="Configurações"
-              ><svg class="player-header-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Z"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4.9a7.5 7.5 0 0 0-2.6-1.5L14 2.4h-4l-.4 2.5a7.5 7.5 0 0 0-2.6 1.5l-2.4-.9-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-.9a7.5 7.5 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 2.6-1.5l2.4.9 2-3.4-2-1.6Z"/></svg></button>
-              <button class="player-account__user-button" type="button" data-action="open-user" aria-label="Conta"><svg class="player-header-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></button>
+              ${mobilePlayer ? '' : settingsControl}
               ${this.desktopRuntime ? `
               <div class="player-cpu-meter" role="status" data-cpu-meter
                 title="Uso de CPU somente do processo Bronze Keys">
@@ -1520,21 +1537,33 @@ export class PlayerScreen {
               data-action="show-pads-effects"
               aria-pressed="false"
             >Pads - Efects</button>
+            ${mobilePlayer ? stereoControl : ''}
             <section class="player-header-knobs" aria-label="Volumes principais">
               ${createOutputKnobMarkup('music', 'Playlist', this.outputLevels.music)}
               ${createOutputKnobMarkup('pads', 'Pads', this.outputLevels.pads)}
-              ${createOutputKnobMarkup('effects', 'Efects', this.outputLevels.effects)}
+              ${createOutputKnobMarkup('effects', 'Effects', this.outputLevels.effects)}
               ${createMetronomeKnobMarkup(this.metronome.getVolume())}
               ${createOutputKnobMarkup('master', 'Módulos', this.outputLevels.master)}
             </section>
           </nav>
 
           <div class="player-account">
+            ${mobilePlayer ? `<div class="player-transport-signature">
+              <span>Compasso</span>
+              <div>
+                <select data-transport-signature="numerator" aria-label="Numerador do compasso">
+                  ${Array.from({ length: 16 }, (_, index) => `<option>${index + 1}</option>`).join('')}
+                </select>
+                <span aria-hidden="true">/</span>
+                <select data-transport-signature="denominator" aria-label="Denominador do compasso">
+                  ${[2, 4, 8, 16].map(value => `<option>${value}</option>`).join('')}
+                </select>
+              </div>
+            </div>` : ''}
             <button class="player-metronome-button" type="button" data-action="toggle-metronome" aria-pressed="false" aria-label="Ligar metrônomo">
-              <svg viewBox="0 0 32 32" aria-hidden="true">
-                <path d="M10 27h12L19 5h-6L10 27Z"></path>
-                <path d="m16 9-3 12"></path>
-                <path d="M7 27h18"></path>
+              <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+                <path d="m7.5 19 5-13a2 2 0 0 1 3.6 0L25 24H12M6 24H4l-1.2 3.5h25.4L27 24h-2"/>
+                <path d="M18 22 5 8"/>
               </svg>
             </button>
             <div class="player-tempo-stepper" aria-label="Controle de BPM">
@@ -1544,6 +1573,7 @@ export class PlayerScreen {
               </button>
               <button class="player-tempo-step" type="button" data-action="adjust-tempo" data-tempo-step="0.5" aria-label="Aumentar BPM em 0,5">+</button>
             </div>
+            ${mobilePlayer ? settingsControl : ''}
           </div>
           </header>
 
@@ -1584,6 +1614,11 @@ export class PlayerScreen {
         </div>
       </div>
     `;
+    for (const meter of this.root.querySelectorAll<HTMLElement>('[data-output-meter]')) {
+      const bus = meter.dataset.outputMeter!;
+      this.outputMeterFills.set(bus, Array.from(meter.querySelectorAll<HTMLElement>('[data-output-meter-channel]')));
+      this.outputMeterDb[bus] = [-60, -60];
+    }
     for (const faderRoot of this.root.querySelectorAll<HTMLElement>('[data-module-fader]')) {
       const moduleNumber = Number.parseInt(faderRoot.dataset.moduleFader ?? '', 10);
       if (!Number.isInteger(moduleNumber)) continue;
@@ -1679,7 +1714,6 @@ export class PlayerScreen {
     window.addEventListener('pagehide', this.handlePageHide);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
     this.midiInput.mount();
-    void this.loadCompatibilityVideoUrl();
     this.catalogReady = this.refreshSoundCatalog();
     void this.catalogReady.catch(() => undefined);
     this.renderMetronomeState();
@@ -1757,7 +1791,7 @@ export class PlayerScreen {
               : hookKeysNative.moduleAnalysis(analysisModuleIndex),
           ]);
           if (!this.mounted) return;
-          for (let index = 0; index < 8; index += 1) {
+          for (const index of moduleIndices) {
             const displayed = [0, 1].map((channel) => {
               const peak = peaks[index * 2 + channel] ?? 0;
               // O preenchimento é limitado a 0 dB no fader, mas o valor bruto
@@ -1789,11 +1823,10 @@ export class PlayerScreen {
           }
         }
         } catch {
-        for (let index = 0; index < 8; index += 1) {
+        for (const index of moduleIndices) {
           this.moduleMeterDb[index] = [MODULE_FADER_MIN_DB, MODULE_FADER_MIN_DB];
           this.setModuleMeterLevel(index + 1, MODULE_FADER_MIN_DB, MODULE_FADER_MIN_DB);
         }
-        for (const levels of Object.values(this.outputMeterDb)) levels.fill(-60);
         for (const bus of Object.keys(this.outputMeterDb)) this.renderOutputMeter(bus, [0, 0]);
       } finally {
         this.scheduleModuleMeters();
@@ -1824,16 +1857,16 @@ export class PlayerScreen {
   }
 
   private renderOutputMeter(bus: string, peaks: readonly number[]): void {
-    const meter = this.root.querySelector<HTMLElement>(`[data-output-meter="${bus}"]`);
-    if (!meter) return;
+    const fills = this.outputMeterFills.get(bus);
+    if (!fills) return;
     const held = this.outputMeterDb[bus] ?? (this.outputMeterDb[bus] = [-60, -60]);
     for (let channel = 0; channel < 2; channel += 1) {
       const peak = peaks[channel] ?? 0;
       const db = peak > 0 ? Math.max(-60, Math.min(0, 20 * Math.log10(peak))) : -60;
       const displayed = Math.max(db, (held[channel] ?? -60) - 4);
+      if (displayed === held[channel]) continue;
       held[channel] = displayed;
-      const fill = meter.querySelector<HTMLElement>(`[data-output-meter-channel="${channel}"]`);
-      fill?.style.setProperty('--output-meter-level', `${(displayed + 60) / 60 * 100}%`);
+      fills[channel]?.style.setProperty('--output-meter-level', `${(displayed + 60) / 60 * 100}%`);
     }
   }
 
@@ -1895,6 +1928,43 @@ export class PlayerScreen {
     graph.splitter.disconnect();
     for (const analyser of graph.analysers) analyser.disconnect();
     this.effectAudioAnalysers.delete(audio);
+  }
+
+  private startEqSpectrum(modal: HTMLElement, moduleNumber: number): void {
+    const input = modal.querySelector<SVGPathElement>('[data-module-eq-rta-input]');
+    const output = modal.querySelector<SVGPathElement>('[data-module-eq-rta]');
+    const fill = modal.querySelector<SVGPathElement>('[data-module-eq-rta-fill]');
+    if (!input || !output || !fill || !hookKeysNative.isAvailable()) return;
+    const firstX = eqXFromFrequency(20);
+    const visible = () => this.modal === modal && output.isConnected;
+    let previous: ArrayLike<number> = [];
+    const poll = async (): Promise<void> => {
+      if (!visible()) return;
+      const start = performance.now();
+      if (document.visibilityState !== 'hidden') {
+        try {
+          const levels = await hookKeysNative.eqSpectrum(moduleNumber - 1);
+          if (!visible()) return;
+          const count = levels.length / 2;
+          if (count >= 2 && Number.isInteger(count) &&
+              (levels.length !== previous.length || levels.some((v, i) => v !== previous[i]))) {
+            previous = levels;
+            for (const [trace, path] of [input, output].entries()) {
+              const offset = trace * count;
+              const audible = levels.some((v, i) => i >= offset && i < offset + count && v > 0.1 / 102);
+              const line = audible ? eqSpectrumPath(levels, offset, count, firstX) : '';
+              path.setAttribute('d', line);
+              if (trace === 1) fill.setAttribute('d', line ? line + 'L' + MODULE_EQ_WIDTH + ' ' + MODULE_EQ_HEIGHT + 'L' + firstX + ' ' + MODULE_EQ_HEIGHT + 'Z' : '');
+            }
+          }
+        } catch { /* Retry the next frame when the audio engine is available. */ }
+      }
+      if (visible()) {
+        const interval = document.visibilityState === 'hidden' ? 250 : 1000 / 30;
+        window.setTimeout(() => { void poll(); }, Math.max(0, interval - (performance.now() - start)));
+      }
+    };
+    void poll();
   }
 
   private getCompressorAnalysisModuleIndex(): number | null {
@@ -2054,6 +2124,7 @@ export class PlayerScreen {
     this.effectMeterSilentTap = null;
     for (const fader of this.faders.values()) fader.destroy();
     this.faders.clear();
+    this.outputMeterFills.clear();
     this.root.removeEventListener('click', this.handleRootClick);
     this.root.removeEventListener('pointerdown', this.handleRootPointerDown);
     this.root.removeEventListener('pointermove', this.handleRootPointerMove);
@@ -2096,15 +2167,16 @@ export class PlayerScreen {
     void this.trackTransport?.togglePlayStop();
   }
 
+  private onlineAccount(): AccountControls {
+    if (!this.accountControls) throw new Error('É preciso acessar a biblioteca online para baixar este timbre.');
+    return this.accountControls;
+  }
+
   private createSoundLibraryEngine(catalog: SoundCatalog): SoundLibraryEngine {
     return new SoundLibraryEngine(
       catalog,
       this.soundLibrary,
-      new HttpSoundAssetGateway(async (assetReference, kind) => (
-        isHttpAssetReference(assetReference)
-          ? assetReference
-          : this.accountControls.getSoundAssetUrl(assetReference, kind)
-      )),
+      new HttpSoundAssetGateway(),
     );
   }
 
@@ -2117,23 +2189,12 @@ export class PlayerScreen {
   }
 
   private async refreshSoundCatalog(): Promise<void> {
-    if (!navigator.onLine) return;
-    try {
-      const payload = await this.accountControls.getSoundCatalog();
-      if (!this.mounted) return;
-      const catalog = new SoundCatalog(payload);
-      this.soundCatalogCache.write(payload);
-      this.soundLibraryEngine.destroy();
-      this.soundCatalog = catalog;
-      this.soundLibraryEngine = this.createSoundLibraryEngine(catalog);
-      this.refreshDefaultSettingsFromCatalog();
-      this.installedFixedSoundIds = await this.soundLibrary.listInstalledFixedIds();
-      this.applyCatalogPerformanceLabels();
-      if (this.currentModalKind === 'sound-selection' && this.currentModalModuleNumber !== null && this.modalTrigger) {
-        this.openModal('sound-selection', this.currentModalModuleNumber, this.modalTrigger);
-      }
-    } catch {
-      this.installedFixedSoundIds = await this.soundLibrary.listInstalledFixedIds().catch(() => new Set<string>());
+    const installed = await this.soundLibrary.listInstalledFixedIds().catch(() => new Set<string>());
+    if (!this.mounted) return;
+    this.installedFixedSoundIds = installed;
+    this.applyCatalogPerformanceLabels();
+    if (this.currentModalKind === 'sound-selection' && this.currentModalModuleNumber !== null && this.modalTrigger) {
+      this.openModal('sound-selection', this.currentModalModuleNumber, this.modalTrigger);
     }
   }
 
@@ -2219,7 +2280,7 @@ export class PlayerScreen {
       return;
     }
 
-    // Com o Keyboard à mostra, Copy e bancos ficam apagados e sem ação.
+    // Copy fica indisponível enquanto o teclado ocupa a área de presets.
     if (actionButton.getAttribute('aria-disabled') === 'true') return;
 
     if (action === 'step-bank') {
@@ -2239,13 +2300,18 @@ export class PlayerScreen {
     }
 
     if (action === 'copy-preset') {
-      this.pressPresetCopyButton(actionButton);
+      this.pressPresetCopyButton();
       return;
     }
 
     if (action === 'select-pad-bank') {
       const bank = actionButton.dataset.padBank;
       if (this.isPadBankId(bank)) this.selectPadBank(bank);
+      return;
+    }
+
+    if (action === 'toggle-effect-edit') {
+      this.toggleEffectPadEditing();
       return;
     }
 
@@ -2373,11 +2439,11 @@ export class PlayerScreen {
 
       if (action === 'open-module-settings' && this.moduleConfigCopySource !== null) {
         if (moduleNumber === this.moduleConfigCopySource) {
-          this.cancelModuleConfigCopy('Cópia de Config cancelada.');
+          this.cancelModuleConfigCopy('Cópia cancelada.');
         } else if (moduleNumber >= 1 && moduleNumber <= 6) {
           this.openModal('module-config-copy-confirm', moduleNumber, actionButton);
         } else {
-          this.setStatus('A cópia de Config funciona somente entre os módulos 1 a 6.');
+          this.setStatus('Você pode copiar os ajustes entre os módulos 1 a 6.');
         }
         return;
       }
@@ -2407,6 +2473,14 @@ export class PlayerScreen {
 
   private onRootInput(event: Event): void {
     const input = event.target;
+    if (input instanceof HTMLSelectElement && input.hasAttribute('data-transport-signature')) {
+      const numerator = input.dataset.transportSignature === 'numerator'
+        ? Number(input.value) : this.metronome.getTimeSignatureNumerator();
+      const denominator = input.dataset.transportSignature === 'denominator'
+        ? Number(input.value) : this.metronome.getTimeSignatureDenominator();
+      this.setMetronomeSignature(numerator, denominator);
+      return;
+    }
     if (!(input instanceof HTMLInputElement)) return;
     if (input.matches('[data-effect-inline-volume]')) {
       const number = Number(input.dataset.effectInlineVolume);
@@ -2419,9 +2493,7 @@ export class PlayerScreen {
         this.effectAudioBaseGain.set(audio, baseGain);
         audio.volume = Math.min(1, Math.max(0, baseGain * busGain));
       }
-      input.setAttribute('aria-valuetext', formatOutputDb(state.volumeDb));
-      const output = input.parentElement?.querySelector('output');
-      if (output) output.textContent = formatOutputDb(state.volumeDb);
+      this.updateEffectVolumeLabel(input, state.volumeDb);
       this.markPlayerStateChanged();
       return;
     }
@@ -2512,14 +2584,28 @@ export class PlayerScreen {
     if (hookKeysNative.tracksAvailable()) this.scheduleNativeEngineSync();
   }
 
-  // Músicas no motor: sempre em 1+2, com o volume do fader Music.
   private applyNativeMusicOutput(): Promise<void> {
-    if (!hookKeysNative.tracksAvailable()) return Promise.resolve();
-    return hookKeysNative.configureTrackOutput(0, 2, this.outputLevels.music, this.outputEnabled.music)
+    const route = parseAudioBusRoute(this.audioRouting.music);
+    if (!hookKeysNative.tracksAvailable()) {
+      this.trackTransport?.setOutputRoute(route.start, route.count);
+      return Promise.resolve();
+    }
+    return hookKeysNative.configureTrackOutput(route.start, route.count, this.outputLevels.music, this.outputEnabled.music)
       .catch(() => undefined);
   }
 
+  private setMetronomeSignature(numerator: number, denominator: number): void {
+    this.metronome.setTimeSignature(numerator, denominator);
+    this.patternPlayback.settingsChanged();
+    this.scheduleNativeEngineSync();
+    this.markPlayerStateChanged();
+  }
+
   private renderMetronomeState(): void {
+    const numerator = this.root.querySelector<HTMLSelectElement>('[data-transport-signature="numerator"]');
+    const denominator = this.root.querySelector<HTMLSelectElement>('[data-transport-signature="denominator"]');
+    if (numerator) numerator.value = String(this.metronome.getTimeSignatureNumerator());
+    if (denominator) denominator.value = String(this.metronome.getTimeSignatureDenominator());
     const tempoButton = this.root.querySelector<HTMLButtonElement>('[data-action="tap-tempo"]');
     const bpm = this.metronome.getBpm();
     // Somente faixas marcadas como loop usam este BPM; o transporte mantém
@@ -2565,13 +2651,14 @@ export class PlayerScreen {
     }
   }
 
-  private commitTempo(modal: HTMLElement): void {
+  private commitTempo(modal: HTMLElement): boolean {
     const input = modal.querySelector<HTMLInputElement>('[data-tempo-input]');
-    if (!input || !input.value.trim()) return;
+    if (!input || !input.value.trim()) return false;
     const value = Number(input.value.replace(',', '.'));
-    if (!Number.isFinite(value)) return;
+    if (!Number.isFinite(value)) return false;
     this.metronome.setBpm(value);
     this.markPlayerStateChanged();
+    return true;
   }
 
   private setLoopPlaylistSelected(isLoop: boolean): void {
@@ -2607,8 +2694,7 @@ export class PlayerScreen {
     const input = modal.querySelector<HTMLInputElement>('[data-module-polyphony-input]');
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!input || !moduleState) return;
-    const parsed = Math.round(Number(input.value));
-    const polyphony = Number.isFinite(parsed) ? Math.min(128, Math.max(1, parsed)) : 128;
+    const polyphony = modulePolyphony(input.value, moduleNumber === 7);
     input.value = String(polyphony);
     moduleState.settings.polyphony = polyphony;
     this.markPlayerStateChanged();
@@ -3315,9 +3401,7 @@ export class PlayerScreen {
     const effectBank = effectBankButton?.dataset.effectBank;
     if (effectBankButton && this.isEffectBankId(effectBank)) {
       this.activeEffectBank = effectBank;
-      this.effectEditMode = !this.effectEditMode;
-      this.renderActiveEffectBank();
-      this.setStatus(this.effectEditMode ? 'Modo de edição dos efeitos ativado.' : 'Modo de edição dos efeitos desativado.');
+      this.toggleEffectPadEditing();
       return;
     }
 
@@ -3357,9 +3441,7 @@ export class PlayerScreen {
         this.suppressNextEffectBankClick = false;
       }, 900);
       this.activeEffectBank = bank;
-      this.effectEditMode = !this.effectEditMode;
-      this.renderActiveEffectBank();
-      this.setStatus(this.effectEditMode ? 'Modo de edição dos efeitos ativado.' : 'Modo de edição dos efeitos desativado.');
+      this.toggleEffectPadEditing();
     }, 560);
     this.effectEditHoldGesture = {
       button,
@@ -3408,7 +3490,7 @@ export class PlayerScreen {
         loopEnabled: this.tracksLoopEnabled,
         initialPlaylistId: this.tracksActivePlaylistId,
         getPlaybackSnapshot: () => this.trackTransport?.getSnapshot() ?? this.trackPlaybackSnapshot,
-        onActivePlaylistChanged: (playlistId) => { this.tracksActivePlaylistId = playlistId; },
+        onActivePlaylistChanged: (id) => this.setActiveTracksPlaylist(id),
         loopClickEnabled: this.loopClickEnabled,
         onLoopPlaylistChanged: (isLoop) => this.setLoopPlaylistSelected(isLoop),
         onLoopClickChanged: (enabled) => {
@@ -3417,10 +3499,7 @@ export class PlayerScreen {
           this.markPlayerStateChanged();
         },
         onAutoEnabledChanged: (enabled) => this.setTracksAutoEnabled(enabled),
-        onLoopEnabledChanged: (enabled) => {
-          this.tracksLoopEnabled = enabled;
-          this.trackTransport?.setLoopEnabled(enabled);
-        },
+        onLoopEnabledChanged: (enabled) => this.setTracksLoopEnabled(enabled),
         onTrackSelected: (track) => this.selectTrack(track),
         onVisibleTracksChanged: (tracks) => this.updateVisibleTrackSequence(tracks),
         onTracksDeleting: (tracks) => this.deleteStoredTracks(tracks),
@@ -3444,7 +3523,9 @@ export class PlayerScreen {
   private handleTrackPlaybackSnapshot(snapshot: TrackPlaybackSnapshot): void {
     if (snapshot.loopPlaying) this.metronome.stop();
     const loopStateChanged = this.trackPlaybackSnapshot.loopPlaying !== snapshot.loopPlaying;
+    const songChanged = this.trackPlaybackSnapshot.selectedTrackId !== snapshot.selectedTrackId;
     this.trackPlaybackSnapshot = snapshot;
+    if (songChanged && !this.portableBackupBusy) this.schedulePlayerStateSave();
     if (loopStateChanged) this.renderMetronomeState();
     this.renderQueuedTrackName(snapshot.queuedTrackName);
     this.tracksPanelController?.syncPlayback(snapshot);
@@ -3474,11 +3555,23 @@ export class PlayerScreen {
 
   private setTracksAutoEnabled(enabled: boolean): void {
     this.tracksAutoEnabled = enabled;
+    this.markPlayerStateChanged();
     if (!enabled) {
       this.trackTransport?.clearAutoQueue();
       return;
     }
     this.ensureAutomaticQueue();
+  }
+
+  private setTracksLoopEnabled(enabled: boolean): void {
+    this.tracksLoopEnabled = enabled;
+    this.trackTransport?.setLoopEnabled(enabled);
+    this.markPlayerStateChanged();
+  }
+
+  private setActiveTracksPlaylist(id: string | null): void {
+    this.tracksActivePlaylistId = id;
+    this.markPlayerStateChanged();
   }
 
   private updateVisibleTrackSequence(tracks: LocalTrack[]): void {
@@ -3811,11 +3904,16 @@ export class PlayerScreen {
     const presets = panel.querySelector<HTMLElement>('.player-presets__grid');
     const keyboard = panel.querySelector<HTMLElement>('[data-performance-keyboard]');
     if (presets) presets.hidden = showingKeyboard;
-    if (keyboard) keyboard.hidden = !this.desktopRuntime && !showingKeyboard;
+    if (keyboard) {
+      const shouldHide = !this.desktopRuntime && !showingKeyboard;
+      if (shouldHide && !keyboard.hidden) this.performanceKeyboard?.releaseTouches();
+      keyboard.hidden = shouldHide;
+    }
     const viewButton = panel.querySelector<HTMLButtonElement>('[data-action="toggle-bottom-view"]');
     if (viewButton) {
       viewButton.dataset.bottomView = showingKeyboard ? 'keyboard' : 'presets';
-      viewButton.textContent = showingKeyboard ? 'Keyboard' : 'Presets';
+      viewButton.textContent = showingKeyboard ? 'Presets' : 'Keyboard';
+      viewButton.setAttribute('aria-pressed', String(showingKeyboard));
       viewButton.setAttribute('aria-label', showingKeyboard
         ? 'Mostrando o Keyboard. Tocar para mostrar os presets'
         : 'Mostrando os presets. Tocar para mostrar o Keyboard');
@@ -3896,7 +3994,23 @@ export class PlayerScreen {
     this.markPlayerStateChanged();
   }
 
+  private toggleEffectPadEditing(): void {
+    this.releaseHeldEffectPads();
+    this.effectEditMode = !this.effectEditMode;
+    this.renderActiveEffectBank();
+    this.setStatus(this.effectEditMode ? 'Modo de edição dos efeitos ativado.' : 'Modo de edição dos efeitos desativado.');
+  }
+
+  private updateEffectVolumeLabel(slider: HTMLInputElement, db: number): void {
+    const label = formatOutputDb(db);
+    slider.setAttribute('aria-valuetext', label);
+    slider.style.setProperty('--effect-fill', `${100 * (db - Number(slider.min)) / (Number(slider.max) - Number(slider.min))}%`);
+    const output = slider.parentElement?.querySelector('output');
+    if (output) output.value = mobilePlayer ? db.toFixed(0) : label;
+  }
+
   private renderActiveEffectBank(): void {
+    this.root.querySelector('[data-action="toggle-effect-edit"]')?.setAttribute('aria-pressed', String(this.effectEditMode));
     for (const button of this.root.querySelectorAll<HTMLButtonElement>('[data-action="select-effect-bank"]')) {
       const isSelected = button.dataset.effectBank === this.activeEffectBank;
       button.classList.toggle('is-selected', isSelected);
@@ -3936,9 +4050,7 @@ export class PlayerScreen {
       if (slider) {
         slider.value = String(state?.volumeDb ?? 0);
         slider.setAttribute('aria-label', `Volume de ${name}`);
-        slider.setAttribute('aria-valuetext', formatOutputDb(state?.volumeDb ?? 0));
-        const output = slider.parentElement?.querySelector('output');
-        if (output) output.textContent = formatOutputDb(state?.volumeDb ?? 0);
+        this.updateEffectVolumeLabel(slider, state?.volumeDb ?? 0);
       }
     }
   }
@@ -4033,6 +4145,72 @@ export class PlayerScreen {
     this.markPlayerStateChanged();
   }
 
+  private copyFaderMappings(bank: BankId, preset: number): PresetFaderMapping[] {
+    const result: PresetFaderMapping[] = [];
+    for (let module = 1; module <= MODULE_COUNT; module++) {
+      const key = `module-bank:${bank}:${preset}:${module}`;
+      const cc = this.ccMappings.get(key);
+      if (cc !== undefined) {
+        const options = this.ccMappingOptions.get(key);
+        result.push({ module, cc, options: options && { ...options }, source: this.ccMappingSources?.get(key) });
+      }
+    }
+    return result;
+  }
+
+  private pasteFaderMappings(bank: BankId, preset: number, mappings: PresetFaderMapping[]): void {
+    for (let module = 1; module <= MODULE_COUNT; module++) {
+      const key = `module-bank:${bank}:${preset}:${module}`;
+      this.ccMappings.delete(key);
+      this.ccMappingOptions.delete(key);
+      this.ccMappingSources.delete(key);
+    }
+    for (const mapping of mappings) {
+      const key = `module-bank:${bank}:${preset}:${mapping.module}`;
+      this.ccMappings.set(key, mapping.cc);
+      if (mapping.options) this.ccMappingOptions.set(key, { ...mapping.options });
+      if (mapping.source) this.ccMappingSources.set(key, mapping.source);
+    }
+  }
+
+  private copyPresetBank(source: BankId): void {
+    const bank = this.bankStates.get(source);
+    if (!bank) return;
+    if (source === this.activeBank) this.saveActivePresetState();
+    this.bankClipboard = {
+      source,
+      bank: JSON.parse(JSON.stringify(bank)) as BankState,
+      mappings: Array.from({ length: PRESET_COUNT }, (_, slot) => this.copyFaderMappings(source, slot + 1)),
+    };
+    this.setStatus(`Banco ${source} copiado.`);
+  }
+
+  private pastePresetBank(destination: BankId): void {
+    const copy = this.bankClipboard;
+    const bank = this.bankStates.get(destination);
+    if (!copy || !bank || destination === copy.source) return;
+    const source = JSON.parse(JSON.stringify(copy.bank)) as BankState;
+    bank.presets.splice(0, PRESET_COUNT, ...source.presets.slice(0, PRESET_COUNT));
+    bank.name = source.name;
+    bank.faderMode = source.faderMode;
+    bank.masterVolumes = source.masterVolumes;
+    copy.mappings.forEach((mappings, slot) => this.pasteFaderMappings(destination, slot + 1, mappings));
+    if (destination === this.activeBank) {
+      if (this.liveMidiEnabled) {
+        this.nativePresetTransitionPending = this.seamlessPresetSwitching;
+        if (!this.seamlessPresetSwitching) void hookKeysNative.stopAllNotes();
+      }
+      this.soundfontSelectionRevision += 1;
+      this.cancelNoteLearn();
+      this.preparePatternPlaybackForPresetTransition();
+      this.linkOrganSettingsToGlobal();
+      this.restoreActivePresetState();
+    }
+    this.updateVisibleView();
+    this.markPlayerStateChanged();
+    this.setStatus(`Banco ${copy.source} colado no banco ${destination}.`);
+  }
+
   private openBankNameEditor(bank: BankId, trigger: HTMLElement): void {
     this.pendingBankEdit = bank;
     this.openModal('bank-name', null, trigger);
@@ -4040,12 +4218,12 @@ export class PlayerScreen {
 
   private beginModuleConfigCopy(moduleNumber: number): void {
     if (moduleNumber < 1 || moduleNumber > 6) {
-      this.setStatus('A cópia de Config funciona somente entre os módulos 1 a 6.');
+      this.setStatus('Você pode copiar os ajustes entre os módulos 1 a 6.');
       return;
     }
     this.moduleConfigCopySource = moduleNumber;
     this.renderModuleConfigCopyState();
-    this.setStatus(`Config do módulo ${moduleNumber} copiado. Toque no Config de outro módulo de 1 a 6.`);
+    this.setStatus(`Ajustes do módulo ${moduleNumber} copiados. Toque em Settings no módulo de destino.`);
   }
 
   private cancelModuleConfigCopy(message?: string): void {
@@ -4078,7 +4256,7 @@ export class PlayerScreen {
     this.cancelModuleConfigCopy();
     this.restoreActivePresetState();
     this.markPlayerStateChanged();
-    this.setStatus(`Config e timbre do módulo ${sourceNumber} copiados para o módulo ${targetNumber}. MIDI preservado.`);
+    this.setStatus(`Ajustes e timbre do módulo ${sourceNumber} copiados para o módulo ${targetNumber}. MIDI preservado.`);
   }
 
   private updateVisibleView(): void {
@@ -4161,6 +4339,10 @@ export class PlayerScreen {
         );
         if (!moduleElement || !moduleState) continue;
 
+        if (moduleState.timbreId?.startsWith('fixed:') && !this.soundCatalog.getCategory(moduleState.category)) {
+          const sound = savedCatalogSound(this.soundCatalog, moduleState.timbreId);
+          if (sound) moduleState.category = sound.category;
+        }
         if (!moduleState.category && !moduleState.timbreId) {
           moduleState.category = this.moduleDefaultSoundCategory(moduleNumber);
         }
@@ -4169,8 +4351,8 @@ export class PlayerScreen {
         const soundButton = requiredElement<HTMLButtonElement>(moduleElement, '.player-module__sound-button');
         const powerButton = requiredElement<HTMLButtonElement>(moduleElement, '.player-module__power-button');
         if (moduleNumber === 8) {
-          soundLabel.textContent = 'Synth';
-          soundButton.setAttribute('aria-label', 'Abrir editor do Synth');
+          soundLabel.textContent = SYNTH_NAME;
+          soundButton.setAttribute('aria-label', 'Abrir editor do ' + SYNTH_NAME);
         } else if (moduleNumber === 7) {
           soundLabel.textContent = 'Organ';
           soundLabel.classList.remove('is-empty');
@@ -4189,9 +4371,11 @@ export class PlayerScreen {
             `Escolher timbre do módulo ${moduleNumber}. Atual: ${displayedTimbreName}`,
           );
           const fixedTimbreColor = moduleState.timbreId?.startsWith('fixed:')
-            ? this.soundCatalog.get(moduleState.timbreId.slice(6))?.color ?? null
+            ? savedCatalogSound(this.soundCatalog, moduleState.timbreId)?.color ?? null
             : null;
-          const timbreColor = normalizeSoundColor(moduleState.timbreColor) ?? fixedTimbreColor;
+          const timbreColor = moduleState.timbreId?.startsWith('user:')
+            ? USER_SOUNDFONT_COLOR
+            : fixedTimbreColor ?? normalizeSoundColor(moduleState.timbreColor);
           soundButton.classList.toggle('has-selected-timbre', Boolean(moduleState.timbreId && timbreColor));
           if (moduleState.timbreId && timbreColor) soundButton.style.setProperty('--module-sound-color', timbreColor);
           else soundButton.style.removeProperty('--module-sound-color');
@@ -4228,9 +4412,7 @@ export class PlayerScreen {
     return selected === null ? null : `${this.activeBank}:${selected}`;
   }
 
-  // Copy (vermelho) -> copiado (amarelo piscando) -> outro preset escolhido:
-  // Paste (piscando mais rápido). Copy de novo cancela; Paste abre a confirmação.
-  private pressPresetCopyButton(trigger: HTMLElement): void {
+  private pressPresetCopyButton(): void {
     const clipboard = this.presetClipboard;
     const bank = this.bankStates.get(this.activeBank);
     const presetNumber = bank?.selectedPreset ?? null;
@@ -4243,39 +4425,24 @@ export class PlayerScreen {
       this.saveActivePresetState();
       this.presetClipboard = {
         preset: JSON.parse(JSON.stringify(preset)) as PresetState,
+        mappings: this.copyFaderMappings(this.activeBank, presetNumber),
         bank: this.activeBank,
         presetNumber,
-        declinedTarget: null,
       };
       this.renderPresetCopyButton();
       this.setStatus(`${presetSlotLabel(this.activeBank, presetNumber)} copiado. Escolha o preset que vai receber a cópia.`);
       return;
     }
     const target = this.activePresetKey();
+    if (presetNumber === null && this.activeBank !== clipboard.bank) {
+      this.setStatus('Escolha o preset de destino neste banco para colar.');
+      return;
+    }
     const pasteReady = target !== null && target !== `${clipboard.bank}:${clipboard.presetNumber}`;
-    if (!pasteReady || clipboard.declinedTarget === target || presetNumber === null) {
+    if (!bank || !pasteReady || presetNumber === null) {
       this.presetClipboard = null;
       this.renderPresetCopyButton();
       this.setStatus('Cópia de preset cancelada.');
-      return;
-    }
-    // Cancelar a confirmação guarda a cópia; tocar Paste de novo neste mesmo
-    // preset é que cancela tudo.
-    clipboard.declinedTarget = target;
-    this.openModal('preset-paste-confirm', presetNumber, trigger);
-  }
-
-  private pastePresetClipboard(): void {
-    const clipboard = this.presetClipboard;
-    const bank = this.bankStates.get(this.activeBank);
-    const presetNumber = bank?.selectedPreset ?? null;
-    if (!clipboard || !bank || presetNumber === null) return;
-    // Um CC mapeado pode ter trocado o preset com a confirmação aberta: não cola
-    // num preset diferente do que a pergunta mostrou.
-    if (clipboard.declinedTarget !== `${this.activeBank}:${presetNumber}`) {
-      clipboard.declinedTarget = null;
-      this.renderPresetCopyButton();
-      this.setStatus('O preset mudou antes de colar. Toque em Paste de novo.');
       return;
     }
     if (this.liveMidiEnabled && this.seamlessPresetSwitching) {
@@ -4288,6 +4455,7 @@ export class PlayerScreen {
     this.cancelNoteLearn();
     this.preparePatternPlaybackForPresetTransition();
     bank.presets[presetNumber - 1] = JSON.parse(JSON.stringify(clipboard.preset)) as PresetState;
+    this.pasteFaderMappings(this.activeBank, presetNumber, clipboard.mappings);
     this.linkOrganSettingsToGlobal();
     this.presetClipboard = null;
     this.restoreActivePresetState();
@@ -4299,7 +4467,6 @@ export class PlayerScreen {
     const button = this.root.querySelector<HTMLButtonElement>('[data-action="copy-preset"]');
     const clipboard = this.presetClipboard;
     const target = this.activePresetKey();
-    if (clipboard?.declinedTarget && clipboard.declinedTarget !== target) clipboard.declinedTarget = null;
     if (!button) return;
     const state = !clipboard
       ? 'idle'
@@ -4353,7 +4520,7 @@ export class PlayerScreen {
     const moduleState = this.ensureActivePresetState()?.modules[7];
     if (!moduleState) return;
     const settings = readSynthSettings(moduleState.settings.synth);
-    settings.voiceMode = settings.voiceMode === 'mono' ? 'poly' : 'mono';
+    writeSynthParameter(settings, 'cat33', settings.voiceMode === 'mono' ? 0 : 1);
     // Mono e Portamento andam sempre juntos, nos dois sentidos.
     const mono = settings.voiceMode === 'mono';
     settings.glideMode = mono ? 'portamento' : 'auto';
@@ -4401,72 +4568,6 @@ export class PlayerScreen {
     if (moduleState && button) this.renderModuleVoiceModeButtonDisplay(button, moduleState.settings.voiceMode === 'mono');
   }
 
-  private refreshDefaultSettingsFromCatalog(): void {
-    for (const bank of this.bankStates.values()) {
-      for (const preset of bank.presets) {
-        preset.modules.forEach((moduleState, index) => {
-          if (index < 6 && moduleState.settingsMode === 'default') {
-            moduleState.settings = this.defaultSettingsForModule(index + 1, moduleState);
-          }
-        });
-      }
-    }
-    this.restoreActivePresetState();
-  }
-
-  private setModuleSettingsMode(
-    modal: HTMLElement,
-    moduleNumber: number,
-    mode: ModuleSettingsMode,
-  ): void {
-    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
-    if (!moduleState || moduleNumber < 1 || moduleNumber > 6 || moduleState.settingsMode === mode) return;
-    if (mode === 'default') {
-      moduleState.userSettings = cloneSettings(moduleState.settings);
-      moduleState.settings = this.defaultSettingsForModule(moduleNumber, moduleState);
-    } else {
-      moduleState.settings = cloneSettings(moduleState.userSettings ?? moduleState.settings);
-    }
-    moduleState.settingsMode = mode;
-    this.markPlayerStateChanged();
-    const trigger = modal.querySelector<HTMLElement>(`[data-module-settings-mode="${mode}"]`) ?? this.modalTrigger ?? this.root;
-    this.openModal('module-settings', moduleNumber, trigger, true);
-  }
-
-  private defaultSettingsForModule(moduleNumber: number, moduleState: ModulePresetState): Record<string, unknown> {
-    const scope = moduleSettingsScope(moduleNumber);
-    if (!scope) return createDefaultModuleSettings(moduleNumber - 1);
-    const sound = moduleState.timbreId?.startsWith('fixed:')
-      ? this.soundCatalog.get(moduleState.timbreId.slice(6)) : null;
-    const categorySettings = sound
-      ? this.soundCatalog.getCategory(sound.category)?.defaultSettings[scope] ?? {}
-      : this.soundCatalog.defaultSettings[scope];
-    const soundSettings = sound?.moduleSettings?.[scope] ?? {};
-    return mergeSettings(
-      mergeSettings(createDefaultModuleSettings(moduleNumber - 1), categorySettings),
-      soundSettings,
-    );
-  }
-
-  private showDefaultSettingsNotice(modal: HTMLElement): void {
-    if (modal.querySelector('[data-default-settings-notice]')) return;
-    const notice = document.createElement('div');
-    notice.className = 'module-default-settings-notice';
-    notice.dataset.defaultSettingsNotice = '';
-    notice.setAttribute('role', 'alertdialog');
-    notice.setAttribute('aria-modal', 'true');
-    notice.setAttribute('aria-label', 'Parâmetros bloqueados no modo Default');
-    notice.innerHTML = `
-      <div>
-        <strong>Configuração Default</strong>
-        <p>Mude para User para configurar.</p>
-        <button type="button" data-default-settings-notice-close>Entendi</button>
-      </div>
-    `;
-    modal.querySelector('.player-modal__surface')?.append(notice);
-    notice.querySelector<HTMLButtonElement>('button')?.focus();
-  }
-
   private createPatternPlaybackSnapshot(moduleNumber: number): PatternPlaybackSnapshot {
     // Cada módulo, exceto o Bronze B3, tem seu próprio Arpeggiator.
     const arpeggiator = this.getActivePresetState()?.modules[moduleNumber - 1];
@@ -4506,82 +4607,23 @@ export class PlayerScreen {
     button.textContent = mono ? 'Mono' : 'Poly';
   }
 
+  private setSharedEnvelopeValue(module: ModulePresetState, number: number, key: ModuleEnvelopeParameter | 'sustainDb', value: number): void {
+    module.settings[key] = value;
+    if (number !== 8) return;
+    const sound = readSynthSettings(module.settings.synth);
+    setSynthEnvelopeValue(sound, key, value);
+    module.settings.synth = sound;
+  }
+
   private updateSynthParameter(input: HTMLInputElement): void {
-    const parameter = input.dataset.synthParameter as keyof SynthModuleSettings | undefined;
+    const key = input.dataset.synthParameter ?? input.dataset.synthOption;
     const moduleState = this.getActivePresetState()?.modules[7];
-    if (!parameter || !moduleState) return;
+    if (!key || !moduleState) return;
     const settings = readSynthSettings(moduleState.settings.synth);
-    const value = updateSynthRangeOutput(input);
-    if (parameter === 'oscillator1Volume' || parameter === 'oscillator2Volume' || parameter === 'oscillator3Volume'
-        || parameter === 'oscillator1DetuneCents' || parameter === 'oscillator2DetuneCents' || parameter === 'oscillator3DetuneCents'
-        || parameter === 'attackMs' || parameter === 'holdMs' || parameter === 'decayMs'
-        || parameter === 'releaseMs' || parameter === 'filterCutoffHz'
-        || parameter === 'filterResonance' || parameter === 'filterEnvelope'
-        || parameter === 'lfoRateHz' || parameter === 'lfoDepth' || parameter === 'glideMs'
-        || parameter === 'oscillator1VelocityLimit' || parameter === 'oscillator2VelocityLimit' || parameter === 'oscillator3VelocityLimit') {
-      settings[parameter] = value;
-      moduleState.settings.synth = settings;
-      this.markPlayerStateChanged();
-    }
-  }
-
-  private shiftSynthOctave(
-    modal: HTMLElement,
-    parameter: 'oscillator1Octave' | 'oscillator2Octave' | 'oscillator3Octave',
-    direction: -1 | 1,
-  ): void {
-    const moduleState = this.getActivePresetState()?.modules[7];
-    if (!moduleState) return;
-    const settings = readSynthSettings(moduleState.settings.synth);
-    const value = Math.min(3, Math.max(-3, settings[parameter] + direction));
-    if (value === settings[parameter]) return;
-    settings[parameter] = value;
-    moduleState.settings.synth = settings;
-    const output = modal.querySelector<HTMLElement>(`[data-synth-octave-value="${parameter}"]`);
-    if (output) output.textContent = `${value > 0 ? '+' : ''}${value}`;
-    for (const button of modal.querySelectorAll<HTMLButtonElement>(`[data-synth-octave="${parameter}"]`)) {
-      const lower = Number(button.dataset.synthOctaveDirection) < 0;
-      const selected = lower ? value < 0 : value > 0;
-      button.classList.toggle('is-selected', selected);
-      button.setAttribute('aria-pressed', String(selected));
-      button.disabled = lower ? value <= -3 : value >= 3;
-    }
-    this.markPlayerStateChanged();
-  }
-
-  private selectSynthOscillator(
-    modal: HTMLElement,
-    parameter: 'oscillator1' | 'oscillator2' | 'oscillator3',
-    oscillator: SynthOscillator,
-  ): void {
-    const moduleState = this.getActivePresetState()?.modules[7];
-    if (!moduleState) return;
-    const settings = readSynthSettings(moduleState.settings.synth);
-    settings[parameter] = oscillator;
-    moduleState.settings.synth = settings;
-    for (const button of modal.querySelectorAll<HTMLButtonElement>(`[data-synth-oscillator^="${parameter}:"]`)) {
-      const selected = button.dataset.synthOscillator === `${parameter}:${oscillator}`;
-      button.classList.toggle('is-selected', selected);
-      button.setAttribute('aria-pressed', String(selected));
-    }
-    this.markPlayerStateChanged();
-  }
-
-  private toggleSynthOscillator(
-    button: HTMLButtonElement,
-    parameter: 'oscillator1Enabled' | 'oscillator2Enabled' | 'oscillator3Enabled',
-  ): void {
-    const moduleState = this.getActivePresetState()?.modules[7];
-    if (!moduleState) return;
-    const settings = readSynthSettings(moduleState.settings.synth);
-    settings[parameter] = !settings[parameter];
-    moduleState.settings.synth = settings;
-    button.classList.toggle('is-on', settings[parameter]);
-    button.classList.toggle('is-off', !settings[parameter]);
-    button.textContent = settings[parameter] ? 'ON' : 'OFF';
-    button.setAttribute('aria-pressed', String(settings[parameter]));
-    const oscillator = parameter === 'oscillator1Enabled' ? 1 : parameter === 'oscillator2Enabled' ? 2 : 3;
-    button.setAttribute('aria-label', `${settings[parameter] ? 'Desativar' : 'Ativar'} OSC ${oscillator}`);
+    const value = input.type === 'range' ? updateSynthRangeOutput(input) : Number(input.value);
+    writeSynthParameter(settings, key, value);
+    Object.assign(moduleState.settings, synthEnvelope(settings), { synth: settings });
+    updateSynthEnvelopeGraph(input.closest('.cat-synth'), settings);
     this.markPlayerStateChanged();
   }
 
@@ -4591,8 +4633,7 @@ export class PlayerScreen {
       : [];
     return Array.from({ length: SYNTH_PRESET_COUNT }, (_, index) => {
       const entry = source[index];
-      if (index === 0 && !isRecord(entry)) return { ...readSynthSettings(moduleState.settings.synth) };
-      return isRecord(entry) ? readSynthSettings(entry) : null;
+      return isRecord(entry) && Array.isArray(entry.catPatch) ? readSynthSettings(entry) : factorySynthPreset(index + 1);
     });
   }
 
@@ -4601,7 +4642,7 @@ export class PlayerScreen {
       ? moduleState.settings.synthPresetNames : [];
     return Array.from({ length: SYNTH_PRESET_COUNT }, (_, index) => {
       const name = typeof source[index] === 'string' ? source[index].trim().slice(0, 20) : '';
-      return name || `Preset ${index + 1}`;
+      return name && !/^Preset \d+$/.test(name) ? name : synthFactoryNames[index]!;
     });
   }
 
@@ -4609,11 +4650,12 @@ export class PlayerScreen {
     const moduleState = this.getActivePresetState()?.modules[7];
     if (!moduleState) return;
     const slot = boundedNumber(moduleState.settings.synthActivePreset, 1, SYNTH_PRESET_COUNT, 1);
-    const slots = this.synthPresetSlots(moduleState);
+    const existing = moduleState.settings.synthPresets;
+    const slots = Array.isArray(existing) ? existing.slice() : this.synthPresetSlots(moduleState);
     // Every Synth edit belongs to the selected slot. Keeping the slot snapshot
     // current here also covers controls shared with other Config pages (Glide,
     // Mono/Poly, CC Learn), instead of relying on a manual Save button.
-    slots[slot - 1] = { ...readSynthSettings(moduleState.settings.synth) };
+    slots[slot - 1] = readSynthSettings(moduleState.settings.synth);
     moduleState.settings.synthPresets = slots;
   }
 
@@ -4628,6 +4670,8 @@ export class PlayerScreen {
       activePreset,
       this.metronome.getBpm(),
       this.synthPresetNames(moduleState),
+      this.synthPage,
+      moduleState.settings.synthPresetColors,
     );
   }
 
@@ -4640,7 +4684,7 @@ export class PlayerScreen {
     moduleState.settings.synthActivePreset = slot;
     if (modal) this.renderSynthEditor(modal, moduleState);
     this.markPlayerStateChanged();
-    this.setStatus(`Preset ${slot} do Synth salvo.`);
+    this.setStatus(`Preset ${slot} do ${SYNTH_NAME} salvo.`);
   }
 
   private loadSynthPreset(modal: HTMLElement | null, slot: number): void {
@@ -4651,76 +4695,69 @@ export class PlayerScreen {
       this.saveSynthPreset(modal, slot);
       return;
     }
-    moduleState.settings.synth = { ...saved };
+    Object.assign(moduleState.settings, synthEnvelope(saved), { synth: saved });
     moduleState.settings.synthActivePreset = slot;
     if (modal) this.renderSynthEditor(modal, moduleState);
     this.markPlayerStateChanged();
-    this.setStatus(`Preset ${slot} do Synth carregado.`);
+    this.setStatus(`Preset ${slot} do ${SYNTH_NAME} carregado.`);
   }
 
   private showSynthPresetResetConfirmation(modal: HTMLElement): void {
     const moduleState = this.getActivePresetState()?.modules[7];
     if (!moduleState || modal.querySelector('[data-synth-reset-confirmation]')) return;
     const slot = boundedNumber(moduleState.settings.synthActivePreset, 1, SYNTH_PRESET_COUNT, 1);
+    const title = `Restaurar o preset “${this.synthPresetNames(moduleState)[slot - 1]}”?`;
     const confirmation = document.createElement('div');
     confirmation.className = 'module-processor-reset-confirmation';
     confirmation.dataset.synthResetConfirmation = '';
     confirmation.setAttribute('role', 'alertdialog');
     confirmation.setAttribute('aria-modal', 'true');
-    confirmation.setAttribute('aria-label', `Confirmar reset do Preset ${slot} do Synth`);
+    confirmation.setAttribute('aria-label', title);
     confirmation.innerHTML = `
       <div>
         <span>Synth</span>
-        <strong>Resetar Preset ${slot}?</strong>
-        <p>Todas as configurações do Preset ${slot} voltarão às de fábrica.</p>
+        <strong></strong>
+        <p>O som, o nome e a cor deste preset voltarão aos valores de fábrica.</p>
         <footer>
           <button type="button" data-synth-reset-choice="cancel">Cancelar</button>
-          <button class="is-danger" type="button" data-synth-reset-choice="confirm">Resetar</button>
+          <button class="is-danger" type="button" data-synth-reset-choice="confirm">Restaurar</button>
         </footer>
       </div>
     `;
+    confirmation.querySelector('strong')!.textContent = title;
     modal.querySelector('.player-modal__surface')?.append(confirmation);
-    confirmation.querySelector<HTMLButtonElement>('[data-synth-reset-choice="cancel"]')?.focus();
+    const cancel = confirmation.querySelector<HTMLButtonElement>('[data-synth-reset-choice="cancel"]');
+    cancel?.addEventListener('click', () => confirmation.remove());
+    confirmation.querySelector('[data-synth-reset-choice="confirm"]')?.addEventListener('click', () => {
+      confirmation.remove();
+      if (this.getActivePresetState()?.modules[7] === moduleState) {
+        this.resetSynthPresetToFactory(modal, moduleState, slot);
+      }
+    });
+    cancel?.focus();
   }
 
-  private resetSynthPresetToFactory(modal: HTMLElement): void {
-    const moduleState = this.getActivePresetState()?.modules[7];
-    modal.querySelector('[data-synth-reset-confirmation]')?.remove();
-    if (!moduleState) return;
-    const slot = boundedNumber(moduleState.settings.synthActivePreset, 1, SYNTH_PRESET_COUNT, 1);
-    const slots = this.synthPresetSlots(moduleState);
-    slots[slot - 1] = factorySynthPreset(slot);
-    moduleState.settings.synthPresets = slots;
-    moduleState.settings.synth = factorySynthPreset(slot);
-    moduleState.settings.synthActivePreset = slot;
-    this.renderSynthEditor(modal, moduleState);
-    this.markPlayerStateChanged();
-    this.setStatus(`Preset ${slot} do Synth voltou à configuração de fábrica.`);
-  }
-
-  private selectSynthLfoTarget(modal: HTMLElement, target: SynthLfoTarget): void {
-    const moduleState = this.getActivePresetState()?.modules[7];
-    if (!moduleState) return;
-    const settings = readSynthSettings(moduleState.settings.synth);
-    settings.lfoTarget = target;
-    moduleState.settings.synth = settings;
-    for (const button of modal.querySelectorAll<HTMLButtonElement>('[data-synth-lfo-target]')) {
-      const selected = button.dataset.synthLfoTarget === target;
-      button.classList.toggle('is-selected', selected);
-      button.setAttribute('aria-pressed', String(selected));
+  private resetSynthPresetToFactory(modal: HTMLElement, moduleState: ModulePresetState, slot: number): void {
+    const settings = moduleState.settings;
+    const slots = Array.isArray(settings.synthPresets) ? [...settings.synthPresets] : this.synthPresetSlots(moduleState);
+    const sound = factorySynthPreset(slot);
+    slots[slot - 1] = sound;
+    settings.synthPresets = slots;
+    const names = Array.isArray(settings.synthPresetNames) ? settings.synthPresetNames.slice() : [...synthFactoryNames];
+    const factoryColors = readSynthPresetColors(undefined);
+    const colors = Array.isArray(settings.synthPresetColors) ? settings.synthPresetColors.slice() : factoryColors;
+    names[slot - 1] = synthFactoryNames[slot - 1]!;
+    colors[slot - 1] = factoryColors[slot - 1]!;
+    settings.synthPresetNames = names;
+    settings.synthPresetColors = colors;
+    const active = boundedNumber(settings.synthActivePreset, 1, SYNTH_PRESET_COUNT, 1);
+    if (active === slot) {
+      Object.assign(settings, synthEnvelope(sound), { synth: readSynthSettings(sound) });
+      this.scheduleNativeEngineSync();
     }
-    this.markPlayerStateChanged();
-  }
-
-  private toggleSynthFlag(button: HTMLButtonElement): void {
-    const moduleState = this.getActivePresetState()?.modules[7];
-    if (!moduleState) return;
-    const settings = readSynthSettings(moduleState.settings.synth);
-    settings.legato = !settings.legato;
-    moduleState.settings.synth = settings;
-    button.classList.toggle('is-selected', settings.legato);
-    button.setAttribute('aria-pressed', String(settings.legato));
-    this.markPlayerStateChanged();
+    this.schedulePlayerStateSave();
+    this.renderSynthEditor(modal, moduleState);
+    this.setStatus(`Preset ${slot} do ${SYNTH_NAME} voltou à configuração de fábrica.`);
   }
 
   private selectArpeggiatorMode(modal: HTMLElement, moduleNumber: number, mode: ArpeggiatorMode): void {
@@ -5044,10 +5081,8 @@ export class PlayerScreen {
     this.setStatus('Panic: notas, pads, efeitos, música e metrônomo interrompidos.');
   }
 
-  // Leaving the Clean confirmation goes back to where it came from. Opening it
-  // closed the Learn CC screen, so that screen gets its target back.
-  private leaveCcClearConfirmation(): void {
-    if (this.modalHistory.at(-1)?.kind === 'cc-learn') this.pendingCcLearn = this.pendingCcClear;
+  private leaveCcClearConfirmation(cleared = false): void {
+    if (cleared && this.modalHistory.at(-1)?.kind === 'cc-learn') this.modalHistory.pop();
     this.pendingCcClear = null;
     this.returnToPreviousModal();
   }
@@ -5056,6 +5091,7 @@ export class PlayerScreen {
     this.pendingCcLearn = target;
     const key = this.ccMappingKeyForTarget(target);
     this.pendingCcController = this.ccMappings.get(key) ?? null;
+    this.pendingCcSource = this.ccMappingSources.get(key) ?? null;
     const options = this.ccMappingOptions.get(key) ?? DEFAULT_CC_MAPPING_OPTIONS;
     this.pendingCcInverted = options.inverted;
     this.pendingCcMinimumPercent = options.minimumPercent;
@@ -5100,9 +5136,12 @@ export class PlayerScreen {
   }
 
   private ccMappingLabel(target: CcLearnTarget): string {
-    const controller = this.ccMappings.get(this.ccMappingKeyForTarget(target));
+    const key = this.ccMappingKeyForTarget(target);
+    const controller = this.ccMappings.get(key);
     if (controller === undefined) return 'Ainda não mapeado';
-    return isPadNoteTarget(target) ? `${formatMidiNote(controller)} · CH 10` : `CC ${controller}`;
+    if (isPadNoteTarget(target)) return `${formatMidiNote(controller)} · CH 10`;
+    const source = this.ccMappingSources?.get(key);
+    return `CC ${controller}${source ? ` · CH ${source.channel}` : ''}`;
   }
 
   private ccMappingKeyForTarget(target: CcLearnTarget): string {
@@ -5145,12 +5184,15 @@ export class PlayerScreen {
     if (input.controller === 64) {
       this.patternPlayback.handleSustain(input.inputId, input.channel, input.value >= 64);
     }
-    // Raw CC7 is discarded. Reverb CC91 values 1..16 arrive as synthetic
-    // CC102..117 and remain available to Learn CC.
-    if (this.compatibilityMode && input.controller === 7) return;
+    if (this.compatibilityMode === 1 && input.controller === 91) {
+      if (input.value >= 1 && input.value <= PRESET_COUNT) {
+        this.activateMappedPreset(this.activeBank, input.value);
+      }
+      return;
+    }
+    const wheelControlsRotary = input.controller === 1 && this.receiveRotaryModulation(input.value, input.inputId);
     if (input.controller === 1) {
       this.keyboardExpression?.receiveMidi('mod', input.value, input.inputId);
-      this.receiveRotaryModulation(input.value, input.inputId);
     }
     const ccSourceKey = `${input.inputId ?? 'virtual'}:${input.channel}:${input.controller}`;
     // Date.now also works in the native/webview and in the isolated desktop
@@ -5168,25 +5210,15 @@ export class PlayerScreen {
       // A tela continua escutando. Cada mensagem substitui apenas a escolha
       // temporaria; o ultimo CC so e gravado quando o usuario toca em OK.
       this.pendingCcController = input.controller;
+      this.pendingCcSource = { channel: input.channel, device: this.midiInput?.mappingDeviceKey?.(input.inputId) ?? input.inputId };
       const status = this.modal.querySelector<HTMLElement>('[data-cc-learn-status]');
       if (status) {
         status.textContent = `Último controle: CC ${input.controller}. Continue movendo ou toque em OK.`;
         status.classList.add('is-complete');
       }
       const current = this.modal.querySelector<HTMLElement>('[data-cc-learn-current]');
-      if (current) current.textContent = `Selecionado: CC ${input.controller}`;
+      if (current) current.textContent = `Selecionado: CC ${input.controller} · CH ${input.channel}`;
       this.modal.querySelector<HTMLButtonElement>('[data-modal-action="confirm-cc-learn"]')?.removeAttribute('disabled');
-      return;
-    }
-
-    // No modo compatibilidade, Reverb 1..16 chega do serviço MIDI como
-    // CC102..117. Essa faixa forma um snapshot temporário dos 16 presets do
-    // banco aberto. Não altere ccMappings: ao desligar o modo, todo Learn CC
-    // feito anteriormente pelo usuário volta a funcionar exatamente como era.
-    const compatibilityPreset = input.controller - 101;
-    if (this.compatibilityMode && input.value >= 64
-        && compatibilityPreset >= 1 && compatibilityPreset <= PRESET_COUNT) {
-      this.activateMappedPreset(this.activeBank, compatibilityPreset);
       return;
     }
 
@@ -5202,6 +5234,9 @@ export class PlayerScreen {
     for (const [targetKey, controller] of this.ccMappings) {
       if (targetKey.startsWith('pad:') || targetKey.startsWith('effect:')) continue;
       if (controller !== input.controller) continue;
+      const source = this.ccMappingSources?.get(targetKey);
+      if (source && (source.channel !== input.channel ||
+          source.device !== (this.midiInput?.mappingDeviceKey?.(input.inputId) ?? input.inputId))) continue;
       const continuousRatio = this.mappedCcRatio(targetKey, input.value);
       const bankModuleMatch = /^module-bank:([A-F]):([1-9]|1[0-6]):([1-8])$/.exec(targetKey);
       if (bankModuleMatch) {
@@ -5231,10 +5266,10 @@ export class PlayerScreen {
         if (control === 'delay:tap') {
           if (risingEdge) this.tapMappedModuleDelay(moduleNumber);
         } else if (moduleNumber === 7 && control === 'rotary:toggle') {
-          if (risingEdge) this.toggleModuleRotarySpeed();
+          if (risingEdge && !wheelControlsRotary) this.toggleModuleRotarySpeed();
         } else if (moduleNumber === 7 && control.startsWith('rotary:speed:')) {
           const speed = control.slice('rotary:speed:'.length);
-          if (risingEdge && (speed === 'brake' || speed === 'slow' || speed === 'fast')) {
+          if (risingEdge && !wheelControlsRotary && (speed === 'brake' || speed === 'slow' || speed === 'fast')) {
             this.setModuleRotarySpeed(speed);
           }
         } else {
@@ -5310,7 +5345,7 @@ export class PlayerScreen {
         continue;
       }
 
-      const synthPresetMatch = /^synth-preset:([1-5])$/.exec(targetKey);
+      const synthPresetMatch = /^synth-preset:([1-8])$/.exec(targetKey);
       if (synthPresetMatch && risingEdge) {
         const synthModal = this.currentModalKind === 'module-synth' ? this.modal : null;
         this.loadSynthPreset(synthModal, Number(synthPresetMatch[1]));
@@ -5668,9 +5703,6 @@ export class PlayerScreen {
     const moduleState = !moduleKinds.includes(kind) || moduleNumber === null
       ? null
       : this.ensureActivePresetState()?.modules[moduleNumber - 1] ?? null;
-    if (kind === 'module-settings' && moduleState?.settingsMode === 'default') {
-      modal.classList.add('is-default-settings');
-    }
     const presetState = kind !== 'preset-name' || moduleNumber === null
       ? null
       : this.bankStates.get(this.activeBank)?.presets[moduleNumber - 1] ?? null;
@@ -5716,6 +5748,7 @@ export class PlayerScreen {
       // agora são abas de qualquer módulo (ver moduleSettingsPages).
       const replacement = moduleNumber === 7 ? 'organ'
         : moduleNumber === 8 ? 'synth' : 'chorus';
+      if (moduleNumber === 8 && moduleState) Object.assign(moduleState.settings, synthEnvelope(readSynthSettings(moduleState.settings.synth)));
       const pages = moduleSettingsPages(replacement);
       const remembered = moduleNumber === null ? undefined : this.moduleConfigPages.get(moduleNumber);
       this.moduleConfigPage = remembered && pages.includes(remembered)
@@ -5732,10 +5765,9 @@ export class PlayerScreen {
           : 'default',
         replacement,
         this.moduleConfigPage,
-        moduleState?.settingsMode ?? (moduleNumber !== null && moduleNumber <= 7 ? 'default' : 'user'),
       );
     } else if (kind === 'module-polyphony') {
-      const polyphony = Math.round(Math.min(128, Math.max(1, Number(moduleState?.settings.polyphony) || 128)));
+      const polyphony = modulePolyphony(moduleState?.settings.polyphony, moduleNumber === 7);
       bodyMarkup = `
         <section class="module-polyphony-panel">
           <label>
@@ -5785,17 +5817,16 @@ export class PlayerScreen {
         moduleState ? boundedNumber(moduleState.settings.synthActivePreset, 1, SYNTH_PRESET_COUNT, 1) : 1,
         this.metronome.getBpm(),
         moduleState ? this.synthPresetNames(moduleState) : [],
+        this.synthPage,
+        moduleState?.settings.synthPresetColors,
       );
     } else if (kind === 'synth-preset-name' && moduleNumber !== null) {
       const synthModule = this.getActivePresetState()?.modules[7];
       const name = synthModule ? this.synthPresetNames(synthModule)[moduleNumber - 1] : `Preset ${moduleNumber}`;
+      const color = readSynthPresetColors(synthModule?.settings.synthPresetColors)[moduleNumber - 1]!;
       bodyMarkup = `
         <section class="preset-name-editor synth-preset-name-editor">
-          <label class="preset-name-editor__field">
-            <span>Nome do preset do Synth</span>
-            <input type="text" maxlength="20" autocomplete="off" data-synth-preset-name-input
-              value="${escapeMarkup(name ?? `Preset ${moduleNumber}`)}">
-          </label>
+          ${createSynthPresetAppearance(name ?? `Preset ${moduleNumber}`, color)}
           <div class="cc-action-pair preset-name-editor__cc-actions">
             <button class="preset-name-editor__learn" type="button" data-modal-action="learn-synth-preset-cc">
               <span>Learn CC</span>
@@ -5838,27 +5869,35 @@ export class PlayerScreen {
       bodyMarkup = createMidiSettingsMarkup(this.midiInput.getInputDevices(), this.selectedMidiInputIds);
     } else if (kind === 'app-settings-audio') {
       bodyMarkup = createAudioSettingsMarkup(
-        this.audioDevices, this.selectedAudioDeviceId, this.audioRouting, this.bufferSize, this.sampleRate,
+        this.audioDevices, this.selectedAudioDeviceId, this.audioRouting, this.bufferSize, this.sampleRate, this.activeAudioChannelCount(),
       );
     } else if (kind === 'keyboard-settings') {
       bodyMarkup = createPerformanceKeyboardSettingsMarkup(this.keyboardMidiSlot, this.keyboardStyle);
     } else if (kind === 'password-reset') {
       bodyMarkup = createNewPasswordMarkup(!this.desktopRuntime);
     } else if (kind === 'compatibility-mode' && this.pendingCompatibilityMode !== null) {
-      bodyMarkup = this.pendingCompatibilityMode
-        ? `
+      if (this.pendingCompatibilityMode === 2) {
+        bodyMarkup = `
           <section class="compatibility-confirmation">
-            <strong>Modo compatibilidade</strong>
-            <p>Esse modo é específico para quem usa teclados que não são controladores e deseja usar os botões para trocar de timbre.</p>
-            <button type="button" data-modal-action="open-compatibility-video"${this.compatibilityVideoUrl ? '' : ' disabled'}>Assista aqui como programar o seu teclado para funcionar corretamente</button>
+            <strong>Modo 2 · MX61</strong>
+            <p>Os botões de Performance 1 a 16 do MX61 selecionam os presets 1 a 16 do banco aberto no Bronze Keys.</p>
           </section>
-        `
-        : `
+        `;
+      } else if (this.pendingCompatibilityMode === 1) {
+        bodyMarkup = `
+          <section class="compatibility-confirmation">
+            <strong>Modo 1 · CC 91</strong>
+            <p>Os valores 1 a 16 do CC 91 selecionam os presets 1 a 16 do banco aberto.</p>
+          </section>
+        `;
+      } else {
+        bodyMarkup = `
           <section class="compatibility-confirmation">
             <strong>Desativar modo compatibilidade?</strong>
             <p>Deseja desativar o modo compatibilidade?</p>
           </section>
         `;
+      }
     } else if (kind === 'compatibility-preset-learn-blocked') {
       bodyMarkup = `
         <section class="compatibility-confirmation">
@@ -5868,18 +5907,11 @@ export class PlayerScreen {
       `;
     } else if (kind === 'output-volume') {
       bodyMarkup = createOutputFaderPanelMarkup(this.outputLevels, this.outputEnabled, OUTPUTS);
-    } else if (kind === 'preset-paste-confirm' && moduleNumber !== null && this.presetClipboard) {
-      bodyMarkup = `
-        <section class="cc-clear-confirmation preset-paste-confirmation">
-          <strong>Deseja colar o ${presetSlotLabel(this.presetClipboard.bank, this.presetClipboard.presetNumber)} em cima do ${presetSlotLabel(this.activeBank, moduleNumber)}?</strong>
-          <p>Toda a configuração do ${presetSlotLabel(this.activeBank, moduleNumber)} será substituída.</p>
-        </section>
-      `;
     } else if (kind === 'module-config-copy-confirm' && moduleNumber !== null
         && this.moduleConfigCopySource !== null) {
       bodyMarkup = `
         <section class="cc-clear-confirmation preset-paste-confirmation">
-          <strong>Copiar o Config do módulo ${this.moduleConfigCopySource} para o módulo ${moduleNumber}?</strong>
+          <strong>Copiar os ajustes do módulo ${this.moduleConfigCopySource} para o módulo ${moduleNumber}?</strong>
           <p>Toda a configuração e o timbre do módulo ${moduleNumber} serão substituídos. O MIDI mapeado e a entrada MIDI do destino serão preservados.</p>
         </section>
       `;
@@ -5892,8 +5924,17 @@ export class PlayerScreen {
             <input type="text" maxlength="12" autocomplete="off" data-bank-name-input
               value="${escapeMarkup(bankState?.name || this.pendingBankEdit)}">
           </label>
+          <div class="bank-editor-options">
           <button class="preset-name-editor__learn" type="button" data-modal-action="learn-bank-cc">Learn CC · ${this.ccMappingLabel({ kind: 'bank', bank: this.pendingBankEdit })}</button>
-          <button class="bank-name-editor__advanced" type="button" data-modal-action="open-bank-advanced">Advanced</button>
+          <button class="bank-name-editor__advanced" type="button" data-modal-action="open-bank-advanced" aria-expanded="false">Advanced</button>
+          </div>
+          ${mobilePlayer ? `<div class="bank-advanced-panel__modes" role="radiogroup" aria-label="Modo dos faders" data-bank-modes hidden>
+            ${bankModeOptions(bankState?.faderMode ?? 'default')}
+          </div>` : ''}
+          <div class="bank-clipboard-actions">
+            <button class="bank-name-editor__advanced" type="button" data-modal-action="copy-bank">Copiar banco</button>
+            <button class="bank-name-editor__advanced" type="button" data-modal-action="paste-bank" ${this.bankClipboard && this.bankClipboard.source !== this.pendingBankEdit ? '' : 'disabled'}>Colar banco</button>
+          </div>
         </section>
       `;
     } else if (kind === 'effect-bank-name' && this.pendingEffectBankEdit) {
@@ -5911,16 +5952,12 @@ export class PlayerScreen {
       bodyMarkup = `
         <section class="bank-advanced-panel">
           <div class="bank-advanced-panel__modes" role="radiogroup" aria-label="Comportamento dos faders">
-            ${(['default', 'master', 'bank2'] as const).map((option) => `
-              <button class="${mode === option ? 'is-selected' : ''}" type="button"
-                data-bank-fader-mode="${option}" role="radio" aria-checked="${mode === option}">${
-                  faderModeLabel(option)
-                }</button>
-            `).join('')}
+            ${bankModeOptions(mode)}
           </div>
           <p><b>Default:</b> o mesmo Learn CC vale em todos os presets e cada preset restaura sua posição de volume.</p>
           <p><b>Master:</b> o mesmo Learn CC vale em todos os presets e os volumes permanecem onde estão ao trocar de preset.</p>
-          <p><b>Bank:</b> o Learn CC dos faders é individual e cada preset restaura sua própria posição de volume.</p>
+          <p><b>Remap 1</b> usa o Learn CC e o volume de cada preset.</p>
+          <p><b>Remap 2</b> usa o Learn CC de cada preset e mantém os faders na posição atual ao trocar de preset no banco.</p>
         </section>
       `;
     } else if (kind === 'preset-name' && moduleNumber !== null) {
@@ -5982,7 +6019,7 @@ export class PlayerScreen {
         </section>
       `;
     } else if (kind === 'cc-learn' && this.pendingCcLearn) {
-      const currentController = this.ccMappings.get(this.ccMappingKeyForTarget(this.pendingCcLearn));
+      const currentController = this.pendingCcController;
       const continuous = isContinuousCcTarget(this.pendingCcLearn);
       const padNoteLearn = isPadNoteTarget(this.pendingCcLearn);
       const ccMinimum = formatCcLimit(this.pendingCcLearn, this.pendingCcMinimumPercent);
@@ -5992,9 +6029,9 @@ export class PlayerScreen {
           <div class="cc-learn-panel__badge" aria-hidden="true">${padNoteLearn ? 'NOTE' : 'CC'}</div>
           <strong>${padNoteLearn ? 'Learn Note' : 'Learn CC'}</strong>
           <p data-cc-learn-status>${padNoteLearn ? 'Toque a nota desejada no canal MIDI 10.' : 'Mova o controle MIDI que deseja usar.'}</p>
-          <small data-cc-learn-current>${currentController === undefined ? 'Ainda não mapeado'
+          <small data-cc-learn-current>${currentController == null ? 'Ainda não mapeado'
             : padNoteLearn ? `Mapeamento atual: ${formatMidiNote(currentController)} · CH 10`
-              : `Mapeamento atual: CC ${currentController}`}</small>
+              : `CC ${currentController}${this.pendingCcSource ? ` · CH ${this.pendingCcSource.channel}` : ''}`}</small>
           ${continuous ? `
             <div class="cc-learn-curve" aria-label="Curva do controle contínuo">
               <button class="${this.pendingCcInverted ? 'is-selected' : ''}" type="button"
@@ -6064,7 +6101,7 @@ export class PlayerScreen {
           <label>
             <span>Tempo</span>
             <input type="${this.desktopRuntime ? 'number' : 'text'}" min="60" max="300" maxlength="5" step="0.5" inputmode="decimal" aria-label="BPM" value="${formatBpm(this.metronome.getBpm())}" data-tempo-input data-keyboard-numeric="true" data-keyboard-decimal="true">
-            <small>60 a 600 BPM</small>
+            <small>60 a 300 BPM</small>
           </label>
           <div class="player-modal__inline-cc-actions">
             <button type="button" data-modal-action="learn-tempo-cc">
@@ -6207,7 +6244,7 @@ export class PlayerScreen {
             <nav class="user-panel__buttons" aria-label="Opções da conta">
               <button class="user-panel__action-button" type="button" data-modal-action="make-backup">Salvar backup</button>
               <button class="user-panel__action-button" type="button" data-modal-action="restore-backup">Restaurar backup</button>
-              <input type="file" accept="application/json,.json" data-player-backup-file hidden>
+              <input type="file" accept=".zip,application/zip,.json,application/json" data-player-backup-file hidden>
               <button class="user-panel__action-button" type="button" data-modal-action="reset-password">Redefinir senha</button>
               <button class="user-panel__action-button" type="button" data-modal-action="show-devices">Dispositivos</button>
             </nav>
@@ -6334,13 +6371,8 @@ export class PlayerScreen {
         `
       : kind === 'synth-preset-name'
         ? `
-          <button class="player-modal__back-button" type="button" data-modal-action="cancel">Voltar</button>
-          <button class="player-modal__confirm-button" type="button" data-modal-action="confirm">OK</button>
-        `
-      : kind === 'preset-paste-confirm'
-        ? `
-          <button class="player-modal__back-button" type="button" data-modal-action="cancel-preset-paste">Cancelar</button>
-          <button class="player-modal__confirm-button" type="button" data-modal-action="confirm-preset-paste">Colar</button>
+          <button class="player-modal__back-button" type="button" data-modal-action="cancel">Cancelar</button>
+          <button class="player-modal__confirm-button" type="button" data-modal-action="confirm">Salvar</button>
         `
       : kind === 'module-config-copy-confirm'
         ? `
@@ -6360,11 +6392,7 @@ export class PlayerScreen {
               readModuleRotarySettings(moduleState?.settings.rotary).enabled ? 'ON' : 'OFF'}</button>` : ''}
         `
       : kind === 'module-synth'
-        ? `
-          <button class="player-modal__back-button" type="button" data-modal-action="cancel">Voltar</button>
-          <button class="player-modal__reset-button" type="button" data-modal-action="reset-synth-preset">Reset</button>
-          <button class="player-modal__confirm-button" type="button" data-modal-action="confirm">OK</button>
-        `
+        ? '<button class="player-modal__reset-button" type="button" data-modal-action="reset-synth-preset">Reset Preset</button>'
       : kind === 'module-settings'
         ? `
           <button class="player-modal__back-button" type="button" data-modal-action="cancel">Voltar</button>
@@ -6373,8 +6401,7 @@ export class PlayerScreen {
             aria-pressed="${settingsPagePower === true}"${settingsPagePower === null ? ' hidden' : ''}>${
   settingsPagePower ? 'ON' : 'OFF'}</button>
           <button class="player-modal__reset-button" type="button"
-            data-modal-action="reset-processor" data-reset-processor="${this.moduleConfigPage}"${
-  moduleState?.settingsMode === 'default' ? ' hidden' : ''}>Reset</button>
+            data-modal-action="reset-processor" data-reset-processor="${this.moduleConfigPage}">Reset</button>
         `
       : processorKind || patternKind
         ? `
@@ -6387,11 +6414,28 @@ export class PlayerScreen {
           <button class="player-modal__confirm-button" type="button" data-modal-action="confirm">OK</button>
         `;
 
+    // Match the iPad's compact editors while leaving the instrument and library workspaces full size.
+    const editorHeights: Partial<Record<ModalKind, number>> = {
+      'cc-learn': this.pendingCcLearn && isContinuousCcTarget(this.pendingCcLearn) ? 480 : 310,
+      'cc-clear-confirm': 230, metronome: 330, 'tempo-edit': 290, 'bank-name': 360,
+      'preset-name': 430, 'effect-pad': 490, 'effect-bank-name': 240, 'synth-preset-name': 360,
+      'track-position': 320, 'module-polyphony': 270, 'module-power-learn-choice': 260,
+      'module-voice-mode': 300, 'compatibility-mode': 280, 'compatibility-preset-learn-blocked': 240,
+      'module-config-copy-confirm': 250, 'sound-download': 360, 'performance-download': 310,
+      'backup-download': 310, 'glide-config': 330,
+    };
+    if (mobilePlayer) {
+      const height = editorHeights[kind];
+      modal.dataset.presentation = height ? 'card' : 'workspace';
+      if (height) modal.style.setProperty('--editor-height', `${height}px`);
+    }
     modal.innerHTML = `
       <div class="player-modal__surface">
         <header class="player-modal__header">
           <p class="player-modal__eyebrow"></p>
           <h2 id="${titleId}"></h2>
+          ${kind === 'module-synth' ? '<button class="player-modal__back-button" type="button" data-modal-action="confirm">Voltar</button>' : ''}
+          ${mobilePlayer && (kind === 'bank-name' || kind === 'tempo-edit') ? '<button type="button" class="player-modal__back-button" data-modal-action="cancel">Voltar</button>' : ''}
           ${kind === 'sound-selection' ? `
             <span class="sound-library-total">
               <span data-sound-library-size>Total - ${formatSoundfontTotal(
@@ -6428,7 +6472,11 @@ export class PlayerScreen {
         </div>
 
         <footer class="player-modal__actions">
-          ${footerMarkup}
+          ${mobilePlayer && kind === 'app-settings' ? '<p class="app-settings-contact">Contato — reivsoficial7@gmail.com <a href="https://www.privacidade.vshook.app/hook-keys/" aria-label="Política de privacidade">Privacidade</a></p>' : ''}
+          ${mobilePlayer && (kind === 'bank-name' || kind === 'tempo-edit')
+            ? '<button class="player-modal__confirm-button" type="button" data-modal-action="confirm">Salvar</button>'
+            : mobilePlayer && (kind === 'metronome' || kind === 'app-settings' || settingsDetail)
+            ? '<button class="player-modal__back-button" type="button" data-modal-action="cancel">Voltar</button>' : footerMarkup}
         </footer>
       </div>
     `;
@@ -6439,7 +6487,7 @@ export class PlayerScreen {
     if (kind === 'module-settings') {
       eyebrow.textContent = '';
       title.textContent = moduleNumber === 8
-        ? 'Synth'
+        ? SYNTH_NAME
         : moduleNumber === 7 ? 'Organ'
         : moduleState?.timbreId && moduleState.timbreName !== 'Sem timbre'
         ? moduleState.timbreName
@@ -6455,10 +6503,10 @@ export class PlayerScreen {
         : 'Timbre';
       title.textContent = 'Velocity';
     } else if (kind === 'glide-config') {
-      eyebrow.textContent = moduleNumber === 8 ? 'Synth' : `Módulo ${(moduleNumber ?? 0).toString().padStart(2, '0')}`;
+      eyebrow.textContent = moduleNumber === 8 ? SYNTH_NAME : `Módulo ${(moduleNumber ?? 0).toString().padStart(2, '0')}`;
       title.textContent = 'Glide · Velocity';
     } else if (kind === 'module-voice-mode') {
-      eyebrow.textContent = moduleNumber === 8 ? 'Synth' : `Módulo ${(moduleNumber ?? 0).toString().padStart(2, '0')}`;
+      eyebrow.textContent = moduleNumber === 8 ? SYNTH_NAME : `Módulo ${(moduleNumber ?? 0).toString().padStart(2, '0')}`;
       title.textContent = 'Mono · Legato';
     } else if (kind === 'module-filter-velocity') {
       eyebrow.textContent = 'Cutoff';
@@ -6473,10 +6521,9 @@ export class PlayerScreen {
       eyebrow.textContent = `Módulo ${(moduleNumber ?? 0).toString().padStart(2, '0')}`;
       title.textContent = 'Pulse';
     } else if (kind === 'module-synth') {
-      eyebrow.textContent = 'Módulo 08';
-      title.textContent = 'Synth';
+      title.textContent = SYNTH_NAME;
     } else if (kind === 'synth-preset-name') {
-      eyebrow.textContent = 'Synth';
+      eyebrow.textContent = SYNTH_NAME;
       title.textContent = `Preset ${moduleNumber ?? ''}`;
     } else if (kind === 'module-eq') {
       eyebrow.textContent = moduleState?.timbreId && moduleState.timbreName !== 'Sem timbre'
@@ -6515,12 +6562,12 @@ export class PlayerScreen {
       description.textContent = 'Copyright 2026';
     } else if (kind === 'app-settings') {
       eyebrow.textContent = 'Bronze Keys';
-      title.textContent = 'Configurações';
+      title.textContent = 'Settings';
     } else if (kind === 'app-settings-midi') {
-      eyebrow.textContent = 'Configurações';
+      eyebrow.textContent = 'Settings';
       title.textContent = 'Dispositivos MIDI';
     } else if (kind === 'app-settings-audio') {
-      eyebrow.textContent = 'Configurações';
+      eyebrow.textContent = 'Settings';
       title.textContent = 'Dispositivo de áudio';
     } else if (kind === 'keyboard-settings') {
       eyebrow.textContent = 'Keyboard';
@@ -6545,7 +6592,7 @@ export class PlayerScreen {
       title.textContent = 'Editar efeito';
     } else if (kind === 'bank-name' && this.pendingBankEdit) {
       eyebrow.textContent = `Banco ${this.pendingBankEdit}`;
-      title.textContent = 'Nome do banco';
+      title.textContent = mobilePlayer ? `Banco ${this.bankStates.get(this.pendingBankEdit)?.name || this.pendingBankEdit}` : 'Nome do banco';
     } else if (kind === 'effect-bank-name' && this.pendingEffectBankEdit) {
       eyebrow.textContent = `FX ${this.pendingEffectBankEdit}`;
       title.textContent = 'Nome do FX';
@@ -6557,24 +6604,21 @@ export class PlayerScreen {
       title.textContent = 'Escolher mapeamento';
     } else if (kind === 'cc-learn' && this.pendingCcLearn) {
       eyebrow.textContent = ccLearnTargetLabel(this.pendingCcLearn);
-      title.textContent = isPadNoteTarget(this.pendingCcLearn) ? 'Learn Note · CH 10' : 'Learn CC';
+      title.textContent = mobilePlayer ? ccLearnTargetLabel(this.pendingCcLearn) : isPadNoteTarget(this.pendingCcLearn) ? 'Learn Note · CH 10' : 'Learn CC';
     } else if (kind === 'cc-clear-confirm' && this.pendingCcClear) {
       eyebrow.textContent = ccLearnTargetLabel(this.pendingCcClear);
-      title.textContent = 'Clean CC';
+      title.textContent = mobilePlayer ? 'Limpar mapeamento?' : 'Clean CC';
     } else if (kind === 'metronome') {
       eyebrow.textContent = `${this.metronome.getBpm()} BPM`;
       title.textContent = 'Metrônomo';
     } else if (kind === 'tempo-edit') {
       eyebrow.textContent = 'Tap Tempo';
-      title.textContent = 'Definir tempo';
+      title.textContent = mobilePlayer ? 'BPM' : 'Definir tempo';
     } else if (kind === 'track-position') {
       eyebrow.textContent = 'Playlist';
       title.textContent = 'Posição da música';
-    } else if (kind === 'preset-paste-confirm') {
-      eyebrow.textContent = 'Copy · Paste';
-      title.textContent = 'Colar preset';
     } else if (kind === 'module-config-copy-confirm') {
-      eyebrow.textContent = 'Config · Copy';
+      eyebrow.textContent = 'Settings · Copy';
       title.textContent = 'Confirmar cópia';
     } else if (kind === 'compatibility-mode') {
       eyebrow.textContent = 'Bronze Keys';
@@ -6590,38 +6634,12 @@ export class PlayerScreen {
     // Cada página do Config é o mesmo editor que antes abria numa janela: os
     // controles continuam sendo roteados como se aquela janela estivesse aberta,
     // enquanto o topo e o rodapé do painel seguem respondendo como Config.
-    const pageKind = (): ModalKind => kind !== 'module-settings' || this.moduleConfigPage === 'envelope'
+    const pageKind = (): ModalKind => kind !== 'module-settings' || this.moduleConfigPage === 'envelope' || this.moduleConfigPage === 'general'
       ? kind
       : `module-${this.moduleConfigPage}` as ModalKind;
 
-    const defaultSettingsTarget = (target: EventTarget | null): Element | null => {
-      if (kind !== 'module-settings' || !modal.classList.contains('is-default-settings') || !(target instanceof Element)) return null;
-      return target.closest(
-        '.module-settings-workspace, .module-settings-bottom-row, .module-polyphony-button, '
-        + '.module-voice-mode-button, .module-settings-reset-button, .player-modal__actions .module-effect-power',
-      );
-    };
-    modal.addEventListener('pointerdown', (event) => {
-      if (!defaultSettingsTarget(event.target)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      this.showDefaultSettingsNotice(modal);
-    }, true);
-    modal.addEventListener('keydown', (event) => {
-      if (event.key === 'Tab' || !defaultSettingsTarget(event.target)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      this.showDefaultSettingsNotice(modal);
-    }, true);
-
     modal.addEventListener('click', (event) => {
       const target = event.target;
-      const noticeClose = target instanceof Element
-        ? target.closest<HTMLButtonElement>('[data-default-settings-notice-close]') : null;
-      if (noticeClose) {
-        noticeClose.closest('[data-default-settings-notice]')?.remove();
-        return;
-      }
       const modulePowerLearnButton = target instanceof Element
         ? target.closest<HTMLButtonElement>('[data-modal-action="learn-module-power"]') : null;
       if (kind === 'module-power-learn-choice' && moduleNumber !== null && modulePowerLearnButton) {
@@ -6637,28 +6655,23 @@ export class PlayerScreen {
       const bankAdvanced = target instanceof Element
         ? target.closest<HTMLButtonElement>('[data-modal-action="open-bank-advanced"]') : null;
       if (kind === 'bank-name' && bankAdvanced && this.pendingBankEdit) {
+        const choices = modal.querySelector<HTMLElement>('[data-bank-modes]');
+        if (choices) {
+          choices.hidden = !choices.hidden;
+          bankAdvanced.setAttribute('aria-expanded', String(!choices.hidden));
+          return;
+        }
         this.commitBankName(modal);
         this.openChildModal('bank-advanced', null, bankAdvanced);
         return;
       }
       const bankModeButton = target instanceof Element
         ? target.closest<HTMLButtonElement>('[data-bank-fader-mode]') : null;
-      if (kind === 'bank-advanced' && bankModeButton && this.pendingBankEdit) {
+      if ((kind === 'bank-advanced' || kind === 'bank-name') && bankModeButton && this.pendingBankEdit) {
         const mode = bankModeButton.dataset.bankFaderMode;
-        if (mode === 'default' || mode === 'master' || mode === 'bank2') {
+        if (isFaderBehaviorMode(mode)) {
           this.setBankFaderMode(this.pendingBankEdit, mode, modal);
         }
-        return;
-      }
-      const settingsModeButton = target instanceof Element
-        ? target.closest<HTMLButtonElement>('[data-module-settings-mode]') : null;
-      if (kind === 'module-settings' && moduleNumber !== null && settingsModeButton) {
-        const mode = settingsModeButton.dataset.moduleSettingsMode;
-        if (mode === 'default' || mode === 'user') this.setModuleSettingsMode(modal, moduleNumber, mode);
-        return;
-      }
-      if (defaultSettingsTarget(target)) {
-        this.showDefaultSettingsNotice(modal);
         return;
       }
       // Troca de página do Config.
@@ -6810,6 +6823,17 @@ export class PlayerScreen {
         }
         return;
       }
+      const bluetoothButton = target instanceof Element ? target.closest<HTMLButtonElement>('[data-bluetooth-midi]') : null;
+      if (kind === 'app-settings-midi' && bluetoothButton) {
+        bluetoothButton.disabled = true;
+        const status = modal.querySelector<HTMLElement>('[data-bluetooth-status]');
+        if (status) status.textContent = '';
+        void hookKeysNative.discoverBluetoothMidi()
+          .then(() => this.midiInput.requestAccess())
+          .catch((error: unknown) => { if (status) status.textContent = error instanceof Error ? error.message : 'Falha ao conectar MIDI Bluetooth.'; })
+          .finally(() => { bluetoothButton.disabled = false; });
+        return;
+      }
       const settingsPageButton = target instanceof Element
         ? target.closest<HTMLButtonElement>('[data-settings-page]')
         : null;
@@ -6890,6 +6914,13 @@ export class PlayerScreen {
         if (childKind) return;
       }
       if (kind === 'module-synth' && moduleNumber === 8) {
+        const pageButton = target instanceof Element ? target.closest<HTMLButtonElement>('[data-synth-page]') : null;
+        if (pageButton) {
+          const page = Number(pageButton.dataset.synthPage);
+          const editor = pageButton.closest<HTMLElement>('[data-synth-editor]');
+          if (editor && selectSynthPage(editor, page)) this.synthPage = page;
+          return;
+        }
         const voiceModeButton = target instanceof Element
           ? target.closest<HTMLButtonElement>('[data-synth-voice-mode]')
           : null;
@@ -6907,70 +6938,6 @@ export class PlayerScreen {
             return;
           }
           this.loadSynthPreset(modal, synthPreset);
-          return;
-        }
-        const oscillatorTab = target instanceof Element
-          ? target.closest<HTMLButtonElement>('[data-synth-oscillator-tab]') : null;
-        if (oscillatorTab) {
-          const selectedTab = Number(oscillatorTab.dataset.synthOscillatorTab);
-          if (selectedTab >= 1 && selectedTab <= 3) {
-            for (const button of modal.querySelectorAll<HTMLButtonElement>('[data-synth-oscillator-tab]')) {
-              const selected = Number(button.dataset.synthOscillatorTab) === selectedTab;
-              button.classList.toggle('is-selected', selected);
-              button.setAttribute('aria-selected', String(selected));
-            }
-            for (const page of modal.querySelectorAll<HTMLElement>('[data-synth-oscillator-page]')) {
-              const selected = Number(page.dataset.synthOscillatorPage) === selectedTab;
-              page.hidden = !selected;
-              page.classList.toggle('is-selected', selected);
-            }
-          }
-          return;
-        }
-        const oscillatorPowerButton = target instanceof Element
-          ? target.closest<HTMLButtonElement>('[data-synth-oscillator-power]')
-          : null;
-        const oscillatorPower = oscillatorPowerButton?.dataset.synthOscillatorPower;
-        if (oscillatorPowerButton
-            && (oscillatorPower === 'oscillator1Enabled' || oscillatorPower === 'oscillator2Enabled' || oscillatorPower === 'oscillator3Enabled')) {
-          this.toggleSynthOscillator(oscillatorPowerButton, oscillatorPower);
-          return;
-        }
-        const octaveButton = target instanceof Element
-          ? target.closest<HTMLButtonElement>('[data-synth-octave]') : null;
-        if (octaveButton) {
-          const parameter = octaveButton.dataset.synthOctave;
-          const direction = Number(octaveButton.dataset.synthOctaveDirection);
-          if ((parameter === 'oscillator1Octave' || parameter === 'oscillator2Octave' || parameter === 'oscillator3Octave')
-              && (direction === -1 || direction === 1)) {
-            this.shiftSynthOctave(modal, parameter, direction);
-          }
-          return;
-        }
-        const oscillatorButton = target instanceof Element
-          ? target.closest<HTMLButtonElement>('[data-synth-oscillator]')
-          : null;
-        if (oscillatorButton?.dataset.synthOscillator) {
-          const [parameter, oscillator] = oscillatorButton.dataset.synthOscillator.split(':');
-          if ((parameter === 'oscillator1' || parameter === 'oscillator2' || parameter === 'oscillator3')
-              && (oscillator === 'sine' || oscillator === 'saw' || oscillator === 'square' || oscillator === 'triangle')) {
-            this.selectSynthOscillator(modal, parameter, oscillator);
-          }
-          return;
-        }
-        const targetButton = target instanceof Element
-          ? target.closest<HTMLButtonElement>('[data-synth-lfo-target]')
-          : null;
-        const lfoTarget = targetButton?.dataset.synthLfoTarget;
-        if (targetButton && (lfoTarget === 'pitch' || lfoTarget === 'filter' || lfoTarget === 'volume')) {
-          this.selectSynthLfoTarget(modal, lfoTarget);
-          return;
-        }
-        const toggleButton = target instanceof Element
-          ? target.closest<HTMLButtonElement>('[data-synth-toggle="legato"]')
-          : null;
-        if (toggleButton) {
-          this.toggleSynthFlag(toggleButton);
           return;
         }
       }
@@ -7307,19 +7274,11 @@ export class PlayerScreen {
         this.showSynthPresetResetConfirmation(modal);
         return;
       }
-      const synthResetChoice = target instanceof Element
-        ? target.closest<HTMLButtonElement>('[data-synth-reset-choice]')?.dataset.synthResetChoice
-        : null;
-      if (kind === 'module-synth' && synthResetChoice) {
-        if (synthResetChoice === 'confirm') this.resetSynthPresetToFactory(modal);
-        else modal.querySelector('[data-synth-reset-confirmation]')?.remove();
-        return;
-      }
       if (moduleNumber !== null && modalAction === 'reset-processor') {
         const requested = target instanceof Element
           ? target.closest<HTMLElement>('[data-reset-processor]')?.dataset.resetProcessor
           : undefined;
-        const processor = requested === 'eq' || requested === 'envelope' || isModuleEffectKind(requested)
+        const processor = isModuleSettingsPage(requested) || isModuleEffectKind(requested)
           ? requested : processorKind;
         if (processor) {
           this.showProcessorResetConfirmation(modal, moduleNumber, processor);
@@ -7344,8 +7303,7 @@ export class PlayerScreen {
         const confirmationProcessor = target instanceof Element
           ? target.closest<HTMLElement>('[data-processor-reset-confirmation]')?.dataset.processorResetConfirmation
           : undefined;
-        const processor = confirmationProcessor === 'eq' || confirmationProcessor === 'envelope'
-          || isModuleEffectKind(confirmationProcessor)
+        const processor = isModuleSettingsPage(confirmationProcessor) || isModuleEffectKind(confirmationProcessor)
           ? confirmationProcessor : processorKind;
         if (processor) {
           if (processorResetChoice === 'confirm') this.confirmProcessorReset(moduleNumber, processor);
@@ -7362,7 +7320,7 @@ export class PlayerScreen {
         return;
       }
       if (modalAction === 'learn-bank-cc' && this.pendingBankEdit && target instanceof HTMLElement) {
-        this.commitBankName(modal);
+        if (!mobilePlayer) this.commitBankName(modal);
         this.openCcLearn({ kind: 'bank', bank: this.pendingBankEdit }, target);
         return;
       }
@@ -7430,7 +7388,7 @@ export class PlayerScreen {
         return;
       }
       if (modalAction === 'learn-tempo-cc' && kind === 'tempo-edit') {
-        this.commitTempo(modal);
+        if (!mobilePlayer) this.commitTempo(modal);
         const button = target instanceof Element
           ? target.closest<HTMLButtonElement>('[data-modal-action="learn-tempo-cc"]')
           : null;
@@ -7494,12 +7452,16 @@ export class PlayerScreen {
           const pendingKey = this.ccMappingKeyForTarget(this.pendingCcLearn);
           for (const [targetKey, controller] of this.ccMappings) {
             if (controller === this.pendingCcController && targetKey !== pendingKey
+                && matchingCcSources(this.ccMappingSources.get(targetKey), this.pendingCcSource)
                 && ccMappingConflictScope(targetKey) === ccMappingConflictScope(pendingKey)) {
               this.ccMappings.delete(targetKey);
               this.ccMappingOptions.delete(targetKey);
+              this.ccMappingSources.delete(targetKey);
             }
           }
           this.ccMappings.set(pendingKey, this.pendingCcController);
+          if (this.pendingCcSource) this.ccMappingSources.set(pendingKey, this.pendingCcSource);
+          else this.ccMappingSources.delete(pendingKey);
           if (isContinuousCcTarget(this.pendingCcLearn)) {
             this.ccMappingOptions.set(pendingKey, {
               inverted: this.pendingCcInverted,
@@ -7513,14 +7475,17 @@ export class PlayerScreen {
         else this.closeModal();
         return;
       }
-      if (kind === 'preset-paste-confirm' && modalAction === 'cancel-preset-paste') {
+      if (kind === 'bank-name' && this.pendingBankEdit && modalAction === 'copy-bank') {
+        this.copyPresetBank(this.pendingBankEdit);
         this.closeModal();
-        this.renderPresetCopyButton();
         return;
       }
-      if (kind === 'preset-paste-confirm' && modalAction === 'confirm-preset-paste') {
-        this.closeModal(false);
-        this.pastePresetClipboard();
+      if (kind === 'bank-name' && this.pendingBankEdit && modalAction === 'paste-bank') {
+        const bank = this.pendingBankEdit;
+        if (this.bankClipboard && this.bankClipboard.source !== bank) {
+          this.closeModal(false);
+          this.pastePresetBank(bank);
+        }
         return;
       }
       if (kind === 'module-config-copy-confirm' && modalAction === 'confirm-module-config-copy'
@@ -7539,9 +7504,10 @@ export class PlayerScreen {
           const key = this.ccMappingKeyForTarget(this.pendingCcClear);
           this.ccMappings.delete(key);
           this.ccMappingOptions.delete(key);
+          this.ccMappingSources.delete(key);
           this.markPlayerStateChanged(false);
         }
-        this.leaveCcClearConfirmation();
+        this.leaveCcClearConfirmation(true);
         return;
       }
       if (kind === 'sound-download' && modalAction === 'preview-sound') {
@@ -7552,6 +7518,10 @@ export class PlayerScreen {
       if (kind === 'sound-download' && modalAction === 'download-sound' && moduleNumber !== null) {
         const button = target instanceof Element ? target.closest<HTMLButtonElement>('button') : null;
         if (button) void this.downloadSelectedSound(modal, moduleNumber, button);
+        return;
+      }
+      if (kind === 'sound-download' && modalAction === 'select-installed-sound' && moduleNumber !== null) {
+        if (this.selectedCatalogSoundId) void this.selectFixedSound(moduleNumber, this.selectedCatalogSoundId);
         return;
       }
       if (kind === 'sound-download' && modalAction === 'uninstall-sound') {
@@ -7582,10 +7552,6 @@ export class PlayerScreen {
         modal.querySelector<HTMLInputElement>('[data-effect-audio-file]')?.click();
         return;
       }
-      if (kind === 'compatibility-mode' && modalAction === 'open-compatibility-video') {
-        if (this.compatibilityVideoUrl) window.open(this.compatibilityVideoUrl, '_blank', 'noopener,noreferrer');
-        return;
-      }
       if (kind === 'compatibility-preset-learn-blocked'
           && modalAction === 'dismiss-compatibility-preset-block') {
         this.returnToPreviousModal();
@@ -7599,12 +7565,11 @@ export class PlayerScreen {
       if (kind === 'compatibility-mode' && modalAction === 'apply-compatibility') {
         if (this.pendingCompatibilityMode !== null) {
           this.compatibilityMode = this.pendingCompatibilityMode;
-          this.midiInput.setCompatibilityMode(this.compatibilityMode);
           // A entrada MIDI nativa alimenta o DSP diretamente antes de avisar a
           // interface. Portanto, atualizar apenas o filtro da interface deixa
           // o motor usando o modo anterior até a próxima reinicialização do
           // áudio. Propague a escolha imediatamente para todas as plataformas.
-          void hookKeysNative.setCompatibilityMode(this.compatibilityMode).catch(() => undefined);
+          void hookKeysNative.setCompatibilityMode(this.compatibilityMode !== 0).catch(() => undefined);
           this.pendingCompatibilityMode = null;
           this.markPlayerStateChanged();
         }
@@ -7663,7 +7628,7 @@ export class PlayerScreen {
         if (modalAction === 'confirm' && kind === 'effect-pad' && moduleNumber !== null) {
           this.commitEffectPad(modal, moduleNumber);
         }
-        if (modalAction === 'confirm' && kind === 'tempo-edit') this.commitTempo(modal);
+        if (modalAction === 'confirm' && kind === 'tempo-edit' && !this.commitTempo(modal)) return;
         if (modalAction === 'confirm' && kind === 'module-polyphony' && moduleNumber !== null) {
           this.commitModulePolyphony(modal, moduleNumber);
         }
@@ -7683,13 +7648,13 @@ export class PlayerScreen {
         return;
       }
 
-      if (kind === 'user' && modalAction === 'make-backup') {
+      if ((kind === 'user' || kind === 'app-settings') && modalAction === 'make-backup') {
         const button = target instanceof Element ? target.closest<HTMLButtonElement>('button') : null;
         if (button) void this.makePlayerBackup(modal, button);
         return;
       }
 
-      if (kind === 'user' && modalAction === 'restore-backup') {
+      if ((kind === 'user' || kind === 'app-settings') && modalAction === 'restore-backup') {
         const input = modal.querySelector<HTMLInputElement>('[data-player-backup-file]');
         if (input) {
           input.value = '';
@@ -7736,6 +7701,28 @@ export class PlayerScreen {
       modal.addEventListener('pointermove', (event) => this.moveEqBandDrag(event));
       modal.addEventListener('pointerup', (event) => this.endEqBandDrag(event));
       modal.addEventListener('pointercancel', (event) => this.endEqBandDrag(event));
+      modal.addEventListener('lostpointercapture', (event) => this.endEqBandDrag(event));
+      modal.addEventListener('wheel', (event) => {
+        const drag = this.eqBandDrag;
+        if (!drag || !event.deltaY) return;
+        event.preventDefault();
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? drag.plot.clientHeight : 1;
+        drag.adjustingQuality = true;
+        this.adjustHeldBandQuality(drag, -event.deltaY * unit);
+      }, { passive: false });
+      modal.addEventListener('change', (event) => {
+        const select = event.target;
+        if (!(select instanceof HTMLSelectElement) || !select.matches('[data-module-eq-slope]')) return;
+        const state = this.getActivePresetState()?.modules[moduleNumber - 1];
+        if (!state) return;
+        const bands = readModuleEqBands(state.settings.eqBands);
+        const index = Number(select.dataset.moduleEqSlope);
+        if (!bands[index] || !isEqCutType(bands[index].type)) return;
+        bands[index].cutSlope = Math.max(1, Math.min(8, Number(select.value)));
+        state.settings.eqBands = bands;
+        this.updateModuleEqCurve(modal, bands, index);
+        this.markPlayerStateChanged();
+      });
     }
     if (kind === 'module-filter-velocity' && moduleNumber !== null) {
       modal.querySelector<HTMLButtonElement>('[data-filter-velocity-power]')?.addEventListener('click', (event) => {
@@ -8005,6 +7992,10 @@ export class PlayerScreen {
     }
     modal.addEventListener('change', (event) => {
       const input = event.target;
+      if (kind === 'module-synth' && moduleNumber === 8 && input instanceof HTMLInputElement && input.checked && input.dataset.synthOption) {
+        this.updateSynthParameter(input);
+        return;
+      }
       if (kind === 'sound-selection' && input instanceof HTMLInputElement && input.matches('[data-user-sf2-file]')) {
         void this.importUserSoundfont(modal, input);
         return;
@@ -8017,7 +8008,7 @@ export class PlayerScreen {
         void this.previewUserProfilePhoto(modal, input);
         return;
       }
-      if (kind === 'user' && input instanceof HTMLInputElement && input.matches('[data-player-backup-file]')) {
+      if ((kind === 'user' || kind === 'app-settings') && input instanceof HTMLInputElement && input.matches('[data-player-backup-file]')) {
         const file = input.files?.[0];
         if (file) void this.restorePlayerBackup(modal, file);
         return;
@@ -8105,10 +8096,7 @@ export class PlayerScreen {
         const numerator = Number(numeratorInput?.value);
         const denominator = Number(denominatorInput?.value);
         if (Number.isFinite(numerator) && Number.isFinite(denominator)) {
-          this.metronome.setTimeSignature(numerator, denominator);
-          this.patternPlayback.settingsChanged();
-          this.scheduleNativeEngineSync();
-          this.markPlayerStateChanged();
+          this.setMetronomeSignature(numerator, denominator);
         }
       } else if (input.matches('[data-preset-name-input]')) {
         const preview = modal.querySelector<HTMLElement>('.preset-name-editor__preview .player-preset-button__label');
@@ -8149,10 +8137,15 @@ export class PlayerScreen {
     screen.setAttribute('aria-hidden', 'true');
     this.root.append(modal);
     this.modal = modal;
-    if (kind === 'app-settings-midi' || kind === 'app-settings-audio' || kind === 'module-settings') {
+    if (moduleNumber !== null) this.startEqSpectrum(modal, moduleNumber);
+    if (kind === 'app-settings') {
+      const selector = modal.querySelector<HTMLSelectElement>('[data-setting="compatibility-mode"]');
+      if (selector) selector.value = String(this.compatibilityMode);
+    }
+    if (kind === 'app-settings' || kind === 'app-settings-midi' || kind === 'app-settings-audio' || kind === 'module-settings') {
       this.enhanceAppSelects(modal);
     }
-    if (!this.desktopRuntime) {
+    if (!this.desktopRuntime && !mobilePlayer) {
       this.tabletInputKeyboardController = new TabletInputKeyboardController(modal);
       this.tabletInputKeyboardController.mount();
       if (kind === 'tempo-edit') {
@@ -8179,14 +8172,19 @@ export class PlayerScreen {
         {
           initialPlaylistId: this.tracksActivePlaylistId,
           getPlaybackSnapshot: () => this.trackTransport?.getSnapshot() ?? this.trackPlaybackSnapshot,
-          onActivePlaylistChanged: (playlistId) => { this.tracksActivePlaylistId = playlistId; },
-        loopClickEnabled: this.loopClickEnabled,
-        onLoopPlaylistChanged: (isLoop) => this.setLoopPlaylistSelected(isLoop),
-        onLoopClickChanged: (enabled) => {
-          this.loopClickEnabled = enabled;
-          this.trackTransport?.setLoopClickEnabled(enabled);
-          this.markPlayerStateChanged();
-        },
+          onActivePlaylistChanged: (id) => this.setActiveTracksPlaylist(id),
+          autoEnabled: this.tracksAutoEnabled,
+          loopEnabled: this.tracksLoopEnabled,
+          onAutoEnabledChanged: (enabled) => this.setTracksAutoEnabled(enabled),
+          onLoopEnabledChanged: (enabled) => this.setTracksLoopEnabled(enabled),
+          onVisibleTracksChanged: (tracks) => this.updateVisibleTrackSequence(tracks),
+          loopClickEnabled: this.loopClickEnabled,
+          onLoopPlaylistChanged: (isLoop) => this.setLoopPlaylistSelected(isLoop),
+          onLoopClickChanged: (enabled) => {
+            this.loopClickEnabled = enabled;
+            this.trackTransport?.setLoopClickEnabled(enabled);
+            this.markPlayerStateChanged();
+          },
           onTrackSelected: (track) => this.selectTrack(track),
           onTracksDeleting: (tracks) => this.deleteStoredTracks(tracks),
           onAddMusicRequested: () => {
@@ -8238,6 +8236,8 @@ export class PlayerScreen {
       preview.textContent = input.value;
     } else if (kind === 'synth-preset-name') {
       const input = requiredElement<HTMLInputElement>(modal, '[data-synth-preset-name-input]');
+      const originalName = input.value;
+      modal.addEventListener('input', () => updateSynthPresetPreview(modal, originalName));
       if (this.desktopRuntime) input.focus();
     } else if (kind === 'bank-name') {
       const input = requiredElement<HTMLInputElement>(modal, '[data-bank-name-input]');
@@ -8260,11 +8260,11 @@ export class PlayerScreen {
     } else if (kind === 'cc-learn') {
       modal.querySelector<HTMLButtonElement>('[data-modal-action="confirm-cc-learn"]')?.focus();
     } else if (kind !== 'tempo-edit' || this.desktopRuntime) {
-      requiredElement<HTMLButtonElement>(modal, '.player-modal__back-button').focus();
+      const firstAction = modal.querySelector<HTMLButtonElement>('.player-modal__back-button')
+        ?? modal.querySelector<HTMLButtonElement>('.player-modal__actions button:not(:disabled)');
+      firstAction?.focus({ preventScroll: true });
     }
-    if (kind === 'app-settings') {
-      void this.loadCompatibilityVideoUrl();
-    } else if (kind === 'app-settings-midi') {
+    if (kind === 'app-settings-midi') {
       void this.midiInput.requestAccess().then(() => this.refreshMidiDeviceOptions(modal));
     } else if (kind === 'app-settings-audio') {
       void this.refreshAudioDeviceOptions(modal);
@@ -8282,7 +8282,7 @@ export class PlayerScreen {
 
   private async loadUserProfile(modal: HTMLElement): Promise<void> {
     try {
-      const profile = await this.accountControls.getProfile();
+      const profile = await this.onlineAccount().getProfile();
       if (modal.isConnected) this.renderUserProfile(modal, profile);
     } catch {
       const created = modal.querySelector<HTMLElement>('[data-user-created]');
@@ -8296,7 +8296,8 @@ export class PlayerScreen {
     if (message) message.textContent = 'Preparando backup...';
     this.saveActivePresetState();
     try {
-      const result = await this.playerBackup.backupNow(this.createSavedPlayerState());
+      const zip = await writePortableBackup(this.createSavedPlayerState(), this.soundLibrary, this.effectAudioLibrary, this.trackLibrary);
+      const result = { saved: await hookKeysNative.savePortableBackup(zip, portableBackupName), fileName: portableBackupName };
       if (!modal.isConnected) return;
       if (message) message.textContent = result.saved
         ? `Backup salvo em ${result.fileName}.`
@@ -8315,7 +8316,121 @@ export class PlayerScreen {
     }
   }
 
+  private portableBackupBusy = false;
+
+  private async importPortableBackup(modal: HTMLElement, file: File): Promise<void> {
+    if (this.portableBackupBusy) return;
+    this.portableBackupBusy = true;
+    const buttons = modal.querySelectorAll<HTMLButtonElement>('[data-modal-action="make-backup"],[data-modal-action="restore-backup"]');
+    const message = modal.querySelector<HTMLElement>('[data-user-profile-message]');
+    const status = (value: string) => { if (message) message.textContent = value; };
+    const quotaError = (error: unknown) => error instanceof Error && /quota|out of space|storage full|no space/i.test(error.name + ' ' + error.message);
+    buttons.forEach(button => { button.disabled = true; });
+    let archive: Awaited<ReturnType<typeof readPortableBackup>> | undefined;
+    try {
+      status('Lendo o backup…');
+      archive = await readPortableBackup(file);
+      const state = archive.state;
+      const refs = backupSoundIDs(state);
+      const available = new Set<string>();
+      for (const id of await this.soundLibrary.listInstalledFixedIds()) available.add('fixed:' + id);
+      for (const user of await this.soundLibrary.listUser()) available.add('user:' + user.id);
+      const missing = [...refs].filter(ref => ref.startsWith('fixed:') && !available.has(ref));
+      const soundName = (ref: string) => this.soundCatalog.get(ref.slice(6))?.name ?? ref.slice(6);
+      const prompt = missing.length
+        ? 'Os timbres que faltam serão baixados da biblioteca (' + missing.length + '): '
+          + missing.slice(0, 6).map(soundName).join(', ') + (missing.length > 6 ? '…' : '.')
+          + ' Se faltar espaço, os presets que dependem deles serão ignorados. Importar o backup?'
+        : 'Restaurar os bancos, presets e configurações deste backup?' + (state.playlistLibrary ? ' As playlists e os áudios atuais serão substituídos.' : '');
+      if (!modal.isConnected || !window.confirm(prompt)) { status('Importação cancelada.'); return; }
+      const songs = new Map<string, File>();
+      for (const track of state.playlistLibrary?.tracks ?? []) {
+        songs.set(track.id, await archive.extract('track:' + track.id));
+      }
+      const skippedFX = new Set<string>();
+      const effects: { bank: EffectBankId; slot: number; file: File | null }[] = [];
+      const pads = isRecord(state.effectPads) ? state.effectPads : {};
+      // Read and verify the embedded audio before changing the live FX assignments.
+      for (const [bank, slots] of Object.entries(pads)) {
+        if (!Array.isArray(slots) || !EFFECT_BANK_IDS.includes(bank as EffectBankId) || bank === '1') continue;
+        for (let index = 0; index < slots.length; index++) {
+          const id = 'fx:' + bank + ':' + (index + 1), asset = archive.assets.get(id);
+          if (asset && !await hasStorageFor(asset.entry.uncompressedSize)) { skippedFX.add(id); continue; }
+          effects.push({ bank: bank as EffectBankId, slot: index + 1, file: asset ? await archive.extract(id) : null });
+        }
+      }
+      for (const ref of refs) {
+        if (!ref.startsWith('user:') || available.has(ref)) continue;
+        const asset = archive.assets.get(ref);
+        if (!asset || !await hasStorageFor(asset.entry.uncompressedSize)) continue;
+        const bytes = await archive.extract(ref);
+        try {
+          await this.soundLibrary.addUser(asset.name.replace(/\.sf2$/i, ''), bytes, ref.slice(5));
+          available.add(ref);
+        } catch (error) { if (!quotaError(error)) throw error; }
+      }
+      const size = (ref: string) => this.soundCatalog.get(ref.slice(6))?.byteSize ?? 0;
+      for (const ref of missing.sort((a, b) => size(a) - size(b))) {
+        const sound = this.soundCatalog.get(ref.slice(6));
+        if (!sound || !await hasStorageFor(sound.byteSize)) continue;
+        status('Baixando ' + sound.name + '…');
+        try {
+          await this.soundLibraryEngine.install(sound.id);
+          this.installedFixedSoundIds.add(sound.id);
+          available.add(ref);
+        } catch { continue; }
+      }
+      try { await this.effectAudioLibrary.restoreSlots(effects); }
+      catch (error) {
+        if (!quotaError(error)) throw error;
+        // IndexedDB rolls the whole batch back. Apply smaller slots independently.
+        for (const change of effects.sort((a, b) => (a.file?.size ?? 0) - (b.file?.size ?? 0))) {
+          try { await this.effectAudioLibrary.restoreSlots([change]); }
+          catch (retry) {
+            if (!quotaError(retry)) throw retry;
+            skippedFX.add('fx:' + change.bank + ':' + change.slot);
+          }
+        }
+      }
+      this.saveActivePresetState();
+      const previous = this.createSavedPlayerState();
+      const merged = restoreAvailablePresets(state, previous, available);
+      if (isRecord(previous) && isRecord(previous.effectPads) && isRecord(merged.state.effectPads)) {
+        for (const ref of skippedFX) {
+          const [, bank, slot] = ref.split(':');
+          if (!bank || !slot) continue;
+          const before = previous.effectPads[bank], after = merged.state.effectPads[bank];
+          if (Array.isArray(before) && Array.isArray(after)) after[Number(slot) - 1] = before[Number(slot) - 1];
+        }
+      }
+      if (state.playlistLibrary) {
+        const oldTracks = await this.trackLibrary.list();
+        const ids = await this.trackLibrary.restoreLibrary(state.playlistLibrary, songs);
+        this.trackTransport?.removeTracks(oldTracks.map(track => track.id));
+        merged.state.tracksActivePlaylistId = ids.get(String(state.tracksActivePlaylistId)) ?? null;
+        merged.state.tracksSelectedId = ids.get(String(state.tracksSelectedId)) ?? null;
+      }
+      this.applySavedPlayerState(merged.state);
+      if (state.playlistLibrary) {
+        await this.restoreSongSelection(merged.state.tracksSelectedId);
+        await Promise.all([this.tracksPanelController?.refreshLibrary(), this.splitTracksController?.refreshLibrary()]);
+      }
+      for (const pad of effects) this.disposeEffectPadAudio(pad.bank + ':' + pad.slot);
+      await this.restoreEffectAudioAssignments();
+      this.restoreActivePresetState(); this.renderActivePadBank(); this.renderActiveEffectBank();
+      this.updateVisibleView(); this.markPlayerStateChanged(); this.flushPlayerStateSave(true);
+      status('Backup importado.' + (merged.skipped.length ? ' Presets ignorados por falta de timbre (' + merged.skipped.length + '): ' + merged.skipped.join(', ') + '.' : '')
+        + (skippedFX.size ? ' Efeitos preservados por falta de espaço: ' + skippedFX.size + '.' : ''));
+    } catch (error) { status('Não foi possível importar o backup. ' + (error instanceof Error ? error.message : '')); }
+    finally {
+      await archive?.close();
+      this.portableBackupBusy = false;
+      buttons.forEach(button => { button.disabled = false; });
+    }
+  }
+
   private async restorePlayerBackup(modal: HTMLElement, file: File): Promise<void> {
+    if (file.name.toLowerCase().endsWith('.zip')) { await this.importPortableBackup(modal, file); return; }
     const message = modal.querySelector<HTMLElement>('[data-user-profile-message]');
     const button = modal.querySelector<HTMLButtonElement>('[data-modal-action="restore-backup"]');
     if (!button) return;
@@ -8387,7 +8502,7 @@ export class PlayerScreen {
     button.disabled = true;
     if (message) message.textContent = 'Salvando nome...';
     try {
-      const profile = await this.accountControls.saveProfileName(name);
+      const profile = await this.onlineAccount().saveProfileName(name);
       this.account.name = profile.name;
       if (!modal.isConnected) return;
       this.returnToPreviousModal();
@@ -8512,7 +8627,7 @@ export class PlayerScreen {
     button.textContent = 'Salvando...';
     if (message) message.textContent = 'Salvando foto...';
     try {
-      const profile = await this.accountControls.saveProfilePhoto(imageDataUrl);
+      const profile = await this.onlineAccount().saveProfilePhoto(imageDataUrl);
       if (!modal.isConnected) return;
       this.renderUserProfile(modal, profile);
       this.closeUserProfilePhotoPreview(modal);
@@ -8601,7 +8716,7 @@ export class PlayerScreen {
       const installedMarkup = soundfonts.map((soundfont) => {
         const selected = selectedTimbreId === `user:${soundfont.id}`;
         return `
-            <button class="${selected ? 'is-current-timbre' : ''}" type="button" data-user-soundfont-id="${escapeMarkup(soundfont.id)}" data-user-soundfont-name="${escapeMarkup(soundfont.name)}" data-user-soundfont-color="${USER_SOUNDFONT_COLORS[soundfont.colorIndex]?.[0] ?? USER_SOUNDFONT_COLORS[0]?.[0]}" style="--user-sf2-color-a:${USER_SOUNDFONT_COLORS[soundfont.colorIndex]?.[0] ?? USER_SOUNDFONT_COLORS[0]?.[0]};--user-sf2-color-b:${USER_SOUNDFONT_COLORS[soundfont.colorIndex]?.[1] ?? USER_SOUNDFONT_COLORS[0]?.[1]}" aria-current="${selected}">
+            <button class="${selected ? 'is-current-timbre' : ''}" type="button" data-user-soundfont-id="${escapeMarkup(soundfont.id)}" data-user-soundfont-name="${escapeMarkup(soundfont.name)}" style="--user-sf2-color-a:${USER_SOUNDFONT_COLOR};--user-sf2-color-b:${USER_SOUNDFONT_COLOR}" aria-current="${selected}">
               <strong>${escapeMarkup(soundfont.name)}</strong>
               <small>${escapeMarkup(withoutSoundfontExtension(soundfont.fileName))}</small>
             </button>
@@ -8681,9 +8796,10 @@ export class PlayerScreen {
       const reference = `user:${id}`;
       for (const bank of this.bankStates.values()) {
         for (const preset of bank.presets) {
-          for (let moduleIndex = 0; moduleIndex < preset.modules.length; moduleIndex += 1) {
+          for (const moduleIndex of moduleIndices) {
             const module = preset.modules[moduleIndex];
             if (!module || module.timbreId !== reference) continue;
+            module.settings = settingsForSoundSelection(module.settings, false);
             module.timbreId = null;
             module.timbreName = moduleEmptySoundName(moduleIndex + 1);
             module.timbreColor = null;
@@ -8691,6 +8807,7 @@ export class PlayerScreen {
         }
       }
       this.nativeLoadedTimbres.fill(null);
+    this.nativeBankSignature = '';
       modal.querySelector('[data-user-sf2-remove-confirmation]')?.remove();
       this.restoreActivePresetState();
       this.markPlayerStateChanged();
@@ -8835,12 +8952,11 @@ export class PlayerScreen {
           installed = true;
           if (entry.source === 'manual') this.recentManualDownloadSoundId = soundId;
           if (this.currentModalKind === 'sound-download' && this.selectedCatalogSoundId === soundId) {
-            this.updateSoundDownloadProgress(100, 'Download concluído. Volte e escolha o timbre para usá-lo.');
-            const installButton = this.modal?.querySelector<HTMLButtonElement>('[data-modal-action="download-sound"]');
-            if (installButton) {
-              installButton.disabled = true;
-              installButton.textContent = 'Baixado';
-            }
+            const body = this.modal?.querySelector<HTMLElement>('.player-modal__body');
+            if (body) body.innerHTML = createSoundDownloadMarkup(entry.sound, true);
+            const title = this.modal?.querySelector<HTMLElement>('.player-modal__header h2');
+            if (title) title.textContent = 'Timbre instalado';
+            this.updateSoundDownloadMessage('Download concluído.');
           }
         } catch (error) {
           if (!(error instanceof DOMException && error.name === 'AbortError')) {
@@ -8988,9 +9104,10 @@ export class PlayerScreen {
         const reference = `fixed:${sound.id}`;
         for (const bank of this.bankStates.values()) {
           for (const preset of bank.presets) {
-            for (let moduleIndex = 0; moduleIndex < preset.modules.length; moduleIndex += 1) {
+            for (const moduleIndex of moduleIndices) {
               const module = preset.modules[moduleIndex];
               if (!module || module.timbreId !== reference) continue;
+              module.settings = settingsForSoundSelection(module.settings, false);
               module.timbreId = null;
               module.timbreName = moduleEmptySoundName(moduleIndex + 1);
               module.timbreColor = null;
@@ -9009,6 +9126,7 @@ export class PlayerScreen {
         }
       }
       this.nativeLoadedTimbres.fill(null);
+    this.nativeBankSignature = '';
       this.restoreActivePresetState();
       this.markPlayerStateChanged();
       void this.syncNativeEngine();
@@ -9033,28 +9151,18 @@ export class PlayerScreen {
     const name = button.dataset.userSoundfontName;
     if (!moduleState || !id || !name) return;
     const previousSelection = {
+      settings: moduleState.settings,
       category: moduleState.category,
       timbreId: moduleState.timbreId,
       timbreName: moduleState.timbreName,
       timbreColor: moduleState.timbreColor,
-      settings: cloneSettings(moduleState.settings),
-      settingsMode: moduleState.settingsMode,
-      userSettings: moduleState.userSettings ? cloneSettings(moduleState.userSettings) : null,
     };
     const selectionRevision = ++this.soundfontSelectionRevision;
+    moduleState.settings = this.librarySoundSettings(moduleState, moduleNumber, null);
     moduleState.category = 'user';
     moduleState.timbreId = `user:${id}`;
     moduleState.timbreName = name;
-    moduleState.timbreColor = normalizeSoundColor(button.dataset.userSoundfontColor);
-    // User nasce a partir do Default somente na primeira vez. Depois disso a
-    // troca de SF2 altera apenas o timbre: se User está ativo, todos os ajustes
-    // continuam ativos; se Default está ativo, só ele acompanha o novo timbre
-    // e o User já criado permanece guardado para quando o músico voltar nele.
-    if (moduleState.settingsMode === 'user') {
-      moduleState.userSettings = cloneSettings(moduleState.settings);
-    } else {
-      moduleState.settings = this.defaultSettingsForModule(moduleNumber, moduleState);
-    }
+    moduleState.timbreColor = USER_SOUNDFONT_COLOR;
     // O carregamento nativo pode levar alguns instantes. Marque a escolha no
     // DOM antes de desabilitar o botão para o usuário nunca enxergar um card
     // cinza enquanto o SF2 é preparado.
@@ -9099,14 +9207,6 @@ export class PlayerScreen {
     this.closeModal();
   }
 
-  private async loadCompatibilityVideoUrl(): Promise<void> {
-    try {
-      this.compatibilityVideoUrl = await this.accountControls.getCompatibilityVideoUrl();
-    } catch {
-      this.compatibilityVideoUrl = '';
-    }
-  }
-
   private beginPasswordReset(button: HTMLButtonElement): void {
     this.openChildModal('password-reset', null, button);
   }
@@ -9123,7 +9223,7 @@ export class PlayerScreen {
     if (password.value.length < 8) return;
     button.disabled = true;
     try {
-      await this.accountControls.changePassword(password.value, confirmation.value);
+      await this.onlineAccount().changePassword(password.value, confirmation.value);
       if (message) {
         message.classList.remove('is-error');
         message.textContent = 'Senha alterada com sucesso.';
@@ -9141,7 +9241,7 @@ export class PlayerScreen {
     const container = modal.querySelector<HTMLElement>('[data-user-licenses]');
     if (!container) return;
     try {
-      const overview = await this.accountControls.listDevices();
+      const overview = await this.onlineAccount().listDevices();
       if (!modal.isConnected) return;
       const items = overview.devices.map((device) => `
         <article class="user-device${device.current ? ' is-current' : ''}">
@@ -9205,10 +9305,10 @@ export class PlayerScreen {
     if (!input || input.value.length < 8) return;
     button.disabled = true;
     try {
-      const result = await this.accountControls.confirmDeviceRemoval(deviceId, input.value);
+      const result = await this.onlineAccount().confirmDeviceRemoval(deviceId, input.value);
       input.value = '';
       if (result.currentDeviceRemoved) {
-        await this.accountControls.finishCurrentDeviceRemoval();
+        await this.onlineAccount().finishCurrentDeviceRemoval();
         return;
       }
       await this.loadUserDevices(modal);
@@ -9222,17 +9322,18 @@ export class PlayerScreen {
 
   private handleAppSettingsChange(event: Event): void {
     const target = event.target;
-    if (target instanceof HTMLInputElement && target.dataset.setting === 'compatibility-mode') {
-      const requestedMode = target.checked;
-      target.checked = this.compatibilityMode;
-      this.pendingCompatibilityMode = requestedMode;
+    if (target instanceof HTMLSelectElement && target.dataset.setting === 'compatibility-mode') {
+      const selected = Number(target.value);
+      target.value = String(this.compatibilityMode);
+      if ((selected !== 0 && selected !== 1 && selected !== 2) || selected === this.compatibilityMode) return;
+      this.pendingCompatibilityMode = selected;
       this.openChildModal('compatibility-mode', null, target);
       return;
     }
     if (target instanceof HTMLInputElement && target.dataset.setting === 'lite-mode') {
       this.liteMode = target.checked;
       const seamless = this.modal?.querySelector<HTMLInputElement>('[data-setting="seamless-preset-switching"]');
-      if (seamless) seamless.disabled = this.liteMode;
+      if (seamless) seamless.disabled = !mobilePlayer && this.liteMode;
       if (this.liteMode && this.seamlessPresetSwitching) {
         this.seamlessPresetSwitching = false;
         if (seamless) seamless.checked = false;
@@ -9245,9 +9346,15 @@ export class PlayerScreen {
       return;
     }
     if (target instanceof HTMLInputElement && target.dataset.setting === 'seamless-preset-switching') {
-      if (this.liteMode) {
-        target.checked = false;
-        return;
+      if (this.liteMode && target.checked) {
+        if (!mobilePlayer) {
+          target.checked = false;
+          return;
+        }
+        this.liteMode = false;
+        const lite = this.modal?.querySelector<HTMLInputElement>('[data-setting="lite-mode"]');
+        if (lite) lite.checked = false;
+        this.applyLiteMode();
       }
       this.seamlessPresetSwitching = target.checked;
       if (!target.checked) {
@@ -9306,6 +9413,7 @@ export class PlayerScreen {
         this.audioRouting[bus] = select.value;
         this.markPlayerStateChanged();
         if (bus === 'metronome') void this.applyMetronomeOutput();
+        if (bus === 'music') void this.applyNativeMusicOutput();
         // Os módulos que ficaram no Padrão seguem esta saída.
         if (bus === 'timbres') void this.syncNativeEngine();
       }
@@ -9375,7 +9483,7 @@ export class PlayerScreen {
     const parsed = Number(input.value);
     if (!Number.isFinite(parsed)) return;
     const value = Math.min(maximum, Math.max(0, parsed));
-    moduleState.settings[parameter] = value;
+    this.setSharedEnvelopeValue(moduleState, moduleNumber, parameter, value);
     const angle = -135 + ((value / maximum) * 270);
     input.closest<HTMLElement>('.module-envelope-knob')?.style.setProperty('--knob-angle', `${angle}deg`);
     input.closest<HTMLElement>('.module-envelope-knob')?.style.setProperty('--knob-progress', String(value / maximum));
@@ -9458,9 +9566,10 @@ export class PlayerScreen {
   private selectReverbSpace(modal: HTMLElement, moduleNumber: number, name: string | undefined): void {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!moduleState || !isReverbSpace(name)) return;
-    const mixes = ensureReverbMixPresets(moduleState.settings);
+    const mix = readReverbSpaceMix(moduleState.settings);
+    ensureReverbMixPresets(moduleState.settings)[name].mix = mix;
+    moduleState.settings.reverb = { ...readModuleReverbSettings(moduleState.settings.reverb), mix };
     moduleState.settings.reverbSpace = name;
-    moduleState.settings.reverb = { ...readModuleReverbSettings(moduleState.settings.reverb), mix: mixes[name].mix };
     const page = modal.querySelector<HTMLElement>('.module-reverb-page');
     if (page) page.outerHTML = createModuleReverbMarkup(moduleState.settings);
     this.markPlayerStateChanged();
@@ -9485,6 +9594,7 @@ export class PlayerScreen {
       this.metronome.getBpm(),
       moduleNumber === 7 ? 'organ' : moduleNumber === 8 ? 'synth' : 'chorus',
     );
+    if (page === 'eq') this.startEqSpectrum(modal, moduleNumber);
     for (const button of row.querySelectorAll<HTMLButtonElement>('[data-module-settings-page]')) {
       const selected = button.dataset.moduleSettingsPage === page;
       button.classList.toggle('is-selected', selected);
@@ -9498,26 +9608,14 @@ export class PlayerScreen {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     const power = modal.querySelector<HTMLButtonElement>('.player-modal__actions [data-module-effect-power]');
     const reset = modal.querySelector<HTMLButtonElement>('.player-modal__actions [data-reset-processor]');
-    const inDefaultMode = moduleState?.settingsMode === 'default';
-    if (reset) {
-      reset.hidden = inDefaultMode;
-      reset.dataset.resetProcessor = this.moduleConfigPage;
-    }
+    if (reset) reset.dataset.resetProcessor = this.moduleConfigPage;
     const page = this.moduleConfigPage;
     if (!moduleState) return;
-    // O Envelope não tem ON/OFF: a vaga do meio fica vazia e o Reset continua
-    // na direita.
-    if (page === 'envelope') {
+    const enabled = moduleSettingsPagePower(page, moduleState.settings);
+    if (enabled === null) {
       if (power) power.hidden = true;
       return;
     }
-    const enabled = page === 'eq'
-      ? moduleState.settings.eqEnabled !== false
-      : page === 'arpeggiator'
-        ? readArpeggiatorSettings(moduleState.settings.arpeggiator).enabled
-        : page === 'trance-gate'
-          ? readTranceGateSettings(moduleState.settings.tranceGate).enabled
-          : readModuleEffectSettings(page, moduleState.settings[page]).enabled;
     if (power) {
       power.hidden = false;
       power.dataset.moduleEffectPower = page;
@@ -9657,7 +9755,7 @@ export class PlayerScreen {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!moduleState) return;
     const value = Math.min(0, Math.max(MODULE_SUSTAIN_MIN_DB, Number(input.value) || 0));
-    moduleState.settings.sustainDb = value;
+    this.setSharedEnvelopeValue(moduleState, moduleNumber, 'sustainDb', value);
     const progress = (value - MODULE_SUSTAIN_MIN_DB) / -MODULE_SUSTAIN_MIN_DB;
     const knob = input.closest<HTMLElement>('.module-envelope-knob');
     knob?.style.setProperty('--knob-angle', `${-135 + progress * 270}deg`);
@@ -9776,7 +9874,7 @@ export class PlayerScreen {
     if (moduleNumber === 8) {
       const synth = readSynthSettings(moduleState.settings.synth);
       settings = synth as unknown as Record<string, unknown>;
-      if (!synchronized) synth.glideMs = Math.min(5000, Math.max(0, parsed));
+      if (!synchronized) writeSynthParameter(synth, 'cat30', parsed / 1000);
       moduleState.settings.synth = synth;
     } else {
       settings = moduleState.settings;
@@ -9981,7 +10079,7 @@ export class PlayerScreen {
         const upper = Number.isFinite(maximum) ? maximum : Number.MAX_VALUE;
         const decimals = Math.min(8, Math.max(0, (String(source.step).split('.')[1] || '').length));
         const milliseconds = source.matches(
-          '[data-module-envelope], [data-glide-time], [data-module-effect-control="milliseconds"], [data-module-effect-control$="Ms"]',
+          '[data-module-envelope], [data-cat-time], [data-glide-time], [data-module-effect-control="milliseconds"], [data-module-effect-control$="Ms"]',
         );
         let requested = current + direction * step;
         if (milliseconds) {
@@ -10144,7 +10242,7 @@ export class PlayerScreen {
     if (!moduleState) return;
     const progress = Math.min(1, Math.max(0, ratio));
     if (isModuleEnvelopeParameter(control)) {
-      moduleState.settings[control] = MODULE_ENVELOPE_LIMITS[control] * progress;
+      this.setSharedEnvelopeValue(moduleState, moduleNumber, control, MODULE_ENVELOPE_LIMITS[control] * progress);
       this.markPlayerStateChanged();
       return;
     }
@@ -10171,38 +10269,12 @@ export class PlayerScreen {
     }
 
     if (moduleNumber === 8 && control.startsWith('synth:')) {
-      const parameter = control.slice('synth:'.length);
-      const ranges: Record<string, readonly [number, number]> = {
-        oscillator1Volume: [0, 100],
-        oscillator2Volume: [0, 100],
-        oscillator3Volume: [0, 100],
-        oscillator1DetuneCents: [-100, 100],
-        oscillator2DetuneCents: [-100, 100],
-        oscillator3DetuneCents: [-100, 100],
-        attackMs: [0, 15_000],
-        holdMs: [0, 15_000],
-        decayMs: [0, 25_000],
-        releaseMs: [0, 25_000],
-        filterCutoffHz: [20, 20_000],
-        filterResonance: [0, 98],
-        filterEnvelope: [-100, 100],
-        lfoRateHz: [0.05, 30],
-        lfoDepth: [0, 100],
-        glideMs: [0, 5_000],
-      };
-      const range = ranges[parameter];
-      if (!range) return;
+      const key = control.slice(6);
+      const value = patchValueAtProgress(key, progress);
+      if (value === undefined) return;
       const synth = readSynthSettings(moduleState.settings.synth);
-      if (parameter === 'glideMs' && synth.glideSync) {
-        // Em Sync o tempo vem exclusivamente do BPM global; o CC do tempo
-        // manual não cria uma segunda escala nem divisões de sequenciador.
-        return;
-      }
-      const value = parameter === 'filterCutoffHz'
-        ? 20 * (1_000 ** progress)
-        : range[0] + (range[1] - range[0]) * progress;
-      (synth as unknown as Record<string, number | string | boolean>)[parameter] = value;
-      moduleState.settings.synth = synth;
+      writeSynthParameter(synth, key, value);
+      Object.assign(moduleState.settings, synthEnvelope(synth), { synth });
       this.markPlayerStateChanged();
       return;
     }
@@ -10318,13 +10390,14 @@ export class PlayerScreen {
     band.type = requestedType;
     if (requestedType === 'low-cut' || requestedType === 'high-cut') band.gain = 0;
     moduleState.settings.eqBands = bands;
-    if (this.modal) this.updateModuleEqCurve(this.modal, bands);
+    if (this.modal) this.updateModuleEqCurve(this.modal, bands, bandIndex);
     const point = this.modal?.querySelector<SVGGElement>(`[data-module-eq-band="${bandIndex}"]`);
     point?.setAttribute('transform', `translate(${eqXFromFrequency(band.frequency)} ${eqYFromGain(band.gain)})`);
     const readout = this.modal?.querySelector<HTMLElement>(`[data-module-eq-readout="${bandIndex}"]`);
     const gain = readout?.querySelector<HTMLElement>('[data-eq-gain]');
     if (gain) gain.textContent = formatEqGain(band.gain);
-    if (readout) this.updateEqShapeControl(readout, band, bandIndex);
+    const shape = readout?.querySelector('.module-eq-shape');
+    if (shape) shape.outerHTML = createEqShapeControl(band, bandIndex);
     for (const option of button.parentElement?.querySelectorAll<HTMLButtonElement>('button[data-module-eq-type]') ?? []) {
       const selected = option === button;
       option.classList.toggle('is-selected', selected);
@@ -10336,35 +10409,78 @@ export class PlayerScreen {
   private startEqBandDrag(event: PointerEvent, moduleNumber: number): void {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     const target = event.target;
-    const band = target instanceof Element
-      ? target.closest<SVGGElement>('[data-module-eq-band]')
-      : null;
-    const plot = band?.closest<HTMLElement>('[data-module-eq-plot]');
-    const bandIndex = Number.parseInt(band?.dataset.moduleEqBand ?? '', 10);
-    if (!band || !plot || !Number.isInteger(bandIndex) || bandIndex < 0 || bandIndex > 4) return;
+    const drag = this.eqBandDrag;
+    if (drag) {
+      if (event.pointerType === 'touch' && event.pointerId !== drag.pointerId && drag.qualityPointer === null
+          && target instanceof Element && drag.plot.contains(target)) {
+        event.preventDefault();
+        drag.qualityPointer = event.pointerId;
+        drag.lastQualityY = event.clientY;
+        drag.adjustingQuality = true;
+        drag.plot.setPointerCapture(event.pointerId);
+      }
+      return;
+    }
+    const handle = target instanceof Element ? target.closest<SVGGElement>('[data-module-eq-band]') : null;
+    const plot = handle?.closest<HTMLElement>('[data-module-eq-plot]');
+    const bandIndex = Number(handle?.dataset.moduleEqBand);
+    const state = this.getActivePresetState()?.modules[moduleNumber - 1];
+    if (!handle || !plot || !state || !Number.isInteger(bandIndex)) return;
+    const band = readModuleEqBands(state.settings.eqBands)[bandIndex];
+    const bounds = plot.getBoundingClientRect();
+    if (!band || bounds.width <= 0 || bounds.height <= 0) return;
     event.preventDefault();
     plot.setPointerCapture(event.pointerId);
-    this.eqBandDrag = { bandIndex, moduleNumber, plot, pointerId: event.pointerId };
-    band.classList.add('is-dragging');
-    this.updateEqBandFromPointer(this.eqBandDrag, event.clientX, event.clientY);
+    this.eqBandDrag = { bandIndex, moduleNumber, plot, pointerId: event.pointerId,
+      offsetX: bounds.left + bounds.width * eqXFromFrequency(band.frequency) / MODULE_EQ_WIDTH - event.clientX,
+      offsetY: bounds.top + bounds.height * eqYFromGain(band.gain) / MODULE_EQ_HEIGHT - event.clientY,
+      qualityPointer: null, lastQualityY: 0, adjustingQuality: false };
+    handle.classList.add('is-dragging');
   }
 
   private moveEqBandDrag(event: PointerEvent): void {
     const drag = this.eqBandDrag;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    event.preventDefault();
-    this.updateEqBandFromPointer(drag, event.clientX, event.clientY);
+    if (!drag) return;
+    if (event.pointerId === drag.qualityPointer) {
+      event.preventDefault();
+      this.adjustHeldBandQuality(drag, drag.lastQualityY - event.clientY);
+      drag.lastQualityY = event.clientY;
+    } else if (event.pointerId === drag.pointerId && !drag.adjustingQuality) {
+      event.preventDefault();
+      this.updateEqBandFromPointer(drag, event.clientX + drag.offsetX, event.clientY + drag.offsetY);
+    }
+  }
+
+  private adjustHeldBandQuality(drag: EqBandDrag, delta: number): void {
+    const state = this.getActivePresetState()?.modules[drag.moduleNumber - 1];
+    if (!state || !delta) return;
+    const bands = readModuleEqBands(state.settings.eqBands);
+    const band = bands[drag.bandIndex];
+    if (!band) return;
+    band.q = Math.min(12, Math.max(0.1, band.q * Math.pow(120, delta / 240)));
+    state.settings.eqBands = bands;
+    const readout = this.modal?.querySelector<HTMLElement>('[data-module-eq-readout="' + drag.bandIndex + '"]');
+    const input = readout?.querySelector<HTMLInputElement>('[data-module-eq-q]');
+    const output = readout?.querySelector<HTMLOutputElement>('[data-eq-q-value]');
+    if (input) input.value = String(band.q);
+    if (output) output.value = band.q.toFixed(2);
+    this.updateModuleEqCurve(drag.plot, bands, drag.bandIndex);
+    this.scheduleNativeEngineSync();
   }
 
   private endEqBandDrag(event: PointerEvent): void {
     const drag = this.eqBandDrag;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    event.preventDefault();
-    this.updateEqBandFromPointer(drag, event.clientX, event.clientY);
-    drag.plot.querySelector<SVGGElement>(`[data-module-eq-band="${drag.bandIndex}"]`)
-      ?.classList.remove('is-dragging');
-    if (drag.plot.hasPointerCapture(event.pointerId)) drag.plot.releasePointerCapture(event.pointerId);
+    if (!drag) return;
+    if (drag.qualityPointer === event.pointerId) {
+      drag.qualityPointer = null;
+      return;
+    }
+    if (drag.pointerId !== event.pointerId) return;
     this.eqBandDrag = null;
+    drag.plot.querySelector('[data-module-eq-band="' + drag.bandIndex + '"]')?.classList.remove('is-dragging');
+    for (const pointer of [drag.pointerId, drag.qualityPointer]) {
+      if (pointer !== null && drag.plot.hasPointerCapture(pointer)) drag.plot.releasePointerCapture(pointer);
+    }
     this.markPlayerStateChanged();
   }
 
@@ -10384,7 +10500,7 @@ export class PlayerScreen {
 
     const point = drag.plot.querySelector<SVGGElement>(`[data-module-eq-band="${drag.bandIndex}"]`);
     point?.setAttribute('transform', `translate(${eqXFromFrequency(band.frequency)} ${eqYFromGain(band.gain)})`);
-    this.updateModuleEqCurve(drag.plot, bands);
+    this.updateModuleEqCurve(drag.plot, bands, drag.bandIndex);
     const readout = this.modal?.querySelector<HTMLElement>(`[data-module-eq-readout="${drag.bandIndex}"]`);
     const frequency = readout?.querySelector<HTMLElement>('[data-eq-frequency]');
     const gain = readout?.querySelector<HTMLElement>('[data-eq-gain]');
@@ -10403,41 +10519,22 @@ export class PlayerScreen {
     const bands = readModuleEqBands(moduleState.settings.eqBands);
     const band = bands[bandIndex];
     if (!band) return;
-    const cut = isEqCutType(band.type);
-    const value = cut
-      ? Math.round(Math.min(8, Math.max(1, requestedValue)))
-      : Math.min(12, Math.max(0.1, requestedValue));
-    if (cut) band.cutSlope = value;
-    else band.q = value;
+    band.q = Math.min(12, Math.max(0.1, requestedValue));
     moduleState.settings.eqBands = bands;
-    const output = input.closest<HTMLElement>('.module-eq-q-control')?.querySelector<HTMLOutputElement>('[data-eq-q-value]');
-    if (output) output.value = cut ? formatEqCutSlope(value) : value.toFixed(1);
-    this.updateModuleEqCurve(modal, bands);
+    const output = input.closest('.module-eq-q-control')?.querySelector<HTMLOutputElement>('[data-eq-q-value]');
+    if (output) output.value = band.q.toFixed(2);
+    this.updateModuleEqCurve(modal, bands, bandIndex);
     this.markPlayerStateChanged();
   }
 
-  private updateModuleEqCurve(container: ParentNode, bands: readonly ModuleEqBand[]): void {
-    container.querySelector<SVGPathElement>('[data-module-eq-curve]')
-      ?.setAttribute('d', createEqCurve(bands, MODULE_EQ_WIDTH, MODULE_EQ_HEIGHT));
-    container.querySelector<SVGPathElement>('[data-module-eq-curve-shadow]')
-      ?.setAttribute('d', createEqShadowPath(bands, MODULE_EQ_WIDTH, MODULE_EQ_HEIGHT));
-  }
-
-  private updateEqShapeControl(readout: HTMLElement, band: ModuleEqBand, bandIndex: number): void {
-    const control = readout.querySelector<HTMLElement>('.module-eq-q-control');
-    const label = control?.querySelector<HTMLElement>('[data-eq-shape-label]');
-    const input = control?.querySelector<HTMLInputElement>('[data-module-eq-q]');
-    const output = control?.querySelector<HTMLOutputElement>('[data-eq-q-value]');
-    if (!control || !label || !input || !output) return;
-    const cut = isEqCutType(band.type);
-    control.classList.toggle('is-cut-slope', cut);
-    label.textContent = cut ? 'Curva' : 'Q';
-    input.min = cut ? '1' : '0.1';
-    input.max = cut ? '8' : '12';
-    input.step = cut ? '1' : '0.1';
-    input.value = String(cut ? band.cutSlope : band.q);
-    input.setAttribute('aria-label', `${cut ? 'Inclinação do corte' : 'Fator Q'} da banda ${bandIndex + 1}`);
-    output.value = cut ? formatEqCutSlope(band.cutSlope) : band.q.toFixed(1);
+  private updateModuleEqCurve(container: ParentNode, bands: readonly ModuleEqBand[], bandIndex: number): void {
+    container.querySelector('[data-module-eq-curve]')?.setAttribute('d', createEqCurve(bands));
+    const band = bands[bandIndex];
+    if (!band) return;
+    const line = createEqCurve([band]);
+    container.querySelector('[data-eq-band-line="' + bandIndex + '"]')?.setAttribute('d', line);
+    container.querySelector('[data-eq-band-fill="' + bandIndex + '"]')?.setAttribute('d',
+      line + ' L' + MODULE_EQ_WIDTH + ' ' + MODULE_EQ_HEIGHT / 2 + ' L0 ' + MODULE_EQ_HEIGHT / 2 + ' Z');
   }
 
   private selectCutoffFilterType(modal: HTMLElement, moduleNumber: number, type: string | undefined): void {
@@ -10576,16 +10673,45 @@ export class PlayerScreen {
     confirmation.querySelector<HTMLButtonElement>('[data-module-reset-choice="cancel"]')?.focus();
   }
 
-  // Volta todos os parâmetros do Config ao padrão de fábrica. O timbre, o
-  // volume, o ON e a oitava ficam no módulo; os presets salvos do Synth
-  // (slots 1-5) são do usuário e continuam.
+  private catalogModuleDefaults(sound: FixedSoundDefinition | null): Record<string, unknown> | null {
+    if (!sound) return null;
+    const category = this.soundCatalog.getCategory(sound.category);
+    if (!category?.applyModuleDefaults) return null;
+    const categoryDefaults = mergeSettings(this.soundCatalog.defaultSettings.modules1To6, category.defaultSettings.modules1To6);
+    const defaults = sound.moduleSettings ? mergeSettings(categoryDefaults, sound.moduleSettings.modules1To6) : categoryDefaults;
+    // Release por nota pertence ao kit e é consultado pelo motor no timbre atual.
+    delete defaults.drumZeroReleaseNotes;
+    return defaults;
+  }
+
+  private librarySoundSettings(module: ModulePresetState, moduleNumber: number, sound: FixedSoundDefinition | null): Record<string, unknown> {
+    // A categoria navegada na biblioteca pode ser diferente da que está soando.
+    const currentCategory = savedCatalogSound(this.soundCatalog, module.timbreId)?.category
+      ?? (module.timbreId?.startsWith('user:') ? 'user' : null);
+    if (currentCategory === (sound?.category ?? 'user')) return module.settings;
+    const factory = createDefaultModuleSettings(moduleNumber - 1);
+    const catalogDefaults = this.catalogModuleDefaults(sound);
+    return {
+      ...(catalogDefaults ? mergeSettings(factory, catalogDefaults) : factory),
+      outputRoute: module.settings.outputRoute,
+    };
+  }
+
+  // Volta os parâmetros ao padrão de fábrica do timbre selecionado.
   private confirmModuleReset(moduleNumber: number): void {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!moduleState) return;
-    const defaults = createDefaultModuleSettings(moduleNumber - 1);
+    const moduleDefaults = createDefaultModuleSettings(moduleNumber - 1);
+    const catalogDefaults = this.catalogModuleDefaults(savedCatalogSound(this.soundCatalog, moduleState.timbreId));
+    const defaults = catalogDefaults ? mergeSettings(moduleDefaults, catalogDefaults) : moduleDefaults;
+    const drum = findDrumCatalogSound(this.soundCatalog, moduleState.timbreId);
     moduleState.settings = {
-      ...defaults,
+      ...(drum && !catalogDefaults ? settingsForSoundSelection(defaults, true) : defaults),
       synthPresets: moduleState.settings.synthPresets ?? defaults.synthPresets,
+      ...(moduleNumber === 8 ? {
+        synthPresetNames: this.synthPresetNames(moduleState),
+        synthPresetColors: readSynthPresetColors(moduleState.settings.synthPresetColors),
+      } : {}),
     };
     moduleState.midiInputId = null;
     const trigger = this.modalTrigger ?? this.root;
@@ -10597,10 +10723,10 @@ export class PlayerScreen {
   private showProcessorResetConfirmation(
     modal: HTMLElement,
     moduleNumber: number,
-    processor: 'eq' | 'envelope' | ModuleEffectKind,
+    processor: ModuleSettingsPage | ModuleEffectKind,
   ): void {
     if (modal.querySelector('[data-processor-reset-confirmation]')) return;
-    const label = processor === 'eq' ? 'EQ'
+    const label = processor === 'general' ? 'Geral' : processor === 'eq' ? 'EQ'
       : processor === 'envelope' ? 'Envelope'
         : processor === 'compressor' ? 'Compressor'
           : processor === 'reverb' ? 'Reverb'
@@ -10622,9 +10748,7 @@ export class PlayerScreen {
       <div>
         <span>${label}</span>
         <strong>Resetar ${label}?</strong>
-        <p>${processor === 'eq' ? 'Todas as cinco bandas voltarão para flat.'
-          : processor === 'envelope' ? 'Attack, Release, Hold, Decay, Cutoff e o limite de velocity voltarão aos valores iniciais.'
-            : 'Todos os parâmetros voltarão aos valores iniciais e o processador será desligado.'}</p>
+        <p>Os parâmetros desta página voltarão aos valores de fábrica.</p>
         <footer>
           <button type="button" data-processor-reset-choice="cancel">Cancelar</button>
           <button class="is-danger" type="button" data-processor-reset-choice="confirm">Resetar</button>
@@ -10638,19 +10762,57 @@ export class PlayerScreen {
   private confirmProcessorReset(moduleNumber: number, processor: ModuleSettingsPage | 'eq' | ModuleEffectKind): void {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!moduleState) return;
-    // O Reset de uma página devolve só ela ao Default daquele timbre, e sem
-    // ligar nem desligar o processador.
-    const reference = this.defaultSettingsForModule(moduleNumber, moduleState);
+    // O Reset usa o padrão do timbre e afeta apenas a página ativa.
+    const moduleDefaults = createDefaultModuleSettings(moduleNumber - 1);
+    const catalogDefaults = this.catalogModuleDefaults(savedCatalogSound(this.soundCatalog, moduleState.timbreId));
+    const reference = catalogDefaults ? mergeSettings(moduleDefaults, catalogDefaults) : moduleDefaults;
+    if (catalogDefaults && (processor === 'general' || processor === 'envelope')) {
+      Object.assign(moduleState.settings, {
+        gainDb: reference.gainDb,
+        noVelocitySensitivity: reference.noVelocitySensitivity,
+        modulationMode: reference.modulationMode,
+        modulationRateHz: reference.modulationRateHz,
+        tremoloIntensity: reference.tremoloIntensity,
+        panIntensity: reference.panIntensity,
+        voiceMode: reference.voiceMode,
+        legato: reference.legato,
+        polyphony: reference.polyphony,
+        glideMode: reference.glideMode,
+        glideMs: reference.glideMs,
+        glideSync: reference.glideSync,
+        glideVelocityEnabled: reference.glideVelocityEnabled,
+        glideVelocityInverted: reference.glideVelocityInverted,
+        glideVelocityThreshold: reference.glideVelocityThreshold,
+        velocityCurve: reference.velocityCurve,
+        velocityCeiling: reference.velocityCeiling,
+        cutoffFilterType: reference.cutoffFilterType,
+        cutoffEnvelope: reference.cutoffEnvelope,
+        filterVelocityEnabled: reference.filterVelocityEnabled,
+        filterVelocityCutoffHz: reference.filterVelocityCutoffHz,
+        filterVelocityCurve: reference.filterVelocityCurve,
+      });
+    }
     const restore = <T>(key: string, read: (value: unknown) => T, enabled?: boolean) => {
       const value = read(reference[key]) as T & { enabled?: boolean };
-      if (enabled !== undefined) value.enabled = enabled;
+      if (!catalogDefaults && enabled !== undefined) value.enabled = enabled;
       moduleState.settings[key] = value;
     };
-    if (processor === 'eq') moduleState.settings.eqBands = readModuleEqBands(reference.eqBands);
-    else if (processor === 'envelope') {
-      for (const key of ['attackMs', 'releaseMs', 'holdMs', 'decayMs', 'cutoffHz', 'velocityLimit']) {
-        moduleState.settings[key] = reference[key];
+    if (processor === 'eq') {
+      moduleState.settings.eqBands = readModuleEqBands(reference.eqBands);
+      if (catalogDefaults) moduleState.settings.eqEnabled = reference.eqEnabled;
+    } else if (processor === 'general') {
+      moduleState.settings.cutoffHz = reference.cutoffHz;
+      moduleState.settings.gainDb = reference.gainDb;
+      moduleState.settings.velocityLimit = reference.velocityLimit;
+    } else if (processor === 'envelope') {
+      if (findDrumCatalogSound(this.soundCatalog, moduleState.timbreId)) {
+        reference.releaseMs = MODULE_ENVELOPE_LIMITS.releaseMs;
       }
+      for (const key of ['attackMs', 'releaseMs', 'holdMs', 'decayMs', 'sustainDb'] as const) {
+        this.setSharedEnvelopeValue(moduleState, moduleNumber, key, Number(reference[key]));
+      }
+      moduleState.settings.cutoffHz = reference.cutoffHz;
+      moduleState.settings.velocityLimit = reference.velocityLimit;
     } else if (processor === 'arpeggiator') {
       restore('arpeggiator', readArpeggiatorSettings,
         readArpeggiatorSettings(moduleState.settings.arpeggiator).enabled);
@@ -10761,14 +10923,15 @@ export class PlayerScreen {
     this.setModuleRotarySpeed(speed === 'fast' ? 'slow' : 'fast', modal);
   }
 
-  private receiveRotaryModulation(value: number, inputId: string | null): void {
-    const normalized = Math.round(Math.min(127, Math.max(0, value)));
+  private receiveRotaryModulation(value: number, inputId: string | null): boolean {
     const moduleState = this.getActivePresetState()?.modules[6];
     if (!moduleState?.enabled || !moduleState.modulationInputEnabled
-        || (inputId !== null && moduleState.midiInputId && moduleState.midiInputId !== inputId)) return;
-    if (readModuleModulationMode(moduleState.settings) === 'rotary') {
-      this.setModuleRotarySpeed(normalized >= 64 ? 'fast' : 'slow');
-    }
+        || (this.soloedModuleNumber != null && this.soloedModuleNumber !== 7)
+        || (inputId !== null && moduleState.midiInputId && moduleState.midiInputId !== inputId)
+        || readModuleModulationMode(moduleState.settings) !== 'rotary') return false;
+    const speed = value >= 64 ? 'fast' : 'slow';
+    if (readModuleRotarySettings(moduleState.settings.rotary).speed !== speed) this.setModuleRotarySpeed(speed);
+    return true;
   }
 
   private selectModuleDelayDivision(modal: HTMLElement, button: HTMLButtonElement, moduleNumber: number): void {
@@ -10929,6 +11092,7 @@ export class PlayerScreen {
     this.selectedAudioDeviceId = '';
     this.normalizeAudioRoutes();
     this.nativeLoadedTimbres.fill(null);
+    this.nativeBankSignature = '';
     this.markPlayerStateChanged();
     if (forceRestart) {
       this.soundfontSelectionRevision += 1;
@@ -11029,8 +11193,10 @@ export class PlayerScreen {
       this.nativeEngineReady = false;
       await hookKeysNative.setMidiInputEnabled(false);
       if (!preserveEngine) this.nativeLoadedTimbres.fill(null);
+    this.nativeBankSignature = '';
+      const openingId = device?.id ?? '';
       const restarted = await hookKeysNative.setAudioOutputDevice(
-        device?.id ?? '',
+        openingId,
         device?.channels ?? 2,
         this.bufferSize,
         this.sampleRate,
@@ -11045,6 +11211,10 @@ export class PlayerScreen {
       let lastStatus = await hookKeysNative.audioOutputStatus();
       for (let attempt = 0; attempt < 20; attempt += 1) {
         if (lastStatus.ready) {
+          if (lastStatus.outputChannels && this.selectedAudioDeviceId === openingId) {
+            this.openedAudioDevice = { id: openingId, channels: lastStatus.outputChannels };
+            this.refreshAudioRoutingSelects(this.modal);
+          }
           if (preserveEngine || !restarted) this.nativeEngineReady = true;
           if (this.liveMidiEnabled) await hookKeysNative.setMidiInputEnabled(true);
           return;
@@ -11057,12 +11227,14 @@ export class PlayerScreen {
       this.nativeEngineReady = false;
       this.nativeEngineSyncError = error;
       this.nativeLoadedTimbres.fill(null);
+    this.nativeBankSignature = '';
       this.setStatus('Não foi possível aplicar a saída de áudio selecionada.');
     });
     return this.nativeAudioOutputSync;
   }
 
   private activeAudioChannelCount(): number {
+    if (this.openedAudioDevice?.id === this.selectedAudioDeviceId) return this.openedAudioDevice.channels;
     return this.audioDevices.find(({ id }) => id === this.selectedAudioDeviceId)?.channels ?? 2;
   }
 
@@ -11132,7 +11304,7 @@ export class PlayerScreen {
       && !this.audioDevices.some(({ id }) => id === this.selectedAudioDeviceId)) return;
     const channels = this.activeAudioChannelCount();
     for (const bus of AUDIO_ROUTING_BUSES) {
-      if (!isAudioBusRoute(this.audioRouting[bus], channels)) this.audioRouting[bus] = 'stereo:0';
+      if (!isAudioBusRoute(this.audioRouting[bus], channels)) this.audioRouting[bus] = channels === 1 ? 'mono:0' : 'stereo:0';
     }
   }
 
@@ -11245,9 +11417,16 @@ export class PlayerScreen {
     const moduleState = this.getActivePresetState()?.modules[7];
     if (!input || !moduleState || presetNumber < 1 || presetNumber > SYNTH_PRESET_COUNT) return;
     const names = this.synthPresetNames(moduleState);
-    names[presetNumber - 1] = input.value.trim().slice(0, 20) || `Preset ${presetNumber}`;
+    names[presetNumber - 1] = input.value.trim().slice(0, 20) || names[presetNumber - 1]!;
     moduleState.settings.synthPresetNames = names;
-    this.markPlayerStateChanged();
+    const choice = modal.querySelector<HTMLInputElement>('input[name="synth-preset-color"]:checked');
+    if (choice) {
+      const colors = readSynthPresetColors(moduleState.settings.synthPresetColors);
+      colors[presetNumber - 1] = Number(choice.value);
+      moduleState.settings.synthPresetColors = readSynthPresetColors(colors);
+    }
+    if (presetNumber === (moduleState.settings.synthActivePreset ?? 1)) this.persistActiveSynthPreset();
+    this.schedulePlayerStateSave();
   }
 
   private commitBankName(modal: HTMLElement): void {
@@ -11275,7 +11454,9 @@ export class PlayerScreen {
     const bank = this.bankStates.get(bankId);
     if (!bank || bank.faderMode === mode) return;
     this.saveActivePresetState();
-    if (faderModeUsesPersistentVolumes(mode) && bankId === this.activeBank) {
+    const wasShared = faderModeUsesPersistentVolumes(bank.faderMode);
+    const shared = faderModeUsesPersistentVolumes(mode);
+    if (shared && !wasShared && bankId === this.activeBank) {
       bank.masterVolumes = Array.from({ length: MODULE_COUNT }, (_, index) =>
         this.faders.get(index + 1)?.getValueDb() ?? 0);
     }
@@ -11287,7 +11468,16 @@ export class PlayerScreen {
       button.classList.toggle('is-selected', selected);
       button.setAttribute('aria-checked', String(selected));
     }
-    if (bankId === this.activeBank) this.restoreActivePresetState();
+    if (bankId === this.activeBank && wasShared && !shared) {
+      const preset = this.getActivePresetState();
+      if (preset) {
+        // Each notified change snapshots all faders. Read the full preset before the first one.
+        const volumes = preset.modules.map(module => module.volumeDb);
+        for (const [moduleNumber, fader] of this.faders) {
+          fader.setValueDb(volumes[moduleNumber - 1] ?? 0, true);
+        }
+      }
+    }
     this.markPlayerStateChanged();
   }
 
@@ -11448,6 +11638,7 @@ export class PlayerScreen {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!moduleState) return;
     const alreadyEmpty = !moduleState.timbreId && !moduleState.category;
+    moduleState.settings = settingsForSoundSelection(moduleState.settings, false);
     moduleState.category = '' as SoundCategoryId;
     moduleState.timbreId = null;
     moduleState.timbreName = moduleEmptySoundName(moduleNumber);
@@ -11484,27 +11675,18 @@ export class PlayerScreen {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!sound || !moduleState || !this.installedFixedSoundIds.has(soundId)) return;
     const previousSelection = {
+      settings: moduleState.settings,
       category: moduleState.category,
       timbreId: moduleState.timbreId,
       timbreName: moduleState.timbreName,
       timbreColor: moduleState.timbreColor,
-      settings: cloneSettings(moduleState.settings),
-      settingsMode: moduleState.settingsMode,
-      userSettings: moduleState.userSettings ? cloneSettings(moduleState.userSettings) : null,
     };
     const selectionRevision = ++this.soundfontSelectionRevision;
+    moduleState.settings = this.librarySoundSettings(moduleState, moduleNumber, sound);
     moduleState.category = sound.category;
     moduleState.timbreId = `fixed:${sound.id}`;
     moduleState.timbreName = sound.name;
     moduleState.timbreColor = sound.color;
-    // O Default do novo timbre só é aplicado quando o módulo já está em
-    // Default. Uma configuração User ativa pertence ao módulo/preset, não ao
-    // SF2 escolhido, e portanto não pode ser substituída durante a troca.
-    if (moduleState.settingsMode === 'user') {
-      moduleState.userSettings = cloneSettings(moduleState.settings);
-    } else {
-      moduleState.settings = this.defaultSettingsForModule(moduleNumber, moduleState);
-    }
     if (button) {
       for (const candidate of button.parentElement?.querySelectorAll<HTMLButtonElement>('[data-fixed-sound-id]') ?? []) {
         const selected = candidate === button;
@@ -11625,9 +11807,10 @@ export class PlayerScreen {
       const reference = `fixed:${soundId}`;
       for (const bank of this.bankStates.values()) {
         for (const preset of bank.presets) {
-          for (let moduleIndex = 0; moduleIndex < preset.modules.length; moduleIndex += 1) {
+          for (const moduleIndex of moduleIndices) {
             const module = preset.modules[moduleIndex];
             if (!module || module.timbreId !== reference) continue;
+            module.settings = settingsForSoundSelection(module.settings, false);
             module.timbreId = null;
             module.timbreName = moduleEmptySoundName(moduleIndex + 1);
             module.timbreColor = null;
@@ -11635,6 +11818,7 @@ export class PlayerScreen {
         }
       }
       this.nativeLoadedTimbres.fill(null);
+    this.nativeBankSignature = '';
       this.restoreActivePresetState();
       this.markPlayerStateChanged();
       this.returnToPreviousModal();
@@ -11773,7 +11957,17 @@ export class PlayerScreen {
 
   private openChildModal(kind: ModalKind, moduleNumber: number | null, trigger: HTMLElement): void {
     if (this.currentModalKind && this.modalTrigger) {
+      const field = this.currentModalKind === 'bank-name' ? '[data-bank-name-input]'
+        : this.currentModalKind === 'tempo-edit' ? '[data-tempo-input]' : undefined;
+      const input = field && this.modal?.querySelector<HTMLInputElement>(field);
       this.modalHistory.push({
+        learnDraft: this.currentModalKind === 'cc-learn' && this.pendingCcLearn ? {
+          target: this.pendingCcLearn, controller: this.pendingCcController, source: this.pendingCcSource,
+          options: { inverted: this.pendingCcInverted, minimumPercent: this.pendingCcMinimumPercent,
+            maximumPercent: this.pendingCcMaximumPercent }, endpoint: this.pendingCcLimitEndpoint,
+        } : undefined,
+        draft: input && field ? { field, value: input.value,
+          bankAdvanced: Boolean(this.modal?.querySelector('[data-bank-modes]:not([hidden])')) } : undefined,
         kind: this.currentModalKind,
         moduleNumber: this.currentModalModuleNumber,
         trigger: this.modalTrigger,
@@ -11789,7 +11983,22 @@ export class PlayerScreen {
       return;
     }
     this.closeModal(false, true);
+    if (previous.learnDraft) {
+      const draft = previous.learnDraft;
+      this.pendingCcLearn = draft.target;
+      this.pendingCcController = draft.controller;
+      this.pendingCcSource = draft.source;
+      this.pendingCcInverted = draft.options.inverted;
+      this.pendingCcMinimumPercent = draft.options.minimumPercent;
+      this.pendingCcMaximumPercent = draft.options.maximumPercent;
+      this.pendingCcLimitEndpoint = draft.endpoint;
+    }
     this.openModal(previous.kind, previous.moduleNumber, previous.trigger, true);
+    if (previous.draft) {
+      const input = this.modal?.querySelector<HTMLInputElement>(previous.draft.field);
+      if (input) input.value = previous.draft.value;
+      if (previous.draft.bankAdvanced) this.modal?.querySelector<HTMLButtonElement>('[data-modal-action="open-bank-advanced"]')?.click();
+    }
   }
 
   private closeModal(restoreFocus = true, preserveHistory = false): void {
@@ -11809,6 +12018,7 @@ export class PlayerScreen {
     if (this.modal.classList.contains('player-modal--cc-learn')) {
       this.pendingCcLearn = null;
       this.pendingCcController = null;
+      this.pendingCcSource = null;
       this.pendingCcInverted = false;
       this.pendingCcMinimumPercent = 0;
       this.pendingCcMaximumPercent = 100;
@@ -11946,9 +12156,16 @@ export class PlayerScreen {
       this.renderActivePadBank();
       this.renderActiveEffectBank();
       this.updateVisibleView();
+      if (isRecord(saved)) await this.restoreSongSelection(saved.tracksSelectedId);
     } catch {
       this.setStatus('Suas configurações serão sincronizadas quando houver conexão.');
     }
+  }
+
+  private async restoreSongSelection(id: unknown): Promise<void> {
+    if (typeof id !== 'string' || !this.trackTransport) return;
+    const track = await this.trackLibrary.getTrack(id);
+    if (track && !this.trackTransport.getSnapshot().selectedTrackId) await this.trackTransport.selectTrack(track);
   }
 
   private async restoreEffectAudioAssignments(): Promise<void> {
@@ -11961,13 +12178,17 @@ export class PlayerScreen {
   }
 
   private markPlayerStateChanged(syncNative = true): void {
+    this.persistActiveSynthPreset();
+    this.schedulePlayerStateSave();
+    if (syncNative) this.scheduleNativeEngineSync();
+  }
+
+  private schedulePlayerStateSave(): void {
     this.stateChangedBeforeRestore = true;
     this.playerStateDirty = true;
-    this.persistActiveSynthPreset();
     this.saveActivePresetState();
     if (this.playerStateSaveTimer !== null) window.clearTimeout(this.playerStateSaveTimer);
     this.playerStateSaveTimer = window.setTimeout(() => this.flushPlayerStateSave(), 180);
-    if (syncNative) this.scheduleNativeEngineSync();
   }
 
   // `immediate` is for the paths where the app is going away, so the debounced
@@ -12013,7 +12234,7 @@ export class PlayerScreen {
     if (!hookKeysNative.isAvailable() || !this.liveMidiEnabled) return;
     const type = status & 0xf0;
     const releasesHeldVoices = type === 0x80 || (type === 0x90 && data2 === 0) ||
-      (type === 0xb0 && ((data1 === 64 && data2 < 64) || data1 === 120 || data1 === 123));
+      (type === 0xb0 && data1 === 64 && data2 < 64);
     if (this.nativeEngineReady || ((this.nativePresetTransitionPending || this.nativePresetTransitionInFlight) && releasesHeldVoices)) {
       // O caminho de execução ao vivo não espera round-trip da WebView: o
       // callback nativo recebe a mensagem imediatamente e o áudio continua
@@ -12091,6 +12312,7 @@ export class PlayerScreen {
           this.nativePresetTransitionInFlight = false;
         }
         if (!this.mounted || revision !== this.soundfontSelectionRevision) return;
+        this.prepareNativeBank();
         await this.syncNativeSoundfonts(revision);
         if (this.mounted) await this.queueNativeConfiguration();
       })
@@ -12139,7 +12361,7 @@ export class PlayerScreen {
     const configurationTasks: Promise<void>[] = [
       hookKeysNative.setGlobalTranspose(this.globalOctaveShift * 12 + this.globalTransposeSemitones),
     ];
-    for (let moduleIndex = 0; moduleIndex < MODULE_COUNT; moduleIndex += 1) {
+    for (const moduleIndex of moduleIndices) {
       const moduleState = preset?.modules[moduleIndex];
       const selectedSlot = moduleState?.midiInputId
         ? this.selectedMidiInputIds.indexOf(moduleState.midiInputId)
@@ -12170,9 +12392,10 @@ export class PlayerScreen {
       const patternInputSlot = arpeggiatorSettings.enabled
         ? arpeggiatorInputSlotForModule(moduleIndex + 1)
         : null;
-      const drumSound = isDrumCatalogSound(this.soundCatalog, moduleState?.timbreId);
+      const drumSound = findDrumCatalogSound(this.soundCatalog, moduleState?.timbreId);
       const drumZeroReleaseMasks = drumSound
-        ? encodeDrumZeroReleaseNotes(moduleState?.settings.drumZeroReleaseNotes)
+        ? encodeDrumZeroReleaseNotes(moduleState?.settings.drumZeroReleaseNotes ??
+            drumSound.moduleSettings?.modules1To6.drumZeroReleaseNotes)
         : [0, 0, 0, 0] as const;
       configurationTasks.push(hookKeysNative.configureModule({
         moduleIndex,
@@ -12188,7 +12411,7 @@ export class PlayerScreen {
         // motor não repassa CC64 às vozes geradas, para não formar um acorde.
         sustain: moduleState?.sustainInputEnabled ?? true,
         modulation: moduleState?.modulationInputEnabled ?? true,
-        gmDrumHiHatChoke: drumSound,
+        gmDrumHiHatChoke: drumSound !== null,
         drumZeroReleaseMask0: drumZeroReleaseMasks[0],
         drumZeroReleaseMask1: drumZeroReleaseMasks[1],
         drumZeroReleaseMask2: drumZeroReleaseMasks[2],
@@ -12198,7 +12421,7 @@ export class PlayerScreen {
         )
           ? this.bankStates.get(this.activeBank)?.masterVolumes[moduleIndex] ?? 0
           : moduleState?.volumeDb ?? 0,
-        polyphony: Math.round(Math.min(128, Math.max(1, Number(moduleState?.settings.polyphony) || 128))),
+        polyphony: modulePolyphony(moduleState?.settings.polyphony, moduleIndex === 6),
         velocityCurve0: velocityCurve.points[0],
         velocityCurve1: velocityCurve.points[1],
         velocityCurve2: velocityCurve.points[2],
@@ -12227,14 +12450,9 @@ export class PlayerScreen {
           ? synthSettings as unknown as Readonly<Record<string, unknown>>
           : moduleState.settings;
         const glideVelocity = readGlideVelocity(glideSource);
-        configurationTasks.push(hookKeysNative.configureVelocityLimits(moduleIndex === 6
+        configurationTasks.push(hookKeysNative.configureVelocityLimits(moduleIndex >= 6
           ? { moduleIndex, ignoreAbove: 127, ceiling: 127,
               oscillator1Limit: 127, oscillator2Limit: 127, oscillator3Limit: 127 }
-          : moduleIndex === 7 && synthSettings
-          ? { moduleIndex, ignoreAbove: 127, ceiling: 127,
-              oscillator1Limit: synthSettings.oscillator1VelocityLimit,
-              oscillator2Limit: synthSettings.oscillator2VelocityLimit,
-              oscillator3Limit: synthSettings.oscillator3VelocityLimit }
           : { moduleIndex, ignoreAbove: readVelocityLimit(moduleState.settings.velocityLimit),
               ceiling: readVelocityLimit(moduleState.settings.velocityCeiling),
               oscillator1Limit: 127, oscillator2Limit: 127, oscillator3Limit: 127 }));
@@ -12246,39 +12464,9 @@ export class PlayerScreen {
           velocityThreshold: moduleIndex === 6 ? 64 : glideVelocity.threshold,
         }));
         if (moduleIndex === 7 && synthSettings) {
-          configurationTasks.push(hookKeysNative.configureSynth({
-            oscillator1: synthOscillatorIndex(synthSettings.oscillator1),
-            oscillator2: synthOscillatorIndex(synthSettings.oscillator2),
-            oscillator3: synthOscillatorIndex(synthSettings.oscillator3),
-            oscillator1Enabled: synthSettings.oscillator1Enabled,
-            oscillator2Enabled: synthSettings.oscillator2Enabled,
-            oscillator3Enabled: synthSettings.oscillator3Enabled,
-            voiceMode: synthSettings.voiceMode === 'poly' ? 0 : synthSettings.legato ? 2 : 1,
-            lfoTarget: synthLfoTargetIndex(synthSettings.lfoTarget),
-            oscillator1Volume: oscillatorVolumeGain(synthSettings.oscillator1Volume),
-            oscillator2Volume: oscillatorVolumeGain(synthSettings.oscillator2Volume),
-            oscillator3Volume: oscillatorVolumeGain(synthSettings.oscillator3Volume),
-            oscillator1DetuneCents: synthSettings.oscillator1DetuneCents,
-            oscillator2DetuneCents: synthSettings.oscillator2DetuneCents,
-            oscillator3DetuneCents: synthSettings.oscillator3DetuneCents,
-            attackMs: synthSettings.attackMs,
-            holdMs: synthSettings.holdMs,
-            decayMs: synthSettings.decayMs,
-            sustain: synthSettings.sustain / 100,
-            releaseMs: synthSettings.releaseMs,
-            filterCutoffHz: synthSettings.filterCutoffHz,
-            filterResonance: synthSettings.filterResonance / 100,
-            filterEnvelope: synthSettings.filterEnvelope / 100,
-            lfoRateHz: synthSettings.lfoRateHz,
-            lfoDepth: synthSettings.lfoDepth / 100,
-            glideMs: effectiveGlideMs(
-              synthSettings as unknown as Readonly<Record<string, unknown>>,
-              this.metronome.getBpm(),
-            ),
-            oscillator1Octave: synthSettings.oscillator1Octave,
-            oscillator2Octave: synthSettings.oscillator2Octave,
-            oscillator3Octave: synthSettings.oscillator3Octave,
-          }));
+          const catPatch = [...synthSettings.catPatch];
+          if (synthSettings.glideSync) catPatch[30] = effectiveGlideMs(glideSource, this.metronome.getBpm()) / 1000;
+          configurationTasks.push(hookKeysNative.configureSynth({ catPatch, holdMs: synthSettings.holdMs }));
         } else {
           configurationTasks.push(hookKeysNative.configureModuleEnvelope({
             moduleIndex,
@@ -12357,7 +12545,7 @@ export class PlayerScreen {
           delayBeatMultiplier: delayDivisionMultiplier(delay.division),
           delayFeedback: delay.feedback / 100,
           delayMix: delay.enabled ? delay.mix / 100 : 0,
-          reverbDecay: readReverbSpaceDecay(moduleState.settings) / 100,
+          reverbDecay: mobilePlayer ? 1 : readReverbSpaceDecay(moduleState.settings) / 100,
           reverbDampen: reverb.dampen / 100,
           reverbMod: reverb.mod / 100,
           reverbSize: reverb.size / 100,
@@ -12413,13 +12601,54 @@ export class PlayerScreen {
         this.outputEnabled.pads, this.padLowCutHz, this.padHighCutHz,
       ),
       this.applyNativeMusicOutput(),
-      hookKeysNative.setCompatibilityMode(this.compatibilityMode),
+      hookKeysNative.setCompatibilityMode(this.compatibilityMode !== 0),
       hookKeysNative.setSeamlessPresetSwitching(this.seamlessPresetSwitching),
       this.metronome.syncNativeState(),
     );
     // Synth, master, metrônomo, módulos e efeitos pertencem ao mesmo lote.
     // Só depois desse lote os SF2 são entregues e o motor aceita notas.
     await Promise.all(configurationTasks);
+  }
+
+  private nativeBankSignature = '';
+  private nativeBankQueue: Promise<void> = Promise.resolve();
+
+  private async readTimbreFile(id: string): Promise<Blob | null> {
+    return id.startsWith('user:')
+      ? await this.soundLibrary.getUserFile(id.slice(5))
+      : (await this.soundLibrary.getFixed(id.replace(/^fixed:/, '')))?.file ?? null;
+  }
+
+  private prepareNativeBank(): void {
+    if (!hookKeysNative.isAvailable()) return;
+    const presets = this.bankStates.get(this.activeBank)?.presets ?? [];
+    const ids = this.seamlessPresetSwitching ? [...new Set(presets.flatMap(preset =>
+      preset.modules.slice(0, 4).flatMap(module => module.timbreId ? [module.timbreId] : [])))].sort() : [];
+    const organ = this.seamlessPresetSwitching && presets.some(preset => preset.modules[6]?.enabled);
+    const signature = JSON.stringify([this.storageOwner, this.activeBank, this.seamlessPresetSwitching, ids, organ]);
+    if (signature === this.nativeBankSignature) return;
+    this.nativeBankSignature = signature;
+    const cancelled = () => !this.mounted || signature !== this.nativeBankSignature;
+    this.nativeBankQueue = this.nativeBankQueue.then(async () => {
+      if (cancelled()) return;
+      const byKey = new Map<string, string>();
+      for (const id of ids) {
+        if (cancelled()) return;
+        const file = await this.readTimbreFile(id);
+        if (file) byKey.set(await hookKeysNative.soundFontAssetKey(file,
+          this.storageOwner.toLowerCase() + ':' + id), id);
+      }
+      if (cancelled()) return;
+      const keys = [...byKey.keys()];
+      const missing = await hookKeysNative.setPresetBankAssets(keys, organ);
+      for (const key of missing) {
+        if (cancelled()) return;
+        const file = await this.readTimbreFile(byKey.get(key)!);
+        if (!file || cancelled()) continue;
+        await hookKeysNative.storeBankSound(file, key, cancelled);
+        if (!cancelled()) await hookKeysNative.setPresetBankAssets(keys, organ);
+      }
+    }).catch(() => { if (!cancelled()) this.nativeBankSignature = ''; });
   }
 
   private async syncNativeSoundfonts(revision = this.soundfontSelectionRevision): Promise<void> {
@@ -12429,7 +12658,7 @@ export class PlayerScreen {
       const loaded = this.nativeLoadedTimbres[index];
       if (loaded && !sourceByTimbre.has(loaded)) sourceByTimbre.set(loaded, index);
     }
-    for (let moduleIndex = 0; moduleIndex < MODULE_COUNT; moduleIndex += 1) {
+    for (const moduleIndex of moduleIndices) {
       if (!this.mounted || revision !== this.soundfontSelectionRevision) return;
       if (moduleIndex === 7) continue;
       const timbreId = preset?.modules[moduleIndex]?.timbreId ?? null;
@@ -12456,9 +12685,7 @@ export class PlayerScreen {
           // Fall through to a complete upload so sound is never lost.
         }
       }
-      const blob = timbreId.startsWith('user:')
-        ? await this.soundLibrary.getUserFile(timbreId.slice(5))
-        : (await this.soundLibrary.getFixed(timbreId.replace(/^fixed:/, '')))?.file ?? null;
+      const blob = await this.readTimbreFile(timbreId);
       if (!blob) continue;
       try {
         await hookKeysNative.loadSoundFont(moduleIndex, blob,
@@ -12478,7 +12705,7 @@ export class PlayerScreen {
                 ? 'Preparando o timbre no motor…'
                 : `Carregando timbre: ${progress}%`;
             }
-          }, `${this.account.email.toLowerCase()}:${timbreId}`);
+          }, `${this.storageOwner.toLowerCase()}:${timbreId}`);
         this.nativeLoadedTimbres[moduleIndex] = timbreId;
         if (!sourceByTimbre.has(timbreId)) sourceByTimbre.set(timbreId, moduleIndex);
       } catch {
@@ -12499,7 +12726,6 @@ export class PlayerScreen {
         // A configuração do Organ é gravada uma vez em organModuleSettings.
         // O restante do estado do módulo ainda pertence a este preset.
         organ.settings = {};
-        organ.userSettings = null;
       }
       return [bankId, savedBank];
     }));
@@ -12521,7 +12747,8 @@ export class PlayerScreen {
       bufferSize: this.bufferSize,
       bufferSizeDefault: 'safe-256',
       sampleRate: this.sampleRate,
-      compatibilityMode: this.compatibilityMode,
+      compatibilityMode: this.compatibilityMode === 1,
+      presetCompatibilityMode: this.compatibilityMode,
       seamlessPresetSwitching: this.seamlessPresetSwitching,
       liteMode: this.liteMode,
       bottomView: this.bottomView,
@@ -12537,6 +12764,10 @@ export class PlayerScreen {
       outputLevels: { ...this.outputLevels },
       outputEnabled: { ...this.outputEnabled },
       loopClickEnabled: this.loopClickEnabled,
+      tracksActivePlaylistId: this.tracksActivePlaylistId,
+      tracksSelectedId: this.trackTransport?.getSnapshot().selectedTrackId ?? null,
+      tracksAutoEnabled: this.tracksAutoEnabled,
+      tracksLoopEnabled: this.tracksLoopEnabled,
       metronome: {
         accentEnabled: this.metronome.isAccentEnabled(),
         bpm: this.metronome.getBpm(),
@@ -12547,7 +12778,10 @@ export class PlayerScreen {
         volume: this.metronome.getVolume(),
       },
       ccMappings: Object.fromEntries(this.ccMappings),
+      ...(this.appleSettings && { appleSettings: this.appleSettings }),
+      ...(this.appleMidi && { appleMidi: this.appleMidi }),
       ccMappingOptions: Object.fromEntries(this.ccMappingOptions),
+      ccMappingSources: Object.fromEntries(this.ccMappingSources),
       padBankSelections: Object.fromEntries(this.padBankSelections),
       effectBankNames: Object.fromEntries(this.effectBankNames),
       effectPads: Object.fromEntries(
@@ -12571,14 +12805,14 @@ export class PlayerScreen {
         const organ = preset.modules[6];
         if (!organ) continue;
         organ.settings = this.organGlobalSettings;
-        organ.settingsMode = 'user';
-        organ.userSettings = null;
       }
     }
   }
 
   private applySavedPlayerState(value: unknown): void {
     if (!isRecord(value) || value.version !== 1) return;
+    this.appleSettings = isRecord(value.appleSettings) ? value.appleSettings : undefined;
+    this.appleMidi = isRecord(value.appleMidi) ? value.appleMidi : undefined;
     const migrateLegacyVelocityDefault = value.velocityCurveDefault !== 'soft-v2';
     const migrateFixedModuleVelocity = value.fixedModuleVelocityDefault !== 'v1'
       && value.fixedModuleVelocityDefault !== 'v2';
@@ -12610,21 +12844,27 @@ export class PlayerScreen {
     this.selectedAudioDeviceId = asString(value.audioDeviceId).slice(0, 500);
     const savedAudioRouting = isRecord(value.audioRouting) ? value.audioRouting : {};
     this.audioRouting = {
+      music: isAudioBusRoute(savedAudioRouting.music) ? savedAudioRouting.music : 'stereo:0',
       timbres: isAudioBusRoute(savedAudioRouting.timbres) ? savedAudioRouting.timbres : 'stereo:0',
       pads: isAudioBusRoute(savedAudioRouting.pads) ? savedAudioRouting.pads : 'stereo:0',
       effects: isAudioBusRoute(savedAudioRouting.effects) ? savedAudioRouting.effects : 'stereo:0',
       metronome: isAudioBusRoute(savedAudioRouting.metronome) ? savedAudioRouting.metronome : 'stereo:0',
     };
-    this.compatibilityMode = value.compatibilityMode === true;
-    this.liteMode = value.liteMode === true;
+    if (!hookKeysNative.tracksAvailable()) void this.applyNativeMusicOutput();
+    if (value.presetCompatibilityMode === 0 || value.presetCompatibilityMode === 1 || value.presetCompatibilityMode === 2) {
+      this.compatibilityMode = value.presetCompatibilityMode;
+    } else {
+      this.compatibilityMode = value.compatibilityMode === true ? 1 : 0;
+    }
+    this.liteMode = !mobilePlayer && value.liteMode === true;
     this.seamlessPresetSwitching = !this.liteMode && value.seamlessPresetSwitching === true;
     this.applyLiteMode();
-    this.midiInput.setCompatibilityMode(this.compatibilityMode);
     this.bottomView = value.bottomView === 'keyboard' ? 'keyboard' : 'presets';
     const savedKeyboardMidiSlot = Number(value.keyboardMidiSlot);
     this.keyboardMidiSlot = savedKeyboardMidiSlot === 2 || savedKeyboardMidiSlot === 3 ? savedKeyboardMidiSlot : 1;
     const savedKeyboardStyle = asString(value.keyboardStyle);
-    this.keyboardStyle = savedKeyboardStyle === 'black' || savedKeyboardStyle === 'hook' ? savedKeyboardStyle : 'standard';
+    this.keyboardStyle = mobilePlayer ? 'black' :
+      savedKeyboardStyle === 'black' || savedKeyboardStyle === 'hook' ? savedKeyboardStyle : 'standard';
     this.keyboardOctaveSpan = value.keyboardOctaveSpan === 'four' ? 'four' : 'full';
     this.globalOctaveShift = boundedNumber(value.globalOctaveShift, -3, 3, 0);
     this.globalTransposeSemitones = boundedNumber(value.globalTransposeSemitones, -24, 24, 0);
@@ -12653,6 +12893,10 @@ export class PlayerScreen {
     };
     this.loopClickEnabled = value.loopClickEnabled !== false;
     this.trackTransport?.setLoopClickEnabled(this.loopClickEnabled);
+    this.tracksActivePlaylistId = typeof value.tracksActivePlaylistId === 'string' ? value.tracksActivePlaylistId : null;
+    this.tracksAutoEnabled = value.tracksAutoEnabled === true;
+    this.tracksLoopEnabled = value.tracksLoopEnabled === true;
+    this.trackTransport?.setLoopEnabled(this.tracksLoopEnabled);
     const savedMetronome = isRecord(value.metronome) ? value.metronome : {};
     const savedClickSound = Number(savedMetronome.clickSound);
     this.metronome.applySavedSettings(
@@ -12667,6 +12911,7 @@ export class PlayerScreen {
     );
     this.ccMappings.clear();
     this.ccMappingOptions.clear();
+    this.ccMappingSources.clear();
     const savedCcMappings = isRecord(value.ccMappings) ? value.ccMappings : {};
     for (const [targetKey, controllerValue] of Object.entries(savedCcMappings)) {
       const controller = Number(controllerValue);
@@ -12681,15 +12926,30 @@ export class PlayerScreen {
     }
     // Estados anteriores deixavam o mesmo CC em vários controles. O Learn mais
     // recente é o último gravado, então ele fica e os antigos saem.
-    const mappedTargets = new Map<string, string>();
+    const savedSources = isRecord(value.ccMappingSources) ? value.ccMappingSources : {};
+    for (const [key, source] of Object.entries(savedSources)) {
+      if (!this.ccMappings.has(key) || !isRecord(source)) continue;
+      const channel = source.channel;
+      if (typeof channel === 'number' && Number.isInteger(channel) && channel >= 1 && channel <= 16 &&
+          (source.device === null || typeof source.device === 'string')) {
+        this.ccMappingSources.set(key, { channel, device: source.device });
+      }
+    }
+    const mappedTargets = new Map<string, string[]>();
     for (const [targetKey, controller] of this.ccMappings) {
       const scopedController = `${ccMappingConflictScope(targetKey)}:${controller}`;
-      const earlier = mappedTargets.get(scopedController);
-      if (earlier) {
-        this.ccMappings.delete(earlier);
-        this.ccMappingOptions.delete(earlier);
+      const retained: string[] = [];
+      for (const earlier of mappedTargets.get(scopedController) ?? []) {
+        if (matchingCcSources(this.ccMappingSources.get(earlier), this.ccMappingSources.get(targetKey))) {
+          this.ccMappings.delete(earlier);
+          this.ccMappingOptions.delete(earlier);
+          this.ccMappingSources.delete(earlier);
+        } else {
+          retained.push(earlier);
+        }
       }
-      mappedTargets.set(scopedController, targetKey);
+      retained.push(targetKey);
+      mappedTargets.set(scopedController, retained);
     }
     this.renderOutputLevels();
     this.renderBottomView();
@@ -12776,7 +13036,7 @@ export class PlayerScreen {
       defaults.name = typeof sourceBank.name === 'string'
         ? sourceBank.name.trim().slice(0, 12) || bankId
         : bankId;
-      defaults.faderMode = sourceBank.faderMode === 'master' || sourceBank.faderMode === 'bank2'
+      defaults.faderMode = isFaderBehaviorMode(sourceBank.faderMode)
         ? sourceBank.faderMode
         : 'default';
       const savedMasterVolumes = Array.isArray(sourceBank.masterVolumes) ? sourceBank.masterVolumes : [];
@@ -12800,15 +13060,17 @@ export class PlayerScreen {
             const source = isRecord(sourceModules[moduleIndex]) ? sourceModules[moduleIndex] : null;
             if (!source) return module;
             const category = asString(source.category);
+            // Legacy banks normally saved the active sound in settings. Some backups
+            // only contain the alternate payload when User was the active mode.
+            const activeSettings = isRecord(source.settings) ? source.settings
+              : source.settingsMode === 'user' && isRecord(source.userSettings) ? source.userSettings : null;
             const restoredSettings = moduleIndex === 6
               ? this.organGlobalSettings
-              : isRecord(source.settings)
-                ? { ...module.settings, ...source.settings }
-                : module.settings;
+              : activeSettings ? { ...module.settings, ...activeSettings } : module.settings;
             // Versões anteriores salvaram uma divisão rítmica no Glide. Ela não
             // faz parte do controle: Sync depende somente do BPM global.
             delete restoredSettings.glideDivision;
-            restoredSettings.synth = readSynthSettings(restoredSettings.synth);
+            if (moduleIndex === 7) restoreSynthBank(restoredSettings, activeSettings);
             if (migrateLegacyVelocityDefault) {
               const velocity = readVelocityCurveSettings(restoredSettings.velocityCurve);
               const legacyMiddle = velocity.mode === 'middle'
@@ -12907,7 +13169,7 @@ export class PlayerScreen {
                 ? null
                 : typeof source.timbreId === 'string' ? source.timbreId.slice(0, 200) : null,
               timbreName: moduleIndex === 7
-                ? 'Synth'
+                ? SYNTH_NAME
                 : !source.timbreId
                 ? moduleEmptySoundName(moduleIndex + 1)
                 : typeof source.timbreName === 'string'
@@ -12915,8 +13177,6 @@ export class PlayerScreen {
               timbreColor: moduleIndex === 7 ? null : normalizeSoundColor(source.timbreColor),
               volumeDb: boundedNumber(source.volumeDb, MODULE_FADER_MIN_DB, MODULE_FADER_MAX_DB, module.volumeDb),
               settings: restoredSettings,
-              settingsMode: moduleIndex < 6 && source.settingsMode !== 'user' ? 'default' : 'user',
-              userSettings: isRecord(source.userSettings) ? cloneSettings(source.userSettings) : null,
             };
           }),
         };
@@ -12942,9 +13202,9 @@ export class PlayerScreen {
 
   private async deleteStoredTracks(tracks: LocalTrack[]): Promise<void> {
     this.trackTransport?.removeTracks(tracks.map(({ id }) => id));
-    if (!hookKeysNative.audioPicker.isAvailable()) return;
+    if (!hookKeysNative.tracksAvailable()) return;
     await Promise.all(tracks.map((track) => hookKeysNative.audioPicker.delete(
-      track.id,
+      track.nativeAssetKey ?? track.id,
       trackFileExtension(track.fileName),
     )));
   }
@@ -13110,13 +13370,13 @@ function delayDivisionMultiplier(division: string): number {
 }
 
 function moduleEmptySoundName(moduleNumber: number): string {
-  if (moduleNumber === 8) return 'Synth';
+  if (moduleNumber === 8) return SYNTH_NAME;
   if (moduleNumber === 7) return 'Organ';
   return 'Sem timbre';
 }
 
 function createDefaultModuleSettings(moduleIndex = -1): Record<string, unknown> {
-  const filterVelocityOnByDefault = moduleIndex === 0 || moduleIndex === 1;
+  const factory = moduleIndex === 6 ? moduleFactory.organ.settings : moduleIndex === 7 ? {} : moduleFactory.instrument.settings;
   // Módulos 5 e 6 voltaram a ser módulos normais: sem curva de velocity fixa.
   const velocityCurve = { ...DEFAULT_VELOCITY_CURVE, points: [...DEFAULT_VELOCITY_CURVE.points] };
   return {
@@ -13126,7 +13386,7 @@ function createDefaultModuleSettings(moduleIndex = -1): Record<string, unknown> 
     gainDb: 0,
     cutoffHz: 20_000,
     eqEnabled: moduleIndex !== 6,
-    polyphony: 128,
+    polyphony: modulePolyphony(undefined, moduleIndex === 6),
     voiceMode: 'poly',
     glideMs: DEFAULT_MODULE_GLIDE_MS,
     glideSync: false,
@@ -13150,9 +13410,6 @@ function createDefaultModuleSettings(moduleIndex = -1): Record<string, unknown> 
       chorus: { ...readModuleChorusSettings(undefined), enabled: false },
       delay: { ...readModuleDelaySettings(undefined), enabled: false },
     } : {}),
-    synth: factorySynthPreset(1),
-    synthPresets: FACTORY_SYNTH_PRESETS.map((preset) => ({ ...preset })),
-    synthActivePreset: 1,
     tranceGate: {
       ...readTranceGateSettings(undefined),
       enabled: moduleIndex !== 6,
@@ -13163,32 +13420,43 @@ function createDefaultModuleSettings(moduleIndex = -1): Record<string, unknown> 
       points: [...velocityCurve.points],
       userPoints: [...DEFAULT_VELOCITY_CURVE.userPoints],
     },
-    // Velocity do filtro: os módulos 1 e 2 já nascem com ele ligado em 110 Hz,
-    // na curva Soft. Nos outros ele fica desligado, pronto para quando ligar.
-    filterVelocityEnabled: filterVelocityOnByDefault,
-    filterVelocityCutoffHz: filterVelocityOnByDefault ? 110 : DEFAULT_FILTER_VELOCITY_CUTOFF_HZ,
+    filterVelocityEnabled: false,
+    filterVelocityCutoffHz: DEFAULT_FILTER_VELOCITY_CUTOFF_HZ,
     filterVelocityCurve: {
       ...DEFAULT_VELOCITY_CURVE,
       fixedValue: 127,
       points: [...DEFAULT_VELOCITY_CURVE.points],
       userPoints: [...DEFAULT_VELOCITY_CURVE.userPoints],
     },
+    ...cloneSettings(factory),
+    ...(moduleIndex === 7 ? factorySynthBankSettings() : {}),
   };
 }
 
-// Só os módulos 1-6 escolhem timbre e têm config configurável pelo catálogo
-// (Global da categoria / individual do timbre). O Organ (módulo 7) não tem.
-function moduleSettingsScope(moduleNumber: number): 'modules1To6' | null {
-  return moduleNumber >= 1 && moduleNumber <= 6 ? 'modules1To6' : null;
+function settingsForSoundSelection(settings: Record<string, unknown>, drum: boolean): Record<string, unknown> {
+  if (drum) {
+    return { ...settings, releaseBeforeDrumMs: settings.releaseBeforeDrumMs ?? settings.releaseMs,
+      releaseMs: MODULE_ENVELOPE_LIMITS.releaseMs };
+  }
+  const { releaseBeforeDrumMs, ...rest } = settings;
+  if (typeof releaseBeforeDrumMs !== 'number' || !Number.isFinite(releaseBeforeDrumMs)) return settings;
+  return { ...rest, releaseMs: Math.max(0, Math.min(MODULE_ENVELOPE_LIMITS.releaseMs, releaseBeforeDrumMs)) };
 }
 
-function isDrumCatalogSound(catalog: SoundCatalog, timbreId: string | null | undefined): boolean {
-  if (!timbreId?.startsWith('fixed:')) return false;
-  const sound = catalog.get(timbreId.slice(6));
-  if (!sound) return false;
-  const category = catalog.getCategory(sound.category);
-  const categoryName = category?.name.trim().toLowerCase();
-  return sound.category.toLowerCase() === 'drum' || categoryName === 'drum' || categoryName === 'bateria';
+function isDrumCategory(catalog: SoundCatalog, categoryId: SoundCategoryId): boolean {
+  const name = catalog.getCategory(categoryId)?.name.trim().toLowerCase();
+  return categoryId.toLowerCase() === 'drum' || name === 'drum' || name === 'bateria';
+}
+
+function savedCatalogSound(catalog: SoundCatalog, timbreId: string | null | undefined): FixedSoundDefinition | null {
+  if (!timbreId?.startsWith('fixed:')) return null;
+  const id = timbreId.slice(6);
+  return catalog.get(id);
+}
+
+function findDrumCatalogSound(catalog: SoundCatalog, timbreId: string | null | undefined): FixedSoundDefinition | null {
+  const sound = savedCatalogSound(catalog, timbreId);
+  return sound && isDrumCategory(catalog, sound.category) ? sound : null;
 }
 
 function encodeDrumZeroReleaseNotes(value: unknown): readonly [number, number, number, number] {
@@ -13229,16 +13497,6 @@ function formatGigabytes(bytes: number): string {
 // mensagem que diz o que aconteceu, e o resto mostra o código real.
 function soundDownloadErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error ?? '');
-  // Antes de baixar, o app pede ao backend o link assinado do arquivo. Quando é
-  // esse pedido que falha, o problema não está no R2: mostre o código dele.
-  if (error instanceof ApiError) {
-    if (error.status === 0) return 'Sem conexão com o servidor do Bronze Keys para pegar o link do timbre.';
-    if (error.status === 401 || error.status === 403) {
-      return `A conta não tem permissão para baixar este timbre (${error.status}).`;
-    }
-    if (error.status === 404) return 'O servidor não encontrou este timbre no catálogo (404).';
-    return `O servidor do Bronze Keys respondeu ${error.status} ao dar o link deste timbre${error.code ? ` (${error.code})` : ''}.`;
-  }
   const status = /^sound_download_failed:(\d+)$/.exec(raw)?.[1];
   if (status === '401' || status === '403') {
     return `O servidor recusou o download deste timbre (${status}). Confira o link e a permissão do arquivo.`;
@@ -13347,7 +13605,7 @@ function performanceStorageId(assetId: string): string {
   return `performance:${assetId}`;
 }
 
-const AUDIO_ROUTING_BUSES = ['timbres', 'pads', 'effects', 'metronome'] as const satisfies readonly (keyof AudioBusRouting)[];
+const AUDIO_ROUTING_BUSES = ['music', 'timbres', 'pads', 'effects', 'metronome'] as const satisfies readonly (keyof AudioBusRouting)[];
 
 function isAudioRoutingBus(value: string | undefined): value is keyof AudioBusRouting {
   return (AUDIO_ROUTING_BUSES as readonly string[]).includes(value ?? '');

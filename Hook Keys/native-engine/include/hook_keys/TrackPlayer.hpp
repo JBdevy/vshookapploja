@@ -182,8 +182,8 @@ public:
   }
 
   void setOutput(std::uint8_t channelStart, std::uint8_t channelCount) noexcept {
-    outputStart_.store(std::min<std::uint8_t>(channelStart, 31), std::memory_order_release);
-    outputCount_.store(channelCount == 1 ? 1 : 2, std::memory_order_release);
+    const auto start = std::min<std::uint8_t>(channelStart, 31);
+    outputRoute_.store(static_cast<std::uint8_t>(start * 2 + (channelCount == 1 ? 0 : 1)), std::memory_order_release);
   }
 
   void setRightChannelOnly(bool enabled) noexcept {
@@ -233,9 +233,10 @@ public:
       positionFrames_.store(renderPosition_, std::memory_order_release);
       return;
     }
-    const auto requested = static_cast<std::size_t>(outputStart_.load(std::memory_order_acquire));
+    const auto route = outputRoute_.load(std::memory_order_acquire);
+    const auto requested = static_cast<std::size_t>(route / 2);
     const auto first = requested < channels ? requested : 0;
-    const bool stereo = outputCount_.load(std::memory_order_acquire) == 2 && first + 1 < channels;
+    const bool stereo = (route & 1) && first + 1 < channels;
     const auto target = gainTarget_.load(std::memory_order_acquire);
     if (target != gainTargetSeen_) {
       gainTargetSeen_ = target;
@@ -414,9 +415,9 @@ private:
   std::atomic<std::uint64_t> restartPosition_{0};
   std::atomic<float> gainTarget_{1.0f};
   std::atomic<float> playbackRate_{1.0f};
-  std::atomic<std::uint8_t> outputStart_{0};
+  // One snapshot per callback so a live switch cannot combine two different routes.
+  std::atomic<std::uint8_t> outputRoute_{1};
   std::atomic<bool> rightChannelOnly_{false};
-  std::atomic<std::uint8_t> outputCount_{2};
 
   // Somente o callback de áudio.
   Block block_{};

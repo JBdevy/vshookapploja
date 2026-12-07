@@ -7,12 +7,14 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BA1000000000000000000001 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = BA1000000000000000000002; };
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		A10000000000000000000003 /* HookKeysNativeEngine.mm in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* HookKeysNativeEngine.mm */; };
 		A10000000000000000000004 /* HookKeysEngine.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* HookKeysEngine.cpp */; };
 		A10000000000000000000005 /* ModuleEffects.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* ModuleEffects.cpp */; };
+		A100000000000000000000E7 /* EqSpectrum.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A200000000000000000000E7 /* EqSpectrum.cpp */; };
 		A10000000000000000000006 /* NativeEngineRuntime.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* NativeEngineRuntime.cpp */; };
 		A10000000000000000000007 /* TinySoundFontImplementation.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* TinySoundFontImplementation.cpp */; settings = {COMPILER_FLAGS = "-w"; }; };
 		A10000000000000000000008 /* TinySoundFontModule.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* TinySoundFontModule.cpp */; };
@@ -29,8 +31,11 @@
 		B10000000000000000000004 /* BronzeNativeRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000005 /* BronzeNativeRootView.swift */; };
 		B10000000000000000000005 /* BronzeNativeHostingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000006 /* BronzeNativeHostingController.swift */; };
 		B10000000000000000000006 /* BronzeNativeSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000008 /* BronzeNativeSession.swift */; };
-		C10000000000000000000001 /* loops in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000001 /* loops */; };
+		C10000000000000000000001 /* loops in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000001 /* loops */; platformFilter = maccatalyst; };
 		C10000000000000000000002 /* fx-1 in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000002 /* fx-1 */; };
+		B4C100000000000000000001 /* InstrumentCatalog.json in Resources */ = {isa = PBXBuildFile; fileRef = B4C200000000000000000001 /* InstrumentCatalog.json */; };
+		B4C10000000000000000000B /* CatSynth.json in Resources */ = {isa = PBXBuildFile; fileRef = B4C20000000000000000000B /* CatSynth.json */; };
+		B4C10000000000000000000C /* ModuleFactory.json in Resources */ = {isa = PBXBuildFile; fileRef = B4C20000000000000000000C /* ModuleFactory.json */; };
 		D10000000000000000000001 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D20000000000000000000001 /* AVFoundation.framework */; };
 		D10000000000000000000002 /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D20000000000000000000002 /* AudioToolbox.framework */; };
 		D10000000000000000000003 /* CoreMIDI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D20000000000000000000003 /* CoreMIDI.framework */; };
@@ -38,10 +43,10 @@
 		E10000000000000000000001 /* BronzeUserWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000001 /* BronzeUserWorkspace.swift */; };
 		E10000000000000000000002 /* BronzeNativeWorkspaceViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000002 /* BronzeNativeWorkspaceViews.swift */; };
 		E10000000000000000000003 /* BronzeNativeBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000003 /* BronzeNativeBackup.swift */; };
+		BA1000000000000000000004 /* BronzePortableBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA1000000000000000000005 /* BronzePortableBackup.swift */; };
 		E10000000000000000000004 /* BronzeNativeAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000004 /* BronzeNativeAccount.swift */; };
 		E10000000000000000000005 /* BronzeNativeAccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000005 /* BronzeNativeAccountViews.swift */; };
 		E10000000000000000000006 /* BronzeNativeCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000006 /* BronzeNativeCatalog.swift */; };
-		E10000000000000000000007 /* BronzeNativeLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000007 /* BronzeNativeLoginView.swift */; };
 		E10000000000000000000008 /* BronzeNativeWelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000008 /* BronzeNativeWelcomeView.swift */; };
 		E10000000000000000000009 /* BronzeNativeLoadingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000009 /* BronzeNativeLoadingView.swift */; };
 		E1000000000000000000000A /* BronzeNativePlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2000000000000000000000A /* BronzeNativePlayerView.swift */; };
@@ -62,6 +67,7 @@
 		A20000000000000000000005 /* HookKeys-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "HookKeys-Bridging-Header.h"; sourceTree = "<group>"; };
 		A20000000000000000000010 /* HookKeysEngine.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = HookKeysEngine.cpp; path = "../../native-engine/src/HookKeysEngine.cpp"; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000011 /* ModuleEffects.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = ModuleEffects.cpp; path = "../../native-engine/src/ModuleEffects.cpp"; sourceTree = SOURCE_ROOT; };
+		A200000000000000000000E7 /* EqSpectrum.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = EqSpectrum.cpp; path = "../../native-engine/src/EqSpectrum.cpp"; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000012 /* NativeEngineRuntime.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = NativeEngineRuntime.cpp; path = "../../native-engine/src/NativeEngineRuntime.cpp"; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000013 /* TinySoundFontImplementation.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = TinySoundFontImplementation.cpp; path = "../../native-engine/src/TinySoundFontImplementation.cpp"; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000014 /* TinySoundFontModule.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = TinySoundFontModule.cpp; path = "../../native-engine/src/TinySoundFontModule.cpp"; sourceTree = SOURCE_ROOT; };
@@ -82,6 +88,9 @@
 		B20000000000000000000008 /* BronzeNativeSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeNativeSession.swift; sourceTree = "<group>"; };
 		C20000000000000000000001 /* loops */ = {isa = PBXFileReference; lastKnownFileType = folder; name = loops; path = ../../public/assets/loops; sourceTree = SOURCE_ROOT; };
 		C20000000000000000000002 /* fx-1 */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "fx-1"; path = "../../public/assets/fx/fx-1"; sourceTree = SOURCE_ROOT; };
+		B4C200000000000000000001 /* InstrumentCatalog.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "InstrumentCatalog.json"; path = "../../assets/InstrumentCatalog.json"; sourceTree = SOURCE_ROOT; };
+		B4C20000000000000000000B /* CatSynth.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "CatSynth.json"; path = "../../assets/CatSynth.json"; sourceTree = SOURCE_ROOT; };
+		B4C20000000000000000000C /* ModuleFactory.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "ModuleFactory.json"; path = "../../assets/ModuleFactory.json"; sourceTree = SOURCE_ROOT; };
 		D20000000000000000000001 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
 		D20000000000000000000002 /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AudioToolbox.framework; path = System/Library/Frameworks/AudioToolbox.framework; sourceTree = SDKROOT; };
 		D20000000000000000000003 /* CoreMIDI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMIDI.framework; path = System/Library/Frameworks/CoreMIDI.framework; sourceTree = SDKROOT; };
@@ -89,10 +98,10 @@
 		E20000000000000000000001 /* BronzeUserWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeUserWorkspace.swift; sourceTree = "<group>"; };
 		E20000000000000000000002 /* BronzeNativeWorkspaceViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeNativeWorkspaceViews.swift; sourceTree = "<group>"; };
 		E20000000000000000000003 /* BronzeNativeBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeNativeBackup.swift; sourceTree = "<group>"; };
+		BA1000000000000000000005 /* BronzePortableBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzePortableBackup.swift; sourceTree = "<group>"; };
 		E20000000000000000000004 /* BronzeNativeAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeNativeAccount.swift; sourceTree = "<group>"; };
 		E20000000000000000000005 /* BronzeNativeAccountViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeNativeAccountViews.swift; sourceTree = "<group>"; };
 		E20000000000000000000006 /* BronzeNativeCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeNativeCatalog.swift; sourceTree = "<group>"; };
-		E20000000000000000000007 /* BronzeNativeLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeNativeLoginView.swift; sourceTree = "<group>"; };
 		E20000000000000000000008 /* BronzeNativeWelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeNativeWelcomeView.swift; sourceTree = "<group>"; };
 		E20000000000000000000009 /* BronzeNativeLoadingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeNativeLoadingView.swift; sourceTree = "<group>"; };
 		E2000000000000000000000A /* BronzeNativePlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeNativePlayerView.swift; sourceTree = "<group>"; };
@@ -106,6 +115,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BA1000000000000000000001 /* ZIPFoundation in Frameworks */,
 				D10000000000000000000004 /* System/Library/Frameworks/Security.framework in Frameworks */,
 				D10000000000000000000001 /* AVFoundation.framework in Frameworks */,
 				D10000000000000000000002 /* AudioToolbox.framework in Frameworks */,
@@ -140,7 +150,6 @@
 			children = (
 				E20000000000000000000004 /* BronzeNativeAccount.swift */,
 				E20000000000000000000005 /* BronzeNativeAccountViews.swift */,
-				E20000000000000000000007 /* BronzeNativeLoginView.swift */,
 				E20000000000000000000008 /* BronzeNativeWelcomeView.swift */,
 				E20000000000000000000009 /* BronzeNativeLoadingView.swift */,
 				E2000000000000000000000A /* BronzeNativePlayerView.swift */,
@@ -149,6 +158,7 @@
 				E2000000000000000000000B /* Fonts */,
 				E20000000000000000000006 /* BronzeNativeCatalog.swift */,
 				E20000000000000000000003 /* BronzeNativeBackup.swift */,
+				BA1000000000000000000005 /* BronzePortableBackup.swift */,
 				E20000000000000000000001 /* BronzeUserWorkspace.swift */,
 				E20000000000000000000002 /* BronzeNativeWorkspaceViews.swift */,
 				A30000000000000000000001 /* Hook Keys Engine */,
@@ -156,6 +166,9 @@
 				A2000000000000000000001B /* pads */,
 				C20000000000000000000001 /* loops */,
 				C20000000000000000000002 /* fx-1 */,
+				B4C200000000000000000001 /* InstrumentCatalog.json */,
+				B4C20000000000000000000B /* CatSynth.json */,
+				B4C20000000000000000000C /* ModuleFactory.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				B20000000000000000000004 /* BronzeNativeAppModel.swift */,
 				B20000000000000000000008 /* BronzeNativeSession.swift */,
@@ -179,6 +192,7 @@
 			children = (
 				A20000000000000000000010 /* HookKeysEngine.cpp */,
 				A20000000000000000000011 /* ModuleEffects.cpp */,
+				A200000000000000000000E7 /* EqSpectrum.cpp */,
 				A20000000000000000000012 /* NativeEngineRuntime.cpp */,
 				A20000000000000000000013 /* TinySoundFontImplementation.cpp */,
 				A20000000000000000000014 /* TinySoundFontModule.cpp */,
@@ -219,12 +233,16 @@
 			);
 			name = App;
 			packageProductDependencies = (
+				BA1000000000000000000002 /* ZIPFoundation */,
 			);
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
+
+		BA1000000000000000000002 /* ZIPFoundation */ = {isa = XCSwiftPackageProductDependency; package = BA1000000000000000000003; productName = ZIPFoundation; };
+		BA1000000000000000000003 /* ZIPFoundation */ = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/weichsel/ZIPFoundation.git"; requirement = {kind = exactVersion; version = 0.9.21; }; };
 
 /* Begin PBXProject section */
 		504EC2FC1FED79650016851F /* Project object */ = {
@@ -251,6 +269,7 @@
 			);
 			mainGroup = 504EC2FB1FED79650016851F;
 			packageReferences = (
+				BA1000000000000000000003 /* ZIPFoundation */,
 			);
 			productRefGroup = 504EC3051FED79650016851F /* Products */;
 			projectDirPath = "";
@@ -270,6 +289,9 @@
 				A10000000000000000000010 /* pads in Resources */,
 				C10000000000000000000001 /* loops in Resources */,
 				C10000000000000000000002 /* fx-1 in Resources */,
+				B4C100000000000000000001 /* InstrumentCatalog.json in Resources */,
+				B4C10000000000000000000B /* CatSynth.json in Resources */,
+				B4C10000000000000000000C /* ModuleFactory.json in Resources */,
 				504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				E1000000000000000000000B /* Fonts in Resources */,
@@ -285,7 +307,6 @@
 			files = (
 				E10000000000000000000004 /* BronzeNativeAccount.swift in Sources */,
 				E10000000000000000000005 /* BronzeNativeAccountViews.swift in Sources */,
-				E10000000000000000000007 /* BronzeNativeLoginView.swift in Sources */,
 				E10000000000000000000008 /* BronzeNativeWelcomeView.swift in Sources */,
 				E10000000000000000000009 /* BronzeNativeLoadingView.swift in Sources */,
 				E1000000000000000000000A /* BronzeNativePlayerView.swift in Sources */,
@@ -293,11 +314,13 @@
 				E1000000000000000000000D /* BronzeNativeSettingsView.swift in Sources */,
 				E10000000000000000000006 /* BronzeNativeCatalog.swift in Sources */,
 				E10000000000000000000003 /* BronzeNativeBackup.swift in Sources */,
+				BA1000000000000000000004 /* BronzePortableBackup.swift in Sources */,
 				E10000000000000000000001 /* BronzeUserWorkspace.swift in Sources */,
 				E10000000000000000000002 /* BronzeNativeWorkspaceViews.swift in Sources */,
 				A10000000000000000000003 /* HookKeysNativeEngine.mm in Sources */,
 				A10000000000000000000004 /* HookKeysEngine.cpp in Sources */,
 				A10000000000000000000005 /* ModuleEffects.cpp in Sources */,
+				A100000000000000000000E7 /* EqSpectrum.cpp in Sources */,
 				A10000000000000000000006 /* NativeEngineRuntime.cpp in Sources */,
 				A10000000000000000000007 /* TinySoundFontImplementation.cpp in Sources */,
 				A10000000000000000000008 /* TinySoundFontModule.cpp in Sources */,
@@ -484,6 +507,7 @@
 				PRODUCT_MODULE_NAME = App;
 				SUPPORTS_MACCATALYST = YES;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = App/BronzeMac.entitlements;
+				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
@@ -524,7 +548,10 @@
 				"PRODUCT_NAME[sdk=macosx*]" = "Bronze Keys";
 				PRODUCT_MODULE_NAME = App;
 				SUPPORTS_MACCATALYST = YES;
+				"ARCHS[sdk=macosx*]" = "arm64 x86_64";
+				"ONLY_ACTIVE_ARCH[sdk=macosx*]" = NO;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = App/BronzeMac.entitlements;
+				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";

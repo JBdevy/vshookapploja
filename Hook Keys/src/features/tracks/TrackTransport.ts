@@ -101,6 +101,8 @@ export class TrackTransportController {
   private outputEnabled = true;
   private audioContext: AudioContext | null = null;
   private outputGain: GainNode | null = null;
+  private outputRoute = { start: 0, count: 2 };
+  private outputRouteNodes: AudioNode[] = [];
   private outputAnalysers: readonly [AnalyserNode, AnalyserNode] | null = null;
   private readonly meterBuffers: readonly [Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>] = [
     new Float32Array(new ArrayBuffer(2048 * 4)), new Float32Array(new ArrayBuffer(2048 * 4)),
@@ -156,6 +158,44 @@ export class TrackTransportController {
     this.outputGain = null;
     this.outputAnalysers = null;
     this.audioContext = null;
+  }
+
+  setOutputRoute(start: number, count: 1 | 2): void {
+    if (this.outputRoute.start === start && this.outputRoute.count === count) return;
+    this.outputRoute = { start, count };
+    this.connectWebOutput();
+  }
+
+  private connectWebOutput(): void {
+    const context = this.audioContext;
+    if (!context || !this.outputGain) return;
+    const previousInput = this.outputRouteNodes[0];
+    if (previousInput) {
+      this.outputGain.disconnect(previousInput);
+      for (const node of this.outputRouteNodes) node.disconnect();
+    }
+    const destination = context.destination;
+    const max = destination.maxChannelCount || destination.channelCount;
+    const start = this.outputRoute.start < max ? this.outputRoute.start : 0;
+    const count = Math.min(this.outputRoute.count, max - start);
+    const channels = Math.min(max, Math.max(2, start + count));
+    if (destination.channelCount !== channels) destination.channelCount = channels;
+    const merger = context.createChannelMerger(channels);
+    if (count === 1) {
+      const mono = context.createGain();
+      mono.channelCount = 1;
+      mono.channelCountMode = 'explicit';
+      this.outputGain.connect(mono);
+      mono.connect(merger, 0, start);
+      this.outputRouteNodes = [mono, merger];
+    } else {
+      const split = context.createChannelSplitter(2);
+      this.outputGain.connect(split);
+      split.connect(merger, 0, start);
+      split.connect(merger, 1, start + 1);
+      this.outputRouteNodes = [split, merger];
+    }
+    merger.connect(destination);
   }
 
   setOutputLevel(db: number, enabled: boolean): void {
@@ -791,7 +831,7 @@ export class TrackTransportController {
       if (!this.audioContext) {
         this.audioContext = new AudioContext();
         this.outputGain = this.audioContext.createGain();
-        this.outputGain.connect(this.audioContext.destination);
+        this.connectWebOutput();
         const splitter = this.audioContext.createChannelSplitter(2);
         const silentTap = this.audioContext.createGain();
         silentTap.gain.value = 0;

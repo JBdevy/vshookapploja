@@ -17,6 +17,7 @@ function load(path, modules = {}, globals = {}) {
 }
 
 const effects = load('../src/features/player/ModuleEffectsView.ts', {
+  './PlayerLayout': { mobilePlayer: true },
   './ParameterKnobView': load('../src/features/player/ParameterKnobView.ts'),
 });
 const glide = load('../src/features/player/GlideView.ts', {
@@ -110,24 +111,30 @@ test('real Rotary handlers update module 5, retain parameters through ON/OFF and
   const source = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
   const ast = ts.createSourceFile('PlayerScreen.ts', source, ts.ScriptTarget.Latest, true);
   const player = ast.statements.find((node) => ts.isClassDeclaration(node) && node.name?.text === 'PlayerScreen');
-  const names = ['selectModuleRotarySpeed', 'setModuleRotarySpeed', 'updateModuleEffectControl', 'toggleModuleEffectPower', 'confirmProcessorReset'];
+  const names = ['selectModuleRotarySpeed', 'setModuleRotarySpeed', 'updateModuleEffectControl',
+    'toggleModuleEffectPower', 'confirmProcessorReset', 'catalogModuleDefaults'];
   const methods = names.map((name) => {
     const method = player.members.find((node) => ts.isMethodDeclaration(node) && node.name?.getText(ast) === name);
     assert(method, `Missing real handler: ${name}`);
     return method.getText(ast);
   }).join('\n');
   const guard = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === 'isModuleEffectKind');
-  const context = { exports: {}, ...effects, ensureReverbMixPresets(settings) {
+  const catalogSound = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === 'savedCatalogSound');
+  const factory = JSON.parse(readFileSync(new URL('../assets/ModuleFactory.json', import.meta.url), 'utf8'));
+  const context = { exports: {}, ...effects, createDefaultModuleSettings(index) {
+    assert.equal(index, 4);
+    return factory.instrument.settings;
+  }, ensureReverbMixPresets(settings) {
     settings.reverbSpaces ??= {
       room1: { mix: 50 }, room2: { mix: 50 }, hall1: { mix: 50 }, hall2: { mix: 50 },
     };
     return settings.reverbSpaces;
   } };
-  vm.runInNewContext(ts.transpileModule(`${guard.getText(ast)}\nexport class Handlers { ${methods} }`, {
+  vm.runInNewContext(ts.transpileModule(`${guard.getText(ast)}\n${catalogSound.getText(ast)}\nexport class Handlers { ${methods} }`, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, context);
   const screen = new context.exports.Handlers();
-  const modules = Array.from({ length: 8 }, () => ({ settings: {} }));
+  const modules = Array.from({ length: 8 }, () => ({ timbreId: null, settings: {} }));
   const buttons = ['brake', 'slow', 'fast'].map((speed) => ({
     dataset: { moduleRotarySpeed: speed }, selected: false, pressed: false,
     classList: { toggle(_name, value) { this.value = value; } },
@@ -154,10 +161,9 @@ test('real Rotary handlers update module 5, retain parameters through ON/OFF and
   assert.equal(power.textContent, 'OFF');
   assert.equal(modules[4].settings.rotary.fastHz, 8);
   // O Reset devolve a página ao Default daquele timbre.
-  screen.defaultSettingsForModule = () => ({ rotary: effects.readModuleRotarySettings(undefined) });
   screen.confirmProcessorReset(5, 'rotary');
   assert.deepEqual(screen.opened, ['module-rotary', 5]);
-  assert.deepEqual({ ...modules[4].settings.rotary }, { ...effects.readModuleRotarySettings(undefined) });
+  assert.deepEqual({ ...modules[4].settings.rotary }, { ...effects.readModuleRotarySettings(factory.instrument.settings.rotary) });
   assert.equal(changes, 5);
   assert.deepEqual(modules[3].settings, {});
 });
@@ -240,6 +246,17 @@ test('M-RT pode desligar a roda; R-TG e CC 1 mantêm Slow/Fast sincronizados sem
   assert.deepEqual(speeds.map((button) => button['aria-pressed']), ['false', 'false', 'true']);
   screen.handleMidiControlChange({ controller: 1, value: 0, inputId: null });
   assert.equal(modules[6].settings.rotary.speed, 'slow', 'virtual keyboard Mod broadcast controls Rotary');
+  const mappedToggle = 'module-control:7:rotary:toggle';
+  screen.ccMappings.set(mappedToggle, 1);
+  screen.handleMidiControlChange({ controller: 1, value: 0, inputId: 'midi-1' });
+  screen.handleMidiControlChange({ controller: 1, value: 127, inputId: 'midi-1' });
+  assert.equal(modules[6].settings.rotary.speed, 'fast', 'a learned toggle on CC1 cannot undo the physical wheel');
+  screen.soloedModuleNumber = 2;
+  screen.handleMidiControlChange({ controller: 1, value: 0, inputId: 'midi-1' });
+  assert.equal(modules[6].settings.rotary.speed, 'fast', 'a different soloed module does not move the Organ control');
+  screen.soloedModuleNumber = null;
+  screen.ccMappings.delete(mappedToggle);
+  screen.handleMidiControlChange({ controller: 1, value: 0, inputId: 'midi-1' });
   modules[6].settings.modulationMode = 'pan';
   screen.handleMidiControlChange({ controller: 1, value: 127, inputId: 'midi-1' });
   assert.equal(modules[6].settings.rotary.speed, 'slow', 'Pan impede a roda Mod de mudar a Leslie');
@@ -352,11 +369,10 @@ test('Rotary Learn uses two-second touch hold with movement cancellation and des
 test('all native bridges forward Rotary modulation enablement', () => {
   for (const path of [
     '../src/platform/native/HookKeysNative.ts', '../src/features/player/PlayerScreen.ts',
-    '../src-tauri/src/native_engine_bridge.cpp', '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
+    '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
     '../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java',
     '../ios/App/App/HookKeysNativeEngine.h', '../ios/App/App/HookKeysNativeEngine.mm',
   ]) assert(readFileSync(new URL(path, import.meta.url), 'utf8').includes('rotaryModulationEnabled'), path);
-  assert(readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8').includes('rotary_modulation_enabled'));
 });
 
 test('Gabinet do Organ é salvo e encaminhado até o IR nas três plataformas', () => {
@@ -365,18 +381,16 @@ test('Gabinet do Organ é salvo e encaminhado até o IR nas três plataformas', 
   assert.match(organ, /createModuleRotaryMarkup\(moduleSettings, true\)/);
   assert.match(player, /rotaryCabinetEnabled: moduleIndex === 6 && rotary\.cabinetEnabled/);
   for (const path of [
-    '../src/platform/native/HookKeysNative.ts', '../src-tauri/src/native_engine_bridge.cpp',
-    '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
+    '../src/platform/native/HookKeysNative.ts', '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
     '../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java',
     '../ios/App/App/HookKeysNativeEngine.h', '../ios/App/App/HookKeysNativeEngine.mm',
   ]) assert(readFileSync(new URL(path, import.meta.url), 'utf8').includes('rotaryCabinetEnabled'), path);
-  assert(readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8').includes('rotary_cabinet_enabled'));
 });
 
 test('all native bridges forward the Cutoff filter type and envelope', () => {
   for (const path of [
     '../src/platform/native/HookKeysNative.ts', '../src/features/player/PlayerScreen.ts',
-    '../src-tauri/src/native_engine_bridge.cpp', '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
+    '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
     '../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java',
     '../ios/App/App/HookKeysNativeEngine.h', '../ios/App/App/HookKeysNativeEngine.mm',
   ]) {
@@ -385,35 +399,30 @@ test('all native bridges forward the Cutoff filter type and envelope', () => {
     assert(content.includes('cutoffEnvelopeEnabled'), `${path} missing cutoffEnvelopeEnabled`);
     assert(content.includes('cutoffEnvelopeDepthOctaves'), `${path} missing cutoffEnvelopeDepthOctaves`);
   }
-  const rust = readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8');
-  assert(rust.includes('cutoff_filter_type'));
-  assert(rust.includes('cutoff_envelope_depth_octaves'));
 });
 
 test('all native bridges forward the Reverb Mod knob', () => {
   for (const path of [
     '../src/platform/native/HookKeysNative.ts', '../src/features/player/PlayerScreen.ts',
-    '../src-tauri/src/native_engine_bridge.cpp', '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
+    '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
     '../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java',
     '../ios/App/App/HookKeysNativeEngine.h', '../ios/App/App/HookKeysNativeEngine.mm',
   ]) assert(readFileSync(new URL(path, import.meta.url), 'utf8').includes('reverbMod'), path);
-  assert(readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8').includes('reverb_mod'));
 });
 
 test('all native bridges forward No Sens (velocity does not drive the amp envelope)', () => {
   for (const path of [
     '../src/platform/native/HookKeysNative.ts', '../src/features/player/PlayerScreen.ts',
-    '../src-tauri/src/native_engine_bridge.cpp', '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
+    '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
     '../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java',
     '../ios/App/App/HookKeysNativeEngine.h', '../ios/App/App/HookKeysNativeEngine.mm',
   ]) assert(readFileSync(new URL(path, import.meta.url), 'utf8').includes('noVelocitySensitivity'), path);
-  assert(readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8').includes('no_velocity_sensitivity'));
 });
 
 test('all native bridges forward Mono and Legato', () => {
   for (const path of [
     '../src/platform/native/HookKeysNative.ts', '../src/features/player/PlayerScreen.ts',
-    '../src-tauri/src/native_engine_bridge.cpp', '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
+    '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
     '../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java',
     '../ios/App/App/HookKeysNativeEngine.h', '../ios/App/App/HookKeysNativeEngine.mm',
   ]) {
@@ -421,30 +430,25 @@ test('all native bridges forward Mono and Legato', () => {
     assert(content.includes('mono'), `${path} missing mono`);
     assert(content.includes('legato'), `${path} missing legato`);
   }
-  const rust = readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8');
-  assert(rust.includes('mono: bool') || rust.includes('mono: i32'));
-  assert(rust.includes('legato: bool') || rust.includes('legato: i32'));
 });
 
 test('module-only Stereo/Mono reaches every native bridge as dual mono routing', () => {
   for (const path of [
     '../src/platform/native/HookKeysNative.ts', '../src/features/player/PlayerScreen.ts',
-    '../src-tauri/src/native_engine_bridge.cpp', '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
+    '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
     '../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java',
     '../ios/App/App/HookKeysNativeEngine.h', '../ios/App/App/HookKeysNativeEngine.mm',
     '../native-engine/include/hook_keys/EngineTypes.hpp', '../native-engine/src/HookKeysEngine.cpp',
   ]) assert(readFileSync(new URL(path, import.meta.url), 'utf8').includes('outputDualMono'), path);
-  assert(readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8').includes('output_dual_mono'));
 });
 
 test('all native bridges forward the global transpose', () => {
   for (const path of [
     '../src/platform/native/HookKeysNative.ts', '../src/features/player/PlayerScreen.ts',
-    '../src-tauri/src/native_engine_bridge.cpp', '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
+    '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',
     '../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java',
     '../ios/App/App/HookKeysNativeEngine.h', '../ios/App/App/HookKeysNativeEngine.mm',
   ]) assert(readFileSync(new URL(path, import.meta.url), 'utf8').includes('GlobalTranspose'), path);
-  assert(readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8').includes('set_global_transpose'));
 });
 
 test('entry lasts three seconds, logout six, both keep the animation except the keyboard and share bold normal typography', () => {

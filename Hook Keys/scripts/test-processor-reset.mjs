@@ -50,9 +50,7 @@ function goToPage(modal, page) {
   tab.click();
 }
 
-// Módulos 1-6 nascem em Default: precisa estar em User pra editar/resetar.
-const modal = openModuleSettings(1);
-modal.querySelector('[data-module-settings-mode="user"]').click();
+openModuleSettings(1);
 
 // Rotary não é uma aba do Config: só existe no editor próprio do Organ
 // (módulo 7). As outras seis (incluindo Envelope) são comuns a qualquer
@@ -63,7 +61,7 @@ for (const page of ['envelope', 'eq', 'compressor', 'reverb', 'delay', 'chorus']
   goToPage(modal, page);
   const resetButton = modal.querySelector('.player-modal__actions [data-reset-processor]');
   assert(resetButton, `${page}: botão de Reset não está no rodapé`);
-  assert.equal(resetButton.hidden, false, `${page}: Reset não devia estar escondido em User`);
+  assert.equal(resetButton.hidden, false, `${page}: Reset deve estar disponível ao abrir o Config`);
   assert.equal(resetButton.dataset.resetProcessor, page, `${page}: data-reset-processor não acompanhou a aba`);
   resetButton.click();
   const confirmation = modal.querySelector('[data-processor-reset-confirmation]');
@@ -85,6 +83,149 @@ for (const page of ['envelope', 'eq', 'compressor', 'reverb', 'delay', 'chorus']
     `${page}: confirmar não fechou a janela de confirmação`);
 }
 
-console.log('PROCESSOR_RESET_OK: Reset por aba abre a confirmação e Cancelar/Resetar funcionam em Envelope, EQ, Compressor, Reverb, Delay e Chorus');
+const module = player.getActivePresetState().modules[0];
+const nativeHandle = window.__TAURI_INTERNALS__;
+delete window.__TAURI_INTERNALS__; // no device SF2 file is needed for this UI/state test
+
+const librarySounds = (name) => player.soundCatalog.categories.find(category => category.name === name).sounds;
+const librarySound = (name) => librarySounds(name)[0];
+const freshSettings = player.getActivePresetState().modules[1].settings;
+const choose = async (sound) => {
+  player.installedFixedSoundIds.add(sound.id);
+  module.category = sound.category; // The browser shows this category before choosing the sound.
+  await player.selectFixedSound(1, sound.id);
+};
+const settingsOf = () => ({
+  releaseMs: module.settings.releaseMs,
+  filterVelocityEnabled: module.settings.filterVelocityEnabled,
+  cutoffHz: module.settings.filterVelocityCutoffHz,
+  noSens: module.settings.noVelocitySensitivity,
+  mod: module.settings.modulationMode,
+  rate: module.settings.modulationRateHz,
+  glideMode: module.settings.glideMode,
+  glideMs: module.settings.glideMs,
+});
+const piano = { releaseMs: 300, filterVelocityEnabled: true, cutoffHz: 300, noSens: false,
+  mod: 'user', rate: 6.85, glideMode: 'auto', glideMs: 0 };
+const keyboard = { ...piano, releaseMs: 140 };
+const strings = { ...keyboard, filterVelocityEnabled: false };
+const lead = { ...strings, releaseMs: 50, noSens: true, mod: 'lfo', rate: 7.05, glideMs: 8 };
+const accordeon = { ...lead, noSens: false, mod: 'tremolo', glideMs: 0 };
+const brass = { ...accordeon, releaseMs: 100, noSens: true, mod: 'user' };
+const mallets = { ...brass, noSens: false };
+for (const [name, expected] of [
+  ['Grand Piano', piano], ['Upright', piano], ['Eletric', piano], ['GM', piano], ['Lite', piano], ['Keyboard', keyboard],
+  ['Organ', { ...strings, cutoffHz: 100, noSens: true }],
+  ...['Strings', 'Guitar', 'Bass', 'Synth', 'Synth Pad'].map(name => [name, strings]),
+  ['Lead', lead], ['Acordeon', accordeon], ['Arpeggiator', mallets], ['Mallets', mallets], ['Brass', brass],
+]) {
+  module.timbreId = null;
+  module.settings = structuredClone(freshSettings);
+  module.volumeDb = -9;
+  module.settings.outputRoute = 'mono:1';
+  await choose(librarySound(name));
+  assert.deepEqual(settingsOf(), expected, `primeiro timbre da categoria ${name}`);
+  assert.equal(module.volumeDb, -9);
+  assert.equal(module.settings.outputRoute, 'mono:1');
+  if (expected === brass || expected === mallets) {
+    assert.equal(module.settings.reverb.enabled, true, name);
+    assert.equal(module.settings.reverbSpace, 'room2', name);
+    assert.equal(module.settings.reverbSpaces.room2.mix, 9, name);
+  }
+}
+
+const reverbSettings = () => {
+  const room = module.settings.reverbSpace;
+  return { enabled: module.settings.reverb.enabled, room, mix: module.settings.reverbSpaces[room].mix };
+};
+const brassReverb = { enabled: true, room: 'room2', mix: 9 };
+assert.deepEqual(reverbSettings(), brassReverb, 'Brass abre com Room 2 ligado a 9%');
+const brassModal = openModuleSettings(1);
+goToPage(brassModal, 'reverb');
+brassModal.querySelector('[data-module-reverb-space="hall1"]').click();
+assert.deepEqual(reverbSettings(), { ...brassReverb, room: 'hall1' }, 'mudar a sala preserva o Mix');
+brassModal.querySelector('[data-module-effect-power="reverb"]').click();
+brassModal.querySelector('[data-reset-processor="reverb"]').click();
+brassModal.querySelector('[data-processor-reset-choice="confirm"]').click();
+assert.deepEqual(reverbSettings(), brassReverb, 'Reset do Reverb recupera Room 2, Mix e estado ON');
+
+module.settings.eqEnabled = true;
+await choose(librarySound('Lead'));
+assert.deepEqual(settingsOf(), lead, 'selecionar Lead a partir de Brass aplica o padrão da nova categoria');
+assert.equal(module.settings.eqEnabled, false);
+assert.equal(module.settings.reverb.enabled, false);
+assert.equal(module.settings.outputRoute, 'mono:1');
+
+module.settings.releaseMs = 780;
+module.settings.noVelocitySensitivity = false;
+await choose(librarySounds('Lead')[1]);
+assert.deepEqual(settingsOf(), { ...lead, releaseMs: 780, noSens: false },
+  'a troca entre timbres da mesma categoria preserva os ajustes');
+const leadModal = openModuleSettings(1);
+goToPage(leadModal, 'envelope');
+leadModal.querySelector('[data-reset-processor="envelope"]').click();
+leadModal.querySelector('[data-processor-reset-choice="confirm"]').click();
+assert.deepEqual(settingsOf(), lead, 'Reset recupera o padrão de Lead do timbre selecionado');
+assert.equal(module.settings.gainDb, 6);
+assert.equal(module.volumeDb, -9);
+assert.equal(module.settings.outputRoute, 'mono:1');
+
+await choose(librarySound('GM'));
+assert.deepEqual(settingsOf(), piano, 'escolher GM em um módulo com Lead aplica o padrão de Grand Piano');
+module.settings.releaseMs = 420;
+player.confirmModuleReset(1);
+assert.deepEqual(settingsOf(), piano, 'Reset de GM recupera o mesmo padrão de Grand Piano');
+assert.equal(module.settings.gainDb, 6);
+
+const expectDrumFactory = (name) => {
+  const settings = module.settings;
+  assert.equal(settings.releaseMs, 25_000, name);
+  assert.equal(settings.filterVelocityEnabled, false, name);
+  assert.equal(settings.noVelocitySensitivity, false, name);
+  assert.equal(settings.eqEnabled, false, name);
+  for (const effect of ['arpeggiator', 'chorus', 'compressor', 'cutoffEnvelope', 'delay', 'lofi', 'rotary', 'tranceGate']) {
+    assert.equal(settings[effect].enabled, false, `${name} · ${effect}`);
+  }
+  assert.deepEqual(reverbSettings(), { ...brassReverb }, name);
+  assert.equal(settings.drumZeroReleaseNotes, undefined, 'as notas com release especial são lidas do kit selecionado');
+};
+for (const kit of librarySounds('Drum')) {
+  await choose(librarySound('Grand Piano'));
+  module.settings.attackMs = 111;
+  await choose(kit);
+  expectDrumFactory(kit.name);
+  assert.equal(module.settings.attackMs, 0, kit.name);
+}
+module.settings.releaseMs = 550;
+module.settings.reverbSpaces.room2.mix = 27;
+await choose(librarySound('Drum'));
+assert.equal(module.settings.releaseMs, 550, 'trocar de kit dentro de Drum mantém o Release editado');
+assert.equal(reverbSettings().mix, 27, 'trocar de kit dentro de Drum mantém o Mix editado');
+player.confirmProcessorReset(1, 'envelope');
+player.confirmProcessorReset(1, 'reverb');
+expectDrumFactory('Reset das páginas de Drum');
+
+// Recalling saved presets is independent of library selection.
+player.closeModal();
+const savedPreset = player.getActivePresetState();
+module.settings.releaseMs = 614;
+const bank = player.bankStates.get(player.activeBank);
+const originalPreset = bank.selectedPreset;
+const otherPreset = originalPreset === 1 ? 2 : 1;
+const presetButton = (index) => root.querySelector(`[data-action="select-preset"][data-preset="${index}"]`);
+presetButton(otherPreset).click();
+const otherModule = player.getActivePresetState().modules[0];
+const pianoSound = librarySound('Grand Piano');
+otherModule.timbreId = `fixed:${pianoSound.id}`;
+otherModule.category = pianoSound.category;
+otherModule.settings.releaseMs = 921;
+presetButton(originalPreset).click();
+assert.equal(player.getActivePresetState(), savedPreset);
+assert.equal(player.getActivePresetState().modules[0].settings.releaseMs, 614);
+presetButton(otherPreset).click();
+assert.equal(player.getActivePresetState().modules[0].settings.releaseMs, 921);
+
+window.__TAURI_INTERNALS__ = nativeHandle;
+console.log('PROCESSOR_RESET_OK: padrões por categoria, Reset, ajustes dentro da categoria e presets salvos');
 player.destroy();
 await window.happyDOM.abort();

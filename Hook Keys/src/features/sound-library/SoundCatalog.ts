@@ -1,8 +1,7 @@
 import type { SoundCategoryDefinition, SoundCategoryId } from './SoundCategories';
 
 export interface ModuleSoundSettings {
-  // Organ e Synth use only their factory/app state. The backend configures
-  // exclusively the downloadable timbres used by modules 1 through 6.
+  // Factory parameters for SoundFont modules. Organ and Synth keep their own state.
   modules1To6: Readonly<Record<string, unknown>>;
 }
 
@@ -23,6 +22,7 @@ export interface FixedSoundDefinition {
 export interface SoundCatalogCategory extends SoundCategoryDefinition {
   sounds: readonly FixedSoundDefinition[];
   visibleModule?: number | null;
+  applyModuleDefaults?: boolean;
   defaultSettings: ModuleSoundSettings;
 }
 
@@ -53,13 +53,13 @@ export class SoundCatalog {
   readonly performanceAssets: readonly PerformanceAssetDefinition[];
   readonly defaultSettings: ModuleSoundSettings;
 
-  constructor(payload: SoundCatalogPayload = emptySoundCatalog()) {
+  constructor(payload: unknown = emptySoundCatalog()) {
     const validated = validateSoundCatalog(payload);
     this.version = validated.revision;
     this.categories = validated.categories;
     this.performanceAssets = validated.performanceAssets;
     this.defaultSettings = validated.defaultSettings ?? emptyModuleSettings();
-    this.sounds = validated.categories.flatMap((category) => category.sounds);
+    this.sounds = this.categories.flatMap((category) => category.sounds);
     this.soundsById = new Map(this.sounds.map((sound) => [sound.id, sound]));
   }
 
@@ -99,6 +99,7 @@ export function validateSoundCatalog(value: unknown): SoundCatalogPayload {
     const id = safeId(rawCategory.id);
     if (categoryIds.has(id)) throw new Error('sound_category_duplicate');
     categoryIds.add(id);
+    const categoryColor = safeColor(rawCategory.color);
     const sounds = Array.isArray(rawCategory.sounds) ? rawCategory.sounds.map((rawSound, soundIndex) => {
       if (!isRecord(rawSound)) throw new Error('sound_invalid');
       const soundId = safeId(rawSound.id);
@@ -108,10 +109,10 @@ export function validateSoundCatalog(value: unknown): SoundCatalogPayload {
         id: soundId,
         name: safeName(rawSound.name, 120),
         category: id,
-        color: safeColor(rawSound.color),
-        sf2ObjectKey: optionalAssetReference(rawSound.sf2ObjectKey, rawSound.sf2Url),
+        color: categoryColor,
+        sf2ObjectKey: rawSound.localOnly === true ? '' : optionalAssetReference(rawSound.sf2ObjectKey, rawSound.sf2Url),
         previewObjectKey: optionalAssetReference(rawSound.previewObjectKey, rawSound.previewUrl),
-        catalogVersion: positiveInteger(rawSound.assetVersion, revision),
+        catalogVersion: positiveInteger(rawSound.assetVersion ?? rawSound.catalogVersion, revision),
         byteSize: optionalPositiveInteger(rawSound.byteSize),
         moduleSettings: readModuleSettings(rawSound.moduleSettings),
         publishedAt: optionalIsoDate(rawSound.publishedAt),
@@ -121,9 +122,10 @@ export function validateSoundCatalog(value: unknown): SoundCatalogPayload {
     return Object.freeze({
       id,
       name: safeName(rawCategory.name, 80),
-      color: safeColor(rawCategory.color),
+      color: categoryColor,
       order: positiveInteger(rawCategory.order, categoryIndex + 1),
       visibleModule: visibleModule(rawCategory.visibleModule),
+      applyModuleDefaults: rawCategory.applyModuleDefaults === true,
       defaultSettings: readModuleSettings(rawCategory.defaultSettings),
       sounds,
     });

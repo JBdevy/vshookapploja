@@ -14,14 +14,6 @@ struct BronzeNativeWelcomeView: View {
     private let accent = Color(red: 1, green: 139 / 255, blue: 49 / 255)
     private var greeting: String { "Bem Vindo, \(name)" }
 
-    static func displayName(_ identity: BronzeAccountIdentity?) -> String {
-        let name = identity?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !name.isEmpty { return String(name.prefix(80)) }
-        let emailName = identity?.email.split(separator: "@").first?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return emailName.isEmpty ? "Músico" : String(emailName.prefix(80))
-    }
-
     var body: some View {
         GeometryReader { geometry in
             let titleSize = min(82, max(32, geometry.size.width * 0.064))

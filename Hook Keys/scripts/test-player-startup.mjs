@@ -26,6 +26,7 @@ window.__TAURI_INTERNALS__ = {
     if (command === 'list_midi_devices' || command === 'list_audio_output_devices') return [];
     if (command === 'module_meter_levels') return meterLevels;
     if (command === 'begin_sound_font_upload') return { cached: true };
+    if (command === 'eq_spectrum') return Array.from({ length: 768 }, (_, i) => i === 42 ? 0.5 : i === 426 ? 0.75 : 0);
     if (command === 'module_analysis') return [0.5, 0.25];
     if (command === 'process_cpu_usage') return processCpuUsage;
     return 1;
@@ -46,7 +47,6 @@ const readSource = (path) => import('node:fs/promises').then(({ readFile }) => r
 const playerSource = await readSource('src/features/player/PlayerScreen.ts');
 const compatibilityNativeSources = await Promise.all([
   readSource('native-engine/src/NativeEngineRuntime.cpp'),
-  readSource('src-tauri/src/main.rs'),
   readSource('android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java'),
   readSource('ios/App/App/HookKeysNativeEngine.mm'),
 ]);
@@ -76,7 +76,6 @@ for (const [selector, column, row] of [
     `posição fixa do campo de áudio ${selector}`);
 }
 // Em Default os parâmetros do módulo ficam travados: os testes mexem em User.
-const useUserSettings = () => window.document.querySelector('[data-module-settings-mode="user"]')?.click();
 const root = window.document.createElement('div');
 window.document.body.append(root);
 const player = new window.HookPlayer.PlayerScreen(root, { email: 'startup@example.invalid', name: 'Startup test' },
@@ -103,7 +102,7 @@ try {
   const globalOctaveUp = root.querySelector('[data-action="global-octave-up"]');
   assert(globalOctaveUp, 'o topo mostra o controle de oitava geral');
   assert.deepEqual([...root.querySelectorAll('.player-header-knobs .player-output-knob > span:first-child')]
-    .map(label => label.textContent.trim()), ['Playlist', 'Pads', 'Efects', 'Click', 'Módulos']);
+    .map(label => label.textContent.trim()), ['Playlist', 'Pads', 'Effects', 'Click', 'Módulos']);
   assert.equal(root.querySelectorAll('.player-header-knobs__divider').length, 0,
     'os cinco knobs principais ficam sem barras entre eles');
   assert(!root.querySelector('[data-action="open-tracks"]'), 'a Playlist saiu do topo');
@@ -150,30 +149,45 @@ try {
   }), 'na primeira abertura todos os módulos mostram A-1 e C7');
   assert.equal(factoryModules[6].settings.tranceGate.enabled, false,
     'o Trance Gate do Organ nasce desligado');
-  assert.equal(
-    JSON.stringify(factoryModules.map((module) => {
-      const reverb = module.settings.reverb;
-      return [reverb.decay, reverb.dampen, reverb.size];
-    })),
-    JSON.stringify(Array.from({ length: 8 }, () => [1.2, 62, 18])),
-    'o Reverb de fábrica nasce no ambiente Room em todos os módulos',
-  );
+  const moduleFactory = JSON.parse(await readSource('assets/ModuleFactory.json'));
+  const initialEffectConfigs = new Map(calls
+    .filter(({ command }) => command === 'configure_module_effects')
+    .map(({ args: { config } }) => [config.moduleIndex, config]));
+  assert.equal(initialEffectConfigs.size, factoryModules.length,
+    'a abertura configura o reverb de cada módulo no motor');
+  factoryModules.forEach(({ settings }, index) => {
+    const reverb = initialEffectConfigs.get(index);
+    assert.equal(reverb.reverbImpulse, 0, 'Room 1 é a resposta de impulso inicial');
+    assert.equal(reverb.reverbDecay, 1, 'a resposta de impulso começa com a duração integral');
+
+    if (index === 7) {
+      assert.equal(reverb.reverbMix, 0.5, 'o Bronze Synth começa com Mix de 50%');
+      return;
+    }
+
+    const stock = index === 6 ? moduleFactory.organ.settings : moduleFactory.instrument.settings;
+    assert.equal(settings.reverbSpace, 'room1');
+    assert.equal(settings.reverb.enabled, false, 'o reverb dos timbres e do Bronze B3 começa desligado');
+    assert.equal(settings.reverbSpaces.room1.mix, stock.reverbSpaces.room1.mix,
+      'o Mix de fábrica de Room 1 fica disponível para quando o reverb for ligado');
+    assert.equal(reverb.reverbMix, 0, 'o reverb desligado envia Mix zero para o motor');
+  });
   assert.equal(factoryModules[6].settings.modulationMode, 'rotary',
     'o Wheel Rotary do Bronze B3 nasce habilitado');
-  assert.equal(factoryModules[6].settings.rotary.modulationEnabled, true,
-    'o Rotary do Organ responde à roda Mod sem um segundo botão On/Off');
+  assert.equal(initialEffectConfigs.get(6).rotaryModulationEnabled, true,
+    'o motor recebe o modo Rotary da roda Mod do Bronze B3');
   assert.equal(JSON.stringify(factoryModules[6].settings.organ.drawbars), JSON.stringify([8, 8, 8, 0, 0, 0, 0, 0, 0]),
     'o Bronze B3 nasce com as três primeiras drawbars no 8 e as demais no 0');
   assert.equal(factoryModules[6].settings.rotary.depth, 100,
     'o Rotary do Bronze B3 nasce com Depth em 100%');
-  assert.equal(factoryModules[6].settings.rotary.slowHz, 1.2,
-    'o Rotary do Bronze B3 nasce com Slow em 1.2 Hz');
-  assert.equal(factoryModules[6].settings.rotary.fastHz, 10,
-    'o Rotary do Bronze B3 nasce com Fast em 10 Hz');
+  assert.equal(factoryModules[6].settings.rotary.slowHz, 2,
+    'o Rotary do Bronze B3 nasce com Slow em 2 Hz');
+  assert.equal(factoryModules[6].settings.rotary.fastHz, 7.75,
+    'o Rotary do Bronze B3 nasce com Fast em 7,75 Hz');
   assert.equal(factoryModules[6].settings.rotary.rampSeconds, 1.2,
     'o Rotary do Bronze B3 nasce com aceleração em 1.2 s');
-  assert.equal(factoryModules[6].settings.rotary.enabled, true,
-    'o Leslie do Bronze B3 nasce ligado');
+  assert.equal(initialEffectConfigs.get(6).rotaryEnabled, true,
+    'o motor liga o Leslie do Bronze B3 na abertura');
   assert.equal(factoryModules[6].settings.rotary.speed, 'slow',
     'o Leslie do Bronze B3 nasce em Slow');
   assert.equal(factoryModules[6].settings.rotary.cabinetEnabled, true,
@@ -188,8 +202,8 @@ try {
     'o Bronze B3 nasce com Decay no máximo');
   assert.equal(factoryModules[6].settings.sustainDb, 0,
     'o Bronze B3 nasce com Sustain no máximo');
-  assert.equal(factoryModules[6].settings.releaseMs, 300,
-    'o Bronze B3 nasce com Release em 300 ms');
+  assert.equal(factoryModules[6].settings.releaseMs, 140,
+    'o Bronze B3 nasce com Release em 140 ms');
   assert.equal(factoryModules[6].settings.eqEnabled, false,
     'o Bronze B3 nasce com o EQ desligado');
   assert.equal(factoryModules[6].settings.compressor.enabled, false,
@@ -294,21 +308,38 @@ try {
   assert.equal(calls.filter(({ command }) => command === 'send_midi').length, 2,
     'somente mensagens novas após liberar a interface chegam ao motor');
   assert.equal(player.getActivePresetState().modules[7].settings.velocityCurve.mode, 'soft', 'o Synth nasce em Soft');
-  assert.equal(player.getActivePresetState().modules[7].settings.synth.noVelocitySensitivity, true, 'o Synth nasce com No Sens ligado');
-  assert.equal(player.getActivePresetState().modules[5].settings.velocityCurve.mode, 'soft',
-    'o módulo 6 voltou a ser um módulo normal, sem curva de velocity fixa');
+  assert.equal(player.getActivePresetState().modules[7].settings.synth.noVelocitySensitivity, false,
+    'o preset inicial do Bronze Synth responde à intensidade das notas');
+  assert.equal(player.getActivePresetState().modules[5].settings.velocityCurve.mode, 'user',
+    'o módulo de timbre usa a curva de velocity configurada na fábrica');
   {
     const current = JSON.parse(JSON.stringify(player.createSavedPlayerState()));
     const soft = { mode: 'soft', points: [0, 16, 44, 84, 127], userPoints: [0, 32, 64, 96, 127], fixedValue: 100 };
     const fixed127 = { mode: 'fixed', points: [127, 127, 127, 127, 127], userPoints: [0, 32, 64, 96, 127], fixedValue: 127 };
+    const oldTwelve = JSON.parse(JSON.stringify(current));
+    delete oldTwelve.presetCompatibilityMode;
+    oldTwelve.compatibilityMode = true;
+    oldTwelve.banks.A.presets = oldTwelve.banks.A.presets.slice(0, 12);
+    oldTwelve.banks.A.presets[11].name = 'Original 12';
+    player.applySavedPlayerState(oldTwelve);
+    assert.equal(player.compatibilityMode, 1, 'a configuração antiga restaura o modo 1');
+    assert.equal(player.bankStates.get('A').presets[11].name, 'Original 12');
+    assert.equal(player.bankStates.get('A').presets.length, 16, 'um banco antigo ganha quatro slots');
+    const restored = JSON.parse(JSON.stringify(player.createSavedPlayerState()));
+    restored.presetCompatibilityMode = 2;
+    restored.banks.A.presets[15].name = 'Original 16';
+    player.applySavedPlayerState(restored);
+    assert.equal(player.compatibilityMode, 2);
+    assert.equal(player.bankStates.get('A').presets[15].name, 'Original 16');
+    player.applySavedPlayerState(current);
     const legacy = JSON.parse(JSON.stringify(current));
     delete legacy.fixedModuleVelocityDefault;
     legacy.banks.A.presets[0].modules[5].settings.velocityCurve = soft;
     legacy.banks.A.presets[0].modules[7].settings.velocityCurve = soft;
     legacy.banks.A.presets[0].modules[0].settings.velocityCurve = soft;
     player.applySavedPlayerState(legacy);
-    assert.equal(player.bankStates.get('A').presets[0].modules[5].settings.velocityCurve.mode, 'soft',
-      'módulo 6 voltou a ser normal: o Soft antigo permanece em Soft');
+    assert.equal(player.bankStates.get('A').presets[0].modules[5].settings.velocityCurve.mode, 'user',
+      'o módulo de timbre sem o marcador de migração recebe a curva atual de fábrica');
     assert.equal(player.bankStates.get('A').presets[0].modules[7].settings.velocityCurve.mode, 'soft',
       'o Synth antigo em Soft continua em Soft');
     assert.equal(player.bankStates.get('A').presets[0].modules[0].settings.velocityCurve.mode, 'soft',
@@ -351,9 +382,9 @@ try {
     player.applySavedPlayerState(legacyFilter);
     for (const module of [0, 7]) {
       const filterSettings = player.bankStates.get('A').presets[2].modules[module].settings;
-      assert.equal(filterSettings.filterVelocityCurve.mode, 'soft', 'Velocity do Cutoff em Middle de fábrica volta para a curva de fábrica');
-      // Ligado nos módulos 1 e 2, desligado no resto: é o padrão de fábrica.
-      assert.equal(filterSettings.filterVelocityEnabled, module === 0);
+      assert.equal(filterSettings.filterVelocityCurve.mode, module === 0 ? 'user' : 'soft',
+        'o antigo Middle do Cutoff é migrado para a curva de fábrica de cada módulo');
+      assert.equal(filterSettings.filterVelocityEnabled, false, 'o Velocity do filtro começa desligado');
     }
     const chosenFilter = JSON.parse(JSON.stringify(current));
     chosenFilter.banks.A.presets[2].modules[7].settings.filterVelocityCurve = middleFilter;
@@ -392,11 +423,9 @@ try {
   assert(!panel.classList.contains('is-keyboard'), 'combined layout must not inherit keyboard-only CSS');
   assert(!panel.querySelector('.player-presets__grid').hidden);
   assert(!panel.querySelector('[data-performance-keyboard]').hidden);
-  // Topo com ícones, módulo com Config e + quando está sem timbre.
   assert(root.querySelector('[data-action="open-app-settings"] svg'), 'Settings é um ícone de engrenagem');
-  assert.equal(root.querySelector('[data-action="open-user"]').getAttribute('aria-label'), 'Conta');
-  assert(root.querySelector('[data-action="open-user"] svg'), 'User é um ícone de conta');
-  assert.equal(root.querySelector('[data-action="open-module-settings"][data-module="1"]').textContent.trim(), 'Config');
+  assert(!root.querySelector('[data-action="open-user"]'), 'o player abre com a biblioteca pública e sem controle de conta');
+  assert.equal(root.querySelector('[data-action="open-module-settings"][data-module="1"]').textContent.trim(), 'Settings');
   const emptySound = root.querySelector('[data-module="1"] .player-module__sound-label');
   assert.equal(emptySound.textContent, '+', 'módulo sem timbre mostra +');
   assert(emptySound.classList.contains('is-empty'));
@@ -410,13 +439,14 @@ try {
 
     const compatibility = window.document.querySelector('[data-setting="compatibility-mode"]');
     const callsBeforeCompatibility = calls.length;
-    compatibility.checked = true;
+    assert.deepEqual([...compatibility.options].map(option => option.value), ['0', '1', '2']);
+    compatibility.value = '1';
     compatibility.dispatchEvent(new window.Event('change', { bubbles: true }));
     assert.equal(player.currentModalKind, 'compatibility-mode',
       'a alteração do modo compatibilidade exige confirmação');
     window.document.querySelector('[data-modal-action="apply-compatibility"]').click();
     await new Promise(resolve => setTimeout(resolve, 0));
-    assert.equal(player.compatibilityMode, true, 'a confirmação ativa o modo na interface');
+    assert.equal(player.compatibilityMode, 1, 'a confirmação ativa o modo na interface');
     assert(calls.slice(callsBeforeCompatibility).some(({ command, args }) => (
       command === 'set_compatibility_mode' && args?.enabled === true
     )), 'a confirmação aplica o modo imediatamente ao motor nativo');
@@ -424,11 +454,18 @@ try {
       'o modo confirmado entra no estado persistente do usuário');
 
     const compatibilityAfterApply = window.document.querySelector('[data-setting="compatibility-mode"]');
-    compatibilityAfterApply.checked = false;
+    compatibilityAfterApply.value = '2';
     compatibilityAfterApply.dispatchEvent(new window.Event('change', { bubbles: true }));
     window.document.querySelector('[data-modal-action="apply-compatibility"]').click();
+    assert.equal(player.compatibilityMode, 2);
+    assert.equal(player.createSavedPlayerState().presetCompatibilityMode, 2);
+    const mode2Selection = window.document.querySelector('[data-setting="compatibility-mode"]');
+    assert.equal(mode2Selection.value, '2', 'apenas o modo 2 está selecionado');
+    mode2Selection.value = '0';
+    mode2Selection.dispatchEvent(new window.Event('change', { bubbles: true }));
+    window.document.querySelector('[data-modal-action="apply-compatibility"]').click();
     await new Promise(resolve => setTimeout(resolve, 0));
-    assert.equal(player.compatibilityMode, false, 'a confirmação também desativa o modo imediatamente');
+    assert.equal(player.compatibilityMode, 0, 'a confirmação também desativa o modo imediatamente');
     assert(calls.slice(callsBeforeCompatibility).some(({ command, args }) => (
       command === 'set_compatibility_mode' && args?.enabled === false
     )), 'a desativação também chega ao motor nativo sem reiniciar o áudio');
@@ -458,52 +495,53 @@ try {
   assert.notEqual(synthFader.querySelector('.player-module__meter-fill--right')?.style.transform, 'translate3d(0, 100.00%, 0)', 'native Synth right peak reaches the fader');
   const master = root.querySelector('[data-output-level="master"]');
   const synthShortcut = root.querySelector('[data-module="8"] .player-module__sound-button');
-  assert.equal(synthShortcut.textContent.trim(), 'Synth');
+  assert.equal(synthShortcut.textContent.trim(), 'Bronze Synth');
   synthShortcut.click();
   assert.equal(player.currentModalKind, 'module-synth', 'botão frontal abre diretamente o editor');
-  let synthMode = window.document.querySelector('[data-synth-voice-mode]');
-  assert.equal(synthMode.textContent, 'Poly', 'o Synth abre no Preset 1 de fábrica, em Poly');
-  assert.equal(synthMode.nextElementSibling.dataset.synthToggle, 'legato');
-  synthMode.click();
+  const synthFactory = JSON.parse(await readSource('assets/CatSynth.json')).presets;
+  const stockSynth = synthFactory[0];
+  const synthModeOption = (mode) => window.document.querySelector(`[data-synth-option="cat33"][value="${mode}"]`);
+  const activeSynthPatch = () => calls.filter(({ command }) => command === 'configure_synth').at(-1).args.config.catPatch;
+  assert(synthModeOption(1).checked, 'o preset de fábrica Sine moog abre em Mono');
+  assert.equal(activeSynthPatch()[33], 1, 'o motor começa com o modo Mono');
+  synthModeOption(0).click();
   await player.syncNativeEngine();
-  assert.equal(synthMode.textContent, 'Mono');
-  assert(synthMode.classList.contains('is-mono'));
-  assert.equal(calls.filter(c => c.command === 'configure_synth').at(-1).args.config.voiceMode, 1, 'Mono sem Legato');
-  synthMode.click();
+  assert(synthModeOption(0).checked, 'Poly passa a ser o modo selecionado');
+  assert.equal(activeSynthPatch()[33], 0, 'o motor recebe Poly');
+  synthModeOption(1).click();
   await player.syncNativeEngine();
-  assert.equal(synthMode.textContent, 'Poly');
-  assert(synthMode.classList.contains('is-poly'));
-  assert.equal(calls.filter(c => c.command === 'configure_synth').at(-1).args.config.voiceMode, 0);
-  synthMode.click();
+  assert(synthModeOption(1).checked);
+  assert.equal(activeSynthPatch()[33], 1, 'o motor recebe Mono');
+  synthModeOption(0).click();
   await player.syncNativeEngine();
-  assert.equal(synthMode.textContent, 'Mono');
   {
-    const footer = [...window.document.querySelectorAll('.player-modal__actions > button')].map((button) => button.textContent.trim());
-    assert.deepEqual(JSON.stringify(footer), JSON.stringify(['Voltar', 'Reset', 'OK']), 'Reset fica entre Voltar e OK');
-    assert.equal(window.document.querySelectorAll('[data-synth-preset]').length, 5, 'o Synth tem cinco presets');
+    const resetButton = () => window.document.querySelector('[data-modal-action="reset-synth-preset"]');
+    assert.equal(resetButton().textContent.trim(), 'Reset Preset');
+    assert.equal(window.document.querySelectorAll('[data-synth-preset]').length, 8, 'o Bronze Synth tem oito presets');
     const synthState = player.getActivePresetState().modules[7].settings;
     assert.equal(synthState.synthActivePreset, 1);
-    synthState.synthPresets[0] = { ...synthState.synth };
-    window.document.querySelector('[data-modal-action="reset-synth-preset"]').click();
+    resetButton().click();
     const confirmation = window.document.querySelector('[data-synth-reset-confirmation]');
-    assert(confirmation, 'Reset pede confirmação');
-    assert.match(confirmation.textContent, /Resetar Preset 1\?/);
+    assert(confirmation, 'Reset Preset pede confirmação');
+    assert(confirmation.textContent.includes(stockSynth.name));
     confirmation.querySelector('[data-synth-reset-choice="cancel"]').click();
     assert(!window.document.querySelector('[data-synth-reset-confirmation]'), 'Cancelar fecha a confirmação');
-    assert.equal(player.getActivePresetState().modules[7].settings.synth.voiceMode, 'mono', 'Cancelar não altera o preset');
-    window.document.querySelector('[data-modal-action="reset-synth-preset"]').click();
+    assert.equal(synthState.synth.voiceMode, 'poly', 'Cancelar preserva o preset editado');
+    resetButton().click();
     window.document.querySelector('[data-synth-reset-choice="confirm"]').click();
     const reset = player.getActivePresetState().modules[7].settings;
-    assert.equal(reset.synth.voiceMode, 'poly', 'Reset volta o Preset 1 para Poly de fábrica');
-    assert.equal(reset.synth.releaseMs, 85);
-    assert.equal(reset.synthPresets[0].voiceMode, 'poly', 'o slot salvo também volta à fábrica');
-    assert.equal(window.document.querySelector('[data-synth-voice-mode]').textContent, 'Poly', 'o editor mostra o preset resetado');
+    assert.deepEqual(Array.from(reset.synth.catPatch), stockSynth.values,
+      'Reset Preset restaura os parâmetros de fábrica do preset ativo');
+    assert.deepEqual(Array.from(reset.synthPresets[0].catPatch), stockSynth.values,
+      'o slot salvo também volta à fábrica');
+    assert.equal(reset.synth.holdMs, stockSynth.holdMs);
+    assert(synthModeOption(1).checked, 'o editor mostra o modo Mono de fábrica');
     assert.equal(player.currentModalKind, 'module-synth', 'o editor continua aberto após o Reset');
     await player.syncNativeEngine();
-    assert.equal(calls.filter(c => c.command === 'configure_synth').at(-1).args.config.voiceMode, 0, 'o motor recebe o preset de fábrica');
-    // Arrastar um knob envia ao motor enquanto ele se move, não só ao soltar.
-    const attack = window.document.querySelector('[data-synth-parameter="attackMs"]');
-    const sentAttacks = () => calls.filter(c => c.command === 'configure_synth').map(c => c.args.config.attackMs);
+    assert.deepEqual(Array.from(activeSynthPatch()), stockSynth.values, 'o motor recebe o preset de fábrica');
+    const attack = window.document.querySelector('[data-synth-parameter="cat18"]');
+    const sentAttacks = () => calls.filter(({ command }) => command === 'configure_synth')
+      .map(({ args }) => Math.round(args.config.catPatch[18] * 1000));
     const before = sentAttacks().length;
     for (const value of [100, 200, 300, 400, 500, 600]) {
       attack.value = String(value);
@@ -517,8 +555,8 @@ try {
     attack.value = '8';
     attack.dispatchEvent(new window.Event('input', { bubbles: true }));
     assert.equal(
-      player.getActivePresetState().modules[7].settings.synthPresets[0].attackMs,
-      8,
+      player.getActivePresetState().modules[7].settings.synthPresets[0].catPatch[18],
+      0.008,
       'cada alteração do Synth é salva automaticamente no preset ativo',
     );
     await new Promise(resolve => setTimeout(resolve, 120));
@@ -632,19 +670,20 @@ try {
     assert.equal(player.ccMappingOptions.get('module:1').inverted, false);
     assert.equal(player.ccMappingOptions.get('module:1').minimumPercent, 20);
     assert.equal(player.ccMappingOptions.get('module:1').maximumPercent, 76.4);
+    const maximumMappedDb = -2.6;
     cc(46, 127);
-    assert(Math.abs(player.faders.get(1).getValueDb() - (-5.1)) < 0.11,
-      '100% físico respeita o limite configurado abaixo do novo teto de 0 dB');
+    assert(Math.abs(player.faders.get(1).getValueDb() - maximumMappedDb) < 0.11,
+      'com o curso do fader até +6 dB, 76,4% equivale a −2,6 dB');
     cc(46, 0);
     const mappedMinimumDb = player.faders.get(1).getValueDb();
-    assert(mappedMinimumDb > -90 && mappedMinimumDb < -5.1,
+    assert(mappedMinimumDb > -90 && mappedMinimumDb < maximumMappedDb,
       '0% físico respeita o novo limite mínimo em vez de cair no fundo do fader');
 
     player.openCcLearn({ kind: 'module-volume', moduleNumber: 1 }, moduleFader);
     window.document.querySelector('[data-modal-action="toggle-cc-invert"]').click();
     window.document.querySelector('[data-modal-action="confirm-cc-learn"]').click();
     cc(46, 0);
-    assert(Math.abs(player.faders.get(1).getValueDb() - (-5.1)) < 0.11,
+    assert(Math.abs(player.faders.get(1).getValueDb() - maximumMappedDb) < 0.11,
       'Inverter troca o sentido e mantém o mesmo limite');
     cc(46, 127);
     assert(Math.abs(player.faders.get(1).getValueDb() - mappedMinimumDb) < 0.01,
@@ -692,9 +731,8 @@ try {
   assert.equal(effectPreviewName.textContent.trim(), 'Efeito 1', 'volume não renomeia a prévia para Efeito NaN');
   player.closeModal();
 
-  assert.equal(synthShortcut.textContent.trim(), 'Synth', 'alternar modo não muda o atalho frontal');
+  assert.equal(synthShortcut.textContent.trim(), 'Bronze Synth', 'alternar modo não muda o atalho frontal');
   player.openModal('module-settings', 8, master);
-  useUserSettings();
   assert(!window.document.querySelector('.module-compressor-preview'),
     'o compressor não tem prévia em lugar nenhum');
   // O Config virou páginas: o Synth também tem a página do Chorus.
@@ -771,11 +809,10 @@ try {
     transport.selectedTrack = previousTrack;
     transport.state = previousState;
     player.openModal('module-delay', 1, master);
-    // Limites de velocity: card Limite, limitador do Velocity e um limite por OSC no Synth.
+    // O card Limite e a curva de velocity dos timbres controlam o motor.
     const lastLimits = (moduleIndex) => calls.filter(({ command, args }) => command === 'configure_velocity_limits' && args.config.moduleIndex === moduleIndex).at(-1)?.args.config;
     player.closeModal();
     player.openModal('module-settings', 2, master);
-    useUserSettings();
     await player.syncNativeEngine();
     assert.equal(JSON.stringify(lastLimits(1)), JSON.stringify({ moduleIndex: 1, ignoreAbove: 127, ceiling: 127, oscillator1Limit: 127, oscillator2Limit: 127, oscillator3Limit: 127 }),
       'os limites nascem em 127');
@@ -795,15 +832,13 @@ try {
     assert.equal(lastLimits(1).ceiling, 116, 'o limitador chega ao motor');
     player.openModal('module-velocity', 8, master);
     assert(!window.document.querySelector('[data-velocity-ceiling]'), 'o Velocity do Synth não tem o limitador');
-    player.openModal('module-synth', 8, master);
-    const osc2Limit = window.document.querySelector('[data-synth-parameter="oscillator2VelocityLimit"]');
-    osc2Limit.value = '90';
-    osc2Limit.dispatchEvent(new window.Event('input', { bubbles: true }));
     await player.syncNativeEngine();
-    assert.equal(JSON.stringify(lastLimits(7)), JSON.stringify({ moduleIndex: 7, ignoreAbove: 127, ceiling: 127, oscillator1Limit: 127, oscillator2Limit: 90, oscillator3Limit: 127 }),
-      'o limite do OSC 2 chega ao motor');
+    assert.deepEqual(
+      [lastLimits(7).oscillator1Limit, lastLimits(7).oscillator2Limit, lastLimits(7).oscillator3Limit],
+      [127, 127, 127],
+      'o Bronze Synth usa a faixa de velocity completa nos três osciladores',
+    );
     Object.assign(player.getActivePresetState().modules[1].settings, { velocityLimit: 127, velocityCeiling: 127 });
-    player.getActivePresetState().modules[7].settings.synth = { ...player.getActivePresetState().modules[7].settings.synth, oscillator2VelocityLimit: 127 };
     player.closeModal();
     player.openModal('module-delay', 1, master);
     // A divisão não liga o Sync: sem ele, vale sobre os ms do knob.
@@ -831,36 +866,27 @@ try {
     window.document.querySelector('[data-module-delay-division="1/4"]').click();
     player.closeModal();
 
-    // Módulos 1 e 2 nascem com o Velocity do filtro ligado, em 110 Hz e curva Soft.
-    for (const moduleIndex of [0, 1]) {
+    for (const moduleIndex of [0, 1, 2, 4, 7]) {
       const settings = player.getActivePresetState().modules[moduleIndex].settings;
-      assert.equal(settings.filterVelocityEnabled, true, `módulo ${moduleIndex + 1} nasce com o Velocity do filtro ligado`);
-      assert.equal(settings.filterVelocityCutoffHz, 110);
-      assert.equal(settings.filterVelocityCurve.mode, 'soft');
-    }
-    for (const moduleIndex of [2, 4, 7]) {
-      const settings = player.getActivePresetState().modules[moduleIndex].settings;
-      assert.equal(settings.filterVelocityEnabled, false, `módulo ${moduleIndex + 1} continua com ele desligado`);
+      assert.equal(settings.filterVelocityEnabled, false, 'o Velocity do filtro começa desligado');
       assert.equal(settings.filterVelocityCutoffHz, 100);
+      assert.equal(settings.filterVelocityCurve.mode, moduleIndex === 7 ? 'soft' : 'user');
     }
 
     // Velocity do filtro: ON/OFF embaixo e Cutoff próprio, de onde a curva começa.
     player.openModal('module-settings', 1, master);
-    useUserSettings();
     window.document.querySelector('[data-module-setting-action="open-filter-velocity"]').click();
     assert.equal(player.currentModalKind, 'module-filter-velocity');
     const filterPower = () => window.document.querySelector('[data-filter-velocity-power]');
     const cutoffVelocity = () => [0, 1, 2, 3, 4].map((index) => lastEffects()[`cutoffVelocity${index}`]).join(',');
-    assert.equal(filterPower().textContent, 'ON', 'no módulo 1 nasce ligado');
-    assert.equal(window.document.querySelector('[data-filter-velocity-cutoff-value]').textContent, '110 Hz', 'e em 110 Hz');
+    assert.equal(filterPower().textContent, 'OFF', 'no módulo 1 nasce desligado');
+    assert.equal(window.document.querySelector('[data-filter-velocity-cutoff-value]').textContent, '100 Hz');
     await player.syncNativeEngine();
-    assert.equal(cutoffVelocity(), '31,43,64,95,127', 'ligado em Soft: de 110 Hz até 20 kHz');
-    filterPower().click();
-    assert.equal(filterPower().textContent, 'OFF');
-    await player.syncNativeEngine();
-    assert.equal(cutoffVelocity(), '127,127,127,127,127', 'desligado, o corte fica no Cutoff do Config');
+    assert.equal(cutoffVelocity(), '127,127,127,127,127', 'desligado, o corte fica no Cutoff do Settings');
     filterPower().click();
     assert.equal(filterPower().textContent, 'ON');
+    await player.syncNativeEngine();
+    assert.equal(cutoffVelocity(), '30,54,79,103,127', 'a curva de fábrica parte de 100 Hz quando ligada');
     const filterKnob = window.document.querySelector('[data-filter-velocity-cutoff]');
     filterKnob.value = String(Math.log(400 / 20) / Math.log(1000));
     filterKnob.dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -868,12 +894,12 @@ try {
     assert.equal(window.document.querySelector('[data-filter-velocity-cutoff-value]').textContent, '400 Hz');
     assert.equal(player.getActivePresetState().modules[0].settings.filterVelocityCutoffHz, 400);
     await player.syncNativeEngine();
-    assert.equal(cutoffVelocity(), '55,64,80,103,127', 'com 400 Hz o Velocity trabalha de 400 Hz para cima');
+    assert.equal(cutoffVelocity(), '55,73,91,109,127', 'com 400 Hz o Velocity trabalha de 400 Hz para cima');
     window.document.querySelector('[data-modal-action="confirm"]').click();
     assert.equal(player.currentModalKind, 'module-settings');
     assert(window.document.querySelector('[data-module-setting-action="open-filter-velocity"]').classList.contains('is-active'),
       'ligado, o botão Velocity do card Cutoff acende');
-    Object.assign(player.getActivePresetState().modules[0].settings, { filterVelocityEnabled: true, filterVelocityCutoffHz: 110 });
+    Object.assign(player.getActivePresetState().modules[0].settings, { filterVelocityEnabled: false, filterVelocityCutoffHz: 100 });
     player.closeModal();
   }
   master.value = '100';
@@ -896,7 +922,6 @@ try {
   assert.equal(master.value, '100', 'double tap resets master to unity at the 0dB ceiling');
   for (let module = 1; module <= 8; module++) {
     player.openModal('module-settings', module, master);
-    useUserSettings();
     const glideCard = window.document.querySelector('[data-module-glide-card]');
     assert.equal(Boolean(glideCard), module <= 6);
     if (module === 7) {
@@ -938,15 +963,10 @@ try {
     const lastConfig = (moduleIndex) => calls.filter(({ command, args }) => command === 'configure_module' && args.config.moduleIndex === moduleIndex).at(-1).args.config;
     for (const module of [1, 6, 7]) {
       player.openModal('module-settings', module, master);
-      useUserSettings();
       const modeButton = () => window.document.querySelector('[data-module-setting-action="toggle-voice-mode"]');
       assert(modeButton(), `módulo ${module} tem o botão Modo`);
-      if (module === 7) {
-        assert(!window.document.querySelector('[data-module-settings-mode="user"]'), 'o Organ não expõe mais a opção User');
-      } else {
-        assert(modeButton().previousElementSibling?.classList.contains('module-settings-source-button'),
-          `em cima do Modo fica Default/User, não o Reset, no módulo ${module}`);
-      }
+      assert.equal(window.document.querySelector('[data-module-settings-mode], .module-settings-source-button'), null,
+        `module ${module} edits its settings directly`);
       assert.equal(modeButton().querySelector('strong').textContent, 'Poly');
       const glideModeButton = () => window.document.querySelector('[data-glide-mode]');
       assert.equal(glideModeButton()?.textContent, module === 7 ? undefined : 'Auto',
@@ -955,7 +975,7 @@ try {
       await player.syncNativeEngine();
       assert.equal(modeButton().querySelector('strong').textContent, 'Mono');
       assert.equal(lastConfig(module - 1).mono, true, `Mono do módulo ${module} chega ao motor como uma flag`);
-      assert.equal(lastConfig(module - 1).polyphony, 128, `Mono não força mais a polifonia a 1 no módulo ${module}`);
+      assert.equal(lastConfig(module - 1).polyphony, module === 7 ? 128 : 64, `Mono não força mais a polifonia a 1 no módulo ${module}`);
       assert.equal(player.getActivePresetState().modules[module - 1].settings.glideMode,
         module === 7 ? 'auto' : 'portamento',
         `Mono ${module === 7 ? 'não ativa Glide no Organ' : 'liga o Portamento sozinho'} no módulo ${module}`);
@@ -977,63 +997,47 @@ try {
       assert.equal(modeButton().querySelector('strong').textContent, 'Poly',
         `módulo ${module}: o botão Modo mostra Poly na hora, sem reabrir`);
       assert.equal(lastConfig(module - 1).mono, false, `Poly do módulo ${module} desliga a flag de Mono`);
-      assert.equal(lastConfig(module - 1).polyphony, 128, `Poly do módulo ${module} volta à polifonia escolhida`);
+      assert.equal(lastConfig(module - 1).polyphony, module === 7 ? 128 : 64, `Poly do módulo ${module} volta à polifonia escolhida`);
       player.closeModal();
     }
   }
   {
-    // O mesmo vínculo Mono/Poly ↔ Portamento/Auto vale pro Synth (módulo 8), que
-    // tem seu próprio botão de Modo dentro do editor.
     player.openModal('module-synth', 8, master);
-    const synthModeButton = () => window.document.querySelector('[data-synth-voice-mode]');
-    const synthGlideModeButton = () => window.document.querySelector('[data-glide-mode]');
-    assert(synthModeButton(), 'Synth tem o botão de Modo');
-    assert.equal(synthModeButton().textContent, 'Poly');
-    synthModeButton().click();
+    const glide = window.document.querySelector('[data-synth-parameter="cat30"]');
+    glide.value = '180';
+    glide.dispatchEvent(new window.Event('input', { bubbles: true }));
+    synthModeOption(0).click();
     await player.syncNativeEngine();
-    assert.equal(synthModeButton().textContent, 'Mono', 'Synth: Poly vira Mono');
-    assert.equal(synthGlideModeButton()?.textContent, 'Portamento', 'Synth: Mono liga o Portamento na hora');
-    synthGlideModeButton().click();
+    assert.equal(activeSynthPatch()[30], 0.18, 'o Glide do Bronze Synth permanece ao selecionar Poly');
+    synthModeOption(1).click();
     await player.syncNativeEngine();
-    assert.equal(synthModeButton().textContent, 'Poly', 'Synth: desligar o Porta devolve o Poly na hora');
+    assert.equal(activeSynthPatch()[30], 0.18, 'o Glide do Bronze Synth permanece ao voltar a Mono');
     player.closeModal();
   }
   {
-    // Em Default os parâmetros ficam travados: tocar num deles abre o aviso e
-    // não muda nada. Só depois de ir para User o controle responde. As outras
-    // partes desta suíte trocam para User primeiro, então é aqui que a trava
-    // fica guardada.
     player.openModal('module-settings', 3, master);
-    const panel = () => window.document.querySelector('.player-modal--module-settings');
-    window.document.querySelector('[data-module-settings-mode="default"]').click();
-    assert(panel().classList.contains('is-default-settings'), 'o módulo volta para Default');
-    const gain = () => window.document.querySelector('[data-module-gain]');
-    const before = gain().value;
-    gain().dispatchEvent(new window.Event('pointerdown', { bubbles: true, cancelable: true }));
-    const notice = () => window.document.querySelector('[data-default-settings-notice]');
-    assert(notice(), 'tocar no parâmetro abre o aviso');
-    assert.match(notice().textContent, /Mude para User/);
-    assert.equal(gain().value, before, 'e o parâmetro continua como estava');
-    window.document.querySelector('[data-default-settings-notice-close]').click();
-    assert(!notice(), 'o aviso fecha no Entendi');
-    assert(panel().classList.contains('is-default-settings'), 'e o módulo continua em Default');
-    useUserSettings();
-    assert(!panel().classList.contains('is-default-settings'), 'em User os parâmetros liberam');
+    const panel = window.document.querySelector('.player-modal--module-settings');
+    assert(!panel.querySelector('[data-module-settings-mode]'), 'a configuração tem um só conjunto de parâmetros');
+    const gain = panel.querySelector('[data-module-gain]');
+    gain.value = '7.5';
+    gain.dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert(!panel.querySelector('[data-default-settings-notice]'));
+    assert.equal(player.getActivePresetState().modules[2].settings.gainDb, 7.5);
     player.closeModal();
   }
   {
     player.openModal('module-settings', 8, master);
-    useUserSettings();
     assert.equal(window.document.querySelector('[data-module-setting-action="toggle-voice-mode"]'), null,
       'o Config do Synth não tem Modo (fica no editor do Synth)');
     player.closeModal();
   }
   {
     const lastGlide = (moduleIndex) => calls.filter(({ command, args }) => command === 'configure_glide' && args.config.moduleIndex === moduleIndex).at(-1)?.args.config;
-    for (const [module, kind] of [[2, 'module-settings'], [8, 'module-synth']]) {
+    for (const module of [1, 2]) {
+      const kind = 'module-settings';
       player.openModal(kind, module, master);
       const buttons = () => [...window.document.querySelectorAll('[data-module-glide-card] .module-glide-card__buttons button')].map((button) => button.textContent.trim());
-      assert.equal(JSON.stringify(buttons()), JSON.stringify(['Sync', 'Auto', 'Config', 'No Sens']),
+      assert.equal(JSON.stringify(buttons()), JSON.stringify(['Sync', 'Auto', 'Settings', 'No Sens']),
         'card de Glide padrão: Sync | Auto / Config | No Sens');
       // No Sens agora desliga o envelope do amplificador direto no motor
       // (retroativo, nem novo Note On precisa); a curva de velocity salva
@@ -1045,14 +1049,14 @@ try {
       };
       const noSens = () => window.document.querySelector('[data-glide-no-sens]');
       await player.syncNativeEngine();
-      assert.equal(noSens().getAttribute('aria-pressed'), String(module === 8), 'No Sens nasce ligado só no Synth');
-      assert.equal(curve(), '0,16,44,84,127');
-      assert.equal(moduleConfig().noVelocitySensitivity, module === 8, 'No Sens vai direto pro motor, sem mexer na curva salva');
+      assert.equal(noSens().getAttribute('aria-pressed'), 'false', 'No Sens dos timbres começa desligado');
+      assert.equal(curve(), '0,32,64,96,127');
+      assert.equal(moduleConfig().noVelocitySensitivity, false);
       noSens().click();
       await player.syncNativeEngine();
-      assert.equal(noSens().getAttribute('aria-pressed'), String(module !== 8));
-      assert.equal(curve(), '0,16,44,84,127', 'a curva salva não muda mais quando o No Sens alterna');
-      assert.equal(moduleConfig().noVelocitySensitivity, module !== 8, 'No Sens alterna direto no motor');
+      assert.equal(noSens().getAttribute('aria-pressed'), 'true');
+      assert.equal(curve(), '0,32,64,96,127', 'a curva salva não muda quando o No Sens alterna');
+      assert.equal(moduleConfig().noVelocitySensitivity, true, 'No Sens alterna direto no motor');
       noSens().click();
       await player.syncNativeEngine();
       await player.syncNativeEngine();
@@ -1060,9 +1064,7 @@ try {
         'o motor começa em Auto com o limite de velocity desligado');
       window.document.querySelector('[data-glide-mode]').click();
       assert.equal(window.document.querySelector('[data-glide-mode]').textContent, 'Portamento', 'o modo alterna para Portamento');
-      const settings = () => module === 8
-        ? player.getActivePresetState().modules[7].settings.synth
-        : player.getActivePresetState().modules[module - 1].settings;
+      const settings = () => player.getActivePresetState().modules[module - 1].settings;
       assert.equal(settings().glideMode, 'portamento');
 
       window.document.querySelector('[data-glide-config]').click();
@@ -1091,7 +1093,6 @@ try {
       // Restaura o padrão para os próximos testes.
       window.document.querySelector('[data-glide-mode]').click();
       Object.assign(settings(), { glideVelocityEnabled: false, glideVelocityInverted: false, glideVelocityThreshold: 64 });
-      if (module === 8) player.getActivePresetState().modules[7].settings.synth = { ...settings() };
       player.closeModal();
     }
   }
@@ -1108,7 +1109,6 @@ try {
     'tocar no knob abre o fader vertical');
   player.endKnobDrag({ ...drag, type: 'pointerup', timeStamp: 12040 });
   player.openModal('module-settings', 1, master);
-  useUserSettings();
   const fineDrag = (input, startValue, pixels, moduleNumber = player.currentModalModuleNumber) => {
     input.value = String(startValue);
     input.dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -1124,13 +1124,13 @@ try {
   fineDrag(cutoff, 0, 3);
   assert.equal(window.document.querySelector('[data-module-cutoff-value]').value, '20 Hz', 'module Cutoff remains at its lower bound');
   player.openModal('module-synth', 8, master);
-  const detune = window.document.querySelector('[data-synth-parameter="oscillator1DetuneCents"]');
+  const detune = window.document.querySelector('[data-synth-parameter="cat3"]');
   fineDrag(detune, 0, 3);
   assert.equal(detune.value, '1', 'Synth knobs use their exact minimum step');
-  const synthCutoff = window.document.querySelector('[data-synth-scale="cutoff"]');
+  const synthCutoff = window.document.querySelector('[data-synth-parameter="cat13"]');
   fineDrag(synthCutoff, 0, 3);
   assert.equal(synthCutoff.getAttribute('aria-valuetext'), '20 Hz', 'Synth Cutoff remains at its lower bound');
-  const synthDecay = window.document.querySelector('[data-synth-parameter="decayMs"]');
+  const synthDecay = window.document.querySelector('[data-synth-parameter="cat19"]');
   synthDecay.value = '4';
   synthDecay.setPointerCapture = () => {};
   synthDecay.hasPointerCapture = () => false;
@@ -1384,26 +1384,7 @@ try {
     assert.equal(copyButton().dataset.copyState, 'paste');
     assert.equal(copyButton().textContent.trim(), 'Paste', 'outro preset escolhido: vira Paste e pisca mais rápido');
     copyButton().click();
-    assert.equal(player.currentModalKind, 'preset-paste-confirm', 'Paste pede confirmação');
-    assert.match(window.document.querySelector('.preset-paste-confirmation strong').textContent,
-      /Deseja colar o Preset 02 do Banco A em cima do Preset 05 do Banco B\?/);
-    window.document.querySelector('[data-modal-action="cancel-preset-paste"]').click();
-    assert.equal(player.currentModalKind, null);
-    assert.equal(copyButton().dataset.copyState, 'paste', 'Cancelar não perde a cópia');
-    assert.notEqual(player.bankStates.get('B').presets[4].name, 'Origem', 'nada foi colado');
-    copyButton().click();
-    assert.equal(player.currentModalKind, null);
-    assert.equal(copyButton().dataset.copyState, 'idle', 'Paste de novo depois de cancelar: cancela tudo');
-
-    bankButton('A').click();
-    presetButton(2).click();
-    source.modules[0].settings.cutoffHz = 1234;
-    copyButton().click();
-    source.modules[0].settings.cutoffHz = 999;
-    bankButton('B').click();
-    presetButton(5).click();
-    copyButton().click();
-    window.document.querySelector('[data-modal-action="confirm-preset-paste"]').click();
+    assert.equal(player.currentModalKind, null, 'Paste aplica direto no destino escolhido');
     const pasted = player.bankStates.get('B').presets[4];
     assert.equal(pasted.name, 'Origem', 'Paste deixa o preset igual ao copiado');
     assert.equal(pasted.modules[0].settings.cutoffHz, 1234, 'vale a configuração do momento do Copy');
@@ -1413,6 +1394,33 @@ try {
     assert.equal(player.activeBank, 'B');
     assert.equal(player.bankStates.get('B').selectedPreset, 5);
     assert.equal(presetButton(5).querySelector('.player-preset-button__label').textContent, 'Origem', 'o nome colado aparece no botão');
+
+    // Bank mode, per-preset MIDI mappings and all sixteen visible slots travel together.
+    const editedBank = player.bankStates.get('B');
+    const oldName = editedBank.name;
+    editedBank.name = 'Copia QA';
+    editedBank.faderMode = 'master';
+    editedBank.masterVolumes[0] = -11;
+    player.ccMappings.set('module-bank:B:5:1', 23);
+    player.ccMappingOptions.set('module-bank:B:5:1', { minimumPercent: 12, maximumPercent: 88, inverted: true });
+    player.onRootContextMenu({ target: bankButton('B'), preventDefault() {} });
+    window.document.querySelector('[data-modal-action="copy-bank"]').click();
+    const copiedLevel = editedBank.masterVolumes[0];
+    player.onRootContextMenu({ target: bankButton('C'), preventDefault() {} });
+    window.document.querySelector('[data-modal-action="paste-bank"]').click();
+    assert.equal(player.currentModalKind, null, 'Colar banco aplica sem outra janela');
+    const copiedBank = player.bankStates.get('C');
+    assert.equal(copiedBank.name, 'Copia QA');
+    assert.equal(copiedBank.presets[4].name, editedBank.presets[4].name);
+    assert.equal(copiedBank.faderMode, 'master');
+    assert.equal(copiedBank.masterVolumes[0], copiedLevel);
+    assert.equal(player.ccMappings.get('module-bank:C:5:1'), 23);
+    assert.equal(player.ccMappingOptions.get('module-bank:C:5:1').inverted, true);
+    assert.equal(player.bankStates.get('B').presets[4].name, 'Origem');
+    copiedBank.presets[4].name = 'Outro';
+    assert.equal(editedBank.presets[4].name, 'Origem');
+    editedBank.name = oldName;
+    editedBank.faderMode = 'default';
 
     // Clique direito é o toque longo do desktop: abre o nome/Advanced do banco,
     // mas continua sem transformar o próprio banco em destino de Learn CC.
@@ -1429,7 +1437,7 @@ try {
     player.onRootContextMenu({ target: bankButton('B'), preventDefault() {} });
     window.document.querySelector('[data-modal-action="open-bank-advanced"]').click();
     assert.deepEqual([...window.document.querySelectorAll('[data-bank-fader-mode]')].map(button => button.textContent.trim()),
-      ['Default', 'Master', 'Bank'], 'Advanced oferece apenas Default, Master e Bank');
+      ['Default', 'Master', 'Remap 1', 'Remap 2'], 'Advanced oferece os quatro modos dos faders');
     window.document.querySelector('[data-bank-fader-mode="master"]').click();
     assert.equal(player.bankStates.get('B').faderMode, 'master');
     player.closeModal();
@@ -1443,7 +1451,7 @@ try {
     window.document.querySelector('[data-bank-fader-mode="bank2"]').click();
     player.closeModal();
     assert.equal(player.bankStates.get('B').faderMode, 'bank2');
-    assert.equal(bankButton('B').dataset.bankModeLabel, 'Bank');
+    assert.equal(bankButton('B').dataset.bankModeLabel, 'Remap 1');
     player.faders.get(1).setValueDb(-22, true);
     const presetFiveVolume = player.bankStates.get('B').presets[4].modules[0].volumeDb;
     presetButton(5).click();
@@ -1519,8 +1527,42 @@ try {
   // do compressor mostrar mais abaixo.
   root.querySelector('[data-action="toggle-module"][data-module="1"]').click();
   player.openModal('module-eq', 1, master);
-  assert.equal(window.document.querySelector('[data-module-eq-rta]'), null,
-    'EQ permanece leve e sem RTA');
+  await new Promise(resolve => setTimeout(resolve, 70));
+  assert.match(window.document.querySelector('[data-module-eq-rta]').getAttribute('d'), / [\d.]+ 100\.0C/,
+    'o EQ desenha o espectro lido do motor na posição correspondente');
+  assert.match(window.document.querySelector('[data-module-eq-rta-input]').getAttribute('d'), / [\d.]+ 200\.0C/,
+    'o RTA mostra o sinal de entrada mesmo quando a saída da banda muda');
+  {
+    const plot = window.document.querySelector('[data-module-eq-plot]');
+    const point = plot.querySelector('[data-module-eq-band="2"]');
+    plot.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 240 });
+    const captured = new Set();
+    plot.setPointerCapture = id => captured.add(id);
+    plot.hasPointerCapture = id => captured.has(id);
+    plot.releasePointerCapture = id => captured.delete(id);
+    const fire = (target, type, id, x, y, pointerType = 'touch') => target.dispatchEvent(new window.PointerEvent(type,
+      { bubbles: true, cancelable: true, button: 0, pointerType, pointerId: id, clientX: x, clientY: y }));
+    const settings = () => player.getActivePresetState().modules[0].settings.eqBands[2];
+    const position = point.getAttribute('transform');
+    const before = Number(window.document.querySelector('[data-module-eq-q="2"]').value);
+    fire(point, 'pointerdown', 1, 310, 100);
+    fire(plot, 'pointerdown', 2, 460, 160);
+    fire(plot, 'pointermove', 2, 460, 125);
+    assert(settings().q > before);
+    const raised = settings().q;
+    fire(plot, 'pointermove', 2, 460, 180);
+    assert(settings().q < raised);
+    fire(plot, 'pointerup', 2, 460, 180);
+    fire(plot, 'pointermove', 1, 20, 20);
+    fire(plot, 'pointerup', 1, 20, 20);
+    assert.equal(point.getAttribute('transform'), position, 'ajustar Q só com o segundo dedo mantém a posição da banda');
+    fire(point, 'pointerdown', 3, 310, 100, 'mouse');
+    const mouseBefore = settings().q;
+    plot.dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -25 }));
+    assert(settings().q > mouseBefore);
+    fire(plot, 'pointerup', 3, 310, 100, 'mouse');
+    assert.equal(point.getAttribute('transform'), position);
+  }
   player.openModal('module-compressor', 1, master);
   await new Promise(resolve => setTimeout(resolve, 80));
   assert.equal(window.document.querySelector('[data-compressor-meter="input"] i b').style.height, '0%',
@@ -1579,10 +1621,17 @@ try {
   player.openModal('app-settings-audio', null, master);
   const metronomeRoute = window.document.querySelector('[data-setting="audio-route"][data-audio-bus="metronome"]');
   assert(metronomeRoute, 'Config › Áudio tem Saídas - Metrônomo');
-  const musicRoute = window.document.querySelector('[data-setting="music-route"]');
-  assert(musicRoute?.disabled, 'Saídas - Músicas aparece travada');
-  assert.equal(musicRoute.parentElement.querySelector('.app-select__toggle span').textContent, '1+2');
-  assert(musicRoute.parentElement.querySelector('[data-app-select-toggle]').disabled, 'o seletor de Músicas não abre');
+  const musicRoute = window.document.querySelector('[data-setting="audio-route"][data-audio-bus="music"]');
+  assert(musicRoute && !musicRoute.disabled, 'Settings permite escolher a saída da Playlist');
+  assert.equal(musicRoute.value, 'stereo:0', 'a Playlist começa no par 1+2');
+  assert(!musicRoute.parentElement.querySelector('[data-app-select-toggle]').disabled);
+  musicRoute.value = 'mono:0';
+  musicRoute.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.equal(player.trackTransport.outputRoute.start, 0);
+  assert.equal(player.trackTransport.outputRoute.count, 1, 'a saída mono é aplicada ao transporte');
+  assert.equal(player.createSavedPlayerState().audioRouting.music, 'mono:0', 'a saída da Playlist fica salva');
+  musicRoute.value = 'stereo:0';
+  musicRoute.dispatchEvent(new window.Event('change', { bubbles: true }));
   metronomeRoute.value = 'mono:1';
   metronomeRoute.dispatchEvent(new window.Event('change', { bubbles: true }));
   await new Promise(resolve => setTimeout(resolve, 10));
@@ -1619,9 +1668,8 @@ try {
   };
   const preset = player.getActivePresetState();
   preset.modules[0].category = 'user';
-  preset.modules[0].settingsMode = 'user';
+  preset.modules[0].timbreId = 'user:existing';
   preset.modules[0].settings.attackMs = 4321;
-  preset.modules[0].userSettings = JSON.parse(JSON.stringify(preset.modules[0].settings));
   // O módulo nasce desligado: liga primeiro, para o clique de baixo desligar
   // de verdade e testar o OFF chegando ao motor durante o carregamento.
   root.querySelector('[data-module="8"] .player-module__power-button').click();
@@ -1645,13 +1693,12 @@ try {
   releaseFirstFile(new window.Blob(['old']));
   await Promise.all([firstSelection, secondSelection]);
   assert.equal(preset.modules[0].timbreId, 'user:b', 'seleção antiga não desfaz a mais recente');
-  assert.equal(preset.modules[0].settingsMode, 'user', 'trocar timbre não volta um módulo já editado para Default');
-  assert.equal(preset.modules[0].settings.attackMs, 4321, 'trocar timbre preserva a configuração User ativa');
-  assert.equal(preset.modules[0].userSettings.attackMs, 4321, 'a memória de User também continua preservada');
+  assert.equal(preset.modules[0].settings.attackMs, 4321, 'trocar o SF2 preserva o ataque que o músico configurou');
   assert.equal(player.nativeLoadedTimbres[0], 'user:b');
   assert.equal(preset.modules[7].enabled, false, 'terminar o SF2 não reativa o módulo desligado');
   assert(calls.some(({ command, args }) => command === 'begin_sound_font_upload' && /^[a-f0-9]{64}$/.test(args.assetKey)),
     'arquivo nativo recebe uma chave estável para reutilizar o cache');
+  preset.modules[0].settings.attackMs = 4321; // Preset recall preserves later edits.
   const saved = JSON.parse(JSON.stringify(player.createSavedPlayerState()));
   player.openModal('module-trance-gate', 6, master);
   assert(window.document.querySelector('[data-trance-gate-editor]'));
@@ -1682,7 +1729,12 @@ try {
   assert.equal(gateConfig.length, 8);
   assert.equal(gateConfig.beatMultiplier, 1 / 3);
   assert.equal(gateConfig.depth, 0.5);
-  window.document.querySelector('[data-module-effect-power="trance-gate"]').click();
+  assert.equal(gateConfig.enabled, false, 'o Pulse dos timbres começa desligado');
+  const gatePower = window.document.querySelector('[data-module-effect-power="trance-gate"]');
+  gatePower.click();
+  await player.syncNativeEngine();
+  assert.equal(calls.filter(c => c.command === 'configure_trance_gate').at(-1).args.config.enabled, true);
+  gatePower.click();
   await player.syncNativeEngine();
   assert.equal(calls.filter(c => c.command === 'configure_trance_gate').at(-1).args.config.enabled, false);
   const gateBackup = JSON.parse(JSON.stringify(player.createSavedPlayerState()));
@@ -1690,6 +1742,20 @@ try {
   assert.equal(player.getActivePresetState().modules[5].settings.tranceGate.depth, 50,
     'Trance Gate settings persist in presets and backups');
   player.closeModal();
+  const legacy = JSON.parse(JSON.stringify(saved));
+  const legacyModules = legacy.banks[player.activeBank].presets[legacy.banks[player.activeBank].selectedPreset - 1].modules;
+  legacyModules[0].settingsMode = 'user';
+  legacyModules[0].userSettings = { ...legacyModules[0].settings, attackMs: 1730 };
+  legacyModules[1].settingsMode = 'default';
+  legacyModules[1].settings.attackMs = 325;
+  legacyModules[1].userSettings = { attackMs: 999 };
+  player.applySavedPlayerState(legacy);
+  assert.equal(player.getActivePresetState().modules[0].settings.attackMs, 4321, 'a restauração prioriza o ajuste ativo de User');
+  assert.equal(player.getActivePresetState().modules[1].settings.attackMs, 325, 'o antigo Default mantém o seu ajuste ativo');
+  delete legacyModules[0].settings;
+  player.applySavedPlayerState(legacy);
+  assert.equal(player.getActivePresetState().modules[0].settings.attackMs, 1730, 'aceita o backup antigo que só contém User');
+  player.applySavedPlayerState(saved);
   const savedSynth = saved.banks[player.activeBank].presets[player.bankStates.get(player.activeBank).selectedPreset - 1].modules[7];
   savedSynth.settings.velocityCurve = { ...savedSynth.settings.velocityCurve, fixedValue: 93 };
   player.applySavedPlayerState(saved);
@@ -1887,8 +1953,7 @@ try {
   // O snapshot de compatibilidade é uma camada temporária. Este Learn precisa
   // sobreviver intacto à ativação e à desativação do modo.
   player.ccMappings.set('preset:4', 70);
-  player.compatibilityMode = true;
-  player.midiInput.setCompatibilityMode(true);
+  player.compatibilityMode = 1;
   player.openModal('preset-name', 1, root.querySelector('.player-preset-button[data-preset="1"]'));
   const blockedPresetActions = window.document.querySelector('.preset-name-editor__cc-actions');
   assert(blockedPresetActions.classList.contains('is-compatibility-blocked'));
@@ -1904,19 +1969,35 @@ try {
   assert.equal(player.ccMappings.get('preset:4'), 70, 'o aviso não apaga o Learn que já estava salvo');
   window.document.querySelector('[data-modal-action="dismiss-compatibility-preset-block"]').click();
   player.closeModal();
-  const beforeBlockedCc7 = player.metronome.isRunning();
-  for (const controller of [0, 6, 7, 10, 16, 32, 100, 101]) {
-    player.ccMappings.set('metronome:toggle', controller);
-    player.midiInput.emitControlChange({ channel: 1, controller, inputId: 'test-midi', value: 127 });
-    assert.equal(player.metronome.isRunning(), beforeBlockedCc7,
-      `CC${controller} automático do teclado comum fica isolado no modo compatibilidade`);
+  const cc = (controller, value) => player.midiInput.emitControlChange({ channel: 1, controller, inputId: 'test-midi', value });
+  for (const compatibility of [0, 2, 1]) {
+    player.compatibilityMode = compatibility;
+    for (const controller of [7, 10]) {
+      player.ccMappings.delete('metronome:toggle');
+      const before = player.metronome.isRunning();
+      cc(controller, 0);
+      cc(controller, 127);
+      assert.equal(player.metronome.isRunning(), before, 'sem Learn, o CC não aciona o controle');
+
+      context(root.querySelector('.player-metronome-button'));
+      window.document.querySelector('[data-modal-action="learn-metronome-cc"]').click();
+      cc(controller, 55);
+      assert.equal(player.pendingCcController, controller, 'Learn exibe o número original');
+      window.document.querySelector('[data-modal-action="confirm-cc-learn"]').click();
+      assert.equal(player.ccMappings.get('metronome:toggle'), controller);
+      player.closeModal();
+      cc(controller, 0);
+      cc(controller, 127);
+      assert.notEqual(player.metronome.isRunning(), before, 'o CC mapeado aciona o destino escolhido');
+    }
   }
-  player.handleMidiControlChange({ channel: 1, controller: 7, inputId: 'test-midi', value: 127 });
-  assert.equal(player.metronome.isRunning(), beforeBlockedCc7, 'blocked CC7 cannot trigger UI mappings');
-  player.ccMappings.set('metronome:toggle', 64);
-  player.midiInput.emitControlChange({ channel: 1, controller: 64, inputId: 'test-midi', value: 127 });
-  assert.notEqual(player.metronome.isRunning(), beforeBlockedCc7,
-    'Sustain CC64 continua disponível para mapeamento no modo compatibilidade');
+  for (const controller of [0, 6, 16, 32, 64, 71, 72, 73, 74, 75, 93, 100, 101, 102]) {
+    const before = player.metronome.isRunning();
+    player.ccMappings.set('metronome:toggle', controller);
+    cc(controller, 0);
+    cc(controller, 127);
+    assert.notEqual(player.metronome.isRunning(), before, 'o CC original continua disponível para Learn');
+  }
   const beforeSuspendedPresetLearn = player.bankStates.get(player.activeBank).selectedPreset;
   player.midiInput.emitControlChange({ channel: 1, controller: 70, inputId: 'test-midi', value: 127 });
   assert.equal(player.bankStates.get(player.activeBank).selectedPreset, beforeSuspendedPresetLearn,
@@ -1924,13 +2005,18 @@ try {
   const beforeCompatibilityPreset = player.bankStates.get(player.activeBank).selectedPreset;
   player.midiInput.emitControlChange({ channel: 1, controller: 7, inputId: 'test-midi', value: 1 });
   assert.equal(player.bankStates.get(player.activeBank).selectedPreset, beforeCompatibilityPreset,
-    'blocked CC7 is not converted into synthetic preset controls');
+    'CC7 does not select a compatibility preset');
   player.ccMappings.set('metronome:toggle', 102);
   const beforeReverbControl = player.metronome.isRunning();
+  cc(102, 0);
+  cc(102, 127);
+  assert.notEqual(player.metronome.isRunning(), beforeReverbControl, 'CC102 físico aciona seu próprio Learn');
+  assert.equal(player.bankStates.get(player.activeBank).selectedPreset, beforeCompatibilityPreset);
+  const afterPhysicalCc = player.metronome.isRunning();
   player.midiInput.emitControlChange({ channel: 1, controller: 91, inputId: 'test-midi', value: 1 });
   assert.equal(player.bankStates.get(player.activeBank).selectedPreset, 1,
     'Reverb 1 seleciona automaticamente o Preset 1 do banco aberto');
-  assert.equal(player.metronome.isRunning(), beforeReverbControl,
+  assert.equal(player.metronome.isRunning(), afterPhysicalCc,
     'o snapshot temporário prevalece sobre Learn CC enquanto a compatibilidade está ativa');
   player.activateMappedPreset('B', 2);
   player.midiInput.emitControlChange({ channel: 1, controller: 91, inputId: 'test-midi', value: 16 });
@@ -1942,8 +2028,30 @@ try {
     'Reverb values above 16 do not create synthetic CC messages');
   assert.equal(player.ccMappings.get('preset:4'), 70,
     'ativar compatibilidade não sobrescreve o Learn CC salvo pelo usuário');
-  player.compatibilityMode = false;
-  player.midiInput.setCompatibilityMode(false);
+  {
+    const previousInputs = [...player.selectedMidiInputIds];
+    player.midiInput.setSelectedInputIds(['mx-port-1', 'another-input']);
+    const raw = (bytes, port = 'mx-port-1') => player.midiInput.processMidiMessage(Uint8Array.from(bytes), port);
+    const current = () => player.bankStates.get('B').selectedPreset;
+    raw([0xb0, 0, 63]); raw([0xb0, 32, 80]); raw([0xc0, 16]);
+    assert.equal(current(), 16, 'o modo 1 ignora as Performances');
+    player.compatibilityMode = 2;
+    for (let slot = 1; slot <= 16; slot++) {
+      raw([0xb0, 0, 63]); raw([0xb0, 32, 80]); raw([0xc0, 15 + slot]);
+      assert.equal(current(), slot, 'Performance ' + slot + ' no banco B');
+    }
+    raw([0xc1, 16]); raw([0xc0, 15]); raw([0xc0, 32]); raw([0xb0, 91, 1]);
+    raw([0xc0, 16], 'another-input'); raw([0xc0, 16], 'unselected');
+    raw([0xb0, 32, 81]); raw([0xc0, 16]);
+    assert.equal(current(), 16, 'canal, faixa, banco e origem são respeitados');
+    raw([0xb0, 32, 80]);
+    window.dispatchEvent(new window.CustomEvent('hookkeys:native-midi-program-change', {
+      detail: { channel: 1, inputId: 'mx-port-1', program: 28 },
+    }));
+    assert.equal(current(), 13, 'o evento da ponte nativa também seleciona o preset');
+    player.midiInput.setSelectedInputIds(previousInputs);
+  }
+  player.compatibilityMode = 0;
   player.midiInput.emitControlChange({ channel: 1, controller: 70, inputId: 'test-midi', value: 0 });
   player.midiInput.emitControlChange({ channel: 1, controller: 70, inputId: 'test-midi', value: 127 });
   assert.equal(player.bankStates.get('B').selectedPreset, 4,
@@ -1986,7 +2094,7 @@ try {
   const reads = calls.filter(c => c.command === 'module_meter_levels').length;
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(calls.filter(c => c.command === 'module_meter_levels').length, reads, 'meter polling stops on destroy');
-  console.log('PLAYER_STARTUP_OK: startup MIDI gate, SF2/OFF, defaults, layout, metronome/BPM Learn, enlarged knobs, isolated preset transitions and CC7 compatibility block');
+  console.log('PLAYER_STARTUP_OK: startup MIDI gate, SF2/OFF, defaults, layout, metronome/BPM Learn, enlarged knobs, isolated preset transitions and direct MIDI CC learning');
 } finally {
   await window.happyDOM.abort();
 }

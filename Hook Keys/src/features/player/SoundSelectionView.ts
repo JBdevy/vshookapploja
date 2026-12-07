@@ -1,6 +1,8 @@
 import type { SoundCatalogCategory } from '../sound-library/SoundCatalog';
 import type { SoundCategoryId } from '../sound-library/SoundCategories';
 
+export const USER_SOUNDFONT_COLOR = '#7254bb';
+
 function soundButtonStyle(color: string): string {
   return `--sound-button-color:${color}`;
 }
@@ -35,9 +37,9 @@ export function createSoundSelectionMarkup(
   return `
     <section class="sound-browser" aria-label="Categorias de timbres">
       <nav class="sound-browser__categories" aria-label="Categorias">
-        <button class="sound-category-button${activeCategory === 'user' ? ' is-selected' : ''}" type="button" data-sound-category="user" aria-pressed="${activeCategory === 'user'}">User</button>
+        <button class="sound-category-button${activeCategory === 'user' ? ' is-selected' : ''}" type="button" data-sound-category="user" style="${soundButtonStyle(USER_SOUNDFONT_COLOR)}" aria-pressed="${activeCategory === 'user'}">User</button>
         <span class="sound-category-divider" aria-hidden="true"></span>
-        ${categoryButtons || '<p class="sound-browser__empty">Conecte-se à internet para carregar as categorias.</p>'}
+        ${categoryButtons || '<p class="sound-browser__empty">Nenhuma categoria de fábrica disponível para este módulo.</p>'}
       </nav>
       <div class="sound-browser__content">
         ${activeCategory ? createSoundCategoryContentMarkup(activeCategory, categories, useTabletKeyboard, installedSoundIds, selectedTimbreId, seenSoundIds) : createEmptyCatalogMarkup()}

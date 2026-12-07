@@ -1,4 +1,5 @@
 #include "hook_keys/NativeEngineRuntime.hpp"
+#include "AndroidTrackDecoder.hpp"
 
 #include <aaudio/AAudio.h>
 #include <android/log.h>
@@ -14,6 +15,7 @@
 #include <chrono>
 #include <cstdio>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -157,7 +159,7 @@ public:
       std::scoped_lock lock(controlMutex_);
       engine = runtime_;
     }
-    return engine != nullptr && engine->loadOrganVoice(drawbarIndex, path);
+    return engine != nullptr && engine->registerOrganVoice(drawbarIndex, path);
   }
 
   bool loadPadBank(std::size_t bankIndex, const char* path) noexcept {
@@ -232,6 +234,65 @@ public:
     return runtime ? runtime->consumeMasterPeaks() : std::array<float, 2>{};
   }
 
+  double loadTrack(int id, const std::string& path) {
+    if (id <= 0) return -1;
+    std::shared_ptr<hook_keys::NativeEngineRuntime> engine;
+    {
+      std::scoped_lock lock(controlMutex_);
+      engine = runtime_;
+    }
+    if (!engine) return -1;
+    auto& player = engine->tracks();
+    auto decoder = openAndroidTrack(path, player.sampleRate());
+    if (!decoder) return -1;
+    const double seconds = static_cast<double>(decoder->frameCount()) / player.sampleRate();
+    std::scoped_lock lock(controlMutex_);
+    return engine == runtime_ && player.load(id, std::move(decoder)) ? seconds : -1;
+  }
+
+  bool controlTrack(int id, const std::string& action, double seconds, bool flag, float rate, bool sync) {
+    std::scoped_lock lock(controlMutex_);
+    if (!runtime_ || id <= 0) return false;
+    auto& player = runtime_->tracks();
+    if (action == "unload") { player.unload(id); return true; }
+    if (!player.hasSource(id)) return false;
+    if (action == "play") return player.play(id, sync);
+    if (action == "seek") {
+      const auto frames = std::clamp(std::isfinite(seconds) ? seconds * player.sampleRate() : 0.0,
+          0.0, static_cast<double>(player.frameCount(id)));
+      return player.seek(id, static_cast<uint64_t>(std::llround(frames)));
+    }
+    if (action == "pause") player.pause(id);
+    else if (action == "loop") player.setLoop(id, flag);
+    else if (action == "rate") player.setPlaybackRate(id, rate);
+    else if (action == "right-mono") player.setRightChannelOnly(flag);
+    else return false;
+    return true;
+  }
+
+  std::array<double, 4> trackStatus() {
+    std::scoped_lock lock(controlMutex_);
+    if (!runtime_) return {};
+    auto& player = runtime_->tracks();
+    const auto s = player.status();
+    return {static_cast<double>(s.activeId), s.playing ? 1.0 : 0.0, s.ended ? 1.0 : 0.0,
+        static_cast<double>(s.positionFrames) / player.sampleRate()};
+  }
+
+  bool setTrackOutput(int start, int count, float db, bool enabled) {
+    std::scoped_lock lock(controlMutex_);
+    if (!runtime_) return false;
+    auto& player = runtime_->tracks();
+    player.setOutput(static_cast<uint8_t>(std::clamp(start, 0, 31)), count == 1 ? 1 : 2);
+    player.setGainDb(db, enabled);
+    return true;
+  }
+
+  int outputChannels() {
+    std::scoped_lock lock(controlMutex_);
+    return streamReady_.load(std::memory_order_acquire) ? static_cast<int>(channelCount_) : 0;
+  }
+
   std::array<float, 2> consumeTrackPeaks() noexcept {
     std::shared_ptr<hook_keys::NativeEngineRuntime> runtime;
     {
@@ -260,6 +321,17 @@ public:
       runtime = runtime_;
     }
     return runtime ? runtime->consumePadPeaks() : std::array<float, 2>{};
+  }
+
+  std::optional<hook_keys::EqSpectrum::Levels> readEqSpectrum(int module) {
+    std::shared_ptr<hook_keys::NativeEngineRuntime> runtime;
+    {
+      std::unique_lock lock(controlMutex_, std::try_to_lock);
+      if (!lock.owns_lock()) return {};
+      runtime = runtime_;
+    }
+    if (!runtime) return std::nullopt;
+    return runtime->readEqSpectrum(module);
   }
 
   hook_keys::HookKeysEngine::ModuleAnalysis consumeModuleAnalysis(
@@ -484,6 +556,12 @@ public:
     if (auto* runtime = activeRuntime_.load(std::memory_order_acquire)) runtime->setCompatibilityMode(enabled);
   }
 
+  void setPresetBankSounds(std::vector<std::string> paths, bool usesOrgan) {
+    std::shared_ptr<hook_keys::NativeEngineRuntime> engine;
+    { std::scoped_lock lock(controlMutex_); engine = runtime_; }
+    if (engine) engine->setPresetBankSounds(std::move(paths), usesOrgan);
+  }
+
   void setSeamlessPresetSwitching(bool enabled) noexcept {
     if (auto* runtime = activeRuntime_.load(std::memory_order_acquire)) runtime->setSeamlessPresetSwitching(enabled);
   }
@@ -506,47 +584,9 @@ public:
     return runtime->setTranceGate(moduleIndex, config);
   }
 
-  bool configureSynth(
-      int oscillator1, int oscillator2, int oscillator3, bool oscillator1Enabled,
-      bool oscillator2Enabled, bool oscillator3Enabled, int voiceMode, int lfoTarget,
-      float oscillator1Volume, float oscillator2Volume, float oscillator3Volume,
-      float oscillator1DetuneCents, float oscillator2DetuneCents, float oscillator3DetuneCents,
-      float attackMs, float holdMs,
-      float decayMs, float sustain, float releaseMs, float filterCutoffHz,
-      float filterResonance, float filterEnvelope, float lfoRateHz,
-      float lfoDepth, float glideMs, int oscillator1Octave, int oscillator2Octave, int oscillator3Octave) noexcept {
+  bool configureSynth(const hook_keys::CatSynthSettings& config) noexcept {
     auto* runtime = activeRuntime_.load(std::memory_order_acquire);
-    if (runtime == nullptr) return false;
-    hook_keys::AnalogSynthConfig config;
-    config.oscillator1 = static_cast<std::uint8_t>(std::clamp(oscillator1, 0, 3));
-    config.oscillator2 = static_cast<std::uint8_t>(std::clamp(oscillator2, 0, 3));
-    config.oscillator3 = static_cast<std::uint8_t>(std::clamp(oscillator3, 0, 3));
-    config.oscillator1Enabled = oscillator1Enabled;
-    config.oscillator2Enabled = oscillator2Enabled;
-    config.oscillator3Enabled = oscillator3Enabled;
-    config.voiceMode = static_cast<std::uint8_t>(std::clamp(voiceMode, 0, 2));
-    config.lfoTarget = static_cast<std::uint8_t>(std::clamp(lfoTarget, 0, 2));
-    config.oscillator1Volume = oscillator1Volume;
-    config.oscillator2Volume = oscillator2Volume;
-    config.oscillator3Volume = oscillator3Volume;
-    config.oscillator1DetuneCents = oscillator1DetuneCents;
-    config.oscillator2DetuneCents = oscillator2DetuneCents;
-    config.oscillator3DetuneCents = oscillator3DetuneCents;
-    config.attackMs = attackMs;
-    config.holdMs = holdMs;
-    config.decayMs = decayMs;
-    config.sustain = sustain;
-    config.releaseMs = releaseMs;
-    config.filterCutoffHz = filterCutoffHz;
-    config.filterResonance = filterResonance;
-    config.filterEnvelope = filterEnvelope;
-    config.lfoRateHz = lfoRateHz;
-    config.lfoDepth = lfoDepth;
-    config.glideMs = glideMs;
-    config.oscillator1Octave = static_cast<std::int8_t>(std::clamp(oscillator1Octave, -3, 3));
-    config.oscillator2Octave = static_cast<std::int8_t>(std::clamp(oscillator2Octave, -3, 3));
-    config.oscillator3Octave = static_cast<std::int8_t>(std::clamp(oscillator3Octave, -3, 3));
-    return runtime->setSynthConfig(config);
+    return runtime && runtime->setSynthConfig(config);
   }
 
   bool setTempo(float bpm) noexcept {
@@ -762,6 +802,36 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeAudioOutputReady(JNIE
   return gEngine.audioOutputReady() ? JNI_TRUE : JNI_FALSE;
 }
 
+extern "C" JNIEXPORT jdouble JNICALL
+Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeLoadTrack(JNIEnv* env, jclass, jint id, jstring path) {
+  return gEngine.loadTrack(id, javaString(env, path));
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeControlTrack(JNIEnv* env, jclass, jint id,
+    jstring action, jdouble seconds, jboolean flag, jfloat rate, jboolean sync) {
+  return gEngine.controlTrack(id, javaString(env, action), seconds, flag, rate, sync);
+}
+
+extern "C" JNIEXPORT jdoubleArray JNICALL
+Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeTrackStatus(JNIEnv* env, jclass) {
+  const auto status = gEngine.trackStatus();
+  const auto result = env->NewDoubleArray(status.size());
+  if (result) env->SetDoubleArrayRegion(result, 0, status.size(), status.data());
+  return result;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetTrackOutput(JNIEnv*, jclass,
+    jint start, jint count, jfloat db, jboolean enabled) {
+  return gEngine.setTrackOutput(start, count, db, enabled);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeOutputChannels(JNIEnv*, jclass) {
+  return gEngine.outputChannels();
+}
+
 extern "C" JNIEXPORT jfloatArray JNICALL
 Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeModuleMeterLevels(JNIEnv* env, jclass) {
   const auto peaks = gEngine.consumeModulePeaks();
@@ -783,6 +853,17 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeModuleMeterLevels(JNI
         static_cast<jsize>(peaks.size() + master.size() + tracks.size() + click.size()),
         static_cast<jsize>(pads.size()), pads.data());
   }
+  return result;
+}
+
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeEqSpectrum(
+    JNIEnv* env, jclass, jint moduleIndex) {
+  const auto levels = gEngine.readEqSpectrum(moduleIndex);
+  if (!levels) return env->NewFloatArray(0);
+  const auto count = static_cast<jsize>(levels->size());
+  auto result = env->NewFloatArray(count);
+  if (result) env->SetFloatArrayRegion(result, 0, count, levels->data());
   return result;
 }
 
@@ -960,6 +1041,18 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetCompatibilityMode(
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetPresetBankSounds(
+    JNIEnv* env, jclass, jobjectArray names, jboolean organ) {
+  std::vector<std::string> paths;
+  for (jsize i = 0; i < env->GetArrayLength(names); ++i) {
+    auto name = static_cast<jstring>(env->GetObjectArrayElement(names, i));
+    paths.push_back(javaString(env, name));
+    env->DeleteLocalRef(name);
+  }
+  gEngine.setPresetBankSounds(std::move(paths), organ == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetSeamlessPresetSwitching(JNIEnv*, jclass, jboolean enabled) {
   gEngine.setSeamlessPresetSwitching(enabled == JNI_TRUE);
 }
@@ -1087,22 +1180,13 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureModuleModula
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureSynth(
-    JNIEnv*, jclass, jint oscillator1, jint oscillator2, jint oscillator3, jboolean oscillator1Enabled,
-    jboolean oscillator2Enabled, jboolean oscillator3Enabled, jint voiceMode, jint lfoTarget,
-    jfloat oscillator1Volume, jfloat oscillator2Volume, jfloat oscillator3Volume,
-    jfloat oscillator1DetuneCents, jfloat oscillator2DetuneCents, jfloat oscillator3DetuneCents, jfloat attackMs,
-    jfloat holdMs, jfloat decayMs, jfloat sustain, jfloat releaseMs,
-    jfloat filterCutoffHz, jfloat filterResonance, jfloat filterEnvelope,
-    jfloat lfoRateHz, jfloat lfoDepth, jfloat glideMs, jint oscillator1Octave, jint oscillator2Octave, jint oscillator3Octave) {
-  return gEngine.configureSynth(
-             oscillator1, oscillator2, oscillator3, oscillator1Enabled == JNI_TRUE,
-             oscillator2Enabled == JNI_TRUE, oscillator3Enabled == JNI_TRUE, voiceMode, lfoTarget, oscillator1Volume, oscillator2Volume, oscillator3Volume,
-             oscillator1DetuneCents, oscillator2DetuneCents, oscillator3DetuneCents,
-             attackMs, holdMs, decayMs, sustain, releaseMs,
-             filterCutoffHz, filterResonance, filterEnvelope, lfoRateHz,
-             lfoDepth, glideMs, oscillator1Octave, oscillator2Octave, oscillator3Octave)
-             ? JNI_TRUE
-             : JNI_FALSE;
+    JNIEnv* env, jclass, jfloatArray patch, jfloat holdMs) {
+  hook_keys::CatSynthSettings config;
+  if (!patch || env->GetArrayLength(patch) != static_cast<jsize>(config.patch.size())) return JNI_FALSE;
+  env->GetFloatArrayRegion(patch, 0, static_cast<jsize>(config.patch.size()), config.patch.data());
+  if (env->ExceptionCheck()) return JNI_FALSE;
+  config.holdMs = holdMs;
+  return gEngine.configureSynth(config) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

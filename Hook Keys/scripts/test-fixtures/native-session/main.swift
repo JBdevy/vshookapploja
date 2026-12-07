@@ -8,11 +8,87 @@ func rejects(_ body: () throws -> Void) {
     preconditionFailure("Invalid data was accepted")
 }
 
+for (legacy, mode) in [(true, BronzeCompatibilityMode.cc91), (false, .off)] {
+    let old = try JSONSerialization.data(withJSONObject: ["compatibility": legacy, "controls": [:], "notes": []] as [String: Any])
+    expect(try JSONDecoder().decode(BronzeMIDISettings.self, from: old).mode == mode, "existing compatibility preference")
+}
+for mode in BronzeCompatibilityMode.allCases {
+    var midi = BronzeMIDISettings()
+    midi.mode = mode
+    let encoded = try JSONEncoder().encode(midi)
+    expect(try JSONDecoder().decode(BronzeMIDISettings.self, from: encoded) == midi, "mode survives restart")
+}
+var mxBank = MX61PerformanceBank()
+mxBank.receive(controller: 0, value: 63)
+expect(mxBank.presetSlot(channel: 1, program: 16) == nil, "need both bank bytes")
+mxBank.receive(controller: 32, value: 80)
+for slot in 0..<16 {
+    expect(mxBank.presetSlot(channel: 1, program: 16 + slot) == slot, "MX61 Performance number")
+    for bank in 0..<BronzePlayerLayout.bankCount {
+        expect(BronzePlayerLayout.containsPreset(bank * 16 + slot), "sixteen available presets in every bank")
+    }
+}
+expect(BronzePlayerLayout.columns == 8, "two rows of eight")
+expect(mxBank.presetSlot(channel: 2, program: 16) == nil, "other MIDI channel")
+expect(mxBank.presetSlot(channel: 1, program: 15) == nil && mxBank.presetSlot(channel: 1, program: 32) == nil, "outside captured range")
+mxBank.receive(controller: 32, value: 81)
+expect(mxBank.presetSlot(channel: 1, program: 16) == nil, "other bank")
+
+for (index, voices) in [(0, 64), (1, 64), (2, 64), (3, 64), (6, 128), (7, 64)] {
+    expect(BronzeModuleSnapshot.defaults[index].performance?.polyphony == voices, "factory polyphony at module index \(index)")
+}
+var customVoices = BronzeModulePerformance.initial(0)
+customVoices.polyphony = 91
+expect(try JSONDecoder().decode(BronzeModulePerformance.self, from: JSONEncoder().encode(customVoices)).polyphony == 91,
+       "saved custom voice counts round-trip")
+var wheelOrgan = BronzeModulePerformance.initial(6)
+wheelOrgan.input = 1
+expect(wheelOrgan.rotarySpeed(forModulation: 63, from: 1) == 1, "CC1 below midpoint selects Slow")
+expect(wheelOrgan.rotarySpeed(forModulation: 64, from: 1) == 2, "CC1 at midpoint selects Fast")
+expect(wheelOrgan.rotarySpeed(forModulation: 127, from: 0) == nil, "another physical input is ignored")
+expect(wheelOrgan.rotarySpeed(forModulation: 127, from: 3) == 2, "virtual broadcast reaches the assigned Organ")
+wheelOrgan.input = -1
+expect(wheelOrgan.rotarySpeed(forModulation: 0, from: 0) == 1, "all inputs accepts any controller")
+wheelOrgan.modulation = false
+expect(wheelOrgan.rotarySpeed(forModulation: 127, from: 1) == nil, "modulation input disabled")
+wheelOrgan.modulation = true
+wheelOrgan.modulationMode = 2
+expect(wheelOrgan.rotarySpeed(forModulation: 127, from: 1) == nil, "Tremolo leaves the rotary selection alone")
+
 let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 defer { try? FileManager.default.removeItem(at: directory) }
 let store = BronzeSessionStore(directory: directory)
 expect(try store.load() == nil, "first launch is empty")
 var session = BronzeNativeSession()
+do {
+    var local = BronzeModuleSnapshot.defaults
+    local[0].fader = 0.65
+    let shared = Array(repeating: 0.32, count: local.count)
+    for mode in BronzeBankFaderMode.allCases {
+        let settings = BronzeBankFaders(mode: mode, volumes: shared)
+        let expectsShared = mode == .master || mode == .remap2
+        expect(settings.playbackModules(local).map(\.fader) == (expectsShared ? shared : local.map(\.fader)),
+               "independent volume policy for \(mode)")
+        expect(mode.usesPresetMappings == (mode == .remap1 || mode == .remap2), "Learn scope for \(mode)")
+    }
+    expect(BronzeBankFaderMode(rawValue: "bank2")?.label == "Remap 1", "existing Bank sessions")
+    var state = BronzeNativeSession()
+    var workspace = BronzeUserWorkspace()
+    workspace.bankFaders = [0: BronzeBankFaders(mode: .remap2, volumes: shared)]
+    state.workspace = workspace
+    for slot in 0...1 {
+        state.presets[slot].modules = local
+        state.presets[slot].faderMappings = ["fader:0": BronzeCCMapping(device: "Keys", channel: 1, controller: 80 + slot)]
+    }
+    try store.save(state)
+    let loaded = try store.load()!
+    let restored = loaded.workspace!.bankFaders![0]!
+    for slot in 0...1 {
+        expect(restored.mode == .remap2 && restored.playbackModules(loaded.presets[slot].modules!).map(\.fader) == shared,
+               "bank levels survive reopening")
+        expect(loaded.presets[slot].faderMappings?["fader:0"]?.controller == 80 + slot, "preset MIDI survives reopening")
+    }
+}
 var metronomeSession = BronzeNativeSession()
 metronomeSession.metronomeAccent = true
 metronomeSession.metronomeDoubleTime = true
@@ -61,7 +137,11 @@ for index in 0..<96 {
 }
 try store.save(session)
 let restored = try store.load()
-expect(restored == session, "all 96 slots and current settings round-trip exactly")
+// The mobile player keeps legacy slot data while selecting an available bank.
+session.bank = 0
+session.activePreset = nil
+session.loopID = nil
+expect(restored == session, "all 96 legacy slots survive with a playable bank and no legacy loop")
 let before = try Data(contentsOf: store.sessionURL)
 var arp = BronzeArpeggiator()
 arp.enabled = true
@@ -143,9 +223,9 @@ reverb.setDecay(0.65)
 expect(reverb.decays == [0.25, 0.5, 0.65, 1], "each IR has its own Decay")
 expect(reverb.mixes == session.modules[0].reverb.mixes, "Decay does not alter Mix")
 reverb.setDecay(.infinity)
-expect(reverb.decay == 0.65, "non-finite Decay is ignored")
+expect(reverb.decays[2] == 0.65, "non-finite legacy Decay is ignored")
 reverb.setDecay(0)
-expect(reverb.decay == 0.1, "shortest tail is ten percent")
+expect(reverb.decays[2] == 0.1 && reverb.decay == 1, "legacy Decay is preserved and the player uses the full impulse response")
 reverb.setDecay(2)
 expect(reverb.decay == 1, "longest tail preserves the original IR")
 invalid = session
@@ -155,9 +235,9 @@ invalid = session
 invalid.presets[95].modules?[6].reverb.decays[3] = .nan
 rejects { try store.save(invalid) }
 reverb.select(1)
-expect(reverb.mix == 0.34, "selecting Room 2 restores its own mix")
+expect(reverb.mix == 0.12, "Room and Hall changes preserve the currently audible mix")
 reverb.setMix(0.45)
-expect(reverb.mixes == [0.12, 0.45, 0.56, 0.78], "editing Mix changes only the selected IR")
+expect(reverb.mixes == [0.12, 0.45, 0.12, 0.78], "editing Mix changes only the selected IR")
 reverb.enabled = false
 reverb.enabled = true
 expect(reverb.mix == 0.45, "bypass retains all mixes")
@@ -276,31 +356,31 @@ pulse.division = 8
 rejects { try pulse.validate() }
 var synth = BronzeSynth()
 try synth.validate()
-synth.oscillators[0].shape = 3
-synth.oscillators[1].volume = 0
-synth.oscillators[2].octave = -3
-synth.oscillators[2].detune = -99
-synth.lfoTarget = 2
-synth.glide = 1100
+synth.catPatch[0] = 3
+synth.catPatch[5] = 0
+synth.catPatch[10] = -24
+synth.catPatch[11] = -99
+synth.catPatch[26] = 2
+synth.catPatch[30] = 0.6
 invalid = session
 invalid.modules[7].synth = synth
 let synthRoundTrip = try JSONDecoder().decode(BronzeNativeSession.self, from: JSONEncoder().encode(invalid))
 expect(synthRoundTrip.modules[7].synth == synth, "synth oscillators and modulation survive session encoding")
 invalid.modules[0].synth = synth
 rejects { try store.save(invalid) }
-for parameter in BronzeSynthParameter.allCases {
-    let spec = parameter.definition
+for (i, control) in BronzeCatSynthCatalog.shared.controls.enumerated() where control.choices == nil {
+    let spec = control.definition(default: synth.catPatch[i] * control.scale)
     for n in [0.0, 0.2, 0.5, 0.9, 1.0] {
         expect(abs(spec.normalized(spec.value(n)) - n) < 0.000001, "synth knob round-trips")
     }
 }
-synth.oscillators.removeLast()
+synth.catPatch.removeLast()
 rejects { try synth.validate() }
 synth = BronzeSynth()
-synth.cutoff = .infinity
+synth.catPatch[13] = .infinity
 rejects { try synth.validate() }
 synth = BronzeSynth()
-synth.oscillators[0].octave = 4
+synth.catPatch[10] = 25
 rejects { try synth.validate() }
 for kind in BronzeProcessorKind.allCases {
     let processor = BronzeProcessor(kind)
@@ -348,18 +428,41 @@ rejects { _ = try store.load() }
 expect(try String(contentsOf: store.sessionURL, encoding: .utf8) == "invalid-json", "corrupt original is not overwritten")
 let catalogPayload: [String: Any] = ["revision": 9, "categories": [
     ["id": "later", "name": "Later", "order": 2, "visibleModule": 8, "sounds": []],
-    ["id": "piano", "name": "Pianos", "order": 1, "visibleModule": NSNull(), "sounds": [
+    ["id": "piano", "name": "Pianos", "color": "#8338ec", "order": 1, "visibleModule": NSNull(), "sounds": [
         ["id": "grand", "name": "Grand", "sf2ObjectKey": "sounds/grand.sf2", "order": 2, "byteSize": 700000],
         ["id": "bright", "name": "Bright", "sf2ObjectKey": "", "sf2Url": "https://example.com/bright.sf2", "order": 1,
          "assetVersion": 3, "sha256": String(repeating: "AB", count: 32)],
-        ["id": "soft", "name": "Soft", "sf2ObjectKey": "sounds/soft.sf2", "order": 1]
+        ["id": "soft", "name": "Soft", "color": "#564301", "sf2ObjectKey": "sounds/soft.sf2", "order": 1]
     ]]
 ]]
 func parseCatalogFixture(_ object: [String: Any]) throws -> [BronzeCatalogCategory] {
     try BronzeNativeCatalog.parse(JSONSerialization.data(withJSONObject: object))
 }
+let instrumentFile = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("InstrumentCatalog.json")
+let instrumentLibrary = try BronzeNativeCatalog.parse(Data(contentsOf: instrumentFile))
+let drums = instrumentLibrary.first { $0.name == "Drum" }!
+expect(!drums.sounds.isEmpty && drums.sounds.allSatisfy { $0.isDrum && $0.nativeDefaults(moduleIndex: 0).envelope.releaseMs == 25_000 }, "every drum kit inherits the maximum envelope release")
+expect(instrumentLibrary.filter { $0.id != drums.id }.allSatisfy { $0.sounds.allSatisfy { !$0.isDrum } }, "other instruments preserve module settings")
+let bundledData = try JSONSerialization.jsonObject(with: Data(contentsOf: instrumentFile)) as! [String: Any]
+let bundledCategories = bundledData["categories"] as! [[String: Any]]
+for category in bundledCategories {
+    let expectedIDs = Set((category["sounds"] as! [[String: Any]]).compactMap { $0["id"] as? String })
+    let actual = instrumentLibrary.first { $0.id == category["id"] as? String }
+    expect(actual != nil && Set(actual!.sounds.map(\.id)) == expectedIDs, "every bundled sound is available offline")
+}
+var kitEnvelope = BronzeEnvelope(attackMs: 123, releaseMs: 810)
+kitEnvelope.selectSound(drum: true)
+expect(kitEnvelope.releaseMs == 25_000 && kitEnvelope.attackMs == 123, "selecting a kit changes only release")
+kitEnvelope.releaseMs = 456
+var savedKit = try JSONDecoder().decode(BronzeEnvelope.self, from: JSONEncoder().encode(kitEnvelope))
+expect(savedKit.releaseMs == 456, "reopening a saved kit preserves edited release")
+savedKit.selectSound(drum: true)
+expect(savedKit.releaseMs == 25_000, "the next kit starts at maximum")
+savedKit.selectSound(drum: false)
+expect(savedKit.releaseMs == 810 && savedKit.releaseBeforeDrumMs == nil, "leaving drums restores the module release")
 let catalog = try parseCatalogFixture(catalogPayload)
 expect(catalog.map(\.id) == ["piano", "later"], "category order follows backend")
+expect(catalog[0].color == 0x8338ec && catalog[0].sounds.allSatisfy { $0.color == catalog[0].color }, "category color overrides missing or stale sound colors")
 expect(catalog[0].sounds.map(\.id) == ["bright", "soft", "grand"], "sound order is stable for ties")
 expect(catalog[0].visibleModule == nil && catalog[1].visibleModule == 8, "module visibility follows backend schema")
 expect(catalog[0].sounds[0].objectKey == "https://example.com/bright.sf2", "empty object key falls back to URL")
@@ -371,6 +474,12 @@ let catalogInstall = BronzeCatalogInstall(version: 9, objectKey: installedCatalo
 expect(catalogInstall.matches(installedCatalogSound), "matching installed asset does not need download")
 expect(!BronzeCatalogInstall(version: 8, objectKey: installedCatalogSound.objectKey).matches(installedCatalogSound), "updated version needs download")
 expect(!BronzeCatalogInstall(version: 9, objectKey: "other.sf2").matches(installedCatalogSound), "replaced object needs download")
+var movedSound = installedCatalogSound
+movedSound.legacyObjectKey = "library/17-Others/Synth Hit.sf2"
+let previousInstall = BronzeCatalogInstall(version: movedSound.version, objectKey: "library/17-Others/Synth Hit.sf2")
+expect(previousInstall.matches(movedSound), "a previously downloaded timbre survives its move to Synth")
+expect(!BronzeCatalogInstall(version: movedSound.version - 1, objectKey: previousInstall.objectKey).matches(movedSound),
+       "a moved timbre still checks the installed asset version")
 let oneSound: [String: Any] = ["id": "one", "name": "One", "sf2ObjectKey": "one.sf2"]
 func catalogWithSounds(_ sounds: [[String: Any]]) -> [String: Any] {
     ["categories": [["id": "piano", "name": "Piano", "sounds": sounds]]]
@@ -422,7 +531,9 @@ for badKey in ["../escape.wav", UUID().uuidString + "/../../escape.wav", UUID().
 var workspaceSession = session
 workspaceSession.workspace = workspace
 try store.save(workspaceSession)
-expect(try store.load() == workspaceSession, "workspace and session round-trip without Apple-only frameworks")
+workspace.playlists[0].isLoop = false
+workspaceSession.workspace = workspace
+expect(try store.load() == workspaceSession, "loading legacy loop playlists preserves tracks, selection and effects")
 print("NATIVE_SESSION_OK: presets, playlists, FX, relative assets and invalid session rejection")
 
 // CryptoKit is provided by the Apple SDK. The Android/Linux job still executes
@@ -494,7 +605,9 @@ var invalidRotary = BronzeOrganRotary(); invalidRotary.depth = .nan
 rejects { try invalidRotary.validate() }
 invalidRotary = BronzeOrganRotary(); invalidRotary.speed = 3
 rejects { try invalidRotary.validate() }
-expect(try JSONDecoder().decode(BronzeNativeSession.self, from: JSONEncoder().encode(session)).organRotary == nil,
+var legacyRotarySession = session
+legacyRotarySession.organRotary = nil
+expect(try JSONDecoder().decode(BronzeNativeSession.self, from: JSONEncoder().encode(legacyRotarySession)).organRotary == nil,
        "older sessions keep their original Rotary defaults")
 
 let flatBand = BronzeEQBand()
@@ -547,6 +660,106 @@ let catalogParameters = defaultSound.nativeDefaults(moduleIndex: 0)
 expect(catalogParameters.envelope.attackMs == 12 && catalogParameters.envelope.releaseMs == 900, "catalog/category/sound defaults merge")
 expect(!catalogParameters.reverb.enabled && catalogParameters.reverb.mix == 0.35, "nested defaults merge without discarding siblings")
 try catalogParameters.validate(index: 0)
+
+func librarySounds(_ name: String) -> [BronzeCatalogSound] {
+    instrumentLibrary.first { $0.name == name }!.sounds
+}
+func expectLibraryDefaults(_ category: String, _ expected: BronzeModuleSettings) throws {
+    let sounds = librarySounds(category)
+    expect(!sounds.isEmpty && sounds.allSatisfy { $0.moduleDefaults(moduleIndex: 0) == expected },
+           "\(category) gives each instrument the requested factory settings")
+    try expected.validate(index: 0)
+}
+let grandPianoDefaults = librarySounds("Grand Piano").first!.moduleDefaults(moduleIndex: 0)!
+expect(grandPianoDefaults.envelope.releaseMs == 300 && grandPianoDefaults.tone?[.gain] == 6
+       && grandPianoDefaults.tone?.velocityEnabled == true, "Grand Piano retains its captured settings")
+for category in ["Grand Piano", "Upright", "Eletric", "GM", "Lite"] {
+    try expectLibraryDefaults(category, grandPianoDefaults)
+}
+var keyboardDefaults = grandPianoDefaults
+keyboardDefaults.envelope.releaseMs = 140
+try expectLibraryDefaults("Keyboard", keyboardDefaults)
+var stringsDefaults = keyboardDefaults
+stringsDefaults.tone?.velocityEnabled = false
+for category in ["Strings", "Guitar", "Bass", "Synth", "Synth Pad"] {
+    try expectLibraryDefaults(category, stringsDefaults)
+}
+let organDefaults = librarySounds("Organ").first!.moduleDefaults(moduleIndex: 0)!
+expect(organDefaults.envelope.releaseMs == 140 && organDefaults.performance?.noSens == true,
+       "organ SoundFonts use 140 ms and No Sens")
+try expectLibraryDefaults("Organ", organDefaults)
+
+var leadDefaults = stringsDefaults
+leadDefaults.envelope.releaseMs = 50
+leadDefaults.performance?.modulationMode = 1
+leadDefaults.performance?.modulationRate = 7.05
+leadDefaults.performance?.noSens = true
+leadDefaults.performance?.glideMs = 8
+try expectLibraryDefaults("Lead", leadDefaults)
+var accordeonDefaults = leadDefaults
+accordeonDefaults.performance?.modulationMode = 2
+accordeonDefaults.performance?.noSens = false
+accordeonDefaults.performance?.glideMs = 0
+try expectLibraryDefaults("Acordeon", accordeonDefaults)
+var brassDefaults = accordeonDefaults
+brassDefaults.envelope.releaseMs = 100
+brassDefaults.performance?.modulationMode = 0
+brassDefaults.performance?.noSens = true
+brassDefaults.reverb.enabled = true
+brassDefaults.reverb.impulse = 1
+brassDefaults.reverb.setMix(0.09)
+try expectLibraryDefaults("Brass", brassDefaults)
+var malletsDefaults = brassDefaults
+malletsDefaults.performance?.noSens = false
+try expectLibraryDefaults("Mallets", malletsDefaults)
+try expectLibraryDefaults("Arpeggiator", malletsDefaults)
+var brassHall = brassDefaults.reverb
+brassHall.select(2)
+expect(brassHall.mix == 0.09, "changing Brass to another room retains 9% Mix")
+
+let kitDefaults = librarySounds("Drum").first!.moduleDefaults(moduleIndex: 0)!
+try expectLibraryDefaults("Drum", kitDefaults)
+expect(kitDefaults.envelope.releaseMs == BronzeEnvelope.maximumReleaseMs && kitDefaults.performance?.noSens == false
+       && kitDefaults.tone?.velocityEnabled == false && kitDefaults.tone?.envelopeEnabled == false,
+       "Drum starts with the maximum Release and velocity sensitivity enabled")
+expect(!kitDefaults.equalizer.enabled && !kitDefaults.delay.enabled && kitDefaults.pulse?.enabled == false
+       && kitDefaults.arpeggiator?.enabled == false && kitDefaults.soundEffects?[.compressor].enabled == false
+       && kitDefaults.soundEffects?[.chorus].enabled == false && kitDefaults.soundEffects?[.vibes].enabled == false
+       && kitDefaults.reverb.enabled && kitDefaults.reverb.impulse == 1 && kitDefaults.reverb.mix == 0.09,
+       "Room 2 at 9% is the only Drum effect enabled in the factory settings")
+
+var emptyLibraryModule = BronzeModuleSnapshot.defaults[0]
+emptyLibraryModule.fader = BronzeModuleGain.value(decibels: -9)
+emptyLibraryModule.performance?.input = 1
+emptyLibraryModule.performance?.outputStart = 4
+emptyLibraryModule.performance?.outputUsesDefault = false
+emptyLibraryModule.performance?.sustain = false
+let leadSound = librarySounds("Lead").first!
+let selectedLead = emptyLibraryModule.selectingLibrarySound(key: "lead.sf2", sound: leadSound, previousSound: nil, moduleIndex: 0)
+expect(selectedLead.envelope == leadDefaults.envelope && selectedLead.tone == leadDefaults.tone
+       && selectedLead.performance?.modulationRate == 7.05 && selectedLead.performance?.glideMs == 8,
+       "the first library assignment uses Lead settings")
+expect(selectedLead.fader == emptyLibraryModule.fader && selectedLead.performance?.input == 1
+       && selectedLead.performance?.outputStart == 4 && selectedLead.performance?.outputUsesDefault == false
+       && selectedLead.performance?.sustain == false, "the factory tone preserves the strip setup")
+var editedLibraryModule = selectedLead
+editedLibraryModule.envelope.releaseMs = 780
+editedLibraryModule.performance?.glideMs = 24
+let sameCategory = editedLibraryModule.selectingLibrarySound(
+    key: "another-lead.sf2", sound: librarySounds("Lead")[1], previousSound: leadSound, moduleIndex: 0)
+expect(sameCategory.envelope.releaseMs == 780 && sameCategory.performance?.glideMs == 24,
+       "loading another SoundFont in the same category preserves the player's editing")
+let accordeonSound = librarySounds("Acordeon")[0]
+let differentCategory = editedLibraryModule.selectingLibrarySound(
+    key: "accordeon.sf2", sound: accordeonSound, previousSound: leadSound, moduleIndex: 0)
+expect(differentCategory.envelope.releaseMs == 50 && differentCategory.performance?.glideMs == 0
+       && differentCategory.performance?.modulationMode == 2 && differentCategory.performance?.noSens == false
+       && differentCategory.fader == editedLibraryModule.fader && differentCategory.performance?.input == 1,
+       "changing categories loads factory parameters and keeps the module routing and fader")
+let returnedCategory = differentCategory.selectingLibrarySound(
+    key: "lead.sf2", sound: leadSound, previousSound: accordeonSound, moduleIndex: 0)
+expect(returnedCategory.envelope.releaseMs == 50 && returnedCategory.performance?.glideMs == 8,
+       "a category visited earlier gets factory settings again when entered from a different category")
 print("NATIVE_CATALOG_DEFAULTS_OK")
 
 // Velocity editor memories remain optional for older sessions and validate independently.
@@ -567,14 +780,83 @@ for channels in [1, 2, 3, 8, 32] {
     expect(routes.filter { $0.count == 2 }.count == channels / 2, "only connected stereo pairs are selectable")
     expect(routes.allSatisfy { $0.start >= 0 && $0.start + $0.count <= channels }, "no route exceeds connected channels")
 }
-for index in 0..<5 {
+let catLibrary = BronzeCatSynthCatalog.shared
+expect(catLibrary.presets.count == 8 && catLibrary.controls.count == 34, "bundled CatSynth factory bank and parameter definitions are available")
+for (index, preset) in catLibrary.presets.enumerated() {
     let factory = BronzeSynthPreset.factory(index)!
     try factory.sound!.validate(); try factory.envelope.validate()
-    expect(factory.sound!.oscillators.count == 3, "factory synth retains three oscillators")
+    expect(factory.name == preset.name && factory.sound?.catPatch == preset.values, "factory values and names match the catalog")
 }
-expect(BronzeSynthPreset.factory(5) == nil, "only five factory slots")
-expect(BronzeSynthPreset.factory(2)!.sound!.mode == 2, "third synth factory preset uses legato")
-expect(BronzeSynthPreset.factory(4)!.sound!.oscillators[1].enabled == false, "fifth factory preset disables second oscillator")
+expect(BronzeSynthPreset.factory(8) == nil, "factory bank has eight patches")
+let firstSynth = BronzeSynth()
+expect(firstSynth == BronzeSynthPreset.factory(0)?.sound && firstSynth.holdMs == 15000 && firstSynth.catPatch[33] == 1, "first launch uses the saved mono preset, including Hold")
+let stockSlots = BronzeUserWorkspace().synthPresets
+expect(stockSlots[0].color == 3 && stockSlots[0].displayName(at: 0) == "Sine moog", "factory button recalls the chosen identity")
+let namedPatch = BronzeSynthPreset(name: "Minha corda", sound: firstSynth, color: 5)
+expect(namedPatch.displayName(at: 2) == "Minha corda", "saved names and sounds take precedence over the factory bank")
+do {
+    let store = BronzeSessionStore(directory: directory.appendingPathComponent("single-synth-preset"))
+    var session = BronzeNativeSession()
+    var workspace = BronzeUserWorkspace()
+    var sound = stockSlots[1].sound!
+    sound.catPatch[13] = 2840
+    sound.catPatch[21] = 0.71
+    sound.holdMs = 1234
+    workspace.activeSynthPreset = 1
+    workspace.saveSynthPreset(at: 1, name: "Meu baixo", color: 7, currentSound: sound)
+    workspace.saveSynthPreset(at: 2, name: "Minha corda", color: 2, currentSound: sound)
+    expect(workspace.synthPresets[2].sound == stockSlots[2].sound && workspace.activeSynthPreset == 1,
+           "renaming an inactive slot preserves its sound and the current selection")
+    session.workspace = workspace
+    try store.save(session)
+    workspace = try store.load()!.workspace!
+    expect(workspace.synthPresets[1] == BronzeSynthPreset(name: "Meu baixo", sound: sound, envelope: sound.envelope, color: 7),
+           "Save on the selected slot persists its actual parameters, Hold, name and color")
+    var untouched = workspace.synthPresets
+    untouched[1] = stockSlots[1]
+    workspace.activeSynthPreset = 2
+    expect(workspace.restoreFactorySynthPreset(at: 1) == stockSlots[1].sound && workspace.activeSynthPreset == 2,
+           "a reset confirmation stays attached to its original slot after a selection change")
+    expect(workspace.synthPresets == untouched, "reset restores sound, envelope, name and color only on the confirmed slot")
+    workspace.saveSynthPreset(at: 4, name: "Cópia", color: 5, currentSound: sound, copyCurrentSound: true)
+    expect(workspace.activeSynthPreset == 4 && workspace.synthPresets[4].sound == sound, "explicit copy saves into the chosen slot")
+    expect(workspace.restoreFactorySynthPreset(at: 4) == stockSlots[4].sound, "reset on the active slot returns its own factory patch")
+    expect(workspace.restoreFactorySynthPreset(at: 8) == nil && workspace.synthPresets == untouched, "slots without a factory sound are untouched")
+    session.workspace = workspace
+    try store.save(session)
+    expect(try store.load()!.workspace!.synthPresets == untouched, "single-slot reset survives reopening the session")
+}
+let migrationStore = BronzeSessionStore(directory: directory.appendingPathComponent("older-synth"))
+var olderSession = BronzeNativeSession()
+olderSession.synthBankRevision = nil
+var olderWorkspace = BronzeUserWorkspace()
+olderWorkspace.synthPresets[2] = namedPatch
+olderWorkspace.activeSynthPreset = 2
+olderSession.workspace = olderWorkspace
+olderSession.modules[7].synth = stockSlots[6].sound
+olderSession.modules[7].envelope = stockSlots[6].envelope
+olderSession.modules[7].fader = 0.5
+olderSession.modules[7].enabled = true
+olderSession.presets[42] = BronzePresetSlot(name: "Palco", modules: olderSession.modules)
+try migrationStore.save(olderSession)
+var updatedSession = try migrationStore.load()!
+expect(updatedSession.workspace?.synthPresets == stockSlots && updatedSession.workspace?.activeSynthPreset == 0, "the upgrade installs all new patches and selects the first one")
+expect(updatedSession.modules[7].synth == firstSynth && updatedSession.modules[7].envelope == firstSynth.envelope, "previously active patch is replaced")
+expect(updatedSession.presets[42].modules == updatedSession.modules && updatedSession.presets[42].name == "Palco", "saved performances cannot recall obsolete patches")
+expect(updatedSession.modules[7].enabled && updatedSession.modules[7].fader == 0.5 && updatedSession.modules[0...6] == olderSession.modules[0...6], "upgrade only updates synth patches and their envelopes")
+expect(try migrationStore.load() == updatedSession, "the upgraded bank is atomically persisted on first load")
+updatedSession.workspace?.synthPresets[2] = namedPatch
+updatedSession.workspace?.activeSynthPreset = 2
+updatedSession.modules[7].synth = stockSlots[6].sound
+try migrationStore.save(updatedSession)
+expect(try migrationStore.load() == updatedSession, "edits made after the update survive restart")
+
+for index in [0, 1, 2, 3, 6] {
+    let module = BronzeModuleSettings.factory(index)
+    try module.validate(index: index)
+    expect(module.envelope.releaseMs == (index == 6 ? 140 : 270), "instrument and B3 use the configured factory envelope")
+    expect(module.tone?.velocityEnabled == false, "filter velocity is disabled on reset")
+}
 print("NATIVE_CONTROL_LAYOUT_DATA_OK")
 
 // All is a library, not another copy of each playlist's audio files.
@@ -662,7 +944,7 @@ print("NATIVE_CATALOG_INSTALLED_IDENTITY_OK")
 // Native config mappings must survive persistence, with bounded/inverted ranges.
 var mappedConfigWorkspace = BronzeUserWorkspace()
 var mappedConfigMIDI = BronzeMIDISettings()
-for target in ["env:0:0", "reverb:0:1", "delay:0:2", "performance:0:modRate", "performance:0:velocity", "arp:0:gate", "pulse:0:Depth", "rotaryParam:0:Slow", "synth:\(BronzeSynthParameter.cutoff.rawValue)"] {
+for target in ["env:0:0", "reverb:0:1", "delay:0:2", "performance:0:modRate", "performance:0:velocity", "arp:0:gate", "pulse:0:Depth", "rotaryParam:0:Slow", "catsynth:13"] {
     expect(BronzeMIDITarget.all.contains(where: { $0.id == target }), "configuration MIDI target is registered: \(target)")
     var mapping = BronzeCCMapping(device: "test-input", channel: 1, controller: 74)
     mapping.minimum = 0.2; mapping.maximum = 0.8; mapping.inverted = true
@@ -700,7 +982,7 @@ expect(detailed.tone?[.cutoff] == 4000 && detailed.tone?[.attack] == 120 && deta
 expect(detailed.tone?.velocityMode == 4 && detailed.tone?.engineVelocity.last == 127, "filter velocity curve maps to principal cutoff")
 expect((detailed.tone?.engineVelocity.first ?? 0) > 0, "velocity floor maps logarithmically above 20 Hz")
 expect(detailed.delay.division == 5 && detailed.delay.feedback == 0.42, "delay dotted division and feedback imported")
-expect(detailed.reverb.decay == 0.45 && detailed.reverb.mix == 0.27, "reverb space keeps its own decay and mix")
+expect(detailed.reverb.decays[detailed.reverb.impulse] == 0.45 && detailed.reverb.decay == 1 && detailed.reverb.mix == 0.27, "reverb imports legacy values and plays the full impulse with the stored mix")
 expect(detailed.arpeggiator?.mode == 4 && detailed.arpeggiator?.octaves == 3, "arpeggiator defaults imported")
 expect(detailed.pulse?.steps == 21845 && detailed.pulse?.length == 8, "pulse mask imported")
 expect(detailed.performance?.portamento == true && detailed.performance?.mode == 1, "portamento defaults select mono")
@@ -724,3 +1006,80 @@ expect(try JSONDecoder().decode(BronzeMIDISettings.self, from: JSONEncoder().enc
 sharedPresetMIDI.controls["preset-slot:16"] = BronzeCCMapping(device: "keyboard", channel: 1, controller: 26)
 rejects { try sharedPresetMIDI.validate() }
 print("NATIVE_SHARED_PRESET_MIDI_OK")
+
+#if canImport(ZIPFoundation)
+do {
+    var source = BronzeNativeSession()
+    var workspace = BronzeUserWorkspace()
+    var mixer = BronzeMixerSettings()
+    mixer.octave = -1
+    mixer.transpose = 3
+    mixer.levels = [0.83, 0.6, 0.75, 0.9, 0.95]
+    workspace.mixer = mixer
+    source.tempo = 115.5
+    source.numerator = 6
+    source.denominator = 8
+    source.clickSound = 3
+    source.metronomeDoubleTime = true
+    source.padBank = 1
+    source.padLow = 0.25
+    source.padHigh = 0.85
+    workspace.bankFaders = [0: BronzeBankFaders(mode: .remap2, volumes: Array(repeating: 0.77, count: 8)),
+                            1: BronzeBankFaders(mode: .remap1)]
+    workspace.portableAndroidSettings = try JSONSerialization.data(withJSONObject: [
+        "keyboardStyle": "black", "ccMappings": ["octave:1:up": 90],
+        "ccMappingSources": ["octave:1:up": ["device": "Keys", "channel": 3]]
+    ])
+    for i in 0..<2 {
+        var modules = BronzeModuleSnapshot.defaults
+        modules[0].fader = 0.2 + 0.1 * Double(i)
+        source.presets[i] = BronzePresetSlot(name: "Piano \(i)", color: i, modules: modules,
+            faderMappings: ["fader:0": BronzeCCMapping(device: "Keys", channel: 3, controller: 71 + i)])
+    }
+    source.activePreset = 1
+    let media = BronzeUserMediaStore(session: store)
+    let key = UUID().uuidString + "/Guia.wav"
+    let url = try media.url(key)
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let audio = Data([82, 73, 70, 70, 4, 0, 0, 0, 87, 65, 86, 69])
+    try audio.write(to: url)
+    let song = BronzeUserTrack(name: "Guia", key: key)
+    let occurrence = BronzeUserTrack(name: "Guia", key: key)
+    let list = BronzeUserPlaylist(name: "Show", tracks: [occurrence], repeatEnabled: true, autoAdvance: true)
+    workspace.libraryTracks = [song]
+    workspace.playlists = [BronzeUserPlaylist(name: "Ensaio", tracks: [song]), list]
+    workspace.selectedPlaylist = list.id
+    workspace.selectedTrack = occurrence.id
+    let block = BronzePlaylistBlock(scope: list.id.uuidString, name: "Parte")
+    workspace.playlistSidebar = BronzePlaylistSidebarSettings(scope: list.id.uuidString, blocks: [block],
+        order: [list.id.uuidString: [block.id.uuidString, occurrence.id.uuidString]])
+    source.workspace = workspace
+    let destination = directory.appendingPathComponent(BronzePortableBackup.filename)
+    try BronzePortableBackup.export(source, store: store, to: destination)
+    let archive = try BronzePortableBackup(url: destination)
+    let trackID = "track:" + song.id.uuidString
+    expect(Set(archive.assets.keys) == [trackID], "shared playlist audio appears once in portable ZIP")
+    let storedKey = try archive.extractAsset(trackID, store: store)
+    expect(try Data(contentsOf: media.url(storedKey)) == audio, "audio is restored byte for byte")
+    let (loaded, skipped) = try archive.restored(into: BronzeNativeSession(), soundKeys: [:], effectKeys: [:], trackKeys: [trackID: storedKey])
+    let ws = loaded.workspace!
+    let extras = try JSONSerialization.jsonObject(with: ws.portableAndroidSettings!) as! [String: Any]
+    expect(extras["keyboardStyle"] as? String == "black" && (extras["ccMappings"] as? [String: Int])?["octave:1:up"] == 90,
+           "Android-only mappings and settings survive a restore on Apple")
+    expect(skipped.isEmpty && loaded.activePreset == 1 && ws.bankFaders?[1]?.mode == .remap1, "bank and active preset restored")
+    expect(ws.bankFaders?[0]?.mode == .remap2 && abs(loaded.modules[0].fader - 0.77) < 0.000001, "Remap 2 uses shared playback level after ZIP import")
+    for i in 0..<2 {
+        expect(loaded.presets[i].faderMappings == source.presets[i].faderMappings, "MIDI source, channel and CC belong to each preset")
+        expect(abs(loaded.presets[i].modules![0].fader - source.presets[i].modules![0].fader) < 0.000001, "individual preset level remains available")
+    }
+    let restoredList = ws.playlists[1]
+    expect(ws.playlists.map(\.name) == ["Ensaio", "Show"] && ws.allLibraryTracks.count == 1, "both playlists refer to one restored file")
+    expect(ws.selectedTrack == restoredList.tracks[0].id && ws.selectedPlaylist == restoredList.id, "restored selection uses new local IDs")
+    expect(restoredList.autoAdvance && restoredList.repeatEnabled && ws.playlistSidebar?.blocks.first?.name == "Parte", "playlist playback and block restored")
+    expect(ws.playlistSidebar?.order[restoredList.id.uuidString]?.last == ws.selectedTrack?.uuidString, "playlist order restored")
+    expect(ws.mixer!.octave == -1 && ws.mixer!.transpose == 3 && abs(ws.mixer!.levels[1] - 0.6) < 0.000001, "mixer and tuning restored")
+    expect(loaded.tempo == 115.5 && loaded.numerator == 6 && loaded.denominator == 8 && loaded.clickSound == 3 && loaded.metronomeDoubleTime == true, "tempo, meter and chosen click restored")
+    expect(loaded.padBank == 1 && abs(loaded.padLow - 0.25) < 0.000001 && abs(loaded.padHigh - 0.85) < 0.000001, "pad bank and filters restored")
+}
+print("NATIVE_PORTABLE_REMAP_PLAYLIST_OK")
+#endif

@@ -19,6 +19,10 @@ export interface LocalTrack {
 export type LocalPlaylistKind = 'normal' | 'loop';
 
 export interface LocalPlaylist {
+  autoAdvance?: boolean;
+  repeatEnabled?: boolean;
+  numerator?: number;
+  denominator?: number;
   id: string;
   name: string;
   trackIds: string[];
@@ -40,6 +44,14 @@ interface StoredLocalTrack extends LocalTrack {
   // Ausente quando o áudio vive no armazenamento nativo (storage: 'native').
   file?: Blob;
   storage?: 'native';
+}
+
+export interface PortablePlaylists {
+  tracks: { id: string; name: string; fileName: string }[];
+  playlists: { id: string; name: string; kind: LocalPlaylistKind; trackIds: string[];
+    autoAdvance?: boolean; repeatEnabled?: boolean; numerator?: number; denominator?: number }[];
+  blocks: { id: string; name: string; scopeId: string; sequence: number }[];
+  layouts: Record<string, string[]>;
 }
 
 interface StoredLocalPlaylist extends LocalPlaylist {
@@ -334,6 +346,16 @@ export class TrackLibraryStore {
     return track;
   }
 
+  async getTrack(trackId: string): Promise<LocalTrack | null> {
+    const database = await this.openDatabase();
+    const row = await requestResult<StoredLocalTrack | undefined>(
+      database.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(trackId),
+    );
+    if (row?.accountKey !== this.accountKey) return null;
+    const { id, name, fileName, mimeType, size, addedAt } = row;
+    return { id, name, fileName, mimeType, size, addedAt };
+  }
+
   async getFile(trackId: string): Promise<Blob | null> {
     const bundledLoop = await bundledLoopBlob(trackId);
     if (bundledLoop) return bundledLoop;
@@ -347,6 +369,70 @@ export class TrackLibraryStore {
     return record.file ?? null;
   }
 
+  async backupLibrary(): Promise<PortablePlaylists> {
+    const [tracks, playlists] = await Promise.all([this.list(), this.listPlaylists()]);
+    const blocks: PortablePlaylists['blocks'] = [];
+    const layouts: Record<string, string[]> = {};
+    const scopes = ['all', ...playlists.map(list => list.id)];
+    const trackIds = new Set(tracks.map(track => track.id));
+    for (const scope of scopes) {
+      const [items, order] = await Promise.all([this.listBlocks(scope), this.getListLayout(scope)]);
+      blocks.push(...items);
+      const members = new Set(scope === 'all' ? trackIds : playlists.find(list => list.id === scope)?.trackIds);
+      items.forEach(block => members.add(block.id));
+      layouts[scope] = order.filter(id => members.has(id));
+    }
+    return { tracks: tracks.map(({ id, name, fileName }) => ({ id, name, fileName })),
+      playlists: playlists.map(list => ({ ...list, trackIds: list.trackIds.filter(id => trackIds.has(id)) })), blocks, layouts };
+  }
+
+  async restoreLibrary(library: PortablePlaylists, files: ReadonlyMap<string, File>): Promise<Map<string, string>> {
+    const now = new Date().toISOString();
+    // New media IDs also invalidate any decoded file cached by the native playlist engine.
+    const ids = new Map<string, string>();
+    for (const track of library.tracks) ids.set(track.id, createId());
+    for (const list of library.playlists) ids.set(list.id, createId('playlist'));
+    for (const block of library.blocks) ids.set(block.id, createId('block'));
+    const local = (id: string) => id === 'all' ? id : ids.get(id)!;
+    const accountKey = this.accountKey;
+    const tracks = library.tracks.map(track => {
+      const file = files.get(track.id);
+      if (!file?.size) throw new Error('Áudio ausente no backup: ' + track.name);
+      return { ...track, id: local(track.id), accountKey, file, mimeType: file.type || 'application/octet-stream', size: file.size, addedAt: now };
+    });
+    const db = await this.openDatabase();
+    const stores = [STORE_NAME, PLAYLIST_STORE_NAME, BLOCK_STORE_NAME, LAYOUT_STORE_NAME];
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([...stores, ORDER_STORE_NAME], 'readwrite');
+      let remaining = stores.length;
+      for (const name of stores) {
+        const cursor = tx.objectStore(name).openCursor();
+        cursor.onsuccess = () => {
+          if (cursor.result) {
+            if (cursor.result.value.accountKey === accountKey) cursor.result.delete();
+            cursor.result.continue();
+          } else if (--remaining === 0) {
+            for (const row of tracks) tx.objectStore(STORE_NAME).put(row);
+            for (const [index, list] of library.playlists.entries()) {
+              tx.objectStore(PLAYLIST_STORE_NAME).put({ ...list, id: local(list.id), trackIds: list.trackIds.map(local),
+                accountKey, createdAt: new Date(Date.parse(now) + index).toISOString(), updatedAt: now });
+            }
+            for (const block of library.blocks) tx.objectStore(BLOCK_STORE_NAME).put({ ...block, id: local(block.id),
+              scopeId: local(block.scopeId), accountKey, createdAt: now });
+            for (const [scope, order] of Object.entries(library.layouts)) {
+              const scopeId = local(scope);
+              tx.objectStore(LAYOUT_STORE_NAME).put({ id: this.layoutId(scopeId), scopeId, accountKey, itemIds: order.map(local), updatedAt: now });
+            }
+            tx.objectStore(ORDER_STORE_NAME).put({ accountKey, trackIds: tracks.map(track => track.id), updatedAt: now });
+          }
+        };
+      }
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error('Falha ao restaurar a biblioteca de músicas.'));
+    });
+    return ids;
+  }
+
   async listPlaylists(): Promise<LocalPlaylist[]> {
     const database = await this.openDatabase();
     const records = await requestResult<StoredLocalPlaylist[]>(
@@ -355,8 +441,9 @@ export class TrackLibraryStore {
     return records
       .filter((playlist) => playlist.accountKey === this.accountKey)
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
-      .map(({ id, name, trackIds, createdAt, updatedAt, kind }) => ({
+      .map(({ id, name, trackIds, createdAt, updatedAt, kind, autoAdvance, repeatEnabled, numerator, denominator }) => ({
         id, name, trackIds: [...trackIds], createdAt, updatedAt,
+        autoAdvance, repeatEnabled, numerator, denominator,
         kind: kind === 'loop' ? 'loop' : 'normal',
       }));
   }

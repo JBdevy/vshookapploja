@@ -4,7 +4,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <fstream>
+#include <bitset>
+#include <condition_variable>
+#include <deque>
+#include <thread>
+#include "ProgressiveSamples.hpp"
 
 #if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
 #include <xmmintrin.h>
@@ -45,6 +49,8 @@ void prepareRealtimeFloatingPoint() noexcept {
 #endif
 }
 } // namespace
+
+#include "PresetSampleLoader.inc"
 
 NativeEngineRuntime::NativeEngineRuntime(double sampleRate, std::size_t maximumBlockFrames)
     : sampleRate_(std::clamp(sampleRate, 8000.0, 384000.0)),
@@ -92,6 +98,7 @@ NativeEngineRuntime::NativeEngineRuntime(double sampleRate, std::size_t maximumB
   }
   layers_.push_back(createPresetLayer());
   controlLayer_ = renderLayer_ = layers_.back().get();
+  sampleLoader_ = std::make_unique<SampleLoader>(*this);
 }
 
 bool NativeEngineRuntime::loadOrganVoice(std::size_t drawbarIndex, const char* utf8Path) noexcept {
@@ -237,14 +244,15 @@ void NativeEngineRuntime::setPadOutput(
 
 std::unique_ptr<NativeEngineRuntime::PresetLayer> NativeEngineRuntime::createPresetLayer() {
   auto layer = std::make_unique<PresetLayer>();
-  for (auto& module : layer->modules) {
+  for (std::size_t index = 0; index < layer->modules.size(); ++index) {
+    if (!playerHasModule(index)) continue;
     // O limite publico de polifonia conta notas musicais, enquanto uma nota SF2
     // em camadas acende varias vozes de regiao la dentro. A folga interna e o
     // que mantem o roubo FIFO do motor como autoridade.
-    module = std::make_unique<TinySoundFontModule>(
+    layer->modules[index] = std::make_unique<TinySoundFontModule>(
         sampleRate_, maximumBlockFrames_, kHookKeysMaximumVoices);
   }
-  layer->synth = std::make_unique<AnalogSynthModule>(sampleRate_);
+  layer->synth = std::make_unique<CatSynthModule>(sampleRate_);
   EngineSettings settings;
   settings.sampleRate = sampleRate_;
   settings.maximumBlockFrames = maximumBlockFrames_;
@@ -254,12 +262,15 @@ std::unique_ptr<NativeEngineRuntime::PresetLayer> NativeEngineRuntime::createPre
   // módulo 8, como já acontece naturalmente com os módulos sem timbre.
   for (std::size_t index = 0; index < kModuleCount; ++index) {
     layer->configs[index].enabled = false;
+    if (index == 6) layer->configs[index].effects.rotary.dopplerEnabled = false;
+    layer->configs[index].polyphony = defaultModulePolyphony(index);
     (void)layer->engine->setModuleConfig(index, layer->configs[index]);
   }
   return layer;
 }
 
 NativeEngineRuntime::~NativeEngineRuntime() {
+  sampleLoader_.reset();
   layers_.clear(); // caller has already stopped the audio callback
 }
 
@@ -273,9 +284,10 @@ bool NativeEngineRuntime::beginPresetTransition(bool preserveConfig, bool deferE
   try {
     auto layer = createPresetLayer();
     for (std::size_t index = 0; index < layer->modules.size(); ++index) {
-      if (controlLayer_->modules[index]->hasShareableSoundFont() &&
+      if (layer->modules[index] && controlLayer_->modules[index]->hasShareableSoundFont() &&
           !layer->modules[index]->copySoundFontFrom(*controlLayer_->modules[index])) return false;
     }
+    layer->pendingSamples = controlLayer_->pendingSamples;
     auto* next = layer.get();
     if (preserveConfig) {
       next->configs = controlLayer_->configs;
@@ -307,6 +319,7 @@ bool NativeEngineRuntime::commitPresetTransition() noexcept {
   if (!runtimeCommands_.tryPush(command)) return false;
   pendingTransitionLayer_ = nullptr;
   previousControlLayer_ = nullptr;
+  updateSampleDemandLocked();
   return true;
 }
 
@@ -328,68 +341,70 @@ bool NativeEngineRuntime::loadSoundFont(std::size_t moduleIndex, const char* utf
   std::scoped_lock soundLock(soundFontMutex_);
   PresetLayer* layer;
   { std::scoped_lock configLock(configMutex_); layer = controlLayer_; }
-  if (moduleIndex >= layer->modules.size() || utf8Path == nullptr || *utf8Path == '\0') return false;
+  if (moduleIndex >= layer->modules.size() || !playerHasModule(moduleIndex) || utf8Path == nullptr || *utf8Path == '\0') return false;
   const std::string path(utf8Path);
-  if (seamlessPresetSwitching_) {
-    const auto cached = soundFontCache_.find(path);
-    if (cached != soundFontCache_.end()) {
-      const auto copied = layer->modules[moduleIndex]->copySoundFontFrom(*cached->second);
-      if (copied) {
-        currentSoundFontPaths_[moduleIndex] = path;
-        touchSoundFontCacheLocked(path);
-        enqueueCurrentExpression(layer);
-      }
-      return copied;
-    }
-  }
-  if (!layer->modules[moduleIndex]->loadFromFile(utf8Path)) return false;
-  currentSoundFontPaths_[moduleIndex] = path;
-  retainSoundFontLocked(path, *layer->modules[moduleIndex]);
-  enqueueCurrentExpression(layer);
+  try {
+    if (seamlessPresetSwitching_) {
+      const auto cached = sampleLoader_->sources.find(path);
+      std::unique_ptr<TinySoundFontModule> cold;
+      if (cached == sampleLoader_->sources.end()) cold = sampleLoader_->open(path, 32 * 1024);
+      auto* source = cached == sampleLoader_->sources.end() ? cold.get() : cached->second.get();
+      if (!source) return false;
+      auto pages = layer->modules[moduleIndex]->playBankSource(*source);
+      if (!pages) return false;
+      std::scoped_lock configLock(configMutex_);
+      layer->pendingSamples[moduleIndex] = std::move(pages);
+      updateSampleDemandLocked();
+    } else if (!layer->modules[moduleIndex]->loadFromFile(utf8Path)) return false;
+    currentSoundFontPaths_[moduleIndex] = path;
+    enqueueCurrentExpression(layer);
+    return true;
+  } catch (...) { return false; }
+}
+
+bool NativeEngineRuntime::preloadSoundFont(const char* path) noexcept {
+  try { return path && *path && sampleLoader_->prepare(path, 0, true); }
+  catch (...) { return false; }
+}
+
+void NativeEngineRuntime::setPresetBankSounds(std::vector<std::string> paths, bool usesOrgan) {
+  std::sort(paths.begin(), paths.end());
+  paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
+  std::scoped_lock lock(soundFontMutex_);
+  if (paths == sampleLoader_->bank && usesOrgan == sampleLoader_->bankUsesOrgan) return;
+  sampleLoader_->bank = std::move(paths);
+  sampleLoader_->bankUsesOrgan = usesOrgan;
+  sampleLoader_->refreshLocked();
+}
+
+bool NativeEngineRuntime::registerOrganVoice(std::size_t index, const char* path) {
+  if (index >= OrganModule::kDrawbarCount || !path || !*path) return false;
+  std::scoped_lock lock(soundFontMutex_);
+  sampleLoader_->organPaths[index] = path;
+  sampleLoader_->refreshLocked();
   return true;
 }
 
-bool NativeEngineRuntime::preloadSoundFont(const char* utf8Path) noexcept {
-  if (utf8Path == nullptr || *utf8Path == '\0') return false;
-  try {
-    const std::string path(utf8Path);
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file || file.tellg() <= 0) return false;
-    const auto estimatedBytes = static_cast<std::size_t>(file.tellg());
-    const auto fits = [&](std::size_t bytes) {
-      std::size_t total = 0;
-      for (const auto& entry : soundFontCache_) total += entry.second->sampleBytes();
-      return bytes <= soundFontCacheBudgetBytes_ / 2 &&
-          total <= soundFontCacheBudgetBytes_ - bytes;
-    };
-    {
-      std::scoped_lock lock(soundFontMutex_);
-      if (!seamlessPresetSwitching_) return false;
-      if (soundFontCache_.find(path) != soundFontCache_.end()) return true;
-      if (!fits(estimatedBytes)) return false;
-    }
-    auto prepared = std::make_unique<TinySoundFontModule>(sampleRate_, maximumBlockFrames_, kHookKeysMaximumVoices);
-    if (!prepared->loadFromFile(utf8Path)) return false;
-    std::scoped_lock lock(soundFontMutex_);
-    if (!seamlessPresetSwitching_) return false;
-    if (soundFontCache_.find(path) != soundFontCache_.end()) return true;
-    if (!fits(prepared->sampleBytes())) return false;
-    retainSoundFontLocked(path, *prepared);
-    // tsf_copy/close share a non-atomic reference count. Drop the temporary
-    // owner before unlocking, alongside all other cache-copy operations.
-    prepared.reset();
-    return soundFontCache_.find(path) != soundFontCache_.end();
-  } catch (...) { return false; }
+void NativeEngineRuntime::updateSampleDemandLocked() noexcept {
+  if (pendingTransitionLayer_) return;
+  sampleLoader_->setOrganEnabled(controlLayer_->configs[6].enabled);
+  for (std::size_t i = 0; i < controlLayer_->pendingSamples.size(); ++i) {
+    auto& pending = controlLayer_->pendingSamples[i];
+    if (pending && controlLayer_->configs[i].enabled) sampleLoader_->finish(std::move(pending));
+  }
 }
 
 bool NativeEngineRuntime::cloneSoundFont(
     std::size_t sourceModuleIndex, std::size_t targetModuleIndex) noexcept {
   std::scoped_lock lock(configMutex_, soundFontMutex_);
   const auto copied = sourceModuleIndex < controlLayer_->modules.size() && targetModuleIndex < controlLayer_->modules.size() &&
+      playerHasModule(sourceModuleIndex) && playerHasModule(targetModuleIndex) &&
       sourceModuleIndex != targetModuleIndex &&
       controlLayer_->modules[targetModuleIndex]->copySoundFontFrom(*controlLayer_->modules[sourceModuleIndex]);
   if (copied) {
     currentSoundFontPaths_[targetModuleIndex] = currentSoundFontPaths_[sourceModuleIndex];
+    controlLayer_->pendingSamples[targetModuleIndex] = controlLayer_->pendingSamples[sourceModuleIndex];
+    updateSampleDemandLocked();
     enqueueCurrentExpression(controlLayer_);
   }
   return copied;
@@ -415,80 +430,33 @@ void NativeEngineRuntime::enqueueCurrentExpression(PresetLayer* layer) noexcept 
 
 void NativeEngineRuntime::unloadSoundFont(std::size_t moduleIndex) noexcept {
   std::scoped_lock lock(configMutex_, soundFontMutex_);
-  if (moduleIndex < controlLayer_->modules.size()) {
+  if (moduleIndex < controlLayer_->modules.size() && playerHasModule(moduleIndex)) {
     controlLayer_->modules[moduleIndex]->unload();
     currentSoundFontPaths_[moduleIndex].clear();
+    controlLayer_->pendingSamples[moduleIndex].reset();
   }
 }
 
 void NativeEngineRuntime::setSeamlessPresetSwitching(
     bool enabled, std::size_t cacheBudgetBytes) noexcept {
-  std::scoped_lock lock(configMutex_, soundFontMutex_);
-  const auto budget = cacheBudgetBytes == 0 ? kDefaultSoundFontCacheBytes : cacheBudgetBytes;
-  const auto unchanged = seamlessPresetSwitching_ == enabled && soundFontCacheBudgetBytes_ == budget;
-  soundFontCacheBudgetBytes_ = budget;
-  if (unchanged) return;
-  seamlessPresetSwitching_ = enabled;
-  if (!enabled) {
-    soundFontCache_.clear();
-    soundFontCacheOrder_.clear();
-    return;
-  }
-  trimSoundFontCacheLocked();
-  for (std::size_t index = 0; index < currentSoundFontPaths_.size(); ++index) {
-    if (currentSoundFontPaths_[index].empty() || !controlLayer_->modules[index]->hasShareableSoundFont()) continue;
-    retainSoundFontLocked(currentSoundFontPaths_[index], *controlLayer_->modules[index]);
-  }
-}
-
-void NativeEngineRuntime::touchSoundFontCacheLocked(const std::string& path) noexcept {
-  const auto entry = std::find(soundFontCacheOrder_.begin(), soundFontCacheOrder_.end(), path);
-  if (entry == soundFontCacheOrder_.end()) return;
-  std::rotate(entry, entry + 1, soundFontCacheOrder_.end());
-}
-
-// Um unico SF2 nunca pode tomar o orcamento inteiro: guardar uma copia do
-// timbre que esta tocando so o faria disputar RAM com ele mesmo, e e essa
-// disputa que empurra as amostras em uso para o arquivo de paginacao.
-void NativeEngineRuntime::retainSoundFontLocked(
-    const std::string& path, TinySoundFontModule& source) noexcept {
-  const auto bytes = source.sampleBytes();
-  if (!seamlessPresetSwitching_ || bytes == 0 || bytes * 2 > soundFontCacheBudgetBytes_) return;
   try {
-    auto retained = std::make_unique<TinySoundFontModule>(
-        sampleRate_, maximumBlockFrames_, kHookKeysMaximumVoices);
-    if (!retained->copySoundFontFrom(source)) return;
-    soundFontCacheOrder_.erase(
-        std::remove(soundFontCacheOrder_.begin(), soundFontCacheOrder_.end(), path),
-        soundFontCacheOrder_.end());
-    soundFontCacheOrder_.push_back(path);
-    soundFontCache_.insert_or_assign(path, std::move(retained));
-    trimSoundFontCacheLocked();
-  } catch (...) {
-    // O cache e uma otimizacao; a reproducao continua se a RAM acabar.
-  }
-}
-
-void NativeEngineRuntime::trimSoundFontCacheLocked() noexcept {
-  std::size_t total = 0;
-  for (const auto& entry : soundFontCache_) total += entry.second->sampleBytes();
-  while (total > soundFontCacheBudgetBytes_ && !soundFontCacheOrder_.empty()) {
-    const auto entry = soundFontCache_.find(soundFontCacheOrder_.front());
-    if (entry != soundFontCache_.end()) {
-      total -= std::min(total, entry->second->sampleBytes());
-      soundFontCache_.erase(entry);
-    }
-    soundFontCacheOrder_.erase(soundFontCacheOrder_.begin());
-  }
-  // Uma falta de memoria pode ter deixado o mapa sem sua entrada de ordem.
-  if (soundFontCacheOrder_.empty()) soundFontCache_.clear();
+    std::scoped_lock lock(soundFontMutex_);
+    const auto budget = cacheBudgetBytes ? std::min(cacheBudgetBytes, kDefaultSoundFontCacheBytes) : kDefaultSoundFontCacheBytes;
+    if (seamlessPresetSwitching_ == enabled && sampleLoader_->budget == budget) return;
+    sampleLoader_->budget = budget;
+    seamlessPresetSwitching_ = enabled;
+    sampleLoader_->refreshLocked();
+  } catch (...) {}
 }
 
 void NativeEngineRuntime::collectRetiredSoundFonts() noexcept {
   std::scoped_lock lock(configMutex_, soundFontMutex_);
   collectLayersLocked();
+  organModule_->collectRetired();
   for (const auto& layer : layers_) {
-    for (auto& module : layer->modules) module->collectRetiredSoundFonts();
+    for (auto& module : layer->modules) {
+      if (module) module->collectRetiredSoundFonts();
+    }
   }
 }
 
@@ -520,13 +488,11 @@ bool NativeEngineRuntime::sendMidi(
     command.packed = mapping;
     return runtimeCommands_.tryPush(command);
   }
-  const bool blockedCompatibilityMessage = compatibilityMode_.load(std::memory_order_acquire) && (
-      messageType == 0xc0 ||
-      (messageType == 0xb0 &&
-       (data1 == 0 || data1 == 6 || data1 == 7 || data1 == 10 || data1 == 16 ||
-        data1 == 32 || data1 == 91 || data1 == 100 || data1 == 101)));
-  if (blockedCompatibilityMessage) return true;
   if (inputSlot >= kRoutableMidiInputCount || data1 > 127 || data2 > 127) return false;
+  if (messageType == 0xc0 && compatibilityMode_.load(std::memory_order_acquire)) return true;
+  // MIDI Learn applies mapped controls through parameter setters. Only the
+  // modulation wheel and sustain pedal also go directly to the instruments.
+  if (messageType == 0xb0 && data1 != 1 && data1 != 64) return true;
   if (messageType == 0xb0 && data1 == 64) {
     currentExpression_[inputSlot].sustain[status & 15].store(data2, std::memory_order_release);
   } else if (messageType == 0xb0 && data1 == 1) {
@@ -559,14 +525,16 @@ bool NativeEngineRuntime::setModuleConfig(std::size_t moduleIndex, ModuleConfig 
     config.velocityCeiling = 127;
   }
   config.normalize();
+  if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, config)) return false;
   controlLayer_->configs[moduleIndex] = config;
-  return controlLayer_->engine->setPreparedModuleConfig(moduleIndex, config);
+  updateSampleDemandLocked();
+  return true;
 }
 
 bool NativeEngineRuntime::setModuleGainDb(std::size_t moduleIndex, float db) noexcept {
   if (moduleIndex >= kModuleCount) return false;
   std::scoped_lock lock(configMutex_);
-  const float safeDb = std::isfinite(db) ? std::clamp(db, -90.0f, 0.0f) : 0.0f;
+  const float safeDb = std::isfinite(db) ? std::clamp(db, -90.0f, 6.0f) : 0.0f;
   controlLayer_->configs[moduleIndex].gainLinear = safeDb <= -90.0f
       ? 0.0f : std::pow(10.0f, safeDb / 20.0f);
   return controlLayer_->engine->setPreparedModuleConfig(moduleIndex, controlLayer_->configs[moduleIndex]);
@@ -671,6 +639,7 @@ bool NativeEngineRuntime::setModuleEnabledMask(std::uint8_t mask) noexcept {
   for (std::size_t index = 0; index < kModuleCount; ++index) {
     controlLayer_->configs[index].enabled = (mask & (1u << index)) != 0;
   }
+  updateSampleDemandLocked();
   return true;
 }
 
@@ -785,48 +754,29 @@ bool NativeEngineRuntime::setModuleEnvelope(
   std::scoped_lock lock(configMutex_);
   if (moduleIndex == 7) {
     auto config = controlLayer_->synthConfig;
-    config.attackMs = attackMs;
+    config.patch[CatSynth::attack] = attackMs * .001f;
     config.holdMs = holdMs;
-    config.decayMs = decayMs;
-    config.releaseMs = releaseMs;
-    config.normalize(sampleRate_);
+    config.patch[CatSynth::decay] = decayMs * .001f;
+    config.patch[CatSynth::sustain] = sustainDb <= -60.f ? 0.f : std::pow(10.f, sustainDb / 20.f);
+    config.patch[CatSynth::release] = releaseMs * .001f;
     if (!controlLayer_->synth->setConfig(config)) return false;
     controlLayer_->synthConfig = config;
     return true;
   }
-  if (moduleIndex >= controlLayer_->modules.size()) return false;
-  // Estes sao os valores que a interface usa para representar o estado
-  // inicial. No estado inicial, qualquer modulo SF2 deve respeitar a
-  // envoltoria gravada no proprio arquivo. O override do app so entra quando
-  // o usuario realmente altera um dos controles.
-  constexpr float epsilon = 0.001f;
-  const auto near = [](float left, float right) noexcept {
-    return std::abs(left - right) <= epsilon;
-  };
-  const bool usesFactoryEnvelope = near(attackMs, 0.0f) && near(holdMs, 15000.0f)
-      && near(decayMs, 25000.0f) && near(releaseMs, 300.0f)
-      && near(sustainDb, 0.0f);
+  if (moduleIndex >= controlLayer_->modules.size() || !playerHasModule(moduleIndex)) return false;
+  // A configured release is a duration, including the 300 ms shown by the UI.
   if (moduleIndex == 6) {
-    if (usesFactoryEnvelope) {
-      organModule_->useEmbeddedVolumeEnvelope();
-    } else {
-      organModule_->setVolumeEnvelope(attackMs, holdMs, decayMs, releaseMs, sustainDb);
-    }
+    organModule_->setVolumeEnvelope(attackMs, holdMs, decayMs, releaseMs, sustainDb);
     return true;
   }
-  if (usesFactoryEnvelope) {
-    controlLayer_->modules[moduleIndex]->useEmbeddedVolumeEnvelope();
-  } else {
-    controlLayer_->modules[moduleIndex]->setVolumeEnvelope(
-        attackMs, holdMs, decayMs, releaseMs, sustainDb);
-  }
+  controlLayer_->modules[moduleIndex]->setVolumeEnvelope(
+      attackMs, holdMs, decayMs, releaseMs, sustainDb);
   controlLayer_->modules[moduleIndex]->setGlide(std::isfinite(glideMs) ? std::clamp(glideMs, 0.0f, 5000.0f) : 0.0f);
   return true;
 }
 
-bool NativeEngineRuntime::setSynthConfig(AnalogSynthConfig config) noexcept {
+bool NativeEngineRuntime::setSynthConfig(CatSynthSettings config) noexcept {
   std::scoped_lock lock(configMutex_);
-  config.normalize(sampleRate_);
   if (!controlLayer_->synth->setConfig(config)) return false;
   controlLayer_->synthConfig = config;
   return true;
@@ -836,14 +786,21 @@ bool NativeEngineRuntime::setModuleModulationMode(
     std::size_t moduleIndex, std::uint8_t mode, float rateHz, float intensity) noexcept {
   std::scoped_lock lock(configMutex_);
   if (moduleIndex == kModuleCount - 1) {
-    controlLayer_->synth->setModulationMode(mode, rateHz);
+    // CatSynth routes the modulation wheel to vibrato internally.
     return true;
   }
   if (moduleIndex == 6) {
+    auto next = controlLayer_->configs[moduleIndex];
+    const bool wheelControlsRotary = mode == 4;
+    if (next.effects.rotary.modulationEnabled != wheelControlsRotary) {
+      next.effects.rotary.modulationEnabled = wheelControlsRotary;
+      if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, next)) return false;
+      controlLayer_->configs[moduleIndex] = next;
+    }
     organModule_->setModulationMode(mode, rateHz, intensity);
     return true;
   }
-  if (moduleIndex >= controlLayer_->modules.size()) return false;
+  if (moduleIndex >= controlLayer_->modules.size() || !playerHasModule(moduleIndex)) return false;
   controlLayer_->modules[moduleIndex]->setModulationMode(mode, rateHz, intensity);
   return true;
 }
@@ -859,7 +816,7 @@ bool NativeEngineRuntime::setGlideBehavior(std::size_t moduleIndex, GlideBehavio
     organModule_->setGlideBehavior({});
     return true;
   }
-  if (moduleIndex >= controlLayer_->modules.size()) return false;
+  if (moduleIndex >= controlLayer_->modules.size() || !playerHasModule(moduleIndex)) return false;
   controlLayer_->modules[moduleIndex]->setGlideBehavior(behavior);
   return true;
 }
@@ -870,9 +827,7 @@ bool NativeEngineRuntime::setVelocityLimits(
     std::uint8_t oscillator3Limit) noexcept {
   if (moduleIndex >= kModuleCount) return false;
   std::scoped_lock lock(configMutex_);
-  if (moduleIndex == kModuleCount - 1) {
-    controlLayer_->synth->setOscillatorVelocityLimits(oscillator1Limit, oscillator2Limit, oscillator3Limit);
-  }
+  (void)oscillator1Limit; (void)oscillator2Limit; (void)oscillator3Limit;
   auto& config = controlLayer_->configs[moduleIndex];
   config.velocityIgnoreAbove = moduleIndex == 6 ? 127 : ignoreAbove;
   config.velocityCeiling = moduleIndex == 6 ? 127 : ceiling;
@@ -1034,8 +989,7 @@ void NativeEngineRuntime::processRuntimeCommands() noexcept {
       // Old layers never receive fresh note-ons. Key releases and live MIDI
       // expression keep their ORIGINAL ranges, octaves and input routes.
       const bool releasesOrExpression = type == 0x80 || (type == 0x90 && command.midi.data2 == 0) ||
-          type == 0xe0 || (type == 0xb0 && (command.midi.data1 == 1 || command.midi.data1 == 64 ||
-              command.midi.data1 == 120 || command.midi.data1 == 123));
+          type == 0xe0 || (type == 0xb0 && (command.midi.data1 == 1 || command.midi.data1 == 64));
       if (releasesOrExpression) {
         for (std::size_t index = 0; index < tailLayerCount_; ++index) {
           (void)tailLayers_[index]->engine->enqueueMidi(command.midi);
@@ -1130,7 +1084,7 @@ void NativeEngineRuntime::renderInterleaved(float* output, std::size_t frames, s
   for (std::size_t rendered = 0; rendered < frames;) {
     const auto count = std::min(maximumBlockFrames_, frames - rendered);
     auto* destination = output + rendered * channels;
-    renderLayer_->engine->renderInterleaved(destination, count, channels);
+    renderLayer_->engine->renderInterleaved(destination, count, channels, &eqSpectrum_);
     for (std::size_t index = 0; index < tailLayerCount_;) {
       auto* tail = tailLayers_[index];
       tail->engine->renderInterleaved(layerScratch_.data(), count, channels);
@@ -1286,11 +1240,17 @@ void NativeEngineRuntime::addEffectsInterleaved(
   const auto first = requested < channels ? requested : 0;
   const bool stereo = ((route >> 8) & 0xffu) == 2 && first + 1 < channels;
   const auto releaseStep = 1.0f / static_cast<float>(std::max(1.0, sampleRate_ * 0.012));
+  std::array<EffectVoice*, kEffectVoiceCount> active;
+  std::size_t activeCount = 0;
+  for (auto& voice : effectVoices_) {
+    if (voice.sample != nullptr) active[activeCount++] = &voice;
+  }
   std::array<float, 2> peaks{};
   for (std::size_t frame = 0; frame < frames; ++frame) {
     float left = 0.0f;
     float right = 0.0f;
-    for (auto& voice : effectVoices_) {
+    for (std::size_t i = 0; i < activeCount; ++i) {
+      auto& voice = *active[i];
       if (voice.sample == nullptr) continue;
       const auto sampleFrames = voice.sample->stereo.size() / 2;
       if (voice.frame >= sampleFrames || voice.fade <= 0.0f) {
@@ -1552,7 +1512,7 @@ std::array<float, 2> NativeEngineRuntime::renderMetronomeSample() noexcept {
 
 HookKeysEngine::SynthModules NativeEngineRuntime::modulePointers(
     const std::array<std::unique_ptr<TinySoundFontModule>, kModuleCount - 1>& modules,
-    AnalogSynthModule* synth) noexcept {
+    CatSynthModule* synth) noexcept {
   HookKeysEngine::SynthModules pointers{};
   for (std::size_t index = 0; index < modules.size(); ++index) pointers[index] = modules[index].get();
   // Módulo 7 (índice 6) é o Organ, não o TinySoundFontModule avulso do

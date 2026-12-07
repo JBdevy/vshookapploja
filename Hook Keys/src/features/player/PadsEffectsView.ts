@@ -1,11 +1,13 @@
+import { mobilePlayer } from './PlayerLayout';
 export type PerformanceTrigger =
   | { kind: 'note'; value: string; label: string; active?: boolean; padBank?: PadBankId }
   | { kind: 'effect'; value: string; label: string; active?: boolean; effectBank?: EffectBankId; volumeDb?: number };
 
 export const PAD_BANK_IDS = ['A', 'B'] as const;
 export type PadBankId = (typeof PAD_BANK_IDS)[number];
-export const EFFECT_BANK_IDS = ['1', '2', '3', '4', '5', '6', '7', '8'] as const;
-export type EffectBankId = (typeof EFFECT_BANK_IDS)[number];
+const ALL_EFFECT_BANK_IDS = ['1', '2', '3', '4', '5', '6', '7', '8'] as const;
+export type EffectBankId = (typeof ALL_EFFECT_BANK_IDS)[number];
+export const EFFECT_BANK_IDS = mobilePlayer ? ALL_EFFECT_BANK_IDS.slice(0, 6) : ALL_EFFECT_BANK_IDS;
 
 const CHROMATIC_NOTES = [
   'C',
@@ -39,7 +41,14 @@ const RELATIVE_MINOR_BY_NOTE: Readonly<Record<(typeof CHROMATIC_NOTES)[number], 
 
 export const EFFECT_COUNT = 12;
 
-export const EFFECT_PAD_COLORS = [
+// Pad colors are stored by index in the portable bank format used by iOS.
+const mobileEffectColors = ['#ff453a', '#ff850a', '#ffd60a', '#b9ed21',
+  '#30e66b', '#18e0c1', '#24d4ff', '#4b8dff', '#7478ff', '#a866ff',
+  '#d14dff', '#ff45ce', '#ff4f8f', '#ff6347', '#ffb51b', '#55e268'];
+
+export const EFFECT_PAD_COLORS = mobilePlayer
+  ? mobileEffectColors.map(color => [color, `${color}59`] as const)
+  : [
   ['#ff3b30', '#a40e08'],
   ['#ff7a00', '#a83d00'],
   ['#ffd000', '#9b6a00'],
@@ -117,7 +126,7 @@ function createEffectButton(effectNumber: number): string {
     <label class="performance-effect-volume">
       <input type="range" min="-36" max="0" step="0.1" value="0"
         data-effect-inline-volume="${effectNumber}" aria-label="Volume do efeito ${effectNumber}">
-      <output>0 dB</output>
+      <output>${mobilePlayer ? '0' : '0 dB'}</output>
     </label>
     </div>
   `;
@@ -158,6 +167,11 @@ export function createPadsEffectsMarkup(): string {
       <section class="performance-section performance-section--effects" aria-label="Efeitos">
         <nav class="pad-bank-selector pad-bank-selector--effects" aria-label="Bancos dos efeitos">
           ${EFFECT_BANK_IDS.map(createEffectBankButton).join('')}
+          ${mobilePlayer ? `<button class="pad-bank-button performance-effects-edit" type="button"
+            data-action="toggle-effect-edit" aria-label="Editar efeitos" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+              <path d="m4 16-1 5 5-1L20 8l-4-4L4 16ZM14 6l4 4"/>
+            </svg></button>` : ''}
         </nav>
         <div class="performance-grid performance-grid--effects">${effects}</div>
       </section>

@@ -8,9 +8,25 @@
 #include <cstddef>
 #include <cstdint>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 namespace hook_keys {
 
 inline constexpr std::size_t kModuleCount = 8;
+inline constexpr bool playerHasModule(std::size_t index) noexcept {
+#if defined(__ANDROID__) || defined(HOOK_KEYS_TEST_MOBILE) || (defined(__APPLE__) && (TARGET_OS_IOS || TARGET_OS_MACCATALYST))
+  return index < 4 || index == 6 || index == 7;
+#else
+  return index < kModuleCount;
+#endif
+}
+
+inline constexpr std::uint16_t defaultModulePolyphony(std::size_t index) noexcept {
+  return index < 4 || index == 7 ? 64 : 128;
+}
+
 inline constexpr std::size_t kMidiInputCount = 3;
 inline constexpr std::uint8_t kKeyboardBroadcastInput = 3;
 // Cada módulo tem seu próprio Arpeggiator: cada um precisa de uma entrada

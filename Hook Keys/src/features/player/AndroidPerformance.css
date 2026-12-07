@@ -1,0 +1,280 @@
+/* Native Apple performance deck dimensions, in logical pixels. The available
+   height below the transport determines the phone/tablet pad layout. */
+html[data-platform="android"] .pads-effects-view:not([hidden]) {
+  container: bronze-pads / size;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+html[data-platform="android"] .pads-effects-view .performance-section {
+  --bank-height: 38px;
+  --note-font: 30px;
+  --relative-font: 14px;
+  --filter-side: 32px;
+  --filter-font: 10px;
+  --fx-bank-height: 38px;
+  --fx-bank-font: 12px;
+  --fx-pad-font: 16px;
+  --fx-slider-height: 28px;
+  --fx-readout-font: 10px;
+  min-height: 0;
+  border: 0;
+  border-radius: 5px;
+  background: #242424;
+  box-shadow: none;
+}
+
+html[data-platform="android"] .pads-effects-view .performance-section--notes {
+  flex: 0 0 max(160px, 32%);
+  grid-template: minmax(0, 1fr) / 140px minmax(0, 1fr);
+  gap: 10px;
+  padding: 8px;
+}
+html[data-platform="android"] .performance-section--notes .pad-bank-selector {
+  align-self: center;
+  grid-template: repeat(2, var(--bank-height)) auto / repeat(2, minmax(0, 1fr));
+  gap: 3px 4px;
+}
+html[data-platform="android"] .pads-effects-view .performance-grid {
+  grid-template: repeat(2, minmax(0, 1fr)) / repeat(6, minmax(0, 1fr));
+  gap: 7px;
+}
+html[data-platform="android"] .pads-effects-view .pad-cutoff-knob {
+  --pad-filter-knob-size: var(--filter-side);
+  --knob-accent: #cc6b2e !important;
+  display: grid;
+  grid-template: auto var(--filter-side) auto / minmax(0, 1fr);
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+html[data-platform="android"] .pads-effects-view .pad-cutoff-knob > :is(span,output) {
+  grid-area: auto / 1;
+  justify-self: center;
+  padding: 0;
+  max-width: 100%;
+  color: white;
+  text-align: center;
+  font-size: var(--filter-font);
+  line-height: 1;
+}
+html[data-platform="android"] .pads-effects-view .pad-cutoff-knob > output {
+  font-size: 10px;
+}
+
+html[data-platform="android"] .pads-effects-view .performance-section--effects {
+  flex: 1 1 0;
+  grid-template: var(--fx-bank-height) minmax(0, 1fr) / minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px;
+}
+html[data-platform="android"] .performance-section--effects .pad-bank-selector--effects {
+  grid-template: minmax(0, 1fr) / repeat(6, minmax(0, 1fr)) 34px;
+  gap: 6px;
+}
+html[data-platform="android"] .performance-section--effects .pad-bank-button {
+  padding: 0 3px;
+  font-size: var(--fx-bank-font);
+}
+html[data-platform="android"] .performance-effects-edit {
+  display: grid;
+  place-items: center;
+}
+
+html[data-platform="android"] .pads-effects-view :is(.pad-bank-button,.performance-pad--note) {
+  --face-a: #bd63ff;
+  --face-b: #6922a6;
+  --rim: #dda5ff;
+  border: 1px solid var(--rim);
+  border-radius: 7px;
+  color: white;
+  background: linear-gradient(to bottom right, var(--face-a), var(--face-b));
+  box-shadow: inset 0 0 0 1px #ffffff0f;
+  text-shadow: none;
+}
+html[data-platform="android"] .pads-effects-view :is([data-pad-bank="A"], [data-active-pad-bank="A"] .performance-pad--note:not(.is-active)) {
+  --face-a: #e8ad70;
+  --face-b: #6f3518;
+  --rim: transparent;
+  color: black;
+}
+html[data-platform="android"] .pads-effects-view .performance-section--notes .pad-bank-button {
+  padding: 0 3px;
+  font-size: var(--filter-font);
+}
+html[data-platform="android"] .pads-effects-view .performance-effects-edit {
+  --face-a: #e8ad70;
+  --face-b: #6f3518;
+  --rim: transparent;
+  color: black;
+}
+html[data-platform="android"] .pads-effects-view :is(.performance-pad--note.is-active, [data-effect-bank].is-selected) {
+  --face-a: #18874e;
+  --face-b: #064526;
+  color: white;
+  animation: none;
+}
+html[data-platform="android"] .pads-effects-view :is(.pad-bank-button.is-selected, .performance-pad--note.is-active, .performance-effects-edit[aria-pressed="true"]) {
+  border: 2px solid white;
+}
+html[data-platform="android"] .pads-effects-view .performance-pad--note {
+  gap: 5px;
+  padding: 0 3px;
+}
+html[data-platform="android"] .performance-pad--note > .performance-pad__note {
+  font-size: var(--note-font);
+}
+html[data-platform="android"] .performance-pad--note > .performance-pad__relative {
+  opacity: 1;
+  font-size: var(--relative-font);
+}
+html[data-platform="android"] .pads-effects-view .performance-pad--effect {
+  border: 0;
+  border-radius: 7px;
+  padding: 0 3px;
+  color: white;
+  background: linear-gradient(to bottom right, var(--effect-accent), var(--effect-dark));
+  box-shadow: none;
+  text-shadow: none;
+}
+html[data-platform="android"] .performance-pad--effect > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--fx-pad-font);
+  line-height: 1.08;
+  white-space: normal;
+}
+html[data-platform="android"] .pads-effects-view .performance-pad--effect.is-active {
+  box-shadow: inset 0 0 0 2px white;
+}
+html[data-platform="android"] .performance-effect-cell {
+  grid-template-rows: minmax(0, 1fr) var(--fx-slider-height);
+  gap: 2px;
+}
+html[data-platform="android"] .performance-effect-volume { gap: 3px; }
+html[data-platform="android"] .performance-effect-volume input {
+  appearance: none;
+  flex: 1 1 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  touch-action: none;
+}
+html[data-platform="android"] .performance-effect-volume input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #f0ad66 var(--effect-fill, 100%), #535358 var(--effect-fill, 100%));
+}
+html[data-platform="android"] .performance-effect-volume input::-webkit-slider-thumb {
+  appearance: none;
+  width: min(22px, var(--fx-slider-height));
+  height: min(22px, var(--fx-slider-height));
+  margin-top: -9px;
+  border: 0;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 3px #0006;
+}
+html[data-platform="android"] .performance-effect-volume output {
+  width: 22px;
+  color: #f0ad66;
+  font-size: var(--fx-readout-font);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+@container bronze-pads (max-height: 359px) {
+  html[data-platform="android"] .pads-effects-view .performance-section {
+    --bank-height: 32px;
+    --filter-side: 24px;
+    --filter-font: 8px;
+    --note-font: 20px;
+    --relative-font: 10px;
+    --fx-bank-height: 26px;
+    --fx-bank-font: 9px;
+    --fx-pad-font: 11px;
+    --fx-slider-height: 22px;
+    --fx-readout-font: 8px;
+  }
+  html[data-platform="android"] .pads-effects-view .performance-section--notes {
+    flex-basis: max(136px, 32%);
+    grid-template-columns: 110px minmax(0, 1fr);
+    padding: 5px;
+  }
+}
+
+/* Swift's rotary control travels from seven o'clock to five o'clock.
+   Use the same sweep for the track, the current level and the pointer. */
+html[data-platform="android"] :is(.player-header-knobs,.pad-cutoff-knob) .player-output-knob__face {
+  border: none;
+  background: #282a2f;
+  box-shadow: none;
+  transform: none;
+}
+html[data-platform="android"] :is(.player-header-knobs,.pad-cutoff-knob) .player-output-knob__face::before {
+  background: conic-gradient(from 225deg, var(--knob-accent) 0 calc(var(--knob-progress) * 270deg), transparent 0);
+  filter: none;
+}
+html[data-platform="android"] :is(.player-header-knobs,.pad-cutoff-knob) .player-output-knob__face::after {
+  inset: 19%;
+  border: 1px solid #131417;
+  background: radial-gradient(at 35% 25%, #34373c, #08090a 75%);
+  box-shadow: none;
+}
+html[data-platform="android"] :is(.player-header-knobs,.pad-cutoff-knob) .player-output-knob__face i {
+  top: 50%;
+  left: 50%;
+  height: 37%;
+  width: max(1px, 4%);
+  transform-origin: 50% 100%;
+  transform: translate(-50%, -100%) rotate(var(--knob-angle));
+  background: var(--knob-accent);
+  box-shadow: none;
+}
+html[data-platform="android"] .player-screen {
+  --transport-control-width: 48px;
+  --transport-label-size: 9px;
+}
+html[data-platform="android"] .player-screen :is(.player-navigation,.player-top-transport) button:is([data-action^="global-octave"],[data-action^="global-transpose"],.player-global-pitch__output-mode) {
+  --button-color-a: #343e50 !important;
+  --button-color-b: #151c29 !important;
+  --button-border: #68768e !important;
+  background-image: linear-gradient(145deg, #343e508c, #151c298c) !important;
+  border-color: #68768e8c !important;
+  color: white;
+  text-shadow: none !important;
+  box-shadow: inset 0 0 0 1px #ffffff0f;
+  font-size: var(--transport-label-size);
+}
+html[data-platform="android"] .player-screen :is(.player-navigation,.player-top-transport) button:is(.is-octave-active,.is-mono) {
+  background-image: linear-gradient(145deg, #18874e8c, #0645268c) !important;
+  border-color: white !important;
+  box-shadow: inset 0 0 0 1px white;
+}
+html[data-platform="android"] .player-screen .player-navigation > .player-global-pitch__output-mode {
+  min-width: var(--transport-control-width);
+  flex: 0 0 var(--transport-control-width);
+  width: var(--transport-control-width);
+  height: var(--tempo-height);
+  padding: 0 2px;
+}
+html[data-platform="android"] .player-header .player-metronome-button svg {
+  width: 24px;
+  height: 24px;
+  stroke-linecap: round;
+}
+@media (max-height: 620px), (max-width: 760px) {
+  html[data-platform="android"] .player-screen {
+    --transport-control-width: 35px;
+    --transport-label-size: 7px;
+  }
+}

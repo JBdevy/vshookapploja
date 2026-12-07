@@ -257,20 +257,22 @@ public:
     if (left == nullptr || right == nullptr || frames == 0) return;
     constexpr double kTwoPi = 6.28318530717958647692;
     const auto lfoIncrement = static_cast<double>(config_.lfoRateHz) / sampleRate_;
-    const std::array<double, 3> detuneRatios = {
-      std::pow(2.0, static_cast<double>(config_.oscillator1DetuneCents) / 1200.0),
-      std::pow(2.0, static_cast<double>(config_.oscillator2DetuneCents) / 1200.0),
-      std::pow(2.0, static_cast<double>(config_.oscillator3DetuneCents) / 1200.0),
+    const std::array<double, 3> oscillatorRatios = {
+      std::ldexp(std::pow(2.0, static_cast<double>(config_.oscillator1DetuneCents) / 1200.0), config_.oscillator1Octave),
+      std::ldexp(std::pow(2.0, static_cast<double>(config_.oscillator2DetuneCents) / 1200.0), config_.oscillator2Octave),
+      std::ldexp(std::pow(2.0, static_cast<double>(config_.oscillator3DetuneCents) / 1200.0), config_.oscillator3Octave),
     };
     const bool wheelDrivesLfo = wheelDrivesLfo_.load(std::memory_order_relaxed);
     const auto lfoAmount = config_.lfoDepth + (wheelDrivesLfo ? (1.0f - config_.lfoDepth) * modulation_ : 0.0f);
+    const bool pitchModulated = config_.lfoTarget == 0 && lfoAmount != 0.0f;
+    const auto constantBend = std::pow(2.0, static_cast<double>(pitchBendSemitones_) / 12.0);
     for (std::size_t frame = 0; frame < frames; ++frame) {
-      const auto lfo = static_cast<float>(std::sin(kTwoPi * lfoPhase_));
+      const auto lfo = lfoAmount != 0.0f ? static_cast<float>(std::sin(kTwoPi * lfoPhase_)) : 0.0f;
       lfoPhase_ += lfoIncrement;
       if (lfoPhase_ >= 1.0) lfoPhase_ -= 1.0;
       float mixed = 0.0f;
       const auto pitchLfo = config_.lfoTarget == 0 ? lfo * lfoAmount * 2.0f : 0.0f;
-      const auto bendRatio = std::pow(2.0, static_cast<double>(pitchBendSemitones_ + pitchLfo) / 12.0);
+      const auto bendRatio = pitchModulated ? std::pow(2.0, static_cast<double>(pitchBendSemitones_ + pitchLfo) / 12.0) : constantBend;
       const auto filterLfo = config_.lfoTarget == 1 ? lfo * lfoAmount * 4.0f : 0.0f;
       for (std::size_t index = 0; index < activeVoiceLimit_; ++index) {
         auto& voice = voices_[index];
@@ -284,21 +286,18 @@ public:
         }
         // Depth sets the base modulation; CC1 adds depth even when it is zero.
         const auto baseFrequency = voice.currentFrequency * bendRatio;
-        const auto frequency1 = std::ldexp(baseFrequency * detuneRatios[0], config_.oscillator1Octave);
-        const auto frequency2 = std::ldexp(baseFrequency * detuneRatios[1], config_.oscillator2Octave);
-        const auto frequency3 = std::ldexp(baseFrequency * detuneRatios[2], config_.oscillator3Octave);
+        const auto frequency1 = baseFrequency * oscillatorRatios[0];
+        const auto frequency2 = baseFrequency * oscillatorRatios[1];
+        const auto frequency3 = baseFrequency * oscillatorRatios[2];
         voice.phase1 = advancePhase(voice.phase1, frequency1);
         voice.phase2 = advancePhase(voice.phase2, frequency2);
         voice.phase3 = advancePhase(voice.phase3, frequency3);
-        const auto osc1 = waveform(config_.oscillator1, voice.phase1);
-        const auto osc2 = waveform(config_.oscillator2, voice.phase2);
-        const auto osc3 = waveform(config_.oscillator3, voice.phase3);
         const auto envelope = advanceEnvelope(voice);
         if (!voice.active) continue;
-        const auto oscillatorSignal = (config_.oscillator1Enabled && voice.oscillator1Gate ? osc1 * config_.oscillator1Volume : 0.0f)
-            + (config_.oscillator2Enabled && voice.oscillator2Gate ? osc2 * config_.oscillator2Volume : 0.0f);
+        const auto oscillatorSignal = (config_.oscillator1Enabled && voice.oscillator1Gate ? waveform(config_.oscillator1, voice.phase1) * config_.oscillator1Volume : 0.0f)
+            + (config_.oscillator2Enabled && voice.oscillator2Gate ? waveform(config_.oscillator2, voice.phase2) * config_.oscillator2Volume : 0.0f);
         const auto threeOscillatorSignal = oscillatorSignal
-            + (config_.oscillator3Enabled && voice.oscillator3Gate ? osc3 * config_.oscillator3Volume : 0.0f);
+            + (config_.oscillator3Enabled && voice.oscillator3Gate ? waveform(config_.oscillator3, voice.phase3) * config_.oscillator3Volume : 0.0f);
         // No Sens: lido a cada bloco, então ligar/desligar já vale pras vozes
         // que estão soando agora, sem esperar a próxima tecla.
         auto sample = threeOscillatorSignal * envelope * (noVelocitySensitivity_ ? 1.0f : voice.velocity);

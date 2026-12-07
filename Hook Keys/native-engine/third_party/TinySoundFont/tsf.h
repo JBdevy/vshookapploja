@@ -359,6 +359,9 @@ struct tsf
 {
 	struct tsf_preset* presets;
 	TSF_SAMPLE_TYPE* fontSamples;
+#ifdef HOOK_KEYS_PROGRESSIVE_SF2
+    std::shared_ptr<hook_keys::ProgressiveSamples>* samplePages;
+#endif
 	struct tsf_voice* voices;
 	struct tsf_channels* channels;
 
@@ -1295,6 +1298,13 @@ static void tsf_voice_calcpitchratio(struct tsf_voice* v, float pitchShift, floa
 // transpor; a cubica e a mesma ordem que o FluidSynth usa por padrao. O loop
 // continua fechado: depois de loopEnd vem loopStart, e antes de loopStart,
 // loopEnd. O banco de amostras tem folga de zeros no fim (tsf_load_samples).
+static inline float tsf_hook_cubic(float x0, float x1, float x2, float x3, float alpha)
+{
+	float c1 = 0.5f * (x2 - x0);
+	float c2 = x0 - 2.5f * x1 + 2.0f * x2 - 0.5f * x3;
+	float c3 = 0.5f * (x3 - x0) + 1.5f * (x1 - x2);
+	return ((c3 * alpha + c2) * alpha + c1) * alpha + x1;
+}
 static float tsf_hook_interpolate(const TSF_SAMPLE_TYPE* input, unsigned int pos, float alpha,
 	TSF_BOOL isLooping, unsigned int loopStart, unsigned int loopEnd)
 {
@@ -1302,16 +1312,53 @@ static float tsf_hook_interpolate(const TSF_SAMPLE_TYPE* input, unsigned int pos
 	unsigned int nextPos = (pos >= loopEnd && isLooping ? loopStart : pos + 1);
 	unsigned int next2Pos = (nextPos >= loopEnd && isLooping ? loopStart : nextPos + 1);
 	float x0 = input[prevPos], x1 = input[pos], x2 = input[nextPos], x3 = input[next2Pos];
-	float c1 = 0.5f * (x2 - x0);
-	float c2 = x0 - 2.5f * x1 + 2.0f * x2 - 0.5f * x3;
-	float c3 = 0.5f * (x3 - x0) + 1.5f * (x1 - x2);
-	return ((c3 * alpha + c2) * alpha + c1) * alpha + x1;
+	return tsf_hook_cubic(x0, x1, x2, x3, alpha);
 }
+
+#ifdef HOOK_KEYS_PROGRESSIVE_SF2
+struct tsf_page_reader
+{
+    const hook_keys::ProgressiveSamples* samples;
+    const short* cached = nullptr;
+    unsigned index = ~0u;
+    float sample(unsigned position)
+    {
+        constexpr unsigned size = hook_keys::ProgressiveSamples::pageFrames;
+        const auto i = position / size;
+        if (i != index) { index = i; cached = samples->page(i); }
+        return cached ? cached[position % size] : 0.0f;
+    }
+    float interpolate(unsigned pos, float alpha, bool loop, unsigned start, unsigned end)
+    {
+        constexpr unsigned size = hook_keys::ProgressiveSamples::pageFrames;
+        const unsigned offset = pos % size;
+        if (offset && offset < size - 2 && (!loop || (pos != start && pos + 1 < end))) {
+            if (index != pos / size) { index = pos / size; cached = samples->page(index); }
+            return cached ? tsf_hook_cubic(cached[offset-1], cached[offset], cached[offset+1], cached[offset+2], alpha) : 0.0f;
+        }
+        unsigned prev = loop && pos == start ? end : (pos ? pos-1 : 0);
+        unsigned next = loop && pos >= end ? start : pos+1;
+        unsigned next2 = loop && next >= end ? start : next+1;
+        float a = sample(prev), b = sample(pos), c = sample(next), d = sample(next2);
+        return tsf_hook_cubic(a, b, c, d, alpha);
+    }
+};
+#endif
 
 static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, int numSamples)
 {
 	struct tsf_region* region = v->region;
 	const TSF_SAMPLE_TYPE* input = f->fontSamples;
+#ifdef HOOK_KEYS_PROGRESSIVE_SF2
+    tsf_page_reader pages{ f->samplePages ? f->samplePages->get() : nullptr };
+    if (pages.samples && v->sourceSamplePosition == region->offset) {
+        if (v->ampenv.segment >= TSF_SEGMENT_RELEASE) { tsf_voice_kill(v); return; }
+        if (!pages.samples->page(region->offset / hook_keys::ProgressiveSamples::pageFrames)) return;
+    }
+    #define TSF_HOOK_SAMPLE(pos, alpha) (pages.samples ? pages.interpolate(pos, alpha, isLooping, tmpLoopStart, tmpLoopEnd) : tsf_hook_interpolate(input, pos, alpha, isLooping, tmpLoopStart, tmpLoopEnd))
+#else
+    #define TSF_HOOK_SAMPLE(pos, alpha) tsf_hook_interpolate(input, pos, alpha, isLooping, tmpLoopStart, tmpLoopEnd)
+#endif
 	float* outL = outputBuffer;
 	float* outR = (f->outputmode == TSF_STEREO_UNWEAVED ? outL + numSamples : TSF_NULL);
 
@@ -1388,7 +1435,7 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 					unsigned int pos = (unsigned int)tmpSourceSamplePosition;
 
 					// Hook Keys: cubic interpolation (see tsf_hook_interpolate).
-					float alpha = (float)(tmpSourceSamplePosition - pos), val = tsf_hook_interpolate(input, pos, alpha, isLooping, tmpLoopStart, tmpLoopEnd);
+					float alpha = (float)(tmpSourceSamplePosition - pos), val = TSF_HOOK_SAMPLE(pos, alpha);
 					if (!isLooping && TSF_RENDER_SAMPLEEND_FADE > 0)
 					{
 						double fadeDistance = pitchRatio * TSF_RENDER_SAMPLEEND_FADE;
@@ -1419,7 +1466,7 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 					unsigned int pos = (unsigned int)tmpSourceSamplePosition;
 
 					// Hook Keys: cubic interpolation (see tsf_hook_interpolate).
-					float alpha = (float)(tmpSourceSamplePosition - pos), val = tsf_hook_interpolate(input, pos, alpha, isLooping, tmpLoopStart, tmpLoopEnd);
+					float alpha = (float)(tmpSourceSamplePosition - pos), val = TSF_HOOK_SAMPLE(pos, alpha);
 					if (!isLooping && TSF_RENDER_SAMPLEEND_FADE > 0)
 					{
 						double fadeDistance = pitchRatio * TSF_RENDER_SAMPLEEND_FADE;
@@ -1448,7 +1495,7 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 					unsigned int pos = (unsigned int)tmpSourceSamplePosition;
 
 					// Hook Keys: cubic interpolation (see tsf_hook_interpolate).
-					float alpha = (float)(tmpSourceSamplePosition - pos), val = tsf_hook_interpolate(input, pos, alpha, isLooping, tmpLoopStart, tmpLoopEnd);
+					float alpha = (float)(tmpSourceSamplePosition - pos), val = TSF_HOOK_SAMPLE(pos, alpha);
 					if (!isLooping && TSF_RENDER_SAMPLEEND_FADE > 0)
 					{
 						double fadeDistance = pitchRatio * TSF_RENDER_SAMPLEEND_FADE;
@@ -1483,7 +1530,8 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 	if (tmpHookCutoffStage2.active) v->hookCutoffStage2 = tmpHookCutoffStage2;
 }
 
-TSFDEF tsf* tsf_load(struct tsf_stream* stream)
+#undef TSF_HOOK_SAMPLE
+static tsf* tsf_load_internal(struct tsf_stream* stream, long long* sampleOffset)
 {
 	tsf* res = TSF_NULL;
 	struct tsf_riffchunk chunkHead;
@@ -1539,7 +1587,15 @@ TSFDEF tsf* tsf_load(struct tsf_stream* stream)
 						#endif
 					) && !rawBuffer && !sampleBuffer && chunk.size >= sizeof(short))
 				{
-					if (!tsf_load_samples(&rawBuffer, &sampleBuffer, &smplCount, &chunk, stream)) goto out_of_memory;
+					#ifdef HOOK_KEYS_PROGRESSIVE_SF2
+                    if (sampleOffset) {
+                        if (*sampleOffset >= 0 || (chunk.size & 1u)) goto out_of_memory;
+                        *sampleOffset = hook_keys::ProgressiveSamples::File::position(static_cast<FILE*>(stream->data));
+                        if (*sampleOffset < 0 || !stream->skip(stream->data, chunk.size)) goto out_of_memory;
+                        smplCount = chunk.size / sizeof(short);
+                    } else
+                    #endif
+                    if (!tsf_load_samples(&rawBuffer, &sampleBuffer, &smplCount, &chunk, stream)) goto out_of_memory;
 				}
 				else stream->skip(stream->data, chunk.size);
 			}
@@ -1550,7 +1606,7 @@ TSFDEF tsf* tsf_load(struct tsf_stream* stream)
 	{
 		//if (e) *e = TSF_INVALID_INCOMPLETE;
 	}
-	else if (!rawBuffer && !sampleBuffer)
+	else if (!rawBuffer && !sampleBuffer && !(sampleOffset && smplCount))
 	{
 		//if (e) *e = TSF_INVALID_NOSAMPLEDATA;
 	}
@@ -1581,6 +1637,11 @@ TSFDEF tsf* tsf_load(struct tsf_stream* stream)
 	return res;
 }
 
+TSFDEF tsf* tsf_load(struct tsf_stream* stream)
+{
+    return tsf_load_internal(stream, TSF_NULL);
+}
+
 TSFDEF tsf* tsf_copy(tsf* f)
 {
 	tsf* res;
@@ -1594,8 +1655,14 @@ TSFDEF tsf* tsf_copy(tsf* f)
 	res = (tsf*)TSF_MALLOC(sizeof(tsf));
 	if (!res) return TSF_NULL;
 	TSF_MEMCPY(res, f, sizeof(tsf));
-	res->voices = TSF_NULL;
-	res->voiceNum = 0;
+	#ifdef HOOK_KEYS_PROGRESSIVE_SF2
+    if (f->samplePages) {
+        res->samplePages = new (std::nothrow) std::shared_ptr<hook_keys::ProgressiveSamples>(*f->samplePages);
+        if (!res->samplePages) { TSF_FREE(res); return TSF_NULL; }
+    }
+#endif
+    res->voices = TSF_NULL;
+    res->voiceNum = 0;
 	res->channels = TSF_NULL;
 	(*res->refCount)++;
 	return res;
@@ -1604,7 +1671,10 @@ TSFDEF tsf* tsf_copy(tsf* f)
 TSFDEF void tsf_close(tsf* f)
 {
 	if (!f) return;
-	if (!f->refCount || !--(*f->refCount))
+	#ifdef HOOK_KEYS_PROGRESSIVE_SF2
+    delete f->samplePages;
+#endif
+    if (!f->refCount || !--(*f->refCount))
 	{
 		struct tsf_preset *preset = f->presets, *presetEnd = preset + f->presetNum;
 		for (; preset != presetEnd; preset++) TSF_FREE(preset->regions);

@@ -1,0 +1,836 @@
+{
+  "instrument": {
+    "apple": {
+      "reverb": {
+        "decays": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "enabled": false,
+        "mixes": [
+          0.11838225549960224,
+          0.5,
+          0.5,
+          0.5
+        ],
+        "impulse": 0
+      },
+      "arpeggiator": {
+        "autoFaderDepthDb": 5,
+        "rateMs": 125,
+        "enabled": false,
+        "mode": 0,
+        "octaves": 1,
+        "sync": true,
+        "division": 2,
+        "gate": 0.72,
+        "autoFaderEnabled": false,
+        "swing": 0,
+        "autoFaderHalf": false
+      },
+      "performance": {
+        "outputCount": 2,
+        "modulationRate": 6.85,
+        "modulation": true,
+        "octave": 0,
+        "outputStart": 0,
+        "sustain": true,
+        "glideVelocityInverted": false,
+        "velocityIgnoreAbove": 127,
+        "glideMs": 0,
+        "glideVelocityGate": false,
+        "input": -1,
+        "velocityCeiling": 127,
+        "noSens": false,
+        "modulationMode": 0,
+        "highNote": 127,
+        "lowNote": 0,
+        "dualMono": false,
+        "polyphony": 64,
+        "portamento": false,
+        "glideSync": false,
+        "modulationIntensity": 1,
+        "glideVelocityThreshold": 64,
+        "mode": 0,
+        "velocityCurve": [
+          0,
+          32,
+          64,
+          96,
+          127
+        ]
+      },
+      "envelope": {
+        "attackMs": 0,
+        "releaseMs": 270,
+        "sustainDb": 0,
+        "holdMs": 15000,
+        "decayMs": 25000
+      },
+      "soundEffects": {
+        "vibes": {
+          "enabled": false,
+          "values": [
+            1,
+            0.25,
+            -24
+          ],
+          "vinylEnabled": true
+        },
+        "chorus": {
+          "enabled": false,
+          "values": [
+            0.6,
+            0.5,
+            0.35
+          ],
+          "vinylEnabled": true
+        },
+        "compressor": {
+          "enabled": false,
+          "values": [
+            -28.960898157964436,
+            4.1,
+            10,
+            160,
+            11.444805194805241,
+            1
+          ],
+          "vinylEnabled": true
+        }
+      },
+      "delay": {
+        "mix": 0.25,
+        "division": 2,
+        "milliseconds": 500,
+        "enabled": false,
+        "feedback": 0.35,
+        "sync": false
+      },
+      "pulse": {
+        "depth": 1,
+        "length": 16,
+        "enabled": false,
+        "attack": 3,
+        "sync": true,
+        "steps": 65535,
+        "release": 3,
+        "division": 2,
+        "rateMs": 125,
+        "gate": 0.5,
+        "swing": 0
+      },
+      "equalizer": {
+        "enabled": true,
+        "bands": [
+          {
+            "cutStages": 1,
+            "quality": 0.7071,
+            "frequency": 80,
+            "type": 1,
+            "gain": 0
+          },
+          {
+            "cutStages": 1,
+            "quality": 0.7071,
+            "frequency": 250,
+            "type": 2,
+            "gain": 0
+          },
+          {
+            "cutStages": 1,
+            "quality": 0.7071,
+            "frequency": 1000,
+            "type": 2,
+            "gain": 0
+          },
+          {
+            "cutStages": 1,
+            "quality": 0.7071,
+            "frequency": 4000,
+            "type": 2,
+            "gain": 0
+          },
+          {
+            "cutStages": 1,
+            "quality": 0.7071,
+            "frequency": 12000,
+            "type": 3,
+            "gain": 0
+          }
+        ]
+      },
+      "tone": {
+        "values": [
+          20000,
+          0,
+          5,
+          200,
+          1,
+          200,
+          4
+        ],
+        "enabled": false,
+        "velocityEnabled": false,
+        "envelopeEnabled": false,
+        "velocityMode": 4,
+        "velocity": [
+          0,
+          32,
+          64,
+          96,
+          127
+        ],
+        "type": 0,
+        "velocityCutoffHz": 100
+      }
+    },
+    "settings": {
+      "reverb": {
+        "enabled": false,
+        "mix": 11.838225549960224
+      },
+      "releaseMs": 270,
+      "filterVelocityCutoffHz": 100,
+      "polyphony": 64,
+      "chorus": {
+        "enabled": false,
+        "vinylEnabled": true,
+        "rateHz": 0.6,
+        "depth": 50,
+        "mix": 35
+      },
+      "glideVelocityThreshold": 64,
+      "reverbSpaces": {
+        "room1": {
+          "decay": 100,
+          "mix": 11.838225549960224
+        },
+        "hall1": {
+          "mix": 50,
+          "decay": 100
+        },
+        "hall2": {
+          "decay": 100,
+          "mix": 50
+        },
+        "room2": {
+          "decay": 100,
+          "mix": 50
+        }
+      },
+      "glideMs": 0,
+      "attackMs": 0,
+      "decayMs": 25000,
+      "glideSync": false,
+      "velocityCeiling": 127,
+      "velocityLimit": 127,
+      "holdMs": 15000,
+      "tremoloIntensity": 100,
+      "cutoffHz": 20000,
+      "noVelocitySensitivity": false,
+      "filterVelocityEnabled": false,
+      "cutoffEnvelope": {
+        "enabled": false,
+        "decayMs": 200,
+        "releaseMs": 200,
+        "attackMs": 5,
+        "sustain": 100,
+        "depthOctaves": 4
+      },
+      "arpeggiator": {
+        "division": "1/16",
+        "autoFaderEnabled": false,
+        "swing": 0,
+        "octaves": 1,
+        "gate": 72,
+        "autoFaderDivision": "1/4",
+        "autoFaderDepthDb": 5,
+        "enabled": false,
+        "sync": true,
+        "mode": "up",
+        "rateMs": 125
+      },
+      "glideMode": "auto",
+      "sustainDb": 0,
+      "voiceMode": "poly",
+      "modulationMode": "user",
+      "velocityCurve": {
+        "points": [
+          0,
+          32,
+          64,
+          96,
+          127
+        ],
+        "userPoints": [
+          0,
+          32,
+          64,
+          96,
+          127
+        ],
+        "fixedValue": 100,
+        "mode": "user"
+      },
+      "cutoffFilterType": "lowpass2",
+      "modulationRateHz": 6.85,
+      "glideVelocityEnabled": false,
+      "panIntensity": 100,
+      "gainDb": 0,
+      "filterVelocityCurve": {
+        "points": [
+          0,
+          32,
+          64,
+          96,
+          127
+        ],
+        "mode": "user",
+        "userPoints": [
+          0,
+          32,
+          64,
+          96,
+          127
+        ],
+        "fixedValue": 100
+      },
+      "lofi": {
+        "rateHz": 1,
+        "vinylEnabled": true,
+        "amountSemitones": 0.25,
+        "noiseDb": -24,
+        "enabled": false
+      },
+      "reverbSpace": "room1",
+      "eqEnabled": true,
+      "glideVelocityInverted": false,
+      "compressor": {
+        "gainDb": 11.444805194805241,
+        "vinylEnabled": true,
+        "mix": 100,
+        "thresholdDb": -28.960898157964436,
+        "ratio": 4.1,
+        "releaseMs": 160,
+        "attackMs": 10,
+        "enabled": false
+      },
+      "eqBands": [
+        {
+          "q": 0.7071,
+          "cutStages": 1,
+          "type": "low-shelf",
+          "gain": 0,
+          "frequency": 80
+        },
+        {
+          "frequency": 250,
+          "cutStages": 1,
+          "type": "band",
+          "q": 0.7071,
+          "gain": 0
+        },
+        {
+          "gain": 0,
+          "q": 0.7071,
+          "type": "band",
+          "cutStages": 1,
+          "frequency": 1000
+        },
+        {
+          "gain": 0,
+          "frequency": 4000,
+          "q": 0.7071,
+          "cutStages": 1,
+          "type": "band"
+        },
+        {
+          "q": 0.7071,
+          "frequency": 12000,
+          "gain": 0,
+          "type": "high-shelf",
+          "cutStages": 1
+        }
+      ],
+      "delay": {
+        "sync": false,
+        "feedback": 35,
+        "division": "1/4",
+        "enabled": false,
+        "milliseconds": 500,
+        "mix": 25
+      },
+      "tranceGate": {
+        "sync": true,
+        "depth": 100,
+        "releaseMs": 3,
+        "steps": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "rateMs": 125,
+        "division": "1/16",
+        "length": 16,
+        "enabled": false,
+        "attackMs": 3,
+        "swing": 0,
+        "gate": 50
+      }
+    }
+  },
+  "organ": {
+    "apple": {
+      "reverb": {
+        "decays": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "enabled": false,
+        "mixes": [
+          0.2,
+          0.2,
+          0.2,
+          0.2
+        ],
+        "impulse": 0
+      },
+      "arpeggiator": {
+        "autoFaderDepthDb": 5,
+        "rateMs": 125,
+        "enabled": false,
+        "mode": 0,
+        "octaves": 1,
+        "division": 2,
+        "sync": true,
+        "gate": 0.72,
+        "autoFaderEnabled": false,
+        "swing": 0,
+        "autoFaderHalf": false
+      },
+      "performance": {
+        "modulationRate": 6.85,
+        "outputCount": 2,
+        "modulation": true,
+        "outputStart": 0,
+        "octave": 0,
+        "sustain": true,
+        "glideVelocityInverted": false,
+        "velocityIgnoreAbove": 127,
+        "glideMs": 0,
+        "glideVelocityGate": false,
+        "input": -1,
+        "noSens": true,
+        "velocityCeiling": 127,
+        "modulationMode": 4,
+        "highNote": 127,
+        "lowNote": 0,
+        "dualMono": false,
+        "polyphony": 128,
+        "portamento": false,
+        "modulationIntensity": 1,
+        "glideSync": false,
+        "glideVelocityThreshold": 64,
+        "outputUsesDefault": true,
+        "mode": 0,
+        "velocityCurve": [
+          0,
+          32,
+          64,
+          96,
+          127
+        ]
+      },
+      "envelope": {
+        "attackMs": 0,
+        "releaseMs": 140,
+        "sustainDb": 0,
+        "holdMs": 15000,
+        "decayMs": 25000
+      },
+      "pulse": {
+        "depth": 1,
+        "length": 16,
+        "enabled": false,
+        "steps": 65535,
+        "division": 2,
+        "release": 3,
+        "attack": 3,
+        "gate": 0.5,
+        "rateMs": 125,
+        "sync": true,
+        "swing": 0
+      },
+      "delay": {
+        "mix": 0.25,
+        "division": 2,
+        "milliseconds": 500,
+        "enabled": false,
+        "feedback": 0.35,
+        "sync": false
+      },
+      "equalizer": {
+        "bands": [
+          {
+            "cutStages": 1,
+            "quality": 0.7071,
+            "frequency": 80,
+            "type": 1,
+            "gain": 0
+          },
+          {
+            "cutStages": 1,
+            "quality": 0.7071,
+            "frequency": 250,
+            "type": 2,
+            "gain": 0
+          },
+          {
+            "cutStages": 1,
+            "quality": 0.7071,
+            "frequency": 1000,
+            "type": 2,
+            "gain": 0
+          },
+          {
+            "cutStages": 1,
+            "quality": 0.7071,
+            "frequency": 4000,
+            "type": 2,
+            "gain": 0
+          },
+          {
+            "cutStages": 1,
+            "quality": 0.7071,
+            "frequency": 12000,
+            "type": 3,
+            "gain": 0
+          }
+        ],
+        "enabled": false
+      },
+      "soundEffects": {
+        "chorus": {
+          "enabled": false,
+          "values": [
+            0.6,
+            0.5,
+            0.35
+          ],
+          "vinylEnabled": true
+        },
+        "compressor": {
+          "enabled": false,
+          "values": [
+            -18,
+            4,
+            10,
+            160,
+            0,
+            1
+          ],
+          "vinylEnabled": true
+        },
+        "vibes": {
+          "enabled": false,
+          "values": [
+            1,
+            0.25,
+            -24
+          ],
+          "vinylEnabled": true
+        }
+      },
+      "tone": {
+        "envelopeEnabled": false,
+        "enabled": false,
+        "type": 0,
+        "velocity": [
+          127,
+          127,
+          127,
+          127,
+          127
+        ],
+        "values": [
+          20000,
+          0,
+          5,
+          200,
+          1,
+          200,
+          4
+        ],
+        "velocityEnabled": false
+      }
+    },
+    "settings": {
+      "chorus": {
+        "vinylEnabled": true,
+        "mix": 35,
+        "rateHz": 0.6,
+        "enabled": false,
+        "depth": 50
+      },
+      "panIntensity": 100,
+      "delay": {
+        "sync": false,
+        "enabled": false,
+        "division": "1/4",
+        "milliseconds": 500,
+        "feedback": 35,
+        "mix": 25
+      },
+      "modulationRateHz": 6.85,
+      "velocityCeiling": 127,
+      "tremoloIntensity": 100,
+      "compressor": {
+        "mix": 100,
+        "ratio": 4,
+        "attackMs": 10,
+        "vinylEnabled": true,
+        "enabled": false,
+        "gainDb": 0,
+        "thresholdDb": -18,
+        "releaseMs": 160
+      },
+      "reverbSpaces": {
+        "hall1": {
+          "decay": 100,
+          "mix": 20
+        },
+        "room1": {
+          "mix": 20,
+          "decay": 100
+        },
+        "room2": {
+          "mix": 20,
+          "decay": 100
+        },
+        "hall2": {
+          "mix": 20,
+          "decay": 100
+        }
+      },
+      "holdMs": 15000,
+      "sustainDb": 0,
+      "eqEnabled": false,
+      "noVelocitySensitivity": true,
+      "decayMs": 25000,
+      "attackMs": 0,
+      "releaseMs": 140,
+      "voiceMode": "poly",
+      "glideMs": 0,
+      "glideSync": false,
+      "velocityLimit": 127,
+      "velocityCurve": {
+        "mode": "user",
+        "userPoints": [
+          0,
+          32,
+          64,
+          96,
+          127
+        ],
+        "fixedValue": 100,
+        "points": [
+          0,
+          32,
+          64,
+          96,
+          127
+        ]
+      },
+      "glideVelocityInverted": false,
+      "reverbSpace": "room1",
+      "arpeggiator": {
+        "autoFaderDivision": "1/4",
+        "sync": true,
+        "mode": "up",
+        "rateMs": 125,
+        "gate": 72,
+        "swing": 0,
+        "octaves": 1,
+        "enabled": false,
+        "autoFaderEnabled": false,
+        "division": "1/16",
+        "autoFaderDepthDb": 5
+      },
+      "rotary": {
+        "enabled": true,
+        "fastHz": 7.75,
+        "speed": "slow",
+        "slowHz": 2.0,
+        "depth": 100,
+        "cabinetEnabled": true,
+        "rampSeconds": 1.2
+      },
+      "eqBands": [
+        {
+          "gain": 0,
+          "frequency": 80,
+          "cutStages": 1,
+          "q": 0.7071,
+          "type": "low-shelf"
+        },
+        {
+          "type": "band",
+          "frequency": 250,
+          "q": 0.7071,
+          "gain": 0,
+          "cutStages": 1
+        },
+        {
+          "cutStages": 1,
+          "frequency": 1000,
+          "type": "band",
+          "q": 0.7071,
+          "gain": 0
+        },
+        {
+          "gain": 0,
+          "type": "band",
+          "frequency": 4000,
+          "q": 0.7071,
+          "cutStages": 1
+        },
+        {
+          "q": 0.7071,
+          "cutStages": 1,
+          "gain": 0,
+          "frequency": 12000,
+          "type": "high-shelf"
+        }
+      ],
+      "organ": {
+        "drawbars": [
+          8,
+          8,
+          8,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "cabinetEnabled": true
+      },
+      "gainDb": 0,
+      "cutoffEnvelope": {
+        "depthOctaves": 4,
+        "attackMs": 5,
+        "decayMs": 200,
+        "sustain": 100,
+        "enabled": false,
+        "releaseMs": 200
+      },
+      "cutoffHz": 20000,
+      "reverb": {
+        "enabled": false,
+        "mix": 20
+      },
+      "polyphony": 128,
+      "modulationMode": "rotary",
+      "cutoffFilterType": "lowpass2",
+      "lofi": {
+        "noiseDb": -24,
+        "vinylEnabled": true,
+        "enabled": false,
+        "rateHz": 1,
+        "amountSemitones": 0.25
+      },
+      "glideMode": "auto",
+      "glideVelocityThreshold": 64,
+      "filterVelocityCurve": {
+        "userPoints": [
+          127,
+          127,
+          127,
+          127,
+          127
+        ],
+        "points": [
+          127,
+          127,
+          127,
+          127,
+          127
+        ],
+        "fixedValue": 100,
+        "mode": "user"
+      },
+      "tranceGate": {
+        "sync": true,
+        "rateMs": 125,
+        "division": "1/16",
+        "length": 16,
+        "attackMs": 3,
+        "steps": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "depth": 100,
+        "swing": 0,
+        "releaseMs": 3,
+        "gate": 50,
+        "enabled": false
+      },
+      "glideVelocityEnabled": false,
+      "filterVelocityEnabled": false
+    },
+    "organ": {
+      "drawbars": [
+        8,
+        8,
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "cabinet": true,
+      "rotary": {
+        "speed": 1,
+        "slowHz": 2.0,
+        "fastHz": 7.75,
+        "rampSeconds": 1.2,
+        "depth": 1.0
+      }
+    }
+  }
+}

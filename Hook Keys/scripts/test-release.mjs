@@ -26,10 +26,7 @@ const tests = [
   ['scripts/test-keyboard-style.mjs'],
   ['scripts/test-input-keyboard.mjs'],
   ['scripts/test-loading-transition.mjs'],
-  ['scripts/test-desktop-browser-shortcuts.mjs'],
   ['scripts/test-rotary-expression.mjs'],
-  ['scripts/test-macos-pkg-sign.mjs'],
-  ['scripts/verify-desktop-assets.mjs'],
 ];
 
 for (const args of tests) {

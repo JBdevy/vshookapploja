@@ -1,3 +1,4 @@
+import { mobilePlayer } from '../player/PlayerLayout';
 import {
   applyOnScreenKey,
   createOnScreenKeyboardMarkup,
@@ -619,8 +620,8 @@ export class TracksPanelController {
         this.library.list(),
         this.library.listPlaylists(),
       ]);
-      this.tracks = [...localTracks, ...BUNDLED_LOOP_TRACKS];
-      this.playlists = [FIXED_LOOPS_PLAYLIST, ...userPlaylists];
+      this.tracks = mobilePlayer ? localTracks : [...localTracks, ...BUNDLED_LOOP_TRACKS];
+      this.playlists = mobilePlayer ? userPlaylists.map(list => ({ ...list, kind: 'normal' })) : [FIXED_LOOPS_PLAYLIST, ...userPlaylists];
       if (!this.root.isConnected) return;
       if (this.activePlaylistId && !this.playlists.some(({ id }) => id === this.activePlaylistId)) {
         this.setActivePlaylist(null);
@@ -947,6 +948,7 @@ export class TracksPanelController {
   }
 
   private openPlaylistTypeSelector(): void {
+    if (mobilePlayer) { this.openNameEditor(null, 'normal'); return; }
     this.draft = null;
     const editor = this.getEditor();
     editor.hidden = false;

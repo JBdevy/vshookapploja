@@ -88,7 +88,10 @@ public:
       if (config.measureBeats > 0 && measurePosition_ >= config.measureBeats - 1e-7) {
         measurePosition_ = std::max(0.0, measurePosition_ -
             std::floor((measurePosition_ + 1e-7) / config.measureBeats) * config.measureBeats);
-        step_ = 0;
+        // The rhythmic grid restarts on the downbeat. Longer note sequences
+        // must reach the descending leg or the last keys played across bars.
+        if (config.mode != 2 && config.mode != 3) step_ = 0;
+        beatStep_ = 0;
       }
       std::array<std::uint8_t, 512> sequence{};
       std::array<std::uint8_t, 512> sourceKeys{};
@@ -119,12 +122,13 @@ public:
       }
       sounding_ = sequence[position];
       emit(static_cast<std::uint8_t>(sounding_), velocities_[sourceKeys[position]]);
-      auto duration = config.beatMultiplier * (1.0 + (step_ % 2 == 0 ? config.swing : -config.swing));
+      auto duration = config.beatMultiplier * (1.0 + (beatStep_ % 2 == 0 ? config.swing : -config.swing));
       if (config.measureBeats > 0) duration = std::min(duration, config.measureBeats - measurePosition_);
       // Add, rather than assign, to retain fractional sample overshoot.
       stepRemaining_ += duration;
       gateRemaining_ = duration * config.gate;
       ++step_;
+      ++beatStep_;
     }
     auto untilEvent = stepRemaining_;
     if (sounding_ >= 0) untilEvent = std::min(untilEvent, gateRemaining_);
@@ -142,7 +146,7 @@ private:
     if (sounding_ >= 0) emit(static_cast<std::uint8_t>(sounding_), std::uint8_t{0});
     sounding_ = -1;
   }
-  void resetClock() noexcept { step_ = 0; stepRemaining_ = 0; gateRemaining_ = 0; measurePosition_ = 0; }
+  void resetClock() noexcept { step_ = beatStep_ = 0; stepRemaining_ = 0; gateRemaining_ = 0; measurePosition_ = 0; }
   void rebuild() noexcept {
     const bool wasEmpty = count_ == 0;
     velocities_.fill(0);
@@ -157,7 +161,7 @@ private:
   std::array<std::uint8_t, 128> velocities_{};
   std::array<std::uint64_t, 128> orders_{};
   std::size_t count_ = 0;
-  std::uint64_t serial_ = 0, step_ = 0;
+  std::uint64_t serial_ = 0, step_ = 0, beatStep_ = 0;
   std::uint32_t random_ = 0x6b726f6eu;
   int sounding_ = -1;
   double stepRemaining_ = 0, gateRemaining_ = 0, measurePosition_ = 0;

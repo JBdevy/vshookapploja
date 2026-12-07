@@ -16,12 +16,10 @@ test('toque longo não seleciona texto nem abre o callout do navegador', () => {
 test('módulos sem timbre descarregam o SF2 nas três plataformas', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
   const bridge = readFileSync(new URL('../src/platform/native/HookKeysNative.ts', import.meta.url), 'utf8');
-  const desktop = readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8');
   const android = readFileSync(new URL('../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java', import.meta.url), 'utf8');
   const ios = readFileSync(new URL('../ios/App/App/HookKeysNativeEngine.h', import.meta.url), 'utf8');
   assert.match(player, /if \(!timbreId\)[\s\S]*?hookKeysNative\.unloadSoundFont\(moduleIndex\)/);
   assert.match(bridge, /async unloadSoundFont\(moduleIndex: number\)/);
-  assert.match(desktop, /fn unload_sound_font\(/);
   assert.match(android, /public void unloadSoundFont\(PluginCall call\)/);
   assert.match(ios, /unloadSoundFontFromModule:/);
 });
@@ -93,11 +91,17 @@ test('dispositivo de áudio usa os nomes Módulos e Playlist', () => {
   assert.doesNotMatch(settings, /Saídas - Timbres|Saídas - Músicas/);
 });
 
-test('somente o banco FX em edição recebe amarelo e selo EDIT', () => {
+test('o banco FX em edição fica amarelo e os bancos Android não exibem selos', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
   assert.match(player, /button\.classList\.toggle\('is-editing', this\.effectEditMode && isSelected\)/);
   assert.match(css, /\.pad-bank-button\.is-editing\s*\{[\s\S]*?background:\s*linear-gradient\(180deg,\s*#ffd84d,\s*#d99c0a\)/);
-  assert.match(css, /\.pad-bank-button\.is-editing::after\s*\{[\s\S]*?content:\s*"EDIT"/);
+  const bankBadgeSelectors = css.split('\n').map(line => line.trim()).filter(line =>
+    line.endsWith('.player-navigation__bank-button[data-action="show-bank"]::after {') ||
+    line.endsWith('.pad-bank-button.is-editing::after {'));
+  assert.deepEqual(bankBadgeSelectors, [
+    ':root[data-platform]:not([data-platform="android"]) .player-navigation__bank-button[data-action="show-bank"]::after {',
+    ':root[data-platform]:not([data-platform="android"]) .pad-bank-button.is-editing::after {',
+  ]);
 });
 
 test('visor flutuante do knob fecha após 2 s parado ou ao tocar fora', () => {
@@ -178,11 +182,11 @@ test('FX 1 mantém Church fixo e Learn CC no editor, com volume abaixo dos pads'
   assert.match(css, /\.effect-pad-editor\.has-fixed-name\s*\{[\s\S]*?"preview preview"/);
 });
 
-test('metrônomo usa o azul do Click e Pads - Efects usa o dourado do Config', () => {
+test('metrônomo usa azul, Pads - Efects usa dourado e Config dos módulos usa azul-bebê', () => {
   assert.match(css, /\.player-metronome-button,[\s\S]*?\[data-action="toggle-metronome"\][\s\S]*?--button-color-a:\s*#24b8ff/);
   assert.match(css, /\.player-metronome-button\.is-active,[\s\S]*?--button-color-a:\s*#24b8ff/);
   assert.match(css, /\.player-navigation__pads-button,[\s\S]*?\[data-action="show-pads-effects"\][\s\S]*?--button-color-a:\s*var\(--gold-bright\)[\s\S]*?--button-color-b:\s*var\(--gold-deep\)[\s\S]*?color:\s*#090705/);
-  assert.match(css, /\.player-module__settings-button\s*\{\s*--button-color-a:\s*var\(--gold-bright\)[^}]*--button-color-b:\s*var\(--gold-deep\)/);
+  assert.match(css, /\.player-module__settings-button\s*\{\s*--button-color-a:\s*#bde4ff[^}]*--button-color-b:\s*#9bcdee/);
 });
 
 test('FX escolhidos para os pads voltam do armazenamento local ao reabrir o app', () => {
@@ -212,11 +216,8 @@ test('iOS generator and DSP use the same sample-rate clock negotiated by the rou
 
 test('Android and desktop build their DSP clock from the actual 44.1/48 kHz stream', () => {
   const android = readFileSync(new URL('../android/app/src/main/cpp/HookKeysNativeBridge.cpp', import.meta.url), 'utf8');
-  const desktop = readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8');
   assert.match(android, /sampleRate\s*=\s*static_cast<double>\(AAudioStream_getSampleRate\(stream_\)\)/);
   assert.match(android, /NativeEngineRuntime>\(sampleRate, kRenderChunkFrames\)/);
-  assert.match(desktop, /sample_rate\s*=\s*selected\.sample_rate\(\)/);
-  assert.match(desktop, /NativeRuntime::new\([\s\S]*sample_rate as f64/);
 });
 
 test('iOS batches MIDI paint and isolates dynamic keyboard and meter layers', () => {
@@ -235,11 +236,27 @@ test('mobile effects omitted from a call stay bypassed rather than activating co
   }
 });
 
-test('module fader handles reach the inner edges without protruding in every layout', () => {
+test('module fader handles stay inside each rail and clear the separate mobile meter', () => {
   assert(handleRules.length >= 3);
+  const meter = css.match(/html\[data-runtime="native"\] \.player-screen \.player-module__meter\s*\{([^}]+)\}/)[1];
+  const meterWidth = parseFloat(meter.match(/width:\s*([\d.]+)%/)[1]);
+  const meterInset = parseFloat(meter.match(/inset:\s*0 ([\d.]+)%/)[1]);
+  assert.equal(meterWidth, 21 * 1.25);
+  const channel = css.match(/html\[data-runtime="native"\] \.player-screen \.player-module__meter-channel\s*\{([^}]+)\}/)[1];
+  assert.match(channel, /overflow:\s*hidden/);
+  assert.match(channel, /border-radius:\s*999px/);
   const offsets = handleRules.filter(([, , declarations]) => /(?:left|right):/.test(declarations));
   assert(offsets.length >= 4);
   for (const [, selector, declarations] of offsets) {
+    if (selector.includes('data-runtime="native"')) {
+      const center = parseFloat(declarations.match(/left:\s*([\d.]+)%/)[1]) / 100;
+      for (const width of [20, 24, 38, 54]) {
+        const half = Math.min(20, width * 0.58) / 2;
+        assert(center * width - half >= 0);
+        assert(center * width + half < width * (100 - meterWidth - meterInset) / 100);
+      }
+      continue;
+    }
     assert.match(declarations, /left:\s*[01]px;/, selector.trim());
     assert.match(declarations, /right:\s*[01]px;/, selector.trim());
     assert.doesNotMatch(declarations, /(?:left|right):\s*-/, selector.trim());
@@ -259,20 +276,16 @@ test('all eight modules inherit the same darker Synth gray theme', () => {
   assert.doesNotMatch(css, /\.player-module:nth-child\(\d\)\s*\{\s*--module-accent:/);
 });
 
-test('module fader uses the vertical bronze-metal model with side lights and no dots', () => {
-  const themed = handleRules.find(([, , declarations]) => declarations.includes('--module-fader-handle-half'))[2];
-  assert.match(themed, /height:\s*var\(--module-fader-handle-height\)/);
-  assert.match(themed, /border-radius:\s*2px;/);
-  assert.match(themed, /#e3a66a/);
-  assert.match(themed, /#c97832/);
-  assert.match(css, /\.player-screen \.player-module__fader-rail\s*\{[^}]*#4a2818[^}]*#d99a5d/s);
-  assert.match(css, /\.player-screen \.player-module__fader-handle::before\s*\{[^}]*border-radius:\s*999px;/s);
-  assert.doesNotMatch(css, /\.player-screen \.player-module__fader-handle::after\s*\{/);
+test('vertical volume faders share the CatLive Dark grip and amber position mark', () => {
+  assert.match(css, /background: linear-gradient\(#3a3a3b, #272728, #222223\)/);
+  assert.match(css, /\.output-fader-handle::before\s*\{[^}]*height: 2px;[^}]*background: #ffba45;/s);
+  assert.match(css, /--module-fader-handle-height: min\(40px, 42%\)/);
 });
 
-test('preset e banco ativos pulsam com contorno RGB sem trocar o preenchimento', () => {
-  assert.match(css, /\.player-presets \.player-preset-button\.is-selected,[\s\S]*?\.player-presets \.player-navigation__bank-button\[data-action="show-bank"\]\.is-selected[\s\S]*?active-selection-rgb-border 2\.4s linear infinite/);
-  assert.match(css, /@keyframes active-selection-rgb-border\s*\{[\s\S]*?#ff3b30[\s\S]*?#34c759[\s\S]*?#32ade6[\s\S]*?#bf5af2/);
+test('o preset tem uma borda RGB e o banco uma borda branca fixa', () => {
+  assert.match(css, /\.player-presets \.player-preset-button\.is-selected\s*\{[^}]*animation: none/);
+  assert.match(css, /\.player-preset-button\.is-selected::after\s*\{[^}]*conic-gradient[^}]*mask-composite: exclude[^}]*animation: preset-rim-rotation/);
+  assert.match(css, /\.player-navigation__bank-button\[data-action="show-bank"\]\.is-selected\s*\{\s*animation: none;\s*border: 2px solid white/);
 });
 
 test('modal flutuante do knob oferece ajuste fino acelerado por + e menos', () => {
@@ -318,8 +331,6 @@ test('audio meter fills the complete rail as independent stereo halves', () => {
 test('live fader gain is forwarded by every native platform bridge', () => {
   for (const [path, marker] of [
     ['../src/platform/native/HookKeysNative.ts', 'setModuleGain'],
-    ['../src-tauri/src/main.rs', 'set_module_gain'],
-    ['../src-tauri/src/native_engine_bridge.cpp', 'hk_runtime_set_module_gain'],
     ['../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java', 'setModuleGain'],
     ['../android/app/src/main/cpp/HookKeysNativeBridge.cpp', 'nativeSetModuleGain'],
     ['../ios/App/App/HookKeysNativeEngine.mm', 'setModuleGainDb'],
@@ -338,12 +349,12 @@ test('library default and active module ON/HLD/MOD use darker greens without ove
     assert.match(rule[2], /--button-color-b: var\(--module-button-green-b\) !important;/);
   }
   assert.match(css, /\.player-module__sound-button\.has-selected-timbre\s*\{[^}]*var\(--module-sound-color\)/);
-  assert.match(css, /\.player-module__power-button\.is-off,[\s\S]*?--button-color-a: #f05a4f !important;/);
+  assert.match(css, /\.player-screen (?:button)?\.player-module__power-button\.is-off,\s*\.player-screen \.track-transport\s*\{\s*background: var\(--music-background\) !important;/);
   assert.match(css, /\.player-screen \.player-module__action-button\.is-octave-active,\s*\.player-screen \.player-module__power-button\.is-on\s*\{[^}]*--button-color-a: var\(--module-button-green-a\) !important;/);
 });
 
-test('all module borders use the same gold identity without changing the common gray surfaces', () => {
-  assert.match(css, /--module-border-color: var\(--gold-border\);/);
+test('mobile modules share a rounded gradient without a border or shadow', () => {
+  assert.match(css, /html\[data-runtime="native"\] \.player-screen \.player-module \{\s*border: 0;[^}]*border-radius: clamp\(10px, 1\.15vw, 14px\);[^}]*background: linear-gradient\([^}]*box-shadow: none;/);
   assert.doesNotMatch(css, /\.player-module:nth-child\(\d\)\s*\{\s*--module-border-color:/);
   assert.match(css, /\.player-module\s*\{\s*border-color: var\(--module-border-color\);/);
   assert.doesNotMatch(css, /\.player-module:nth-child\(\d\)\s*\{[^}]*--module-surface/);
@@ -369,14 +380,15 @@ test('module faders and output levels pass through -90 dB before -inf', () => {
   });
   const output = transpile('../src/features/player/OutputControls.ts', { './ModuleFader': fader });
   assert.equal(fader.MODULE_FADER_MIN_DB, -90);
-  assert.equal(fader.MODULE_FADER_MAX_DB, 0);
+  assert.equal(fader.MODULE_FADER_MAX_DB, 6);
   assert.equal(fader.formatFaderDb(-90), '−∞ dB');
   assert.equal(fader.formatFaderDb(-89.9), '-89.9 dB');
   // Rail bottom (6% safe area) is silence; the tail reaches -60 dB at 6% of travel.
   assert.equal(fader.visualPositionToFaderDb(0.06), -90);
   assert.equal(fader.visualPositionToFaderDb(0.06 + 0.06 * 0.88), -60);
   assert(fader.visualPositionToFaderDb(0.06 + 0.03 * 0.88) < -60, 'fader has room between -60 dB and silence');
-  assert.equal(fader.visualPositionToFaderDb(0.94) + 0, 0, '0 dB is the top of the fader');
+  assert.equal(Math.abs(fader.visualPositionToFaderDb(0.06 + 0.86 * 0.88)), 0);
+  assert.equal(fader.visualPositionToFaderDb(0.94), 6, 'module faders provide 6 dB of headroom');
 
   assert.equal(output.OUTPUT_MIN_DB, -90);
   assert.equal(output.MAX_OUTPUT_DB, 0);
@@ -392,8 +404,6 @@ test('module faders and output levels pass through -90 dB before -inf', () => {
 test('velocity limits are forwarded by every native platform bridge', () => {
   for (const [path, markers] of [
     ['../src/platform/native/HookKeysNative.ts', ["'configure_velocity_limits'", 'plugin.configureVelocityLimits']],
-    ['../src-tauri/src/main.rs', ['fn configure_velocity_limits', '            configure_velocity_limits,']],
-    ['../src-tauri/src/native_engine_bridge.cpp', ['hk_runtime_configure_velocity_limits', 'setVelocityLimits']],
     ['../ios/App/App/HookKeysNativeEngine.h', ['configureVelocityLimits:']],
     ['../ios/App/App/HookKeysNativeEngine.mm', ['configureVelocityLimits:', 'setVelocityLimits']],
     ['../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java', ['public void configureVelocityLimits', 'nativeConfigureVelocityLimits(']],
@@ -407,8 +417,6 @@ test('velocity limits are forwarded by every native platform bridge', () => {
 test('metronome output route is forwarded by every native platform bridge', () => {
   for (const [path, markers] of [
     ['../src/platform/native/HookKeysNative.ts', ["'set_metronome_output'", 'plugin.setMetronomeOutput']],
-    ['../src-tauri/src/main.rs', ['fn set_metronome_output', 'hk_runtime_set_metronome_output', '            set_metronome_output,']],
-    ['../src-tauri/src/native_engine_bridge.cpp', ['hk_runtime_set_metronome_output', 'setMetronomeOutput']],
     ['../ios/App/App/HookKeysNativeEngine.h', ['setMetronomeOutputChannelStart:']],
     ['../ios/App/App/HookKeysNativeEngine.mm', ['setMetronomeOutputChannelStart:', 'setMetronomeOutput(']],
     ['../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java', ['public void setMetronomeOutput', 'nativeSetMetronomeOutput(']],
@@ -435,8 +443,6 @@ test('music plays inside the iOS engine with its own output', () => {
 test('Glide mode and velocity gate are forwarded by every native platform bridge', () => {
   for (const [path, markers] of [
     ['../src/platform/native/HookKeysNative.ts', ["'configure_glide'", 'plugin.configureGlide']],
-    ['../src-tauri/src/main.rs', ['fn configure_glide', 'hk_runtime_configure_glide', '            configure_glide,']],
-    ['../src-tauri/src/native_engine_bridge.cpp', ['hk_runtime_configure_glide', 'setGlideBehavior']],
     ['../ios/App/App/HookKeysNativeEngine.h', ['configureGlide:']],
     ['../ios/App/App/HookKeysNativeEngine.mm', ['configureGlide:', 'setGlideBehavior']],
     ['../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java', ['public void configureGlide', 'nativeConfigureGlide(']],
@@ -574,9 +580,6 @@ test('Android e desktop mostram RAM; desktop mantém CPU', () => {
   const android = readFileSync(new URL('../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java', import.meta.url), 'utf8');
   // No desktop os dois ficam lado a lado; no app, só a RAM.
   assert.match(player, /this\.desktopRuntime \? `[\s\S]*?data-cpu-meter[\s\S]*?` : ''\}\s*\$\{this\.desktopRuntime \|\| Capacitor\.isNativePlatform\(\) \? `[\s\S]*?data-ram-meter/);
-  const rust = readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8');
-  assert.match(rust, /fn memory_usage\(\) -> Result<HashMap<&'static str, f64>, String>/);
-  assert.match(rust, /pub fn status_bytes\(\) -> \(u64, u64\)/);
   // A conta é do aparelho inteiro, não só do app.
   assert.match(android, /public void memoryUsage\(PluginCall call\)\s*\{\s*memoryExecutor\.execute/);
   assert.match(android, /used = Math\.max\(0, memory\.totalMem - memory\.availMem\);/);
@@ -595,10 +598,16 @@ test('Reset do EQ/compressor no celular fica acima do contorno do painel', () =>
   assert.match(css, /@media \(orientation: landscape\) and \(max-height: 520px\) \{\s*\.module-processor-reset-button \{\s*top: 4px;[^}]*min-height: 26px;/);
 });
 
-test('16 presets em duas fileiras, seis bancos coloridos e a linha Copy/Bancos/Presets', () => {
+test('16 presets em duas filas de oito, quatro bancos no mobile e seis no desktop', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
-  assert.match(player, /const PRESET_COUNT = 16;/);
-  assert.match(player, /const BANK_IDS: readonly BankId\[\] = \['A', 'B', 'C', 'D', 'E', 'F'\];/);
+  for (const native of [true, false]) {
+    const layout = transpile('../src/features/player/PlayerLayout.ts', {
+      '@capacitor/core': { Capacitor: { isNativePlatform: () => native, getPlatform: () => native ? 'android' : 'web' } },
+    });
+    assert.equal(layout.presetCount, 16);
+    assert.equal(layout.presetColumns, 8);
+  }
+  assert.match(player, /const BANK_IDS: readonly BankId\[\] = mobilePlayer \? \['A', 'B', 'C', 'D'\] : \['A', 'B', 'C', 'D', 'E', 'F'\];/);
   assert.doesNotMatch(player, /VISIBLE_PRESET_COUNT/);
   assert.match(css, /\.player-presets__grid \{\s*display: grid;\s*grid-template-rows: repeat\(2, minmax\(0, 1fr\)\);/);
   // Uma linha só: Copy/Paste, os seis bancos e o botão Presets/Keyboard.
@@ -727,7 +736,8 @@ test('arrasto das cinco bandas do EQ continua registrado e sincroniza o áudio a
 
 test('module fader field and library controls use the requested compact corner radii', () => {
   assert.match(css, /\.player-screen \.player-module__fader-rail\s*\{\s*border-radius:\s*2px;/);
-  assert.match(css, /\.player-screen :is\(\.player-module__settings-button, \.player-module__sound-button\)\s*\{\s*border-radius:\s*4px;/);
+  assert.match(css, /--player-button-radius: 7px;/);
+  assert.match(css, /button:not\(:where\(\.performance-keyboard__key,[^{}]+\{\s*border-radius: var\(--player-button-radius\) !important;/);
 });
 
 test('all module parameter cards use four-pixel corners and two-pixel spacing', () => {
@@ -744,8 +754,15 @@ test('botão Envelope do Cutoff usa fonte maior sem mudar o tamanho do card', ()
   assert.match(css, /\.module-cutoff-control > button \{[^}]*min-height: 24px;[^}]*font-size: clamp\(9px, \.95vw, 12px\);/s);
 });
 
-test('the interface base uses the loading-panel dark gray instead of pure black', () => {
-  assert.match(css, /--interface-background:\s*#131315;/);
+test('the six modules use a contrasting Mac background and the mobile gradient', () => {
+  assert.match(css, /--interface-background:\s*#242424;/);
+  const native = readFileSync(new URL('../ios/App/App/BronzeNativeControls.swift', import.meta.url), 'utf8');
+  assert.match(native, /static let surface = Color\(bronzeHex: 0x242424\)/);
+  const player = readFileSync(new URL('../ios/App/App/BronzeNativePlayerView.swift', import.meta.url), 'utf8');
+  assert.match(native, /colors: \[Color\(bronzeHex: 0x2B2B2B\), surface, Color\(bronzeHex: 0x202020\)\]/);
+  assert.match(native, /macModuleBackground = LinearGradient\(\s*colors: \[Color\(bronzeHex: 0x454545\), Color\(bronzeHex: 0x343434\)\]/);
+  assert.match(player, /\.fill\(BronzePlayerLayout\.runsOnMac \? BronzeTheme\.macModuleBackground : BronzeTheme\.moduleBackground\)/);
+  assert.match(css, /html\[data-runtime="native"\] \.player-screen \.player-module \{[^}]*background: linear-gradient\(to bottom right, #2b2b2b, var\(--interface-background\), #202020\);/);
   assert.match(css, /\.player-screen\s*\{[^}]*background:\s*var\(--interface-background\);/s);
   assert.match(css, /\.player-screen--tablet\.is-tracks-split > \.player-primary > \.player-top-transport\s*\{[^}]*background:\s*var\(--interface-background\);/s);
 });
@@ -804,7 +821,7 @@ test('paisagem dos dois lados no iOS e no Android', () => {
   const android = readFileSync(new URL('../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java', import.meta.url), 'utf8');
   assert.match(runtime, /if \(await hookKeysNative\.lockOrientation\(mode\)\) return;/);
   assert.match(runtime, /window\.addEventListener\('resize', refreshNotchSideAfterOrientationChange\)/);
-  assert.match(iosController, /supportedInterfaceOrientations: UIInterfaceOrientationMask \{\s*authorized \? \.landscape : \.portrait\s*\}/);
+  assert.match(iosController, /supportedInterfaceOrientations: UIInterfaceOrientationMask \{\s*\.landscape\s*\}/);
   assert.match(iosController, /override var shouldAutorotate: Bool \{ true \}/);
   assert.match(orientationTransition, /await refreshNativeNotchSide\(\);/);
   assert.match(android, /SCREEN_ORIENTATION_SENSOR_LANDSCAPE/);
@@ -816,7 +833,7 @@ test('Copy/Paste: vermelho parado, amarelo piscando copiado e mais rápido no Pa
   assert.match(css, /\.player-presets \.player-preset-copy-button \{\s*--button-color-a: #f05a4f !important;/);
 });
 
-test('compressor de fábrica e o Reset que só mexe nos parâmetros', () => {
+test('compressor de fábrica e Reset com o padrão da categoria', () => {
   const effects = readFileSync(new URL('../src/features/player/ModuleEffectsView.ts', import.meta.url), 'utf8');
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
   const engine = readFileSync(new URL('../native-engine/include/hook_keys/DspTypes.hpp', import.meta.url), 'utf8');
@@ -827,10 +844,10 @@ test('compressor de fábrica e o Reset que só mexe nos parâmetros', () => {
   assert.match(effects, /control\('attackMs', 'Attack', MIN_COMPRESSOR_ATTACK_MS, 100/);
   assert.match(effects, /attackMs: numberInRange\(source\.attackMs, MIN_COMPRESSOR_ATTACK_MS, 100/);
   assert.match(engine, /attackMs = std::clamp\(attackMs, 1\.0f, 250\.0f\);/);
-  // Reset de processador nunca liga nem desliga o efeito.
-  // O Reset de cada página volta ao Default daquele timbre, sem ligar nem
-  // desligar o processador.
-  assert.match(player, /const reference = this\.defaultSettingsForModule\(moduleNumber, moduleState\);/);
+  // O Reset usa o padrão do timbre. Para timbres sem padrão de catálogo,
+  // o estado ligado/desligado é preservado.
+  assert.match(player, /const reference = catalogDefaults \? mergeSettings\(moduleDefaults, catalogDefaults\) : moduleDefaults;/);
+  assert.match(player, /if \(!catalogDefaults && enabled !== undefined\) value\.enabled = enabled;/);
   assert.match(player, /restore\('compressor', readModuleCompressorSettings,\s*readModuleCompressorSettings\(moduleState\.settings\.compressor\)\.enabled\);/);
   assert.match(player, /restore\('reverb', readModuleReverbSettings,\s*readModuleReverbSettings\(moduleState\.settings\.reverb\)\.enabled\);/);
   assert.match(player, /restore\('rotary', readModuleRotarySettings,\s*readModuleRotarySettings\(moduleState\.settings\.rotary\)\.enabled\);/);
@@ -854,8 +871,8 @@ test('Config em páginas: Reset acompanha a aba e ON/OFF permanece no centro do 
   // O Reset do módulo saiu de cima do Modo; cada página tem o seu.
   assert.doesNotMatch(view, /data-module-setting-action="reset-module"/);
   assert.doesNotMatch(view, /data-modal-action="reset-processor"/, 'o Reset saiu da fileira de abas');
-  assert.match(player, /data-reset-processor="\$\{this\.moduleConfigPage\}"\$\{[\s\S]*?settingsMode === 'default' \? ' hidden' : ''\}/,
-    'o Reset da página fica no rodapé e só em User');
+  assert.match(player, /data-reset-processor="\$\{this\.moduleConfigPage\}">Reset<\/button>/,
+    'cada página permite restaurar seus parâmetros diretamente');
   assert.doesNotMatch(view, /data-module-effect-power="\$\{page === 'eq'/,
     'o ON/OFF não fica mais junto das abas');
   assert.match(player, /kind === 'module-settings'[\s\S]*?player-modal__back-button[\s\S]*?data-module-effect-power="\$\{this\.moduleConfigPage\}"[\s\S]*?player-modal__reset-button/,
@@ -864,40 +881,31 @@ test('Config em páginas: Reset acompanha a aba e ON/OFF permanece no centro do 
     'a troca de página atualiza o ON/OFF do rodapé');
   assert.match(css, /\.player-modal--module-settings \.player-modal__actions[\s\S]*?grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/,
     'o rodapé do Config mantém três colunas');
-  assert.match(player, /const defaults = createDefaultModuleSettings\(moduleNumber - 1\);[\s\S]*?synthPresets: moduleState\.settings\.synthPresets \?\? defaults\.synthPresets,/);
+  const reset = player.slice(player.indexOf('private confirmModuleReset('), player.indexOf('private showProcessorResetConfirmation('));
+  assert.match(reset, /synthPresets: moduleState\.settings\.synthPresets \?\? defaults\.synthPresets,/);
 });
 
-test('Default bloqueia parâmetros, orienta mudar para User e o timbre só fecha depois de carregar', () => {
+test('os parâmetros são editáveis e o timbre só fecha depois de carregar', () => {
   const view = readFileSync(new URL('../src/features/player/ModuleSettingsView.ts', import.meta.url), 'utf8');
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
-  assert.match(view, /data-module-settings-mode="default"/);
-  assert.match(view, /data-module-settings-mode="user"/);
-  assert.match(player, /settingsMode: moduleIndex < 6 \? 'default' : 'user'/,
-    'os módulos 1–6 nascem em Default; Organ e Synth não expõem User');
-  assert.match(player, /moduleIndex < 6 && source\.settingsMode !== 'user' \? 'default' : 'user'/,
-    'um estado sem escolha explícita também restaura em Default');
-  const modeSelection = /private setModuleSettingsMode[\s\S]*?private defaultSettingsForModule/.exec(player)?.[0] ?? '';
-  assert.match(modeSelection, /mode === 'default'[\s\S]*?moduleState\.userSettings = cloneSettings\(moduleState\.settings\)/,
-    'ao voltar para Default, o User atual fica guardado');
-  assert.match(modeSelection, /cloneSettings\(moduleState\.userSettings \?\? moduleState\.settings\)/,
-    'User parte do Default apenas na primeira vez e depois recupera sua memória');
-  assert.match(player, /Mude para User para configurar\./);
+  assert.doesNotMatch(view, /data-module-settings-mode=/);
+  assert.doesNotMatch(player, /showDefaultSettingsNotice|refreshDefaultSettingsFromCatalog/);
   assert.match(player, /private async selectFixedSound[\s\S]*?await this\.syncNativeEngine\(\);[\s\S]*?nativeLoadedTimbres[\s\S]*?this\.closeModal\(\);/);
   assert.match(player, /Carregando timbre…/);
   assert.match(player, /data-sound-loading-progress/);
-  const userSelection = /private async selectUserSoundfont[\s\S]*?private async loadCompatibilityVideoUrl/.exec(player)?.[0] ?? '';
-  const fixedSelection = /private async selectFixedSound[\s\S]*?private showSoundLoadingOverlay/.exec(player)?.[0] ?? '';
-  for (const selection of [userSelection, fixedSelection]) {
-    assert.match(selection, /if \(moduleState\.settingsMode === 'user'\)[\s\S]*?moduleState\.userSettings = cloneSettings\(moduleState\.settings\)/,
-      'a troca de timbre mantém a memória User do módulo');
-    assert.doesNotMatch(selection, /moduleState\.settingsMode = 'default'/,
-      'a troca de timbre não pode forçar Default');
-  }
+
 });
 
-test('Reverb seleciona os quatro IRs reais e oferece Mix e Decay por ambiente', () => {
+test('Reverb oferece Mix nos apps, preserva Decay no desktop e usa quatro IRs', () => {
   const knob = transpile('../src/features/player/ParameterKnobView.ts');
-  const effects = transpile('../src/features/player/ModuleEffectsView.ts', { './ParameterKnobView': knob });
+  const renderEffects = mobilePlayer => transpile('../src/features/player/ModuleEffectsView.ts', {
+    './ParameterKnobView': knob,
+    './PlayerLayout': { mobilePlayer },
+  });
+  const effects = renderEffects(false);
+  const mobileMarkup = renderEffects(true).createModuleReverbMarkup({});
+  assert.match(mobileMarkup, /data-module-effect-control="mix"/);
+  assert.doesNotMatch(mobileMarkup, /data-module-effect-control="decay"/);
   const markup = effects.createModuleReverbMarkup({
     reverbSpace: 'hall1',
     reverb: { enabled: true, decay: 7.3, dampen: 41, mod: 17, size: 84, mix: 39 },
@@ -974,7 +982,7 @@ test('Organ envia Rotary, Tremolo e Pan às nove vozes em vez de ficar no LFO', 
   const organ = readFileSync(new URL('../native-engine/src/OrganModule.cpp', import.meta.url), 'utf8');
   const bridge = readFileSync(new URL('../src/platform/native/HookKeysNative.ts', import.meta.url), 'utf8');
   assert.match(player, /moduleIndex === 6 && modulationMode === 'rotary'\s*\? 4/);
-  assert.match(runtime, /if \(moduleIndex == 6\) \{\s*organModule_->setModulationMode\(mode, rateHz, intensity\);/);
+  assert.match(runtime, /if \(moduleIndex == 6\) \{[^]*?rotary\.modulationEnabled = wheelControlsRotary;[^]*?organModule_->setModulationMode\(mode, rateHz, intensity\);/);
   assert.match(organ, /for \(auto& voice : voices_\) voice->setModulationMode\(mode, rateHz, intensity\);/);
   assert.match(bridge, /Math\.min\(4, Math\.max\(0, config\.mode\)\)/);
 });
@@ -1038,7 +1046,7 @@ test('Playlist 30% no app mantém os cinco knobs e meters com altura igual à la
 
 test('efeitos removem descontinuidade ao alterar Reverb, Compressor e outros parâmetros', () => {
   const effects = readFileSync(new URL('../native-engine/src/ModuleEffects.cpp', import.meta.url), 'utf8');
-  assert.match(effects, /soundChanged = config_\.inputGainDb[^;]*!sameCompressor[^;]*reverbTopologyChanged/s);
+  assert.match(effects, /soundChanged = config_\.inputGainDb[^;]*config_\.compressor\.enabled != config\.compressor\.enabled[^;]*reverbTopologyChanged/s);
   assert.match(effects, /if \(soundChanged && hasProcessedOutput_\) effectTransitionPending_ = true;/);
   assert.match(effects, /currentInputGain_ \+= \(targetGain - currentInputGain_\) \* smoothing;/);
   assert.match(effects, /transitionOffsetLeft_ = lastOutputLeft_ - left\[frame\];/);
@@ -1086,19 +1094,17 @@ test('Drum envia Release 0 por tecla e os três chimbais mantêm choke depois do
   const catalog = readFileSync(new URL('../src/features/sound-library/SoundCatalog.ts', import.meta.url), 'utf8');
   const engineTypes = readFileSync(new URL('../native-engine/include/hook_keys/EngineTypes.hpp', import.meta.url), 'utf8');
   const engine = readFileSync(new URL('../native-engine/src/HookKeysEngine.cpp', import.meta.url), 'utf8');
-  const desktop = readFileSync(new URL('../src-tauri/src/native_engine_bridge.cpp', import.meta.url), 'utf8');
   const android = readFileSync(new URL('../android/app/src/main/cpp/HookKeysNativeBridge.cpp', import.meta.url), 'utf8');
   const ios = readFileSync(new URL('../ios/App/App/HookKeysNativeEngine.mm', import.meta.url), 'utf8');
-  assert.match(player, /encodeDrumZeroReleaseNotes\(moduleState\?\.settings\.drumZeroReleaseNotes\)/);
+  assert.match(player, /encodeDrumZeroReleaseNotes\(moduleState\?\.settings\.drumZeroReleaseNotes \?\?/);
   assert.match(player, /drumZeroReleaseMask0: drumZeroReleaseMasks\[0\]/);
-  assert.match(player, /const soundSettings = sound\?\.moduleSettings\?\.\[scope\] \?\? \{\};[\s\S]*?soundSettings/,
-    'a configuração individual recebida do backend deve ser combinada ao timbre');
+  assert.match(player, /encodeDrumZeroReleaseNotes\(moduleState\?\.settings\.drumZeroReleaseNotes \?\?\s*drumSound\.moduleSettings\?\.modules1To6\.drumZeroReleaseNotes\)/, 'usa as notas de release zero do kit quando o módulo não tem uma lista explícita');
   assert.match(catalog, /modules1To6: safeSettingsObject\(source\.modules1To6\)/,
     'o catálogo não pode descartar drumZeroReleaseNotes dentro das configurações do timbre');
   assert.match(engineTypes, /std::array<std::uint32_t, 4> drumZeroReleaseNoteMasks/);
   assert.match(engine, /hiHatTailNotes_\[index\]\[note\]/);
   assert.match(engine, /drumNoteUsesZeroRelease\(sourceNote\)[\s\S]*?stealNote/);
-  for (const bridge of [desktop, android, ios]) {
+  for (const bridge of [android, ios]) {
     assert.match(bridge, /drumZeroReleaseNoteMasks/);
   }
 });

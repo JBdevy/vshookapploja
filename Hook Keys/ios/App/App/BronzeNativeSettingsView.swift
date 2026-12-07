@@ -1,10 +1,27 @@
 import SwiftUI
 import AVFoundation
-import AVKit
+import CoreAudioKit
+
+struct BronzeCompatibilityPicker: View {
+    @Binding var mode: BronzeCompatibilityMode
+
+    var body: some View {
+        BronzeStableMenu(title: mode.title, choices: BronzeCompatibilityMode.allCases.map(\.title), selected: mode.rawValue) {
+            if let selected = BronzeCompatibilityMode(rawValue: $0) { mode = selected }
+        }.accessibilityLabel("Modo de compatibilidade")
+    }
+}
+
+private struct BluetoothMIDISetup: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> CABTMIDICentralViewController { CABTMIDICentralViewController() }
+    func updateUIViewController(_ controller: CABTMIDICentralViewController, context: Context) {}
+}
 
 struct BronzeNativeSettingsView: View {
     @ObservedObject var model: BronzeNativeAppModel
+    let account: BronzeNativeAccount
     @State private var page = 0
+    @State private var showingBluetoothMIDI = false
     @Environment(\.dismiss) private var dismiss
     @State private var channels = max(1, AVAudioSession.sharedInstance().outputNumberOfChannels)
     @State private var bufferBusy = false
@@ -14,11 +31,8 @@ struct BronzeNativeSettingsView: View {
     @State private var audioDevices: [[String: Any]] = []
     @State private var currentAudioDevice = ""
     @State private var currentAudioName = "Saída do sistema"
+    @State private var activeOutputName = ""
     @AppStorage("bronze.seamless") private var seamless = false
-    @AppStorage("bronze.lite") private var lite = false
-    @AppStorage("bronze.showKeyboard") private var keyboard = false
-    @AppStorage("bronze.keyboardStyle") private var keyboardStyle = 0
-    @AppStorage("bronze.keyboardMidiSlot") private var keyboardMidiSlot = 1
     @AppStorage("bronze.audioBuffer") private var buffer = 256
     @AppStorage("bronze.sampleRate") private var sampleRate = 48000
     private var session: AVAudioSession { .sharedInstance() }
@@ -28,45 +42,34 @@ struct BronzeNativeSettingsView: View {
         GeometryReader { g in
             let compact = g.size.height < 500
             let controlHeight: CGFloat = compact ? 30 : 48
+            let cardHeight: CGFloat = compact ? 56 : 76
             VStack(spacing: compact ? 8 : 18) {
-                Text(page == 0 ? "Configurações" : page == 1 ? "Dispositivos MIDI" : "Dispositivo de áudio")
+                Text(page == 0 ? "Settings" : page == 1 ? "Dispositivos MIDI" : "Dispositivo de áudio")
                     .font(.bronzeUI(compact ? 20 : 30)).foregroundStyle(Color.bronzeLight)
                 Spacer(minLength: 0)
                 if page == 0 {
                     VStack(spacing: 8) {
                         HStack(spacing: 8) {
-                            navigationCard("Dispositivos MIDI", detail: "Teclados e controladores MIDI conectados") { page = 1 }
-                            navigationCard("Dispositivo de áudio", detail: "Placa de áudio, buffer e canais de saída") { page = 2 }
+                            navigationCard("Dispositivos MIDI", detail: "Teclados e controladores MIDI conectados", height: cardHeight) { page = 1 }
+                            navigationCard("Dispositivo de áudio", detail: "Placa de áudio, buffer e canais de saída", height: cardHeight) { page = 2 }
                         }
                         HStack(spacing: 8) {
-                            settingToggle("Modo compatibilidade", detail: "Para teclados que não são controladores MIDI.", value: Binding(get: { model.midiSettings.compatibility }, set: { model.setCompatibility($0) }))
-                            settingToggle("Troca de preset sem corte", detail: "Maior consumo de RAM.", value: $seamless).disabled(lite)
+                            settingsCard(height: cardHeight) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Modo de compatibilidade").font(.bronzeUI(compact ? 12 : 15))
+                                    BronzeCompatibilityPicker(mode: Binding(get: { model.midiSettings.mode }, set: model.setCompatibility))
+                                        .frame(height: compact ? 28 : 36)
+                                }
+                            }.accessibilityElement(children: .contain)
+                                .accessibilityIdentifier("bronze.settings.compatibilityCard")
+                            settingToggle("Troca de preset sem corte", detail: "Maior consumo de RAM.", value: $seamless, height: cardHeight)
                         }
-                        HStack(spacing: 8) {
-                            settingToggle("Modo Lite", detail: "As teclas param de acender e a troca sem corte fica desligada.", value: $lite)
-                            VStack(spacing: 6) {
-                                Text("Keyboard").font(.bronzeUI(13))
-                                HStack(spacing: 6) {
-                                    ForEach(1...3, id: \.self) { slot in
-                                        Button("MIDI \(slot)") { model.selectKeyboardMidiSlot(slot); keyboardMidiSlot = slot }
-                                            .buttonStyle(BronzeDeckButtonStyle(palette: keyboardMidiSlot == slot ? .green : .grey, selected: keyboardMidiSlot == slot))
-                                    }
-                                }.frame(height: controlHeight)
-                                Text("Estilo").font(.bronzeUI(13))
-                                HStack(spacing: 6) {
-                                    ForEach(0..<3, id: \.self) { style in
-                                        Button(["Default", "Black", "Bronze"][style]) { keyboardStyle = style }
-                                            .buttonStyle(BronzeDeckButtonStyle(palette: keyboardStyle == style ? .green : .grey, selected: keyboardStyle == style))
-                                    }
-                                }.frame(height: controlHeight)
-                            }.padding(8).frame(maxWidth: .infinity).modifier(BronzeDeckSurface())
-                        }
+                        BronzeBackupControls(model: model, account: account, height: controlHeight)
                     }.frame(maxWidth: 1000)
                 } else if page == 1 {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: compact ? 12 : 24) {
                         ForEach(0..<3, id: \.self) { index in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Dispositivo MIDI \(index + 1)").font(.bronzeUI(compact ? 12 : 17)).foregroundStyle(Color.bronzeLight)
+                            audioField("Dispositivo MIDI \(index + 1)", compact: compact) {
                                 let devices = model.midiDevices
                                 BronzeStableMenu(title: deviceName(index), choices: ["Nenhum"] + devices.map(\.name),
                                     selected: devices.firstIndex(where: { deviceSelections.indices.contains(index) && $0.id == deviceSelections[index] }).map { $0 + 1 } ?? 0) { selected in
@@ -74,29 +77,25 @@ struct BronzeNativeSettingsView: View {
                                     }.frame(height: controlHeight)
                             }
                         }
+                        Button("Buscar MIDI Bluetooth") { showingBluetoothMIDI = true }
+                            .buttonStyle(BronzeDeckButtonStyle(palette: .grey)).frame(height: controlHeight)
                     }.frame(maxWidth: 760)
                 } else {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: compact ? 6 : 16) {
                         audioField("Dispositivo de áudio", compact: compact) {
-                            #if targetEnvironment(macCatalyst)
                             BronzeStableMenu(title: currentAudioName,
                                 choices: audioDevices.compactMap { $0["name"] as? String },
                                 selected: audioDevices.firstIndex { ($0["id"] as? String) == currentAudioDevice } ?? -1) { index in
                                     guard audioDevices.indices.contains(index), let id = audioDevices[index]["id"] as? String else { return }
                                     selectAudioDevice(id)
-                                }.frame(height: controlHeight)
+                                }.frame(height: controlHeight).accessibilityIdentifier("bronze.audio.output")
+                            #if targetEnvironment(macCatalyst)
                             Text("Altera a saída de áudio do macOS.").font(.bronzeUI(compact ? 8 : 10)).foregroundStyle(.secondary)
                             #else
-                            BronzeAudioRoutePicker()
-                                .frame(height: controlHeight)
-                                .background(Color(bronzeHex: 0x21191a)).cornerRadius(6)
-                                .overlay {
-                                    HStack {
-                                        Text(currentAudioName).font(.bronzeUI(compact ? 11 : 14)).lineLimit(1)
-                                        Spacer(minLength: 4)
-                                        Image(systemName: "airplayaudio")
-                                    }.foregroundStyle(.white).padding(.horizontal, 8).allowsHitTesting(false)
-                                }
+                            if !activeOutputName.isEmpty {
+                                Text("Em uso: \(activeOutputName)").font(.bronzeUI(compact ? 8 : 10)).foregroundStyle(.secondary)
+                                    .lineLimit(1).truncationMode(.middle)
+                            }
                             #endif
                         }
                         audioField("Buffer Size", compact: compact) {
@@ -109,10 +108,11 @@ struct BronzeNativeSettingsView: View {
                         ForEach([4, 0, 1, 2, 3], id: \.self) { bus in
                             audioField("Saídas - \(busNames[bus])", compact: compact) {
                                 let routes = BronzeAudioRouteOption.available(channels: channels)
-                                BronzeStableMenu(title: bus == 0 ? "1+2" : routes.first(where: { $0.start == model.mixer.channelStart(bus) && $0.count == model.mixer.channelCount(bus) })?.title ?? "Indisponível",
-                                    choices: routes.map(\.title), selected: routes.firstIndex(where: { $0.start == model.mixer.channelStart(bus) && $0.count == model.mixer.channelCount(bus) }) ?? -1) { selected in
-                                        model.setMixerRoute(bus, start: routes[selected].start, count: routes[selected].count)
-                                    }.frame(height: controlHeight).disabled(bus == 0)
+                                let selected = routes.firstIndex { $0.start == model.mixer.channelStart(bus) && $0.count == model.mixer.channelCount(bus) }
+                                BronzeStableMenu(title: selected.map { routes[$0].title } ?? "Indisponível",
+                                    choices: routes.map(\.title), selected: selected ?? -1) { index in
+                                        model.setMixerRoute(bus, start: routes[index].start, count: routes[index].count)
+                                    }.frame(height: controlHeight)
                             }
                         }
                         audioField("Sample Rate", compact: compact) {
@@ -125,54 +125,88 @@ struct BronzeNativeSettingsView: View {
                     if !audioError.isEmpty { Text(audioError).foregroundStyle(.orange).font(.bronzeUI(11)) }
                 }
                 Spacer(minLength: 0)
+                if BronzePlayerLayout.mobile && page == 0 {
+                    HStack(spacing: 12) {
+                        Text(verbatim: "Contato — reivsoficial7@gmail.com").foregroundStyle(.secondary)
+                        if let url = URL(string: "https://www.privacidade.vshook.app/hook-keys/") {
+                            Link("Privacidade", destination: url)
+                                .accessibilityLabel("Política de privacidade")
+                        }
+                    }.font(.bronzeUI(compact ? 12 : 14))
+                }
                 Button("Voltar") { if page == 0 { dismiss() } else { page = 0 } }
                     .accessibilityIdentifier("bronze.settings.back").buttonStyle(BronzeConfigActionStyle(kind: .back)).frame(height: compact ? 36 : 50)
             }.padding(12).frame(width: g.size.width, height: g.size.height)
         }.background(BronzeScreenBackground()).preferredColorScheme(.dark).environment(\.bronzeConfigurationBorders, true)
+        .sheet(isPresented: $showingBluetoothMIDI, onDismiss: { model.refreshMidiDevices() }) {
+            NavigationView {
+                BluetoothMIDISetup().navigationTitle("MIDI Bluetooth").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Concluir") { showingBluetoothMIDI = false } } }
+            }.navigationViewStyle(.stack)
+        }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { _ in
             refreshAudioStatus()
+            #if targetEnvironment(macCatalyst)
             if !bufferBusy { resumeAudioRoute() }
+            #endif
         }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             if page == 2 && !bufferBusy { refreshAudioStatus() }
         }
         .onAppear { refreshAudioStatus(); model.refreshMidiDevices(); deviceSelections = UserDefaults.standard.stringArray(forKey: "bronze.midiDevices") ?? Array(model.midiDevices.prefix(3).map(\.id)) }
-        .onChange(of: seamless) { model.engine.setSeamlessPresetSwitching($0 && !lite); model.preparePresetSounds() }
-        .onChange(of: lite) { value in model.engine.setSeamlessPresetSwitching(seamless && !value); model.preparePresetSounds() }
+        .onChange(of: seamless) { enabled in
+            model.engine.setSeamlessPresetSwitching(enabled)
+            model.preparePresetSounds()
+        }
     }
     private func audioField<Content: View>(_ title: String, compact: Bool, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.bronzeUI(compact ? 10 : 15)).foregroundStyle(Color.bronzeLight)
             content()
-        }
+        }.padding(.horizontal, 6).padding(.vertical, compact ? 2 : 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(BronzeTheme.configurationField, in: BronzeTheme.buttonShape)
     }
 
-    private func settingToggle(_ name: String, detail: String, value: Binding<Bool>) -> some View {
+    private func settingsCard<Content: View>(height: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+        content().padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
+            .background(BronzeTheme.configurationField, in: BronzeTheme.buttonShape)
+            .contentShape(Rectangle())
+    }
+
+    private func settingToggle(_ name: String, detail: String, value: Binding<Bool>, height: CGFloat) -> some View {
         Button { value.wrappedValue.toggle() } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(name).font(.bronzeUI(14))
-                    Text(detail).font(.bronzeUI(10)).foregroundStyle(.secondary).lineLimit(2)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                Capsule().fill(value.wrappedValue ? Color.bronze : Color.gray.opacity(0.4))
-                    .frame(width: 46, height: 28)
-                    .overlay(Circle().fill(.white).frame(width: 22, height: 22)
-                        .offset(x: value.wrappedValue ? 9 : -9))
-                    .allowsHitTesting(false)
-            }.padding(8).frame(maxWidth: .infinity).contentShape(Rectangle()).modifier(BronzeDeckSurface())
+            settingsCard(height: height) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(name).font(.bronzeUI(14))
+                        Text(detail).font(.bronzeUI(10)).foregroundStyle(Color(white: 0.88)).lineLimit(2)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    Capsule().fill(value.wrappedValue ? Color.bronze : Color.gray.opacity(0.4))
+                        .frame(width: 46, height: 28)
+                        .overlay(Circle().fill(.white).frame(width: 22, height: 22)
+                            .offset(x: value.wrappedValue ? 9 : -9))
+                        .allowsHitTesting(false)
+                }
+            }
         }.buttonStyle(.plain)
             .accessibilityLabel(name).accessibilityValue(value.wrappedValue ? "Ativado" : "Desativado")
     }
 
-    private func navigationCard(_ title: String, detail: String, action: @escaping () -> Void) -> some View {
+    private func navigationCard(_ title: String, detail: String, height: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) { Text(title).font(.bronzeUI(16)); Text(detail).font(.bronzeUI(10)).foregroundStyle(.secondary).lineLimit(2) }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(10).modifier(BronzeDeckSurface())
+            settingsCard(height: height) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title).font(.bronzeUI(16))
+                    Text(detail).font(.bronzeUI(10)).foregroundStyle(Color(white: 0.88)).lineLimit(2)
+                }
+            }
         }.buttonStyle(.plain)
     }
     private func infoCard(_ title: String, value: String) -> some View {
         VStack(spacing: 12) { Text(title).font(.bronzeUI(13)).foregroundStyle(Color.bronzeLight); Text(value).font(.bronzeUI(14)).lineLimit(2) }
-            .frame(maxWidth: .infinity, minHeight: 70).padding(6).modifier(BronzeDeckSurface())
+            .frame(maxWidth: .infinity, minHeight: 70).padding(6).background(BronzeTheme.configurationField, in: BronzeTheme.buttonShape)
     }
     private func deviceName(_ index: Int) -> String {
         guard deviceSelections.indices.contains(index), !deviceSelections[index].isEmpty else { return "Nenhum" }
@@ -205,7 +239,12 @@ struct BronzeNativeSettingsView: View {
             refreshAudioStatus()
             return
         }
+        #if targetEnvironment(macCatalyst)
         resumeAudioRoute()
+        #else
+        audioError = ""
+        refreshAudioStatus()
+        #endif
     }
     private func resumeAudioRoute() {
         guard !bufferBusy else { return }
@@ -225,7 +264,8 @@ struct BronzeNativeSettingsView: View {
         audioDevices = model.engine.listAudioOutputDevices()
         currentAudioDevice = model.engine.selectedAudioOutputDeviceId()
         let selected = audioDevices.first { ($0["id"] as? String) == currentAudioDevice }
-        currentAudioName = selected?["name"] as? String ?? session.currentRoute.outputs.map(\.portName).joined(separator: " · ")
+        activeOutputName = session.currentRoute.outputs.map(\.portName).joined(separator: " · ")
+        currentAudioName = selected?["name"] as? String ?? activeOutputName
         channels = max(1, (selected?["channels"] as? NSNumber)?.intValue ?? session.outputNumberOfChannels)
         let frames = model.engine.effectiveBufferFrames
         let rate = model.engine.effectiveSampleRate
@@ -233,26 +273,5 @@ struct BronzeNativeSettingsView: View {
         effectiveBufferText = frames > 0
             ? String(format: "Em uso: %d amostras · %.2f ms", frames, duration * 1000)
             : "Buffer efetivo indisponível"
-    }
-}
-
-// iOS owns USB/Bluetooth/AirPlay routing. Its native route picker exposes the
-// routes actually available to this device rather than fabricated device IDs.
-struct BronzeAudioRoutePicker: UIViewRepresentable {
-    func makeUIView(context: Context) -> AVRoutePickerView {
-        let picker = BronzeFullWidthRoutePicker()
-        picker.tintColor = .clear; picker.activeTintColor = .clear
-        return picker
-    }
-    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
-}
-
-private final class BronzeFullWidthRoutePicker: AVRoutePickerView {
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        for button in subviews.compactMap({ $0 as? UIButton }) {
-            button.frame = bounds
-            button.accessibilityLabel = "Selecionar dispositivo de áudio"
-        }
     }
 }
