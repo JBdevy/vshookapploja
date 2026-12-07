@@ -81,8 +81,9 @@ assert.match(nativeRoot, /BronzePerformanceKeyboard/);
 assert.match(nativeModel, /fromSlot:\s*route/,
   'o teclado da tela deve enviar MIDI pela entrada selecionada');
 assert.match(nativeControls, /isMultipleTouchEnabled = true/);
-assert.match(nativeControls, /firstNote: Int \{ fullRange \? 21 : 48 \}/);
-assert.match(nativeControls, /lastNote: Int \{ fullRange \? 108 : 84 \}/);
+assert.match(nativeControls, /private let firstNote = 21\s+private let lastNote = 108/);
+assert.match(nativeControls, /accessibilityLabel = "Teclado de 88 teclas"/);
+assert.doesNotMatch(nativeControls, /bronze\.keyboardFullRange/);
 assert.match(nativeControls, /touchesCancelled/,
   'o teclado nativo precisa soltar notas quando o sistema cancela o toque');
 assert.match(nativeModel, /configureMetronomeEnabled/,

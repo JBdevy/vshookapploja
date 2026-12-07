@@ -7,7 +7,7 @@ struct BronzePortableBackup {
     typealias Object = [String: Any]
     static let filename = "Bronze Keys.zip"
     static let bankIDs = ["A", "B", "C", "D", "E", "F"]
-    private static let androidViewKeys: Set<String> = ["bottomView", "keyboardMidiSlot", "keyboardStyle", "keyboardOctaveSpan", "padBankSelections"]
+    private static let androidViewKeys: Set<String> = ["bottomView", "keyboardMidiSlot", "keyboardStyle", "padBankSelections"]
     static let midiKeys: [String: String] = {
         var keys = ["tempo:-": "metronome:decrease", "tempo:+": "metronome:increase", "tap": "metronome:tap",
                     "click": "metronome:toggle", "padLow": "pads:low-cutoff", "padHigh": "pads:high-cutoff",

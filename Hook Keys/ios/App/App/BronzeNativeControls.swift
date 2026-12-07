@@ -126,13 +126,7 @@ extension Color {
     static let bronzeBackground = BronzeTheme.surface
 }
 
-/// Native full piano and the legacy compact C2...C5 layout (called "four" in the original app).
 struct BronzePerformanceKeyboard: UIViewRepresentable {
-    #if targetEnvironment(macCatalyst)
-    private let fullRange = true
-    #else
-    @AppStorage("bronze.keyboardFullRange") private var fullRange = false
-    #endif
     var midiNotes: Set<Int> = []
     let onNote: (_ note: Int, _ pressed: Bool, _ velocity: Int) -> Void
 
@@ -144,7 +138,6 @@ struct BronzePerformanceKeyboard: UIViewRepresentable {
 
     func updateUIView(_ view: BronzePerformanceKeyboardView, context: Context) {
         view.onNote = onNote
-        view.fullRange = fullRange
         view.midiNotes = midiNotes
     }
 
@@ -154,19 +147,11 @@ struct BronzePerformanceKeyboard: UIViewRepresentable {
 }
 
 final class BronzePerformanceKeyboardView: UIView {
-    var fullRange = false {
-        didSet {
-            guard fullRange != oldValue else { return }
-            releaseAllNotes()
-            accessibilityLabel = fullRange ? "Teclado de 88 teclas" : "Teclado compacto, C2 a C5"
-            rebuildKeyRects()
-        }
-    }
     var midiNotes: Set<Int> = [] { didSet { if oldValue != midiNotes { setNeedsDisplay() } } }
     var onNote: ((_ note: Int, _ pressed: Bool, _ velocity: Int) -> Void)?
 
-    private var firstNote: Int { fullRange ? 21 : 48 }
-    private var lastNote: Int { fullRange ? 108 : 84 }
+    private let firstNote = 21
+    private let lastNote = 108
     private let blackOffsets: Set<Int> = [1, 3, 6, 8, 10]
     private var whiteRects: [Int: CGRect] = [:]
     private var blackRects: [Int: CGRect] = [:]
@@ -179,7 +164,7 @@ final class BronzePerformanceKeyboardView: UIView {
         isExclusiveTouch = false
         backgroundColor = .clear
         contentMode = .redraw
-        accessibilityLabel = "Teclado compacto, C2 a C5"
+        accessibilityLabel = "Teclado de 88 teclas"
         isAccessibilityElement = true
         accessibilityIdentifier = "bronze.performance.keyboard"
     }

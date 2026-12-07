@@ -49,8 +49,8 @@ assert.match(player,
   'iOS/Android precisam solicitar um documento, sem oferecer câmera ou fotos');
 assert.match(player, /function moduleEmptySoundName[\s\S]*?return 'Sem timbre'/,
   'Arpeggiator e Trance Gate não devem ocupar o botão da biblioteca');
-assert.match(player, /classList\.toggle\('has-selected-timbre'/,
-  'O botão do módulo deve receber a cor do timbre escolhido');
+assert.match(player, /soundLabel\.classList\.toggle\('is-empty', !moduleState\.timbreId\)/,
+  'O botão do módulo deve acompanhar a seleção ou remoção de timbre');
 assert.match(soundStore, /storedCreationOrder\(left\) - storedCreationOrder\(right\)/,
   'SF2 do usuário precisam permanecer na ordem de inclusão');
 assert.match(soundSelection, /selectedTimbreId === `fixed:\$\{sound\.id\}`[\s\S]*is-current-timbre/,

@@ -182,11 +182,10 @@ test('FX 1 mantém Church fixo e Learn CC no editor, com volume abaixo dos pads'
   assert.match(css, /\.effect-pad-editor\.has-fixed-name\s*\{[\s\S]*?"preview preview"/);
 });
 
-test('metrônomo usa azul, Pads - Efects usa dourado e Config dos módulos usa azul-bebê', () => {
+test('metrônomo usa azul e Settings dos módulos compartilha a cor de Pads - Efects', () => {
   assert.match(css, /\.player-metronome-button,[\s\S]*?\[data-action="toggle-metronome"\][\s\S]*?--button-color-a:\s*#24b8ff/);
   assert.match(css, /\.player-metronome-button\.is-active,[\s\S]*?--button-color-a:\s*#24b8ff/);
-  assert.match(css, /\.player-navigation__pads-button,[\s\S]*?\[data-action="show-pads-effects"\][\s\S]*?--button-color-a:\s*var\(--gold-bright\)[\s\S]*?--button-color-b:\s*var\(--gold-deep\)[\s\S]*?color:\s*#090705/);
-  assert.match(css, /\.player-module__settings-button\s*\{\s*--button-color-a:\s*#bde4ff[^}]*--button-color-b:\s*#9bcdee/);
+  assert.match(css, /\.player-navigation__pads-button,\s*\[data-action="show-pads-effects"\],\s*\.player-module__settings-button\s*\{[^}]*--button-color-a:\s*var\(--gold-bright\)[^}]*--button-color-b:\s*var\(--gold-deep\)/);
 });
 
 test('FX escolhidos para os pads voltam do armazenamento local ao reabrir o app', () => {
@@ -245,6 +244,10 @@ test('module fader handles stay inside each rail and clear the separate mobile m
   const channel = css.match(/html\[data-runtime="native"\] \.player-screen \.player-module__meter-channel\s*\{([^}]+)\}/)[1];
   assert.match(channel, /overflow:\s*hidden/);
   assert.match(channel, /border-radius:\s*999px/);
+  assert.match(channel, /background:\s*#000;/);
+  const nativeRail = css.match(/html\[data-runtime="native"\] \.player-screen \.player-module__fader-rail::before\s*\{([^}]+)\}/)[1];
+  assert.match(nativeRail, /opacity:\s*1;/);
+  assert.match(nativeRail, /center \/ 1px 100% no-repeat/);
   const offsets = handleRules.filter(([, , declarations]) => /(?:left|right):/.test(declarations));
   assert(offsets.length >= 4);
   for (const [, selector, declarations] of offsets) {
@@ -339,7 +342,7 @@ test('live fader gain is forwarded by every native platform bridge', () => {
   }
 });
 
-test('library default and active module ON/HLD/MOD use darker greens without overwriting timbre colors or OFF red', () => {
+test('module sound buttons are baby blue when empty, green when filled, and OFF uses the transport color', () => {
   assert.match(css, /--module-button-green-a: #18874e;/);
   assert.match(css, /--module-button-green-b: #064526;/);
   for (const selector of ['.player-module__sound-button', '.player-screen .player-module__power-button.is-on', ':is(.player-screen, .player-modal) .player-module__filter-button:not(.is-blocked)']) {
@@ -348,8 +351,9 @@ test('library default and active module ON/HLD/MOD use darker greens without ove
     assert.match(rule[2], /--button-color-a: var\(--module-button-green-a\) !important;/);
     assert.match(rule[2], /--button-color-b: var\(--module-button-green-b\) !important;/);
   }
-  assert.match(css, /\.player-module__sound-button\.has-selected-timbre\s*\{[^}]*var\(--module-sound-color\)/);
+  assert.match(css, /\.player-module__sound-button:has\(\.player-module__sound-label\.is-empty\)\s*\{[^}]*--button-color-a: #bde4ff[^}]*--button-color-b: #9bcdee/);
   assert.match(css, /\.player-screen (?:button)?\.player-module__power-button\.is-off,\s*\.player-screen \.track-transport\s*\{\s*background: var\(--music-background\) !important;/);
+  assert.match(css, /button:not\(:where\(\.player-module__power-button\)\):is\(\s*\.is-off,/);
   assert.match(css, /\.player-screen \.player-module__action-button\.is-octave-active,\s*\.player-screen \.player-module__power-button\.is-on\s*\{[^}]*--button-color-a: var\(--module-button-green-a\) !important;/);
 });
 
@@ -588,7 +592,7 @@ test('Android e desktop mostram RAM; desktop mantém CPU', () => {
 
 test('só os dós (e o lá mais grave) levam o nome escrito na tecla', () => {
   const keyboard = readFileSync(new URL('../src/features/player/PerformanceKeyboard.ts', import.meta.url), 'utf8');
-  assert.match(keyboard, /const named = !black && \(noteNumber % 12 === 0 \|\| noteNumber === firstNote\);/);
+  assert.match(keyboard, /const named = !black && \(noteNumber % 12 === 0 \|\| noteNumber === FIRST_NOTE\);/);
   assert.match(keyboard, /\$\{named \? `<span>\$\{formatMidiNote\(noteNumber\)\}<\/span>` : ''\}/);
   assert.match(keyboard, /aria-label="\$\{formatMidiNote\(noteNumber\)\}"/, 'todas as teclas seguem com o nome na acessibilidade');
   assert.match(css, /\.performance-keyboard__key--white > span \{/);
@@ -625,17 +629,10 @@ test('16 presets em duas filas de oito, quatro bancos no mobile e seis no deskto
   assert.match(player, /const showingKeyboard = !this\.desktopRuntime && this\.bottomView === 'keyboard';/);
 });
 
-test('toque longo no botão Keyboard deixa o teclado em quatro oitavas (C2 a C5)', () => {
+test('preferências antigas não restauram o teclado compacto no Android', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
-  // Só vale com o Keyboard à mostra, e o clique que vem junto não troca a view.
-  assert.match(player, /\[data-action="toggle-bottom-view"\]'\);\s*if \(bottomViewButton && this\.root\.contains\(bottomViewButton\) && this\.bottomView === 'keyboard'\) \{\s*this\.bottomViewHoldGesture\.start/);
-  assert.match(player, /this\.keyboardOctaveSpan = this\.keyboardOctaveSpan === 'four' \? 'full' : 'four';/);
-  assert.match(player, /keyboardOctaveSpan: this\.keyboardOctaveSpan,/);
-  // O teclado curto é outro teclado, montado de C2 (48) a C5 com 37 teclas.
-  const keyboard = readFileSync(new URL('../src/features/player/PerformanceKeyboard.ts', import.meta.url), 'utf8');
-  assert.match(keyboard, /const SHORT_FIRST_NOTE = 48;\s*const SHORT_NOTE_COUNT = 37;/);
-  assert.match(keyboard, /--white-key-width:\$\{whiteKeyWidth\.toFixed\(6\)\}%/);
-  assert.match(player, /scroller\.innerHTML = createPerformanceKeysMarkup\(this\.keyboardOctaveSpan\);\s*scroller\.scrollLeft = 0;\s*this\.performanceKeyboard\?\.refreshKeys\(\);/);
+  assert.match(player, /createPerformanceKeyboardMarkup\(this\.keyboardStyle\)/);
+  assert.doesNotMatch(player, /keyboardOctaveSpan|bottomViewHoldGesture/);
 });
 
 test('teclado da tela também ensina o limite de notas do módulo', () => {

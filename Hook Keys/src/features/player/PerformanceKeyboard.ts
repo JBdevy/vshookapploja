@@ -6,13 +6,8 @@ export type PerformanceKeyboardStyle = 'standard' | 'black' | 'hook';
 const FIRST_NOTE = 21;
 const NOTE_COUNT = 88;
 const BLACK_NOTE_OFFSETS = new Set([1, 3, 6, 8, 10]);
-// Quatro oitavas: um teclado próprio de C2 a C5, com as teclas mais largas.
-const SHORT_FIRST_NOTE = 48;
-const SHORT_NOTE_COUNT = 37;
 // A tecla preta tem 62% da largura da branca, como no teclado inteiro.
 const BLACK_KEY_RATIO = 0.62;
-
-export type PerformanceKeyboardSpan = 'full' | 'four';
 
 export interface PerformanceNoteDetail {
   channel: number;
@@ -22,25 +17,20 @@ export interface PerformanceNoteDetail {
   velocity: number;
 }
 
-// Só as teclas: o mesmo bloco serve para o teclado inteiro e para o de cinco
-// oitavas, e é ele que o botão Keyboard troca no toque longo.
-export function createPerformanceKeysMarkup(span: PerformanceKeyboardSpan = 'full'): string {
-  const short = span === 'four';
-  const firstNote = short ? SHORT_FIRST_NOTE : FIRST_NOTE;
-  const noteCount = short ? SHORT_NOTE_COUNT : NOTE_COUNT;
+export function createPerformanceKeysMarkup(): string {
   let whiteKeyCount = 0;
-  for (let noteNumber = firstNote; noteNumber < firstNote + noteCount; noteNumber += 1) {
+  for (let noteNumber = FIRST_NOTE; noteNumber < FIRST_NOTE + NOTE_COUNT; noteNumber += 1) {
     if (!BLACK_NOTE_OFFSETS.has(noteNumber % 12)) whiteKeyCount += 1;
   }
   const whiteKeyWidth = 100 / whiteKeyCount;
   const whiteKeys: string[] = [];
   const blackKeys: string[] = [];
   let whiteIndex = 0;
-  for (let noteNumber = firstNote; noteNumber < firstNote + noteCount; noteNumber += 1) {
+  for (let noteNumber = FIRST_NOTE; noteNumber < FIRST_NOTE + NOTE_COUNT; noteNumber += 1) {
     const black = BLACK_NOTE_OFFSETS.has(noteNumber % 12);
     // Cada dó leva o nome escrito na tecla, e o lá mais grave do teclado
     // inteiro também: é por eles que a pessoa se localiza.
-    const named = !black && (noteNumber % 12 === 0 || noteNumber === firstNote);
+    const named = !black && (noteNumber % 12 === 0 || noteNumber === FIRST_NOTE);
     const key = `
       <button
         class="performance-keyboard__key performance-keyboard__key--${black ? 'black' : 'white'}"
@@ -69,7 +59,6 @@ export function createPerformanceKeysMarkup(span: PerformanceKeyboardSpan = 'ful
 
 export function createPerformanceKeyboardMarkup(
   style: PerformanceKeyboardStyle,
-  span: PerformanceKeyboardSpan = 'full',
 ): string {
   return `
     <div class="performance-keyboard performance-keyboard--${style}" data-performance-keyboard hidden>
@@ -82,8 +71,8 @@ export function createPerformanceKeyboardMarkup(
           </label>
         `).join('')}
       </div>
-      <div class="performance-keyboard__scroller" data-keyboard-span="${span}">
-        ${createPerformanceKeysMarkup(span)}
+      <div class="performance-keyboard__scroller">
+        ${createPerformanceKeysMarkup()}
       </div>
     </div>
   `;
@@ -134,18 +123,11 @@ export class PerformanceKeyboardController {
     private readonly onNote: (noteNumber: number, pressed: boolean, velocity: number) => string | null | void = () => {},
   ) {}
 
-  // Depois de trocar o teclado (88 teclas <-> cinco oitavas) as teclas são
-  // outras: o mapa de notas precisa apontar para os botões novos.
-  refreshKeys(): void {
-    this.noteKeys.clear();
+  mount(): void {
     for (const key of this.root.querySelectorAll<HTMLButtonElement>('[data-keyboard-note]')) {
       const noteNumber = Number(key.dataset.keyboardNote);
       if (Number.isInteger(noteNumber)) this.noteKeys.set(noteNumber, key);
     }
-  }
-
-  mount(): void {
-    this.refreshKeys();
     this.root.addEventListener('pointerdown', this.handlePointerDown);
     this.root.addEventListener('pointermove', this.handlePointerMove);
     this.root.addEventListener('pointerup', this.handlePointerEnd);

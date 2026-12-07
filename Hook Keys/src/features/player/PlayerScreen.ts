@@ -213,7 +213,6 @@ import { Capacitor } from '@capacitor/core';
 import { ApiError } from '../../shared/api/ApiError';
 import {
   createPerformanceKeyboardMarkup,
-  createPerformanceKeysMarkup,
   createPerformanceKeyboardSettingsMarkup,
   PerformanceKeyboardController,
   type PerformanceKeyboardStyle,
@@ -1281,10 +1280,6 @@ export class PlayerScreen {
   private readonly voiceModeHoldGesture = new LongPressGesture();
   private suppressNextVoiceModeClick = false;
   private suppressNextKeyboardViewClick = false;
-  // Toque longo no botão Keyboard: quatro oitavas com teclas mais largas.
-  private readonly bottomViewHoldGesture = new LongPressGesture();
-  private suppressNextBottomViewClick = false;
-  private keyboardOctaveSpan: 'full' | 'four' = 'full';
   private readonly outputFaderLearnGesture = new LongPressGesture(2_000);
   private readonly metronomeFaderLearnGesture = new LongPressGesture(2_000);
   private readonly ccControlHoldGesture = new LongPressGesture();
@@ -1589,7 +1584,7 @@ export class PlayerScreen {
                 ${createBankNavigationMarkup(!this.desktopRuntime)}
               </nav>
               <div class="player-presets__grid">${createPresetRowsMarkup(1)}</div>
-              ${createPerformanceKeyboardMarkup(this.keyboardStyle, this.keyboardOctaveSpan)}
+              ${createPerformanceKeyboardMarkup(this.keyboardStyle)}
             </section>
           </div>
 
@@ -2065,7 +2060,6 @@ export class PlayerScreen {
     this.keyboardMidiRouter = null;
     this.patternPlayback.destroy();
     this.keyboardSettingsHoldGesture.cancel();
-    this.bottomViewHoldGesture.cancel();
     this.clearPresetHoldGesture();
     this.clearTracksHoldGesture();
     this.releaseCapturedTracksPointer();
@@ -2273,11 +2267,6 @@ export class PlayerScreen {
     }
 
     if (action === 'toggle-bottom-view') {
-      // O toque longo já trocou as oitavas: o clique que vem junto não troca a view.
-      if (this.suppressNextBottomViewClick) {
-        this.suppressNextBottomViewClick = false;
-        return;
-      }
       this.selectBottomView(this.bottomView === 'keyboard' ? 'presets' : 'keyboard');
       return;
     }
@@ -2781,17 +2770,6 @@ export class PlayerScreen {
       return;
     }
 
-    // Toque longo no botão Presets/Keyboard, só com o Keyboard à mostra.
-    const bottomViewButton = eventTarget.closest<HTMLButtonElement>('[data-action="toggle-bottom-view"]');
-    if (bottomViewButton && this.root.contains(bottomViewButton) && this.bottomView === 'keyboard') {
-      this.bottomViewHoldGesture.start(event, () => {
-        this.suppressNextBottomViewClick = true;
-        window.setTimeout(() => { this.suppressNextBottomViewClick = false; }, 700);
-        this.toggleKeyboardOctaveSpan();
-      });
-      return;
-    }
-
     const inputButton = eventTarget.closest<HTMLButtonElement>(
       '[data-action="toggle-sustain-input"], [data-action="toggle-modulation-input"]',
     );
@@ -3010,7 +2988,6 @@ export class PlayerScreen {
     this.metronomeHoldGesture.move(event);
     this.tempoHoldGesture.move(event);
     this.ccControlHoldGesture.move(event);
-    this.bottomViewHoldGesture.move(event);
     this.bankHoldGesture.move(event);
     this.moduleConfigHoldGesture.move(event);
     if (this.tempoDrag?.pointerId === event.pointerId) {
@@ -3085,7 +3062,6 @@ export class PlayerScreen {
     this.metronomeHoldGesture.end(event);
     this.tempoHoldGesture.end(event);
     this.ccControlHoldGesture.end(event);
-    this.bottomViewHoldGesture.end(event);
     this.bankHoldGesture.end(event);
     this.moduleConfigHoldGesture.end(event);
     if (this.tempoDrag?.pointerId === event.pointerId) {
@@ -3928,28 +3904,7 @@ export class PlayerScreen {
       button.removeAttribute('aria-disabled');
       button.tabIndex = 0;
     }
-    this.renderKeyboardOctaveSpan();
     if (!showingKeyboard && !this.desktopRuntime) this.keyboardExpression?.cancelGestures();
-  }
-
-  // Quatro oitavas: troca o teclado inteiro por um de C2 a C5, com as teclas
-  // mais largas. É outro teclado, não um pedaço do de 88.
-  private renderKeyboardOctaveSpan(): void {
-    const scroller = this.root.querySelector<HTMLElement>('.performance-keyboard__scroller');
-    if (!scroller || scroller.dataset.keyboardSpan === this.keyboardOctaveSpan) return;
-    scroller.dataset.keyboardSpan = this.keyboardOctaveSpan;
-    scroller.innerHTML = createPerformanceKeysMarkup(this.keyboardOctaveSpan);
-    scroller.scrollLeft = 0;
-    this.performanceKeyboard?.refreshKeys();
-  }
-
-  private toggleKeyboardOctaveSpan(): void {
-    this.keyboardOctaveSpan = this.keyboardOctaveSpan === 'four' ? 'full' : 'four';
-    this.renderKeyboardOctaveSpan();
-    this.setStatus(this.keyboardOctaveSpan === 'four'
-      ? 'Keyboard em quatro oitavas, de C2 a C5.'
-      : 'Keyboard inteiro, 88 teclas.');
-    this.markPlayerStateChanged();
   }
 
   private selectKeyboardMidiSlot(modal: HTMLElement, slot: 1 | 2 | 3): void {
@@ -4361,10 +4316,7 @@ export class PlayerScreen {
           soundButton.setAttribute('aria-label', 'Abrir editor do ' + SYNTH_NAME);
         } else if (moduleNumber === 7) {
           soundLabel.textContent = 'Organ';
-          soundLabel.classList.remove('is-empty');
           soundButton.setAttribute('aria-label', 'Abrir os drawbars do Organ');
-          soundButton.classList.remove('has-selected-timbre');
-          soundButton.style.removeProperty('--module-sound-color');
         } else {
           const displayedTimbreName = moduleState.timbreId
             ? moduleState.timbreName
@@ -4376,15 +4328,6 @@ export class PlayerScreen {
             'aria-label',
             `Escolher timbre do módulo ${moduleDisplayName(moduleNumber)}. Atual: ${displayedTimbreName}`,
           );
-          const fixedTimbreColor = moduleState.timbreId?.startsWith('fixed:')
-            ? savedCatalogSound(this.soundCatalog, moduleState.timbreId)?.color ?? null
-            : null;
-          const timbreColor = moduleState.timbreId?.startsWith('user:')
-            ? USER_SOUNDFONT_COLOR
-            : fixedTimbreColor ?? normalizeSoundColor(moduleState.timbreColor);
-          soundButton.classList.toggle('has-selected-timbre', Boolean(moduleState.timbreId && timbreColor));
-          if (moduleState.timbreId && timbreColor) soundButton.style.setProperty('--module-sound-color', timbreColor);
-          else soundButton.style.removeProperty('--module-sound-color');
         }
         this.renderModulePowerButton(powerButton, moduleNumber, moduleState.enabled);
         this.renderModuleActionState(moduleElement, moduleNumber, moduleState);
@@ -12760,7 +12703,6 @@ export class PlayerScreen {
       bottomView: this.bottomView,
       keyboardMidiSlot: this.keyboardMidiSlot,
       keyboardStyle: this.keyboardStyle,
-      keyboardOctaveSpan: this.keyboardOctaveSpan,
       globalOctaveShift: this.globalOctaveShift,
       globalTransposeSemitones: this.globalTransposeSemitones,
       moduleOutputMono: this.moduleOutputMono,
@@ -12871,7 +12813,6 @@ export class PlayerScreen {
     const savedKeyboardStyle = asString(value.keyboardStyle);
     this.keyboardStyle = mobilePlayer ? 'black' :
       savedKeyboardStyle === 'black' || savedKeyboardStyle === 'hook' ? savedKeyboardStyle : 'standard';
-    this.keyboardOctaveSpan = value.keyboardOctaveSpan === 'four' ? 'four' : 'full';
     this.globalOctaveShift = boundedNumber(value.globalOctaveShift, -3, 3, 0);
     this.globalTransposeSemitones = boundedNumber(value.globalTransposeSemitones, -24, 24, 0);
     this.moduleOutputMono = value.moduleOutputMono === true;

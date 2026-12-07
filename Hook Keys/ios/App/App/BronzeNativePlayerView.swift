@@ -123,7 +123,6 @@ struct BronzeNativePlayerView<Pads: View>: View {
     @ViewBuilder let pads: () -> Pads
     @State private var showingPads = false
     @AppStorage("bronze.showKeyboard") private var showingKeyboard = false
-    @AppStorage("bronze.keyboardFullRange") private var fullKeyboard = false
     @State private var splitPlaylist = false
     @State private var showClick = false
     @State private var showMetronomeWarning = false
@@ -631,20 +630,25 @@ struct BronzeNativePlayerView<Pads: View>: View {
     private func module(_ index: Int, compact: Bool) -> some View {
         let config = model.modulePerformance[index]
         let sound = index == 6 ? "Organ" : index == 7 ? BronzeSynth.displayName : model.moduleSoundFonts[index]?.name ?? "+"
+        let soundPalette: BronzeDeckPalette = index < 4 && model.moduleSoundFonts[index] == nil ? .babyBlue : .green
+        let soundColors = soundPalette.colors
         let headerFont = BronzePlayerLayout.performanceButtonFontSize(compact ? 9 : 12)
-        let separatesModulePairs = BronzePlayerLayout.runsOnMac || BronzePlayerLayout.runsOnIPad
+        let basePairSpacing: CGFloat = compact ? 4 : 9
+        let pairSpacing = BronzePlayerLayout.runsOnMac || BronzePlayerLayout.runsOnIPad ? 2 * basePairSpacing + 1 : basePairSpacing
         return VStack(spacing: compact ? 3 : 6) {
             Text("\(BronzePlayerLayout.moduleNumber(index))").font(.bronzeUI(compact ? 10 : 14)).foregroundStyle(Color(bronzeHex: 0xd7dce5))
-            Button("Settings") { openModule(index) }.buttonStyle(BronzeDeckButtonStyle(palette: .babyBlue, size: headerFont, textColor: .black)).frame(height: compact ? 25 : 37)
+            Button("Settings") { openModule(index) }
+                .buttonStyle(BronzeDeckButtonStyle(palette: .bronze, size: headerFont))
+                .frame(height: compact ? 25 : 37)
             Text(sound).font(.bronzeUI(sound == "+" ? 24 : BronzePlayerLayout.performanceButtonFontSize(compact ? 10 : 12)))
                 .lineLimit(BronzePlayerLayout.runsOnMac ? 2 : 1).multilineTextAlignment(.center)
                 .minimumScaleFactor(BronzePlayerLayout.runsOnMac ? 0.8 : 0.6)
-                .foregroundStyle(sound == "+" ? Color.white : Color.black)
+                .foregroundStyle(Color.black)
                 .padding(.horizontal, BronzePlayerLayout.runsOnMac ? 4 : 0)
                 .frame(maxWidth: .infinity).frame(height: compact ? 26 : 37)
-                .background(LinearGradient(colors: [Color(bronzeHex: 0x18874e), Color(bronzeHex: 0x064526)], startPoint: .top, endPoint: .bottom))
+                .background(LinearGradient(colors: Array(soundColors.prefix(2)), startPoint: .top, endPoint: .bottom))
                 .clipShape(BronzeTheme.buttonShape)
-                .overlay(BronzeTheme.buttonShape.stroke(Color(bronzeHex: 0x459a6b)))
+                .overlay(BronzeTheme.buttonShape.stroke(soundColors[2]))
                 .bronzeTapHold(tap: { openSound(index) }, hold: { model.toggleModuleSolo(index) })
                 .accessibilityIdentifier("bronze.sound.\(index)")
                 .accessibilityAddTraits(.isButton).accessibilityLabel("Timbre do módulo \(BronzePlayerLayout.moduleNumber(index)): \(sound)")
@@ -660,22 +664,20 @@ struct BronzeNativePlayerView<Pads: View>: View {
                         .modifier(BronzeLearnOnHold(model: model, target: "on:\(index)", tapAction: { model.toggleModuleEnabled(index) }))
                 }.frame(maxWidth: .infinity)
                 if !compressForPlaylist {
-                VStack(spacing: compact ? 4 : 9) {
-                    modulePair {
-                        rangeButton(index, low: true, note: config.lowNote, compact: compact)
-                        rangeButton(index, low: false, note: config.highNote, compact: compact)
-                    }
-                    if separatesModulePairs { modulePairDivider }
-                    modulePair {
-                        moduleAction("OCT +", active: config.octave > 0, compact: compact) { edit(index) { $0.octave = min(3, $0.octave + 1) } }
-                        moduleAction("OCT −", active: config.octave < 0, compact: compact) { edit(index) { $0.octave = max(-3, $0.octave - 1) } }
-                    }
-                    if separatesModulePairs { modulePairDivider }
-                    modulePair {
-                        moduleAction("HLD", active: config.sustain, compact: compact) { edit(index) { $0.sustain.toggle() } }
-                        moduleAction("MOD", active: config.modulation, compact: compact) { edit(index) { $0.modulation.toggle() } }
-                    }
-                }.frame(maxWidth: .infinity)
+                    VStack(spacing: pairSpacing) {
+                        modulePair {
+                            rangeButton(index, low: true, note: config.lowNote, compact: compact)
+                            rangeButton(index, low: false, note: config.highNote, compact: compact)
+                        }
+                        modulePair {
+                            moduleAction("OCT +", active: config.octave > 0, compact: compact) { edit(index) { $0.octave = min(3, $0.octave + 1) } }
+                            moduleAction("OCT −", active: config.octave < 0, compact: compact) { edit(index) { $0.octave = max(-3, $0.octave - 1) } }
+                        }
+                        modulePair {
+                            moduleAction("HLD", active: config.sustain, compact: compact) { edit(index) { $0.sustain.toggle() } }
+                            moduleAction("MOD", active: config.modulation, compact: compact) { edit(index) { $0.modulation.toggle() } }
+                        }
+                    }.frame(maxWidth: .infinity)
                 }
             }.frame(maxHeight: .infinity)
         }
@@ -692,14 +694,6 @@ struct BronzeNativePlayerView<Pads: View>: View {
 
     private func modulePair<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 4, content: content)
-    }
-
-    private var modulePairDivider: some View {
-        GeometryReader { gap in
-            Rectangle().fill(Color.bronze)
-                .frame(width: gap.size.width * 0.64)
-                .frame(maxWidth: .infinity)
-        }.frame(height: 1).allowsHitTesting(false).accessibilityHidden(true)
     }
 
     private func moduleAction(_ name: String, active: Bool, compact: Bool, action: @escaping () -> Void) -> some View {
@@ -765,7 +759,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
                     BronzeKeyboardExpressionWheel(title: "Mod", mark: "K", value: Binding(get: { model.keyboardModulation }, set: { model.setKeyboardModulation($0) }), spring: false)
                     BronzeLiveContent(source: model.midiKeyboardNotes) { notes in
                         BronzePerformanceKeyboard(midiNotes: notes) { note, pressed, velocity in model.setKeyboardNote(note, pressed: pressed, velocity: velocity) }
-                    }.id(fullKeyboard)
+                    }
                 }
     }
 

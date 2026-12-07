@@ -26,6 +26,8 @@ test('physical MIDI C3 lights the C3 key without changing its MIDI note', () => 
   const context = { exports: {}, require: () => ({ formatMidiNote: midiContext.exports.formatMidiNote }) };
   vm.runInNewContext(compiled, context);
   const markup = context.exports.createPerformanceKeysMarkup();
+  const notes = Array.from(markup.matchAll(/data-keyboard-note="(\d+)"/g), match => Number(match[1]));
+  assert.deepEqual(notes.sort((left, right) => left - right), Array.from({ length: 88 }, (_, index) => 21 + index));
   assert.match(markup, /data-keyboard-note="21"[\s\S]*?aria-label="A-1"/);
   assert.match(markup, /data-keyboard-note="60"[\s\S]*?aria-label="C3"/);
   assert.match(markup, /data-keyboard-note="108"[\s\S]*?aria-label="C7"/);

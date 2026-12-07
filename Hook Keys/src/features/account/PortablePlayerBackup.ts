@@ -96,7 +96,7 @@ export function selectPortableState(value: unknown): State {
     'ccMappings', 'ccMappingOptions', 'ccMappingSources', 'compatibilityMode', 'presetCompatibilityMode',
     'globalOctaveShift', 'globalTransposeSemitones', 'moduleOutputMono', 'outputLevels', 'outputEnabled',
     'activePadBank', 'padLowCutHz', 'padHighCutHz', 'padBankSelections', 'loopClickEnabled', 'metronome',
-    'seamlessPresetSwitching', 'bottomView', 'keyboardMidiSlot', 'keyboardStyle', 'keyboardOctaveSpan',
+    'seamlessPresetSwitching', 'bottomView', 'keyboardMidiSlot', 'keyboardStyle',
     'velocityCurveDefault', 'fixedModuleVelocityDefault', 'filterVelocityDefault', 'moduleGlideDefault',
     'modulationRateDefault', 'organTranceGateDefault', 'organModulationDefault', 'moduleReverbDefault',
     'playlistLibrary', 'tracksActivePlaylistId', 'tracksSelectedId', 'tracksAutoEnabled', 'tracksLoopEnabled', 'appleSettings', 'appleMidi',
