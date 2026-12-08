@@ -111,7 +111,8 @@ struct BronzePortableBackup {
         return font ? ext == "sf2" : BronzeUserMediaStore.extensions.contains(ext)
     }
 
-    static func export(_ session: BronzeNativeSession, store: BronzeSessionStore, to url: URL, seamless: Bool? = nil) throws {
+    static func export(_ session: BronzeNativeSession, store: BronzeSessionStore, to url: URL,
+                       seamless: Bool? = nil, liteMode: Bool? = nil) throws {
         try session.validate()
         let workspace = session.workspace ?? BronzeUserWorkspace()
         var catalog: [String: String] = [:]
@@ -214,6 +215,7 @@ struct BronzePortableBackup {
         }
         try exportPerformance(session, workspace: workspace, state: &state)
         state["seamlessPresetSwitching"] = seamless
+        state["liteMode"] = liteMode
         let meta = try JSONSerialization.data(withJSONObject: ["format": "bronze-keys", "version": 1, "state": state, "assets": assets])
         guard meta.count <= 32 * 1024 * 1024 else { throw BronzeSessionError.invalid }
         let zip = try Archive(url: url, accessMode: .create)

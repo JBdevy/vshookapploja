@@ -45,11 +45,13 @@ public:
   // compartilhado com a camada nova (hoje, o Organ). As mensagens de Note Off
   // continuam chegando à camada antiga para liberar corretamente as teclas.
   void excludeSharedModuleFromTail(std::size_t moduleIndex) noexcept;
+  void clearSuspendedModule(std::size_t moduleIndex) noexcept;
 
   // Consumer side: audio callback only.
   void render(float* left, float* right, std::size_t frames, EqSpectrum* spectrum = nullptr) noexcept;
   void renderInterleaved(float* output, std::size_t frames, std::size_t channels,
-                         EqSpectrum* spectrum = nullptr) noexcept;
+                         EqSpectrum* spectrum = nullptr,
+                         float* organOutput = nullptr, float* organLastFrame = nullptr) noexcept;
 
   [[nodiscard]] std::uint64_t droppedCommandCount() const noexcept;
   // Audio thread only; includes long attacks, sustain and release voices.

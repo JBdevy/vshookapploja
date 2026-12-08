@@ -74,19 +74,21 @@ final class VisualTests: XCTestCase {
         let contact = app.staticTexts["Contato — reivsoficial7@gmail.com"]
         XCTAssertTrue(contact.exists)
         XCTAssertLessThan(contact.frame.maxY, back.frame.minY + 1)
-        if lite.value as? String != "Ativado" { lite.tap() }
-        XCTAssertEqual(seamless.value as? String, "Desativado")
+        XCTAssertTrue(lite.isHittable)
         XCTAssertTrue(seamless.isHittable)
-        seamless.tap()
+        if seamless.value as? String != "Ativado" { seamless.tap() }
+        if lite.value as? String != "Ativado" { lite.tap() }
         XCTAssertEqual(seamless.value as? String, "Ativado")
-        XCTAssertEqual(lite.value as? String, "Desativado")
+        XCTAssertEqual(lite.value as? String, "Ativado")
         back.tap()
+        app.buttons["Pads - Efects"].tap()
+        XCTAssertTrue(app.buttons["Pads 2"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Pads 1"].isHittable)
         config.tap()
+        lite.tap()
         XCTAssertEqual(seamless.value as? String, "Ativado")
-        capture("settings-seamless-enabled")
-        lite.tap()
-        XCTAssertEqual(seamless.value as? String, "Desativado")
-        lite.tap()
+        back.tap()
+        XCTAssertTrue(app.buttons["Pads 1"].waitForExistence(timeout: 5))
     }
 
     func testPerformanceTapsAndHolds() throws {

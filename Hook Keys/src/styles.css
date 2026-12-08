@@ -12535,6 +12535,11 @@ html[data-platform="ios"] .player-module__meter-fill {
   -webkit-backdrop-filter: none !important;
 }
 
+.player-module.is-lite-suspended {
+  filter: grayscale(1);
+  opacity: .58;
+}
+
 .hook-keys-lite .player-module {
   contain: paint;
 }

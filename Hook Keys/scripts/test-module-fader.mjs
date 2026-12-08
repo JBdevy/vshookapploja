@@ -950,6 +950,46 @@ test('Baixar tudo acrescenta os restantes à fila e item aguardando não reabre 
   assert.doesNotMatch(player, /Aguarde a fila atual terminar antes de usar Baixar tudo/);
 });
 
+test('Cancelar no Android interrompe o lote e preserva timbres instalados e downloads individuais', () => {
+  const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
+  const methods = player.slice(player.indexOf('  private syncDownloadAllButton('),
+    player.indexOf('  private async processSoundDownloadQueue('));
+  const source = ts.transpileModule(`class Fixture { ${methods} }; Fixture`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const Fixture = vm.runInNewContext(source, { Capacitor: { getPlatform: () => 'android' } });
+  const ongoing = { source: 'batch', state: 'downloading', abort: new AbortController() };
+  const waiting = { source: 'batch', state: 'queued', abort: new AbortController() };
+  const manual = { source: 'manual', state: 'queued', abort: new AbortController() };
+  const button = { classList: { remove() {}, toggle() {} }, dataset: {}, setAttribute() {}, removeAttribute() {} };
+  const modal = { querySelector: () => button };
+  const fixture = Object.assign(new Fixture(), {
+    root: modal,
+    soundDownloadBatchIds: new Set(['done', 'ongoing', 'waiting', 'manual']),
+    activeSoundDownloads: new Map([['ongoing', ongoing], ['waiting', waiting], ['manual', manual]]),
+    installedFixedSoundIds: new Set(['done']),
+    availableOfficialSounds: ['done', 'ongoing', 'waiting', 'manual'].map(id => ({ id, sf2ObjectKey: id })),
+    syncSoundDownloadButtons() {}, renderActiveSoundDownloadsBanner() {},
+  });
+  fixture.syncDownloadAllButton();
+  assert.equal(button.dataset.modalAction, 'cancel-all-sounds');
+  assert.equal(button.textContent, 'Cancelar (1/4)');
+  assert.equal(button.disabled, false);
+
+  fixture.cancelSoundDownloadBatch(modal);
+  assert(ongoing.abort.signal.aborted);
+  assert(waiting.abort.signal.aborted);
+  assert(!fixture.activeSoundDownloads.has('waiting'));
+  assert(!manual.abort.signal.aborted);
+  assert(fixture.installedFixedSoundIds.has('done'));
+  assert.equal(button.textContent, 'Cancelando…');
+
+  fixture.activeSoundDownloads.delete('ongoing');
+  fixture.syncDownloadAllButton();
+  assert.equal(button.textContent, 'Baixar tudo');
+  assert.equal(button.disabled, false);
+});
+
 test('download manual concluído pulsa só até o usuário tocar em outro timbre', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
   assert.match(player, /source:\s*'manual'/);
@@ -971,6 +1011,23 @@ test('desktop não bloqueia Baixar tudo pela cota estimada da WebView', () => {
   assert.match(player, /async function hasStorageFor\(byteSize: number \| undefined\): Promise<boolean> \{[\s\S]*?if \(isDesktopRuntime\(\)\) return true;[\s\S]*?navigator\.storage\.estimate\(\)/);
   assert.match(player, /private async prepareBackupDownloadCapacity\([\s\S]*?if \(this\.desktopRuntime\) return;[\s\S]*?navigator\.storage\?\.estimate/);
   assert.match(player, /QuotaExceededError'[\s\S]*?isDesktopRuntime\(\)[\s\S]*?biblioteca local do desktop/);
+});
+
+test('Baixar tudo no Android usa o espaço do aparelho mesmo com cota baixa da WebView', async () => {
+  const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
+  const code = player.slice(player.indexOf('async function hasCatalogStorageFor('),
+    player.indexOf('async function webStorageAvailableBytes('));
+  const source = ts.transpileModule(code + '; hasCatalogStorageFor;', {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  let freeBytes = 51 * 1024 ** 3;
+  const hasSpace = vm.runInNewContext(source, {
+    androidCatalogStorage: { isAvailable: () => true, availableBytes: async () => freeBytes },
+    hasStorageFor() { assert.fail('O Android consultou a cota da WebView'); },
+  });
+  assert.equal(await hasSpace(28 * 1024 ** 3), true);
+  freeBytes = 20 * 1024 ** 3;
+  assert.equal(await hasSpace(28 * 1024 ** 3), false);
 });
 
 test('Organ envia Rotary, Tremolo e Pan às nove vozes em vez de ficar no LFO', () => {

@@ -206,7 +206,7 @@ import {
   type AudioBusRouting,
   type AudioOutputDevice,
 } from '../audio/AudioOutputService';
-import { hookKeysNative } from '../../platform/native/HookKeysNative';
+import { androidCatalogStorage, hookKeysNative } from '../../platform/native/HookKeysNative';
 import { backupSoundIDs, portableBackupName, readPortableBackup, restoreAvailablePresets, writePortableBackup } from '../account/PortablePlayerBackup';
 import { LibraryUnlock } from '../account/LibraryUnlock';
 import { isDesktopRuntime } from '../../platform/runtime';
@@ -1721,7 +1721,10 @@ export class PlayerScreen {
     void restorePromise.finally(() => {
       this.playerBackup.start(() => this.createSavedPlayerState());
     });
-    const initializePromise = restorePromise.then(() => hookKeysNative.initialize(this.bufferSize, this.sampleRate));
+    const initializePromise = restorePromise.then(async () => {
+      await hookKeysNative.setLiteMode(this.liteMode);
+      return hookKeysNative.initialize(this.bufferSize, this.sampleRate);
+    });
     this.nativeBootPromise = Promise.all([
       initializePromise,
       restorePromise.catch(() => undefined),
@@ -2351,6 +2354,7 @@ export class PlayerScreen {
     }
 
     if (action === 'open-synth' || action === 'open-organ') {
+      if (action === 'open-organ' && this.liteMode) return;
       // Toque longo nesse mesmo botão soa/tira o solo do módulo; o clique que
       // vem junto não deve abrir o editor por cima.
       if (this.suppressNextModuleSoundClick) {
@@ -3657,6 +3661,7 @@ export class PlayerScreen {
   }
 
   private toggleModuleSolo(moduleNumber: number): void {
+    if (moduleNumber === 7 && this.liteMode) return;
     // Solo único: soar outro módulo substitui o anterior, sem acumular.
     this.soloedModuleNumber = this.soloedModuleNumber === moduleNumber ? null : moduleNumber;
     this.renderModuleSoloState();
@@ -4097,12 +4102,7 @@ export class PlayerScreen {
 
   private showBank(bank: BankId): void {
     if (this.activeView === 'bank' && bank === this.activeBank) return;
-    if (bank !== this.activeBank && this.liveMidiEnabled && this.seamlessPresetSwitching) {
-      this.nativePresetTransitionPending = true;
-    } else if (bank !== this.activeBank && this.liveMidiEnabled) {
-      this.nativePresetTransitionPending = false;
-      void hookKeysNative.stopAllNotes();
-    }
+    if (bank !== this.activeBank && this.liveMidiEnabled) this.nativePresetTransitionPending = true;
     this.soundfontSelectionRevision += 1;
     this.cancelNoteLearn();
     this.preparePatternPlaybackForPresetTransition();
@@ -4169,10 +4169,7 @@ export class PlayerScreen {
     bank.masterVolumes = source.masterVolumes;
     copy.mappings.forEach((mappings, slot) => this.pasteFaderMappings(destination, slot + 1, mappings));
     if (destination === this.activeBank) {
-      if (this.liveMidiEnabled) {
-        this.nativePresetTransitionPending = this.seamlessPresetSwitching;
-        if (!this.seamlessPresetSwitching) void hookKeysNative.stopAllNotes();
-      }
+      if (this.liveMidiEnabled) this.nativePresetTransitionPending = true;
       this.soundfontSelectionRevision += 1;
       this.cancelNoteLearn();
       this.preparePatternPlaybackForPresetTransition();
@@ -4410,12 +4407,7 @@ export class PlayerScreen {
       this.setStatus('Cópia de preset cancelada.');
       return;
     }
-    if (this.liveMidiEnabled && this.seamlessPresetSwitching) {
-      this.nativePresetTransitionPending = true;
-    } else if (this.liveMidiEnabled) {
-      this.nativePresetTransitionPending = false;
-      void hookKeysNative.stopAllNotes();
-    }
+    if (this.liveMidiEnabled) this.nativePresetTransitionPending = true;
     this.soundfontSelectionRevision += 1;
     this.cancelNoteLearn();
     this.preparePatternPlaybackForPresetTransition();
@@ -4455,12 +4447,7 @@ export class PlayerScreen {
     const presetNumber = Number.parseInt(selectedButton.dataset.preset ?? '', 10);
     const bank = this.bankStates.get(this.activeBank);
     if (!bank || !Number.isInteger(presetNumber)) return;
-    if (this.liveMidiEnabled && this.seamlessPresetSwitching) {
-      this.nativePresetTransitionPending = true;
-    } else if (this.liveMidiEnabled) {
-      this.nativePresetTransitionPending = false;
-      void hookKeysNative.stopAllNotes();
-    }
+    if (this.liveMidiEnabled) this.nativePresetTransitionPending = true;
     this.soundfontSelectionRevision += 1;
     this.cancelNoteLearn();
     this.preparePatternPlaybackForPresetTransition();
@@ -4472,6 +4459,7 @@ export class PlayerScreen {
   }
 
   private toggleModule(moduleNumber: number, button: HTMLButtonElement): void {
+    if (moduleNumber === 7 && this.liteMode) return;
     const moduleState = this.ensureActivePresetState()?.modules[moduleNumber - 1];
     if (!moduleState) return;
     moduleState.enabled = !moduleState.enabled;
@@ -4888,6 +4876,7 @@ export class PlayerScreen {
     moduleNumber: number,
     enabled: boolean,
   ): void {
+    enabled = enabled && !(moduleNumber === 7 && this.liteMode);
     button.classList.toggle('is-on', enabled);
     button.classList.toggle('is-off', !enabled);
     button.textContent = enabled ? 'ON' : 'OFF';
@@ -6537,7 +6526,7 @@ export class PlayerScreen {
       eyebrow.textContent = 'Backup restaurado';
       title.textContent = 'Baixar timbres usados?';
     } else if (kind === 'about') {
-      eyebrow.textContent = 'Version 1.0.0';
+      eyebrow.textContent = 'Version 1.0.1';
       title.textContent = 'ReiVs';
       description.textContent = 'Copyright 2026';
     } else if (kind === 'app-settings') {
@@ -7216,6 +7205,10 @@ export class PlayerScreen {
       if (kind === 'sound-selection' && modalAction === 'download-all-sounds') {
         const button = target instanceof Element ? target.closest<HTMLButtonElement>('button') : null;
         if (button) void this.showDownloadAllConfirmation(modal, button);
+        return;
+      }
+      if (kind === 'sound-selection' && modalAction === 'cancel-all-sounds') {
+        this.cancelSoundDownloadBatch(modal);
         return;
       }
       if (kind === 'sound-selection' && modalAction === 'delete-all-sounds') {
@@ -8385,7 +8378,7 @@ export class PlayerScreen {
       const size = (ref: string) => this.soundCatalog.get(ref.slice(6))?.byteSize ?? 0;
       for (const ref of downloadable.sort((a, b) => size(a) - size(b))) {
         const sound = this.soundCatalog.get(ref.slice(6));
-        if (!sound || !await hasStorageFor(sound.byteSize)) continue;
+        if (!sound || !await hasCatalogStorageFor(sound.byteSize)) continue;
         status('Baixando ' + sound.name + '…');
         try {
           await this.soundLibraryEngine.install(sound.id);
@@ -8849,17 +8842,7 @@ export class PlayerScreen {
       if (libraryTotal) libraryTotal.textContent = `Total - ${formatSoundfontTotal(officialBytes + userBytes)}`;
       const userTotal = modal.querySelector<HTMLElement>('[data-user-sf2-total]');
       if (userTotal) userTotal.textContent = `Total - ${formatSoundfontTotal(userBytes)}`;
-      const downloadAll = modal.querySelector<HTMLButtonElement>('.sound-library-download-all');
-      if (downloadAll) {
-        const downloadable = this.availableOfficialSounds.filter((sound) => Boolean(sound.sf2ObjectKey));
-        const remaining = downloadable.filter((sound) => !this.installedFixedSoundIds.has(sound.id));
-        const allDownloaded = downloadable.length > 0 && remaining.length === 0;
-        downloadAll.disabled = downloadable.length === 0;
-        downloadAll.classList.toggle('is-delete', allDownloaded);
-        downloadAll.dataset.modalAction = allDownloaded ? 'delete-all-sounds' : 'download-all-sounds';
-        if (this.soundDownloadBatchIds) this.syncDownloadAllButton(modal);
-        else downloadAll.textContent = allDownloaded ? 'Apagar biblioteca' : 'Baixar tudo';
-      }
+      this.syncDownloadAllButton(modal);
     } catch {
       // Mantém o valor visual inicial quando o armazenamento local não responder.
     }
@@ -8929,12 +8912,45 @@ export class PlayerScreen {
 
   private syncDownloadAllButton(container: ParentNode = this.root): void {
     const button = container.querySelector<HTMLButtonElement>('.sound-library-download-all');
+    if (!button) return;
     const batch = this.soundDownloadBatchIds;
-    if (!button || !batch) return;
-    const completed = [...batch].filter((id) => this.installedFixedSoundIds.has(id)).length;
-    button.disabled = this.activeSoundDownloads.size > 0 || completed >= batch.size;
-    button.textContent = `Baixado ${completed}/${batch.size}`;
-    button.setAttribute('aria-label', `${completed} de ${batch.size} timbres baixados`);
+    const active = [...this.activeSoundDownloads.entries()];
+    const batchActive = batch && active.some(([id]) => batch.has(id));
+    if (batchActive) {
+      const completed = [...batch].filter((id) => this.installedFixedSoundIds.has(id)).length;
+      const canCancel = Capacitor.getPlatform() === 'android'
+        && active.some(([id, entry]) => batch.has(id) && entry.source === 'batch' && !entry.abort.signal.aborted);
+      button.classList.remove('is-delete');
+      button.dataset.modalAction = canCancel ? 'cancel-all-sounds' : 'download-all-sounds';
+      button.disabled = !canCancel;
+      if (canCancel) button.textContent = `Cancelar (${completed}/${batch.size})`;
+      else button.textContent = `Baixado ${completed}/${batch.size}`;
+      button.setAttribute('aria-label', `${canCancel ? 'Cancelar download. ' : ''}${completed} de ${batch.size} timbres baixados`);
+      return;
+    }
+    this.soundDownloadBatchIds = null;
+    const downloadable = this.availableOfficialSounds.filter((sound) => Boolean(sound.sf2ObjectKey));
+    const allDownloaded = downloadable.length > 0 && downloadable.every((sound) => this.installedFixedSoundIds.has(sound.id));
+    const cancelling = active.some(([, entry]) => entry.source === 'batch' && entry.abort.signal.aborted);
+    button.disabled = downloadable.length === 0 || cancelling;
+    button.classList.toggle('is-delete', allDownloaded);
+    button.dataset.modalAction = allDownloaded ? 'delete-all-sounds' : 'download-all-sounds';
+    button.textContent = cancelling ? 'Cancelando…' : allDownloaded ? 'Apagar biblioteca' : 'Baixar tudo';
+    button.removeAttribute('aria-label');
+  }
+
+  private cancelSoundDownloadBatch(modal: HTMLElement): void {
+    const batch = this.soundDownloadBatchIds;
+    if (!batch) return;
+    this.soundDownloadBatchIds = null;
+    for (const [id, entry] of this.activeSoundDownloads) {
+      if (!batch.has(id) || entry.source !== 'batch') continue;
+      entry.abort.abort();
+      if (entry.state === 'queued') this.activeSoundDownloads.delete(id);
+    }
+    this.syncSoundDownloadButtons(modal);
+    this.syncDownloadAllButton(modal);
+    this.renderActiveSoundDownloadsBanner();
   }
 
   private async processSoundDownloadQueue(): Promise<void> {
@@ -8974,6 +8990,10 @@ export class PlayerScreen {
           }
         } catch (error) {
           if (!(error instanceof DOMException && error.name === 'AbortError')) {
+            if (entry.source === 'batch' && error instanceof Error && error.message === 'sound_storage_full') {
+              this.cancelSoundDownloadBatch(this.modal ?? this.root);
+              this.setStatus('Armazenamento insuficiente. Os timbres já baixados foram mantidos.');
+            }
             console.error('[Bronze Keys] Falha ao baixar timbre', soundId, entry.sound.sf2ObjectKey, error);
             if (this.selectedCatalogSoundId === soundId) {
               this.updateSoundDownloadMessage(soundDownloadErrorMessage(error));
@@ -9011,7 +9031,7 @@ export class PlayerScreen {
 
     const notQueued = sounds.filter((sound) => !this.activeSoundDownloads.has(sound.id));
     const knownTotalBytes = notQueued.reduce((total, sound) => total + (sound.byteSize ?? 0), 0);
-    if (!(await hasStorageFor(knownTotalBytes || undefined))) {
+    if (!(await hasCatalogStorageFor(knownTotalBytes || undefined))) {
       button.textContent = 'Sem espaço';
       this.updateSoundDownloadMessage('Armazenamento insuficiente para baixar todos os timbres restantes.');
       return;
@@ -9042,7 +9062,7 @@ export class PlayerScreen {
     const toQueue = sounds.filter((sound) => !this.activeSoundDownloads.has(sound.id));
     const knownTotalBytes = toQueue.reduce((total, sound) => total + (sound.byteSize ?? 0), 0);
     button.disabled = true;
-    const hasSpace = await hasStorageFor(knownTotalBytes || undefined);
+    const hasSpace = await hasCatalogStorageFor(knownTotalBytes || undefined);
     if (!button.isConnected) return;
     button.disabled = false;
     if (!hasSpace) {
@@ -9172,6 +9192,10 @@ export class PlayerScreen {
       timbreColor: moduleState.timbreColor,
     };
     const selectionRevision = ++this.soundfontSelectionRevision;
+    if (this.liveMidiEnabled) {
+      this.nativePresetTransitionPending = true;
+      this.preparePatternPlaybackForPresetTransition();
+    }
     moduleState.settings = this.librarySoundSettings(moduleState, moduleNumber, null);
     moduleState.category = 'user';
     moduleState.timbreId = `user:${id}`;
@@ -9346,30 +9370,14 @@ export class PlayerScreen {
     }
     if (target instanceof HTMLInputElement && target.dataset.setting === 'lite-mode') {
       this.liteMode = target.checked;
-      const seamless = this.modal?.querySelector<HTMLInputElement>('[data-setting="seamless-preset-switching"]');
-      if (seamless) seamless.disabled = !mobilePlayer && this.liteMode;
-      if (this.liteMode && this.seamlessPresetSwitching) {
-        this.seamlessPresetSwitching = false;
-        if (seamless) seamless.checked = false;
-        this.nativePresetTransitionPending = false;
-        void hookKeysNative.stopAllNotes();
-        void hookKeysNative.setSeamlessPresetSwitching(false);
-      }
       this.applyLiteMode();
+      void hookKeysNative.setLiteMode(this.liteMode).catch(() => {
+        this.setStatus('Não foi possível aplicar o modo Lite ao motor.');
+      });
       this.markPlayerStateChanged();
       return;
     }
     if (target instanceof HTMLInputElement && target.dataset.setting === 'seamless-preset-switching') {
-      if (this.liteMode && target.checked) {
-        if (!mobilePlayer) {
-          target.checked = false;
-          return;
-        }
-        this.liteMode = false;
-        const lite = this.modal?.querySelector<HTMLInputElement>('[data-setting="lite-mode"]');
-        if (lite) lite.checked = false;
-        this.applyLiteMode();
-      }
       this.seamlessPresetSwitching = target.checked;
       if (!target.checked) {
         this.nativePresetTransitionPending = false;
@@ -9482,6 +9490,18 @@ export class PlayerScreen {
     this.root.classList.toggle('hook-keys-lite', this.liteMode);
     this.root.classList.toggle('hook-keys-lite-keys', this.liteMode);
     this.performanceKeyboard?.setKeyLighting(!this.liteMode);
+    const organ = this.root.querySelector<HTMLElement>('.player-module[data-module="7"]');
+    if (organ) {
+      organ.inert = this.liteMode;
+      organ.classList.toggle('is-lite-suspended', this.liteMode);
+      const power = organ.querySelector<HTMLButtonElement>('.player-module__power-button');
+      if (power) this.renderModulePowerButton(power, 7, Boolean(this.getActivePresetState()?.modules[6]?.enabled));
+    }
+    if (this.liteMode) {
+      if (this.soloedModuleNumber === 7) this.soloedModuleNumber = null;
+      if (this.pendingNoteLearn?.moduleNumber === 7) this.cancelNoteLearn();
+    }
+    this.renderModuleSoloState();
   }
 
   private updateModuleEnvelopeControl(
@@ -10938,6 +10958,7 @@ export class PlayerScreen {
   }
 
   private receiveRotaryModulation(value: number, inputId: string | null): boolean {
+    if (this.liteMode) return false;
     const moduleState = this.getActivePresetState()?.modules[6];
     if (!moduleState?.enabled || !moduleState.modulationInputEnabled
         || (this.soloedModuleNumber != null && this.soloedModuleNumber !== 7)
@@ -11696,6 +11717,10 @@ export class PlayerScreen {
       timbreColor: moduleState.timbreColor,
     };
     const selectionRevision = ++this.soundfontSelectionRevision;
+    if (this.liveMidiEnabled) {
+      this.nativePresetTransitionPending = true;
+      this.preparePatternPlaybackForPresetTransition();
+    }
     moduleState.settings = this.librarySoundSettings(moduleState, moduleNumber, sound);
     moduleState.category = sound.category;
     moduleState.timbreId = `fixed:${sound.id}`;
@@ -11796,7 +11821,7 @@ export class PlayerScreen {
     // Já está baixando (por ex. o usuário voltou e entrou de novo no mesmo
     // timbre): não começa outro download por cima.
     if (this.activeSoundDownloads.has(sound.id)) return;
-    if (!(await hasStorageFor(sound.byteSize))) {
+    if (!(await hasCatalogStorageFor(sound.byteSize))) {
       this.updateSoundDownloadMessage('Armazenamento insuficiente para baixar este timbre.');
       return;
     }
@@ -11899,9 +11924,10 @@ export class PlayerScreen {
     // livre real do disco. Não limite o backup por esse número no desktop.
     if (this.desktopRuntime) return;
     try {
-      const estimate = await navigator.storage?.estimate?.();
-      if (!modal.isConnected || !estimate || estimate.quota === undefined || estimate.usage === undefined) return;
-      const available = Math.max(0, estimate.quota - estimate.usage);
+      const available = androidCatalogStorage.isAvailable()
+        ? await androidCatalogStorage.availableBytes()
+        : await webStorageAvailableBytes();
+      if (!modal.isConnected || available === null) return;
       if (!unknownSizes && totalBytes > available) {
         let used = 0;
         this.backupDownloadLimit = sounds.findIndex((sound) => {
@@ -12380,6 +12406,7 @@ export class PlayerScreen {
     if (!await hookKeysNative.initialize(this.bufferSize, this.sampleRate)) {
       throw new Error(hookKeysNative.initializationErrorMessage() ?? 'native_audio_unavailable');
     }
+    await hookKeysNative.setLiteMode(this.liteMode);
     if (this.nativePresetTransitionPending || this.nativePresetTransitionInFlight) {
       this.nativePresetTransitionPending = false;
       if (!this.nativePresetTransitionInFlight) {
@@ -12660,7 +12687,7 @@ export class PlayerScreen {
     const presets = this.bankStates.get(this.activeBank)?.presets ?? [];
     const ids = this.seamlessPresetSwitching ? [...new Set(presets.flatMap(preset =>
       preset.modules.slice(0, 4).flatMap(module => module.timbreId ? [module.timbreId] : [])))].sort() : [];
-    const organ = this.seamlessPresetSwitching && presets.some(preset => preset.modules[6]?.enabled);
+    const organ = !this.liteMode && this.seamlessPresetSwitching && presets.some(preset => preset.modules[6]?.enabled);
     const signature = JSON.stringify([this.storageOwner, this.activeBank, this.seamlessPresetSwitching, ids, organ]);
     if (signature === this.nativeBankSignature) return;
     this.nativeBankSignature = signature;
@@ -12670,7 +12697,12 @@ export class PlayerScreen {
       const byKey = new Map<string, string>();
       for (const id of ids) {
         if (cancelled()) return;
-        const file = await this.readTimbreFile(id);
+        const fixed = id.startsWith('user:') ? null : await this.soundLibrary.getFixed(id.replace(/^fixed:/, ''));
+        if (fixed?.nativeAssetKey) {
+          byKey.set(fixed.nativeAssetKey, id);
+          continue;
+        }
+        const file = fixed?.file ?? (id.startsWith('user:') ? await this.soundLibrary.getUserFile(id.slice(5)) : null);
         if (file) byKey.set(await hookKeysNative.soundFontAssetKey(file,
           this.storageOwner.toLowerCase() + ':' + id), id);
       }
@@ -12721,9 +12753,19 @@ export class PlayerScreen {
           // Fall through to a complete upload so sound is never lost.
         }
       }
-      const blob = await this.readTimbreFile(timbreId);
-      if (!blob) continue;
+      const fixed = timbreId.startsWith('user:') ? null
+        : await this.soundLibrary.getFixed(timbreId.replace(/^fixed:/, ''));
       try {
+        if (fixed?.nativeAssetKey) {
+          await hookKeysNative.loadCatalogSound(moduleIndex, fixed.nativeAssetKey,
+            () => !this.mounted || revision !== this.soundfontSelectionRevision);
+          this.nativeLoadedTimbres[moduleIndex] = timbreId;
+          sourceByTimbre.set(timbreId, moduleIndex);
+          continue;
+        }
+        const blob = fixed?.file ?? (timbreId.startsWith('user:')
+          ? await this.soundLibrary.getUserFile(timbreId.slice(5)) : null);
+        if (!blob) continue;
         await hookKeysNative.loadSoundFont(moduleIndex, blob,
           () => !this.mounted || revision !== this.soundfontSelectionRevision,
           (progress) => {
@@ -12891,8 +12933,8 @@ export class PlayerScreen {
     } else {
       this.compatibilityMode = value.compatibilityMode === true ? 1 : 0;
     }
-    this.liteMode = !mobilePlayer && value.liteMode === true;
-    this.seamlessPresetSwitching = !this.liteMode && value.seamlessPresetSwitching === true;
+    this.liteMode = value.liteMode === true;
+    this.seamlessPresetSwitching = value.seamlessPresetSwitching === true;
     this.applyLiteMode();
     this.bottomView = value.bottomView === 'keyboard' ? 'keyboard' : 'presets';
     const savedKeyboardMidiSlot = Number(value.keyboardMidiSlot);
@@ -13016,7 +13058,8 @@ export class PlayerScreen {
     ];
     for (const padBank of padRestorationOrder) {
       const selection = savedSelections[padBank];
-      const canRestore = !restoredPadSelection && typeof selection === 'string' && selection.length <= 12;
+      const canRestore = !restoredPadSelection
+        && typeof selection === 'string' && selection.length <= 12;
       this.padBankSelections.set(
         padBank,
         canRestore ? selection : null,
@@ -13545,6 +13588,7 @@ function soundDownloadErrorMessage(error: unknown): string {
   if (error instanceof RangeError || /allocation failed|out of memory|maximum size/i.test(raw)) {
     return 'O aparelho ficou sem memória para este timbre. Feche outros apps e tente de novo.';
   }
+  if (raw === 'sound_storage_full') return 'Armazenamento insuficiente no aparelho para este timbre.';
   if (raw === 'sound_too_large') return 'O arquivo do timbre é maior que o limite do app.';
   if (raw === 'sound_size_mismatch' || raw === 'sound_download_incomplete') {
     return 'O download veio incompleto. Confira a conexão e tente de novo.';
@@ -13593,6 +13637,23 @@ function normalizeSoundColor(value: unknown): string | null {
 function boundedNumber(value: unknown, minimum: number, maximum: number, fallback: number): number {
   const number = Number(value);
   return Number.isFinite(number) ? Math.min(maximum, Math.max(minimum, number)) : fallback;
+}
+
+async function hasCatalogStorageFor(byteSize: number | undefined): Promise<boolean> {
+  if (!androidCatalogStorage.isAvailable()) return hasStorageFor(byteSize);
+  if (!byteSize) return true;
+  try {
+    return await androidCatalogStorage.availableBytes() >= byteSize;
+  } catch {
+    // O gerenciador nativo verifica o espaço novamente antes de gravar.
+    return true;
+  }
+}
+
+async function webStorageAvailableBytes(): Promise<number | null> {
+  const estimate = await navigator.storage?.estimate?.();
+  return estimate?.quota === undefined || estimate.usage === undefined
+    ? null : Math.max(0, estimate.quota - estimate.usage);
 }
 
 async function hasStorageFor(byteSize: number | undefined): Promise<boolean> {

@@ -85,6 +85,7 @@ public:
       runtime_ = std::move(preservedRuntime);
     } else {
       runtime_ = std::make_shared<hook_keys::NativeEngineRuntime>(sampleRate, kRenderChunkFrames);
+      runtime_->setLiteMode(liteMode_);
       runtime_->setMidiInputEnabled(false);
     }
     sampleRate_ = sampleRate;
@@ -552,6 +553,12 @@ public:
     return runtime != nullptr && runtime->commitPresetTransition();
   }
 
+  void setLiteMode(bool enabled) noexcept {
+    std::scoped_lock lock(controlMutex_);
+    liteMode_ = enabled;
+    if (runtime_) runtime_->setLiteMode(enabled);
+  }
+
   void setCompatibilityMode(bool enabled) noexcept {
     if (auto* runtime = activeRuntime_.load(std::memory_order_acquire)) runtime->setCompatibilityMode(enabled);
   }
@@ -725,6 +732,7 @@ private:
   }
 
   std::mutex controlMutex_;
+  bool liteMode_ = false;
   AAudioStream* stream_ = nullptr;
   std::shared_ptr<hook_keys::NativeEngineRuntime> runtime_;
   std::atomic<hook_keys::NativeEngineRuntime*> activeRuntime_{nullptr};
@@ -1050,6 +1058,11 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetPresetBankSounds(
     env->DeleteLocalRef(name);
   }
   gEngine.setPresetBankSounds(std::move(paths), organ == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetLiteMode(JNIEnv*, jclass, jboolean enabled) {
+  gEngine.setLiteMode(enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT void JNICALL

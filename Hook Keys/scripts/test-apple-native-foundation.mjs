@@ -176,8 +176,8 @@ for (const loop of ['Beat 4-4', 'Beat 4-4 2', 'Beat 6-8']) {
   assert.ok(fs.existsSync(path.join(root, 'public/assets/loops', `${loop}.mp3`)),
     `loop nativo precisa estar empacotado: ${loop}`);
 }
-assert.doesNotMatch(nativeRoot, /UIHostingController|UIKit/,
-  'a view principal deve continuar compartilhável com o target macOS');
+assert.doesNotMatch(nativeRoot, /UIHostingController/,
+  'a view principal não deve gerenciar o controlador de hospedagem do iOS e do Mac Catalyst');
 assert.match(nativeHost, /UIHostingController<BronzeNativeRootView>/);
 assert.match(skia, /SkCanvas/);
 assert.match(skia, /BRONZE_KEYS_REQUIRE_SKIA/);

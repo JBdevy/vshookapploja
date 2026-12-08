@@ -273,11 +273,21 @@ interface HookKeysNativePlugin {
   setMetronomeOutput(options: { channelStart: number; channelCount: number }): Promise<void>;
   setOutputGain(options: { db: number; enabled: boolean; channelStart: number; channelCount: number }): Promise<void>;
   setCompatibilityMode(options: { enabled: boolean }): Promise<void>;
+  setLiteMode(options: { enabled: boolean }): Promise<void>;
   setSeamlessPresetSwitching(options: { enabled: boolean }): Promise<void>;
   stopAllNotes(): Promise<void>;
   performHaptic(options: { strength: 'light' | 'medium' }): Promise<void>;
   setPresetBankAssets(options: { keys: string[]; usesOrgan: boolean }): Promise<{ missing: string[] }>;
   cancelBankUpload(): Promise<void>;
+  catalogAvailableStorage(): Promise<{ bytes: number }>;
+  downloadCatalogSound(options: { transferId: string; key: string; url: string; byteSize: number; sha256: string }):
+    Promise<{ byteSize: number; sha256: string }>;
+  cancelCatalogDownload(options: { transferId: string }): Promise<void>;
+  existingCatalogSounds(options: { keys: string[] }): Promise<{ keys: string[] }>;
+  removeCatalogSound(options: { key: string }): Promise<void>;
+  loadCatalogSound(options: { moduleIndex: number; key: string }): Promise<void>;
+  addListener(eventName: 'catalogDownloadProgress',
+    listener: (event: { transferId: string; received: number; total: number }) => void): Promise<PluginListenerHandle>;
   beginSoundFontUpload(options: { moduleIndex: number; assetKey: string }): Promise<{ cached: boolean }>;
   appendSoundFontChunk(options: { moduleIndex: number; base64: string }): Promise<void>;
   finishSoundFontUpload(options: { moduleIndex: number }): Promise<void>;
@@ -843,6 +853,10 @@ class HookKeysNativeBridge {
     this.lastCompatibilityMode = enabled;
   }
 
+  async setLiteMode(enabled: boolean): Promise<void> {
+    if (Capacitor.getPlatform() === 'android' && this.isAvailable()) await plugin.setLiteMode({ enabled });
+  }
+
   async setSeamlessPresetSwitching(enabled: boolean): Promise<void> {
     if (!await this.initialize()) return;
     if (this.lastSeamlessPresetSwitching === enabled) return;
@@ -870,6 +884,12 @@ class HookKeysNativeBridge {
     } catch {
       return false;
     }
+  }
+
+  async loadCatalogSound(moduleIndex: number, key: string, cancelled: () => boolean): Promise<void> {
+    if (!await this.initialize()) throw new Error('native_engine_unavailable');
+    if (cancelled()) throw new DOMException('Seleção substituída', 'AbortError');
+    await plugin.loadCatalogSound({ moduleIndex, key });
   }
 
   async soundFontAssetKey(file: Blob, cacheKey: string): Promise<string> {
@@ -1142,3 +1162,32 @@ function errorMessage(error: unknown): string | null {
 }
 
 export const hookKeysNative = new HookKeysNativeBridge();
+
+export const androidCatalogStorage = {
+  isAvailable: () => Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('HookKeysNative'),
+  availableBytes: async () => (await plugin.catalogAvailableStorage()).bytes,
+  availableKeys: async (keys: string[]) => new Set((await plugin.existingCatalogSounds({ keys })).keys),
+  remove: (key: string) => plugin.removeCatalogSound({ key }),
+  async download(identity: string, url: string, byteSize: number, sha256: string, signal: AbortSignal,
+      progress: (received: number, total: number | null) => void) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
+    const key = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    const transferId = crypto.randomUUID();
+    const listener = await plugin.addListener('catalogDownloadProgress', (event) => {
+      if (event.transferId === transferId) progress(event.received, event.total > 0 ? event.total : null);
+    });
+    const cancel = () => { void plugin.cancelCatalogDownload({ transferId }).catch(() => {}); };
+    try {
+      if (signal.aborted) throw new DOMException('Cancelado', 'AbortError');
+      signal.addEventListener('abort', cancel, { once: true });
+      const result = await plugin.downloadCatalogSound({ transferId, key, url, byteSize, sha256 });
+      return { key, ...result };
+    } catch (error) {
+      if (signal.aborted) throw new DOMException('Cancelado', 'AbortError');
+      throw error;
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      await listener.remove().catch(() => {});
+    }
+  },
+};

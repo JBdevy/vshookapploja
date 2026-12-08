@@ -673,9 +673,15 @@ func expectLibraryDefaults(_ category: String, _ expected: BronzeModuleSettings)
 let grandPianoDefaults = librarySounds("Grand Piano").first!.moduleDefaults(moduleIndex: 0)!
 expect(grandPianoDefaults.envelope.releaseMs == 300 && grandPianoDefaults.tone?[.gain] == 6
        && grandPianoDefaults.tone?.velocityEnabled == true, "Grand Piano retains its captured settings")
-for category in ["Grand Piano", "Upright", "Eletric", "GM", "Lite"] {
+for category in ["Grand Piano", "Upright", "GM", "Lite"] {
     try expectLibraryDefaults(category, grandPianoDefaults)
 }
+var electricDefaults = grandPianoDefaults
+electricDefaults.envelope.releaseMs = 190
+electricDefaults.tone?.velocityMode = 1
+electricDefaults.tone?.velocityCutoffHz = 1_100
+electricDefaults.tone?.velocity = [0, 32, 64, 96, 127]
+try expectLibraryDefaults("Eletric", electricDefaults)
 var keyboardDefaults = grandPianoDefaults
 keyboardDefaults.envelope.releaseMs = 140
 try expectLibraryDefaults("Keyboard", keyboardDefaults)

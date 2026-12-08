@@ -35,6 +35,8 @@ public:
   [[nodiscard]] bool loadVoice(std::size_t drawbarIndex, const char* utf8Path) noexcept;
   std::shared_ptr<ProgressiveSamples> playBankVoice(std::size_t index, TinySoundFontModule& source) noexcept;
   void unloadBankVoices() noexcept;
+  void setSuspended(bool suspended) noexcept { suspended_.store(suspended, std::memory_order_release); }
+  bool suspended() const noexcept override { return suspended_.load(std::memory_order_acquire); }
   void collectRetired() noexcept;
   bool sounding() const noexcept { return sounding_.load(std::memory_order_acquire); }
   // 0 (fechada) a 8 (toda puxada) — o mesmo valor que o drawbar mostra.
@@ -75,6 +77,7 @@ private:
   float drawbarSmoothing_ = 0.0f;
   std::vector<float> voiceScratchLeft_;
   std::vector<float> voiceScratchRight_;
+  std::atomic<bool> suspended_{false};
   mutable std::atomic<bool> sounding_{false};
 };
 

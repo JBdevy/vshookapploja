@@ -779,7 +779,7 @@
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
-          "filterVelocityCutoffHz": 300,
+          "filterVelocityCutoffHz": 1100,
           "filterVelocityEnabled": true,
           "glideMode": "auto",
           "voiceMode": "poly",
@@ -892,9 +892,9 @@
           "filterVelocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -904,7 +904,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 127
           },
           "noVelocitySensitivity": false,
@@ -936,7 +936,7 @@
           "velocityLimit": 127,
           "holdMs": 15000,
           "attackMs": 0,
-          "releaseMs": 300,
+          "releaseMs": 190,
           "glideMs": 0,
           "arpeggiator": {
             "autoFaderDepthDb": 5,

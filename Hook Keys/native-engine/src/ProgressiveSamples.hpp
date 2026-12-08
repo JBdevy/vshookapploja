@@ -1,12 +1,16 @@
 #pragma once
 
+#include "hook_keys/RealtimeCommandQueue.hpp"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 namespace hook_keys {
@@ -18,7 +22,7 @@ public:
   static constexpr std::size_t pageFrames = 2048;
   static constexpr std::size_t pageBytes = pageFrames * sizeof(short);
   using Page = std::array<short, pageFrames>;
-  struct Attack { std::size_t start, end; }; // end is exclusive
+  struct Attack { std::size_t start, end, loopStart, loopEnd; }; // end is exclusive
 
   struct File {
     explicit File(std::FILE* handle) : handle(handle) {}
@@ -46,6 +50,137 @@ public:
     std::mutex mutex;
   };
 
+  // The continuous pads hold a small immutable attack/loop cache and a fixed
+  // read-ahead cache. Only the audio thread owns the index and chooses slots.
+  // A slot is inaccessible to render while the I/O worker fills it.
+  class PadStream {
+  public:
+    PadStream(File& file, std::uint64_t offset, std::size_t frames)
+        : file_(file), offset_(offset), frames_(frames),
+          pinned_((frames + chunkFrames - 1) / chunkFrames),
+          mapping_(pinned_.size(), -1), slots_(std::make_unique<Slot[]>(slotCount)) {}
+
+    ~PadStream() {
+      stopping_.store(true, std::memory_order_release);
+      if (worker_.joinable()) worker_.join();
+    }
+
+    bool pin(std::size_t first, std::size_t last) {
+      if (first >= frames_) return false;
+      last = std::min(last, frames_ - 1);
+      for (auto index = first / chunkFrames; index <= last / chunkFrames; ++index) {
+        if (pinned_[index]) continue;
+        auto chunk = std::make_unique<Chunk>();
+        if (!read(index, *chunk)) return false;
+        pinned_[index] = std::move(chunk);
+        pinnedBytes_ += sizeof(Chunk);
+      }
+      return true;
+    }
+
+    void start() { worker_ = std::thread([this] { refill(); }); }
+
+    void prefetch(std::size_t position, std::size_t end, std::size_t loopStart, std::size_t loopEnd) noexcept {
+      ++age_;
+      const bool looping = loopStart < loopEnd && position <= loopEnd;
+      const std::size_t horizon = position + 2 * chunkFrames;
+      const std::size_t last = looping ? loopEnd : end;
+      requestRange(position ? position - 1 : 0, std::min(horizon, last));
+      if (looping && horizon > loopEnd) {
+        requestRange(loopStart, std::min(loopEnd, loopStart + (horizon - loopEnd)));
+      }
+    }
+
+    const short* page(std::size_t index) const noexcept {
+      const auto chunk = index / pagesPerChunk;
+      if (chunk >= pinned_.size()) return nullptr;
+      const std::size_t offset = (index % pagesPerChunk) * pageFrames;
+      if (pinned_[chunk]) return pinned_[chunk]->data() + offset;
+      const int slot = mapping_[chunk];
+      if (slot < 0 || slots_[slot].status.load(std::memory_order_acquire) != Status::ready) return nullptr;
+      return slots_[slot].data.data() + offset;
+    }
+
+    std::size_t sampleBytes() const noexcept { return pinnedBytes_ + slotCount * sizeof(Chunk); }
+
+  private:
+    static constexpr std::size_t pagesPerChunk = 16;
+    static constexpr std::size_t chunkFrames = pagesPerChunk * pageFrames;
+    static constexpr std::size_t slotCount = 64;
+    using Chunk = std::array<short, chunkFrames>;
+    enum class Status : std::uint8_t { empty, reading, ready, failed };
+
+    struct Slot {
+      Chunk data{};
+      std::size_t chunk = 0, age = 0;
+      std::atomic<Status> status{Status::empty};
+    };
+
+    bool read(std::size_t index, Chunk& chunk) {
+      const auto first = index * chunkFrames;
+      const auto count = std::min(chunkFrames, frames_ - first);
+      std::fill(chunk.begin() + count, chunk.end(), 0);
+      return file_.read(offset_ + first * sizeof(short), chunk.data(), count);
+    }
+
+    void requestRange(std::size_t first, std::size_t last) noexcept {
+      if (first >= frames_) return;
+      for (auto chunk = first / chunkFrames; chunk <= std::min(last, frames_ - 1) / chunkFrames; ++chunk) {
+        if (pinned_[chunk]) continue;
+        const int present = mapping_[chunk];
+        if (present >= 0) {
+          slots_[present].age = age_;
+          continue;
+        }
+        int choice = -1;
+        for (std::size_t i = 0; i < slotCount; ++i) {
+          auto& slot = slots_[i];
+          const auto state = slot.status.load(std::memory_order_acquire);
+          if (state == Status::empty) { choice = static_cast<int>(i); break; }
+          if (state != Status::reading && slot.age < age_ &&
+              (choice < 0 || slot.age < slots_[choice].age)) choice = static_cast<int>(i);
+        }
+        if (choice < 0) continue;
+        auto& slot = slots_[choice];
+        if (slot.status.load(std::memory_order_relaxed) != Status::empty) mapping_[slot.chunk] = -1;
+        slot.chunk = chunk;
+        slot.age = age_;
+        slot.status.store(Status::reading, std::memory_order_relaxed);
+        mapping_[chunk] = choice;
+        if (!requests_.tryPush(static_cast<std::size_t>(choice))) {
+          mapping_[chunk] = -1;
+          slot.status.store(Status::empty, std::memory_order_relaxed);
+        }
+      }
+    }
+
+    void refill() {
+      while (!stopping_.load(std::memory_order_acquire)) {
+        std::size_t index;
+        if (!requests_.tryPop(index)) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(6));
+          continue;
+        }
+        auto& slot = slots_[index];
+        const bool ok = read(slot.chunk, slot.data);
+        slot.status.store(ok ? Status::ready : Status::failed, std::memory_order_release);
+      }
+    }
+
+    File& file_;
+    const std::uint64_t offset_;
+    const std::size_t frames_;
+    std::vector<std::unique_ptr<Chunk>> pinned_;
+    std::vector<int> mapping_;
+    std::unique_ptr<Slot[]> slots_;
+    std::size_t pinnedBytes_ = 0, age_ = 0;
+    RealtimeCommandQueue<std::size_t, slotCount * 2> requests_;
+    std::atomic<bool> stopping_{false};
+    std::thread worker_;
+  };
+
+  struct PadRegion { std::size_t start, end, loopStart, loopEnd; };
+
   ProgressiveSamples(std::shared_ptr<File> file, std::uint64_t offset, std::size_t frames)
       : file_(std::move(file)), offset_(offset), frames_(frames),
         owned_((frames + pageFrames - 1) / pageFrames),
@@ -53,35 +188,51 @@ public:
     for (std::size_t i = 0; i < owned_.size(); ++i) pages_[i].store(nullptr, std::memory_order_relaxed);
   }
 
-  void prioritizeAttacks(const std::vector<Attack>& standby, const std::vector<Attack>& other) {
+  bool startPadStream(const std::vector<PadRegion>& regions) {
+    if (regions.empty()) return false;
+    auto pad = std::make_unique<PadStream>(*file_, offset_, frames_);
+    for (const auto& region : regions) {
+      // Reserve at least 0.37 s at 44.1 kHz and the pages touched by loop interpolation.
+      if (!pad->pin(region.start ? region.start - 1 : 0, std::min(region.end, region.start + 16384))) return false;
+      if (region.loopStart < region.loopEnd &&
+          (!pad->pin(region.loopStart, std::min(region.loopEnd, region.loopStart + 16384)) ||
+           !pad->pin(region.loopEnd - 1, std::min(region.end, region.loopEnd + 16384)))) return false;
+    }
+    pad->start();
+    pad_ = std::move(pad);
+    return true;
+  }
+
+  void prefetch(std::size_t position, std::size_t end, std::size_t loopStart, std::size_t loopEnd) noexcept {
+    if (pad_) pad_->prefetch(position, end, loopStart, loopEnd);
+  }
+
+  void prioritizeAttacks(const std::vector<Attack>& regions) {
     std::vector<bool> seen(owned_.size());
-    auto add = [&](std::size_t page) {
-      if (page >= seen.size() || seen[page]) return;
+    const auto add = [&](std::size_t page) {
+      if (seen[page]) return;
       seen[page] = true;
       attacks_.push_back(page);
     };
-    auto onsets = [&](const std::vector<Attack>& zones) {
-      for (const auto& zone : zones) add(zone.start / pageFrames);
-      for (const auto& zone : zones) {
-        // First render block plus the neighbours used by cubic interpolation.
-        if (zone.start && zone.start % pageFrames == 0) add(zone.start / pageFrames - 1);
-        add((zone.start + std::min<std::size_t>(zone.end - zone.start - 1, 513)) / pageFrames);
+    // Guarantee the first 8192 frames, plus interpolation neighbours, for
+    // every region including stereo samples and velocity layers.
+    constexpr std::size_t warmFrames = 8192;
+    for (const auto& region : regions) {
+      const auto first = (region.start ? region.start - 1 : 0) / pageFrames;
+      const auto end = std::min({frames_ - 1, region.end + 1, region.start + warmFrames + 1});
+      for (auto page = first; page <= end / pageFrames; ++page) add(page);
+      if (region.loopStart < region.loopEnd && region.loopStart <= end && region.loopEnd < frames_)
+        add(region.loopEnd / pageFrames);
+    }
+    std::sort(attacks_.begin(), attacks_.end());
+    warmPageCount_ = attacks_.size();
+    // Once selected, extend all attacks in order before completing the SF2.
+    for (std::size_t ahead = warmFrames / pageFrames + 1; ahead < 32768 / pageFrames; ++ahead) {
+      for (const auto& region : regions) {
+        const auto page = region.start / pageFrames + ahead;
+        if (page <= (region.end - 1) / pageFrames) add(page);
       }
-    };
-    auto ahead = [&](const std::vector<Attack>& zones) {
-      for (std::size_t step = 1; step < 16384 / pageFrames; ++step) {
-        for (const auto& zone : zones) {
-          const auto page = zone.start / pageFrames + step;
-          if (page <= (zone.end - 1) / pageFrames) add(page);
-        }
-      }
-    };
-    onsets(standby);
-    onsetPages_ = attacks_.size();
-    ahead(standby);
-    standbyPages_ = attacks_.size();
-    onsets(other);
-    ahead(other);
+    }
   }
 
   static std::shared_ptr<ProgressiveSamples> forPlayback(std::shared_ptr<ProgressiveSamples> bank) {
@@ -94,12 +245,11 @@ public:
     return active;
   }
 
-  // Called by the loader before publication. Even a one-zone SF2 only
-  // contributes a fraction of its sample pool to the standby bank.
-  bool warm(std::size_t budget) {
-    const auto extra = std::min<std::size_t>(256 * 1024 / pageBytes, owned_.size() / 8);
-    const auto count = std::min({standbyPages_, budget / pageBytes, std::max(onsetPages_, extra)});
-    while (nextAttack_ < count) if (!readPage(attacks_[nextAttack_++])) return false;
+  // Called before publication. Every playable region gets its attack; a
+  // shared cache budget must never remove the first buffer of some notes.
+  bool warmAttacks() {
+    while (nextAttack_ < warmPageCount_)
+      if (!readPage(attacks_[nextAttack_++])) return false;
     return true;
   }
 
@@ -119,10 +269,10 @@ public:
   }
 
   const short* page(std::size_t i) const noexcept {
-    return i < owned_.size() ? pages_[i].load(std::memory_order_acquire) : nullptr;
+    return pad_ ? pad_->page(i) : i < owned_.size() ? pages_[i].load(std::memory_order_acquire) : nullptr;
   }
   std::size_t sampleBytes() const noexcept {
-    return bytes_.load(std::memory_order_relaxed) + (bank_ ? bank_->sampleBytes() : 0);
+    return pad_ ? pad_->sampleBytes() : bytes_.load(std::memory_order_relaxed) + (bank_ ? bank_->sampleBytes() : 0);
   }
 
 private:
@@ -143,9 +293,9 @@ private:
   std::vector<std::unique_ptr<Page>> owned_;
   std::unique_ptr<std::atomic<const short*>[]> pages_;
   std::vector<std::size_t> attacks_;
-  std::size_t onsetPages_ = 0, standbyPages_ = 0;
-  std::size_t nextAttack_ = 0, next_ = 0;
+  std::size_t warmPageCount_ = 0, nextAttack_ = 0, next_ = 0;
   std::atomic<std::size_t> bytes_{0};
+  std::unique_ptr<PadStream> pad_;
 };
 
 } // namespace hook_keys

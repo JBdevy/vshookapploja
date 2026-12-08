@@ -88,7 +88,7 @@ export function createAppSettingsMarkup(
           <strong>Troca de preset sem corte</strong>
           <small>Maior consumo de RAM.</small>
         </span>
-        <input type="checkbox" data-setting="seamless-preset-switching"${seamlessPresetSwitching ? ' checked' : ''}${!mobilePlayer && liteMode ? ' disabled' : ''}>
+        <input type="checkbox" data-setting="seamless-preset-switching"${seamlessPresetSwitching ? ' checked' : ''}>
         <i aria-hidden="true"></i>
       </label>
 
@@ -97,10 +97,10 @@ export function createAppSettingsMarkup(
       <input type="file" accept=".zip,application/zip,.json,application/json" data-player-backup-file hidden>
       <output class="app-settings-backup-result" aria-live="polite" data-user-profile-message></output>
 
-      ${showLiteMode && !mobilePlayer ? `<label class="app-settings-toggle app-settings-toggle--lite-mode">
+      ${showLiteMode ? `<label class="app-settings-toggle app-settings-toggle--lite-mode">
         <span>
           <strong>Modo Lite</strong>
-          <small>${mobilePlayer ? 'Reduz o uso de memória e desliga a troca sem corte.' : 'Para aparelhos antigos ou mais fracos. As teclas param de acender e a troca sem corte fica desligada.'}</small>
+          <small>Desativa o Organ e libera a memória das amostras.</small>
         </span>
         <input type="checkbox" data-setting="lite-mode"${liteMode ? ' checked' : ''}>
         <i aria-hidden="true"></i>

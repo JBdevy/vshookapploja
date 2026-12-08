@@ -158,6 +158,7 @@ final class BronzeNativeAppModel: ObservableObject {
     @Published private(set) var padFilterLow = 0.0 { didSet { scheduleSessionSave() } }
     @Published private(set) var padFilterHigh = 1.0 { didSet { scheduleSessionSave() } }
     @Published private(set) var selectedPadBank = 0 { didSet { scheduleSessionSave() } }
+    @Published private(set) var liteMode = UserDefaults.standard.bool(forKey: "bronze.liteMode")
     private var activePadBank = 0
     private var pressedEffects = Set<Int>()
     @Published var activePad: Int?
@@ -232,6 +233,7 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     func learnRange(module: Int, low: Bool) {
+        guard moduleIsAvailable(module) else { return }
         if rangeLearnModule == module && rangeLearnLow == low { rangeLearnModule = nil }
         else { rangeLearnModule = module; rangeLearnLow = low }
     }
@@ -361,6 +363,10 @@ final class BronzeNativeAppModel: ObservableObject {
     private var disconnectObserver: NSObjectProtocol?
     #if !targetEnvironment(macCatalyst)
     private var routeObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
+    private var foregroundObserver: NSObjectProtocol?
+    private var engineConfigurationObserver: NSObjectProtocol?
+    private var audioInterrupted = false
     private var routeRefresh: Task<Void, Never>?
     #endif
     private let audioQueue = DispatchQueue(
@@ -372,6 +378,7 @@ final class BronzeNativeAppModel: ObservableObject {
 
     init(account: BronzeNativeAccount) {
         self.account = account
+        engine.setLiteMode(liteMode)
         engine.onMidiControl = { [weak self] slot, device, channel, cc, value in
             DispatchQueue.main.async { self?.receiveControl(slot: slot, device: device, channel: channel, cc: cc, value: value) }
         }
@@ -410,6 +417,32 @@ final class BronzeNativeAppModel: ObservableObject {
             default: break
             }
         }
+        interruptionObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(), queue: .main) { [weak self] notification in
+            guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            let options = AVAudioSession.InterruptionOptions(rawValue:
+                notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            let wasSuspended = notification.userInfo?[AVAudioSessionInterruptionWasSuspendedKey] as? Bool == true
+            Task { @MainActor in
+                guard let self else { return }
+                if type == .began && !wasSuspended {
+                    self.audioInterrupted = true
+                    self.routeRefresh?.cancel()
+                } else {
+                    self.audioInterrupted = false
+                    if wasSuspended || options.contains(.shouldResume) { self.scheduleRouteRefresh() }
+                }
+            }
+        }
+        foregroundObserver = NotificationCenter.default.addObserver(forName: .bronzeKeysForeground,
+            object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.scheduleRouteRefresh() }
+        }
+        engineConfigurationObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+            object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.scheduleRouteRefresh() }
+        }
         #endif
     }
 
@@ -419,6 +452,9 @@ final class BronzeNativeAppModel: ObservableObject {
         if let lifecycleObserver { NotificationCenter.default.removeObserver(lifecycleObserver) }
         #if !targetEnvironment(macCatalyst)
         if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
+        if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
+        if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
+        if let engineConfigurationObserver { NotificationCenter.default.removeObserver(engineConfigurationObserver) }
         routeRefresh?.cancel()
         #endif
         engine.stop()
@@ -426,11 +462,11 @@ final class BronzeNativeAppModel: ObservableObject {
 
     #if !targetEnvironment(macCatalyst)
     private func scheduleRouteRefresh() {
-        guard engineState == .ready else { return }
+        guard engineState == .ready, !audioInterrupted else { return }
         routeRefresh?.cancel()
         routeRefresh = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
-            guard let self, self.engineState == .ready else { return }
+            guard let self, self.engineState == .ready, !self.audioInterrupted else { return }
             let engine = self.engine
             self.audioQueue.async {
                 let defaults = UserDefaults.standard
@@ -526,7 +562,7 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     func setModuleFader(_ moduleIndex: Int, value: Double) {
-        guard moduleFaders.indices.contains(moduleIndex), value.isFinite else { return }
+        guard moduleIsAvailable(moduleIndex), value.isFinite else { return }
         let value = min(BronzeModuleGain.maximumValue, max(0, value))
         let db = Float(BronzeModuleGain.decibels(value))
         guard engine.setModuleGainDb(db, moduleIndex: moduleIndex) else {
@@ -540,19 +576,36 @@ final class BronzeNativeAppModel: ObservableObject {
         }
     }
 
+    func moduleIsAvailable(_ index: Int) -> Bool {
+        moduleEnabled.indices.contains(index) && (index != 6 || !liteMode)
+    }
+
+    func setLiteMode(_ enabled: Bool) {
+        guard enabled != liteMode else { return }
+        liteMode = enabled
+        UserDefaults.standard.set(enabled, forKey: "bronze.liteMode")
+        if enabled {
+            if soloModule == 6 { applyModuleActivation(moduleEnabled, solo: nil) }
+            if rangeLearnModule == 6 { rangeLearnModule = nil }
+        }
+        let engine = self.engine
+        audioQueue.async { engine.setLiteMode(enabled) }
+        preparePresetSounds()
+    }
+
     func selectModule(_ index: Int) {
-        guard moduleEnabled.indices.contains(index) else { return }
+        guard moduleIsAvailable(index) else { return }
         selectedModule = index
         page = .modules
     }
 
     func moduleReceivesNotes(_ index: Int) -> Bool {
-        guard moduleEnabled.indices.contains(index) else { return false }
+        guard moduleIsAvailable(index) else { return false }
         return soloModule.map { $0 == index } ?? moduleEnabled[index]
     }
 
     func toggleModuleEnabled(_ index: Int) {
-        guard moduleEnabled.indices.contains(index) else { return }
+        guard moduleIsAvailable(index) else { return }
         var next = moduleEnabled
         // OFF no módulo em Solo encerra o Solo e desliga esse módulo.
         if soloModule == index {
@@ -565,7 +618,7 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     func toggleModuleSolo(_ index: Int) {
-        guard moduleEnabled.indices.contains(index) else { return }
+        guard moduleIsAvailable(index) else { return }
         // O Solo não altera os ON/OFF memorizados: ao sair, eles voltam.
         applyModuleActivation(moduleEnabled, solo: soloModule == index ? nil : index)
     }
@@ -2084,13 +2137,14 @@ final class BronzeNativeAppModel: ObservableObject {
         backupBusy = true
         pendingSessionSave?.cancel()
         let session = sessionSnapshot()
+        let liteMode = self.liteMode
         persistenceQueue.async { [weak self] in
             do {
                 let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let url = directory.appendingPathComponent(BronzePortableBackup.filename)
                 do { try BronzePortableBackup.export(session, store: BronzeSessionStore.applicationStore(), to: url,
-                                                    seamless: UserDefaults.standard.bool(forKey: "bronze.seamless")) }
+                                                    seamless: UserDefaults.standard.bool(forKey: "bronze.seamless"), liteMode: liteMode) }
                 catch { try? FileManager.default.removeItem(at: directory); throw error }
                 DispatchQueue.main.async { self?.backupBusy = false; self?.backupExport = BackupExport(url: url) }
             } catch {
@@ -2227,6 +2281,7 @@ final class BronzeNativeAppModel: ObservableObject {
                 }
                 stopSelectedTrack(); stopPerformanceNotes(); endEffectTouches()
                 adoptModules(session.modules, fonts: fonts, solo: session.soloModule)
+                if let liteMode = backup.state["liteMode"] as? Bool { setLiteMode(liteMode) }
                 adoptSessionSettings(session)
                 readyFX.removeAll(); refreshUserSoundFonts(); loadSelectedFXBank()
                 backupMessage = "Backup importado." + (skipped.isEmpty ? "" : " Presets ignorados por falta de timbre (\(skipped.count)): " + skipped.joined(separator: ", ") + ".")
@@ -2657,7 +2712,7 @@ final class BronzeNativeAppModel: ObservableObject {
             (preset.modules ?? []).prefix(BronzePlayerLayout.normalModules).compactMap(\.soundFontKey)
         })
         let paths = keys.compactMap { try? store.soundFontURL(for: $0).path }
-        let usesOrgan = bank.contains { $0.modules?.dropFirst(6).first?.enabled == true }
+        let usesOrgan = !liteMode && bank.contains { $0.modules?.dropFirst(6).first?.enabled == true }
         let engine = self.engine
         presetWarmQueue.async { engine.setPresetBankSounds(paths, usesOrgan: usesOrgan) }
     }
@@ -2741,6 +2796,7 @@ final class BronzeNativeAppModel: ObservableObject {
         _ = engine.configureModuleModulation(6, mode: organMod.modulationMode,
             rateHz: Float(organMod.modulationRate), intensity: Float(organMod.modulationIntensity))
         soloModule = solo
+        if liteMode && solo == 6 { applyModuleActivation(moduleEnabled, solo: nil) }
         // The B3 generator is shared, so change its envelope only after commit.
         let envelope = modules[6].envelope
         _ = engine.configureModuleEnvelope(6, attackMs: Float(envelope.attackMs), holdMs: Float(envelope.holdMs),
@@ -2836,6 +2892,7 @@ final class BronzeNativeAppModel: ObservableObject {
 
 extension Notification.Name {
     static let bronzeKeysReleaseTouches = Notification.Name("BronzeKeysReleaseTouches")
+    static let bronzeKeysForeground = Notification.Name("BronzeKeysForeground")
     static let bronzeKeysStopAllNotes = Notification.Name("BronzeKeysStopAllNotes")
 }
 

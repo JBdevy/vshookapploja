@@ -53,6 +53,15 @@ void OrganModule::setModulationMode(std::uint8_t mode, float rateHz, float inten
 }
 
 void OrganModule::beginBlock() noexcept {
+  if (suspended()) {
+    heldKeys_.fill(false);
+    for (auto& voice : voices_) {
+      voice->discardAudioSoundFont();
+      voice->beginBlock();
+    }
+    sounding_.store(false, std::memory_order_release);
+    return;
+  }
   for (auto& voice : voices_) {
     const bool wasReady = voice->hasActiveSoundFont();
     voice->beginBlock();
@@ -66,7 +75,7 @@ void OrganModule::beginBlock() noexcept {
 
 void OrganModule::noteOn(std::uint8_t note, std::uint8_t velocity) noexcept {
   static_cast<void>(velocity);
-  if (note >= heldKeys_.size()) return;
+  if (suspended() || note >= heldKeys_.size()) return;
   heldKeys_[note] = true;
   settleDrawbarsBeforeFirstNote();
   for (auto& voice : voices_) voice->noteOn(note, 127);
@@ -75,7 +84,7 @@ void OrganModule::noteOn(std::uint8_t note, std::uint8_t velocity) noexcept {
 void OrganModule::noteOnWithFilterVelocity(
     std::uint8_t note, std::uint8_t velocity, std::uint8_t) noexcept {
   static_cast<void>(velocity);
-  if (note >= heldKeys_.size()) return;
+  if (suspended() || note >= heldKeys_.size()) return;
   heldKeys_[note] = true;
   settleDrawbarsBeforeFirstNote();
   for (auto& voice : voices_) voice->noteOnWithFilterVelocity(note, 127, 127);
@@ -149,7 +158,7 @@ void OrganModule::allNotesOff() noexcept {
 }
 
 bool OrganModule::hasActiveVoices() const noexcept {
-  const bool active = std::any_of(voices_.begin(), voices_.end(),
+  const bool active = !suspended() && std::any_of(voices_.begin(), voices_.end(),
       [](const auto& voice) { return voice->hasActiveVoices(); });
   sounding_.store(active, std::memory_order_release);
   return active;
@@ -161,6 +170,7 @@ bool OrganModule::isVoicePoolNearlyFull() const noexcept {
 }
 
 void OrganModule::renderAdd(float* left, float* right, std::size_t frames, float gainLinear) noexcept {
+  if (suspended()) return;
   for (std::size_t index = 0; index < kDrawbarCount; ++index) {
     const auto target = drawbarGain_[index].load(std::memory_order_acquire);
     auto& current = currentDrawbarGain_[index];

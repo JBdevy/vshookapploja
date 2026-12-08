@@ -48,6 +48,7 @@ public:
   static constexpr std::size_t kDefaultSoundFontCacheBytes = 24u * 1024u * 1024u;
   void setPresetBankSounds(std::vector<std::string> paths, bool usesOrgan);
   bool registerOrganVoice(std::size_t drawbarIndex, const char* path);
+  void setLiteMode(bool enabled) noexcept;
   void setSeamlessPresetSwitching(
       bool enabled, std::size_t cacheBudgetBytes = kDefaultSoundFontCacheBytes) noexcept;
 
@@ -219,6 +220,11 @@ private:
   RealtimeCommandQueue<RuntimeCommand, 2048> runtimeCommands_;
   RealtimeCommandQueue<PresetLayer*, 32> retiredLayers_;
   std::vector<float> layerScratch_;
+  std::array<float, 32> organLastFrame_{};
+  std::array<float, 32> organHandoffOffset_{};
+  std::size_t organHandoffRemaining_ = 0;
+  bool organHandoffPending_ = false;
+  bool organWasSuspended_ = false;
   std::vector<float> stereoScratch_;
   std::array<std::unique_ptr<TinySoundFontModule>, 2> padModules_;
   std::vector<float> padLeftScratch_;

@@ -44,6 +44,9 @@ final class BronzeSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidBecomeActive(_ scene: UIScene) {
         UIApplication.shared.isIdleTimerDisabled = true
+        #if !targetEnvironment(macCatalyst)
+        NotificationCenter.default.post(name: .bronzeKeysForeground, object: nil)
+        #endif
         #if targetEnvironment(macCatalyst)
         if #available(macCatalyst 16.0, *), !appliedLaunchSize, let windowScene = scene as? UIWindowScene {
             appliedLaunchSize = true

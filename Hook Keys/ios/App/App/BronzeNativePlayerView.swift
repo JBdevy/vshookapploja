@@ -627,6 +627,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
     }
 
     private func module(_ index: Int, compact: Bool) -> some View {
+        let available = model.moduleIsAvailable(index)
         let config = model.modulePerformance[index]
         let sound = index == 6 ? "Organ" : index == 7 ? BronzeSynth.displayName : model.moduleSoundFonts[index]?.name ?? "+"
         let soundColors = BronzeDeckPalette.green.colors
@@ -685,7 +686,10 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 RoundedRectangle(cornerRadius: compact ? 10 : 14, style: .continuous)
                     .fill(BronzeTheme.playerPanel)
             }
-            .saturation(model.soloModule != nil && model.soloModule != index ? 0 : 1)
+            .saturation(available && (model.soloModule == nil || model.soloModule == index) ? 1 : 0)
+            .opacity(available ? 1 : 0.58)
+            .disabled(!available)
+            .allowsHitTesting(available)
             .padding(.horizontal, BronzePlayerLayout.runsOnMac ? 10 : 0)
             .frame(minWidth: 0, maxWidth: .infinity)
     }

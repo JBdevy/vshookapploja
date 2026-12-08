@@ -186,11 +186,11 @@ test('modules 1 through 7 expose equal Velocity, Glide and Mod cards with LFO Pi
 
 test('A troca sem corte continua disponível no mobile, inclusive com uma preferência Lite antiga', () => {
   const app = appSettingsView.createAppSettingsMarkup(0, true, 'presets', false, 1, 'standard', true, false, true);
-  assert.doesNotMatch(app, /data-setting="lite-mode"|Modo Lite/);
+  assert.match(app, /data-setting="lite-mode"/);
   assert.match(app, /data-setting="seamless-preset-switching" checked/);
   assert.doesNotMatch(app, /data-setting="seamless-preset-switching"[^>]*disabled/);
   const lite = appSettingsView.createAppSettingsMarkup(0, false, 'presets', false, 1, 'standard', true, true, true);
-  assert.doesNotMatch(lite, /data-setting="lite-mode"/);
+  assert.match(lite, /data-setting="lite-mode" checked/);
   assert.doesNotMatch(lite, /data-setting="seamless-preset-switching"[^>]*disabled/);
   assert.doesNotMatch(app, /data-desktop-keyboard-midi-slot|data-keyboard-style/);
 });

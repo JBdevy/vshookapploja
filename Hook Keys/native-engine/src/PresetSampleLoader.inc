@@ -12,19 +12,17 @@ struct NativeEngineRuntime::SampleLoader {
     std::vector<std::string> wanted;
     if (runtime.seamlessPresetSwitching_) {
       wanted = bank;
-      if (bankUsesOrgan)
+      if (bankUsesOrgan && !runtime.organModule_->suspended())
         for (const auto& path : organPaths) if (!path.empty()) wanted.push_back(path);
     }
     std::sort(wanted.begin(), wanted.end());
     wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
-    const auto share = budget / std::max<std::size_t>(1, wanted.size());
     for (auto it = sources.begin(); it != sources.end();) {
-      if (!std::binary_search(wanted.begin(), wanted.end(), it->first) || it->second->sampleBytes() > share)
+      if (!std::binary_search(wanted.begin(), wanted.end(), it->first))
         it = sources.erase(it);
       else ++it;
     }
     ++generation;
-    perSound = share;
     std::deque<std::string> missing;
     for (const auto& path : wanted) if (!sources.count(path)) missing.push_back(path);
     {
@@ -36,22 +34,20 @@ struct NativeEngineRuntime::SampleLoader {
     wake.notify_one();
   }
 
-  std::unique_ptr<TinySoundFontModule> open(const std::string& path, std::size_t bytes) const {
+  std::unique_ptr<TinySoundFontModule> open(const std::string& path) const {
     auto source = std::make_unique<TinySoundFontModule>(runtime.sampleRate_, 1, 1);
-    if (!source->prepareBankSource(path.c_str(), bytes)) return nullptr;
+    if (!source->prepareBankSource(path.c_str())) return nullptr;
     return source;
   }
 
   bool prepare(const std::string& path, std::uint64_t expected, bool manual = false) {
-    std::size_t bytes;
     {
       std::scoped_lock lock(runtime.soundFontMutex_);
       if (!runtime.seamlessPresetSwitching_ || (!manual && expected != generation)) return false;
       if (sources.count(path)) return true;
       expected = generation;
-      bytes = perSound;
     }
-    auto source = open(path, bytes);
+    auto source = open(path);
     if (!source) return false;
     std::scoped_lock lock(runtime.soundFontMutex_);
     if (expected != generation || !runtime.seamlessPresetSwitching_) return false;
@@ -83,14 +79,19 @@ struct NativeEngineRuntime::SampleLoader {
     wake.notify_one();
   }
 
+  void forgetOrganVoices() {
+    std::lock_guard lock(queueMutex);
+    liveOrgan.reset();
+  }
+
   // Called only by the worker. Load one drawbar at a time and recheck demand
   // before handing it to the shared Organ. Keep its old voices through release.
   void serviceOrgan() {
     std::unique_lock soundLock(runtime.soundFontMutex_);
     std::unique_lock workLock(queueMutex);
-    if (!organEnabled) {
+    if (!organEnabled || runtime.organModule_->suspended()) {
       if (!liveOrgan.any()) return;
-      if (runtime.seamlessPresetSwitching_ && runtime.organModule_->sounding()) return;
+      if (!runtime.organModule_->suspended() && runtime.seamlessPresetSwitching_ && runtime.organModule_->sounding()) return;
       liveOrgan.reset();
       workLock.unlock();
       runtime.organModule_->unloadBankVoices();
@@ -105,11 +106,11 @@ struct NativeEngineRuntime::SampleLoader {
       std::unique_ptr<TinySoundFontModule> cold;
       if (found == sources.end()) {
         soundLock.unlock();
-        cold = open(path, 32 * 1024);
+        cold = open(path);
         soundLock.lock();
       }
       workLock.lock();
-      if (gen != generation || !organEnabled || path != organPaths[i]) return;
+      if (gen != generation || !organEnabled || runtime.organModule_->suspended() || path != organPaths[i]) return;
       found = sources.find(path);
       auto* source = found == sources.end() ? cold.get() : found->second.get();
       if (source) {
@@ -125,7 +126,15 @@ struct NativeEngineRuntime::SampleLoader {
 
   void run() {
     std::unique_lock lock(queueMutex);
+    auto nextRetirement = std::chrono::steady_clock::now();
+    unsigned foregroundSteps = 0;
     while (!stopping) {
+      if (std::chrono::steady_clock::now() >= nextRetirement) {
+        lock.unlock();
+        runtime.collectRetiredSoundFonts();
+        lock.lock();
+        nextRetirement = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+      }
       if (!organDirty && filling.empty() && queuedBank.empty()) {
         wake.wait_for(lock, std::chrono::milliseconds(200), [this] {
           return stopping || organDirty || !filling.empty() || !queuedBank.empty();
@@ -133,9 +142,6 @@ struct NativeEngineRuntime::SampleLoader {
         if (stopping) return;
         if (!organDirty && filling.empty() && queuedBank.empty()) {
           organDirty = liveOrgan.any() && !organEnabled;
-          lock.unlock();
-          runtime.collectRetiredSoundFonts();
-          lock.lock();
           continue;
         }
       }
@@ -146,7 +152,8 @@ struct NativeEngineRuntime::SampleLoader {
         lock.unlock();
         try { serviceOrgan(); } catch (...) {}
         lock.lock();
-      } else if (!filling.empty()) {
+      } else if (!filling.empty() && (queuedBank.empty() || foregroundSteps < 8)) {
+        ++foregroundSteps;
         auto weak = filling.front();
         filling.pop_front();
         lock.unlock();
@@ -155,6 +162,7 @@ struct NativeEngineRuntime::SampleLoader {
         lock.lock();
         if (more) filling.push_back(std::move(weak));
       } else if (!queuedBank.empty()) {
+        foregroundSteps = 0;
         const auto gen = queuedGeneration;
         auto path = std::move(queuedBank.front());
         queuedBank.pop_front();
@@ -171,7 +179,6 @@ struct NativeEngineRuntime::SampleLoader {
   std::array<std::string, OrganModule::kDrawbarCount> organPaths{};
   bool bankUsesOrgan = false;
   std::size_t budget = kDefaultSoundFontCacheBytes;
-  std::size_t perSound = 256 * 1024;
   std::uint64_t generation = 0;
   std::mutex queueMutex;
   std::condition_variable wake;

@@ -299,6 +299,7 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
   std::array<MidiParser, kMidiSlotCount> _parsers;
   NSArray *_selectedDeviceIds;
   std::atomic<bool> _compatibilityMode;
+  BOOL _liteMode;
   NSInteger _requestedOutputChannels;
 #if !TARGET_OS_MACCATALYST
   NSArray<NSString *> *_runningOutputUIDs;
@@ -329,6 +330,7 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
     _midiInputPort = 0;
     _selectedDeviceIds = @[[NSNull null], [NSNull null], [NSNull null]];
     _compatibilityMode.store(false, std::memory_order_relaxed);
+    _liteMode = NO;
     _requestedOutputChannels = 2;
     _lastAudioErrorMessage = @"";
     [self createMidiClient];
@@ -493,6 +495,7 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
   state->sampleRate = sampleRate;
   [self recordStartupStage:@"preparar motor C++"];
   state->runtime = std::make_shared<hook_keys::NativeEngineRuntime>(sampleRate, kRenderChunkFrames);
+  state->runtime->setLiteMode(_liteMode);
   state->runtime->setMidiInputEnabled(false);
   for (NSInteger index = 0; index < 9; ++index) {
     [self recordStartupStage:[NSString stringWithFormat:@"registrar Bronze B3 %ld/9", static_cast<long>(index + 1)]];
@@ -1595,6 +1598,12 @@ static NSString *describeFormat(AVAudioFormat *format) {
   _compatibilityMode.store(enabled, std::memory_order_release);
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
   if (runtime) runtime->setCompatibilityMode(enabled);
+}
+
+- (void)setLiteMode:(BOOL)enabled {
+  std::scoped_lock lock(_controlMutex);
+  _liteMode = enabled;
+  if (_audioState && _audioState->runtime) _audioState->runtime->setLiteMode(enabled);
 }
 
 - (void)setSeamlessPresetSwitching:(BOOL)enabled {

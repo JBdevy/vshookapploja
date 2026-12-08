@@ -114,7 +114,7 @@ const accordeon = { ...lead, noSens: false, mod: 'tremolo', glideMs: 0 };
 const brass = { ...accordeon, releaseMs: 100, noSens: true, mod: 'user' };
 const mallets = { ...brass, noSens: false };
 for (const [name, expected] of [
-  ['Grand Piano', piano], ['Upright', piano], ['Eletric', piano], ['GM', piano], ['Lite', piano], ['Keyboard', keyboard],
+  ['Grand Piano', piano], ['Upright', piano], ['Eletric', { ...piano, releaseMs: 190, cutoffHz: 1_100 }], ['GM', piano], ['Lite', piano], ['Keyboard', keyboard],
   ['Organ', { ...strings, cutoffHz: 100, noSens: true }],
   ...['Strings', 'Guitar', 'Bass', 'Synth', 'Synth Pad'].map(name => [name, strings]),
   ['Lead', lead], ['Acordeon', accordeon], ['Arpeggiator', mallets], ['Mallets', mallets], ['Brass', brass],
@@ -127,6 +127,21 @@ for (const [name, expected] of [
   assert.deepEqual(settingsOf(), expected, `primeiro timbre da categoria ${name}`);
   assert.equal(module.volumeDb, -9);
   assert.equal(module.settings.outputRoute, 'mono:1');
+  if (name === 'Eletric') {
+    const verify = () => {
+      assert.equal(module.settings.releaseMs, 190);
+      assert.equal(module.settings.filterVelocityCutoffHz, 1_100);
+      assert.equal(module.settings.filterVelocityCurve.mode, 'middle');
+      assert.deepEqual(Array.from(module.settings.filterVelocityCurve.points), [0, 32, 64, 96, 127]);
+    };
+    verify();
+    module.settings.releaseMs = 620;
+    module.settings.filterVelocityCurve.mode = 'soft';
+    player.confirmModuleReset(1);
+    verify();
+    player.closeModal();
+    module.settings.outputRoute = 'mono:1';
+  }
   if (expected === brass || expected === mallets) {
     assert.equal(module.settings.reverb.enabled, true, name);
     assert.equal(module.settings.reverbSpace, 'room2', name);

@@ -34,14 +34,22 @@ TinySoundFontModule::~TinySoundFontModule() {
     tsf_close(pending);
   }
   if (deferredRetired_ != nullptr) tsf_close(deferredRetired_);
+  if (fadingOut_ != nullptr) tsf_close(fadingOut_);
   if (active_ != nullptr) tsf_close(active_);
   if (shareable_ != nullptr) tsf_close(shareable_);
 }
 
 bool TinySoundFontModule::loadFromFile(const char* utf8Path) noexcept {
   if (utf8Path == nullptr || *utf8Path == '\0') return false;
+  return installSoundFont(tsf_load_filename(utf8Path));
+}
+
+bool TinySoundFontModule::loadStreamedPadBank(const char* utf8Path) noexcept {
+  return utf8Path && *utf8Path && installSoundFont(hook_keys_tsf_open_partial(utf8Path, 0, true));
+}
+
+bool TinySoundFontModule::installSoundFont(tsf* prepared) noexcept {
   collectRetiredSoundFonts();
-  auto* prepared = tsf_load_filename(utf8Path);
   if (prepared == nullptr) return false;
   if (!configure(prepared)) {
     tsf_close(prepared);
@@ -60,22 +68,7 @@ bool TinySoundFontModule::loadFromFile(const char* utf8Path) noexcept {
 
 bool TinySoundFontModule::loadFromMemory(const void* data, std::size_t size) noexcept {
   if (data == nullptr || size == 0 || size > static_cast<std::size_t>(std::numeric_limits<int>::max())) return false;
-  collectRetiredSoundFonts();
-  auto* prepared = tsf_load_memory(data, static_cast<int>(size));
-  if (prepared == nullptr) return false;
-  if (!configure(prepared)) {
-    tsf_close(prepared);
-    return false;
-  }
-  auto* shareable = tsf_copy(prepared);
-  if (shareable == nullptr) {
-    tsf_close(prepared);
-    return false;
-  }
-  if (shareable_ != nullptr) tsf_close(shareable_);
-  shareable_ = shareable;
-  stage(prepared);
-  return true;
+  return installSoundFont(tsf_load_memory(data, static_cast<int>(size)));
 }
 
 bool TinySoundFontModule::copySoundFontFrom(const TinySoundFontModule& source) noexcept {
@@ -95,8 +88,8 @@ bool TinySoundFontModule::copySoundFontFrom(const TinySoundFontModule& source) n
   return true;
 }
 
-bool TinySoundFontModule::prepareBankSource(const char* path, std::size_t budget) noexcept {
-  auto* source = hook_keys_tsf_open_partial(path, budget);
+bool TinySoundFontModule::prepareBankSource(const char* path, bool warmAttacks) noexcept {
+  auto* source = hook_keys_tsf_open_partial(path, warmAttacks);
   if (!source) return false;
   if (shareable_) tsf_close(shareable_);
   shareable_ = source;
@@ -125,6 +118,20 @@ void TinySoundFontModule::unload() noexcept {
     shareable_ = nullptr;
   }
   stage(unloadMarker());
+}
+
+// Audio thread: retire without a tail when the owning instrument is suspended.
+void TinySoundFontModule::discardAudioSoundFont() noexcept {
+  if (fadingOut_ && retired_.tryPush(fadingOut_)) {
+    fadingOut_ = nullptr;
+    fadeOutRemaining_ = 0;
+  }
+  if (active_ && retired_.tryPush(active_)) {
+    active_ = nullptr;
+    glide_ = {};
+    monoHeld_.fill(false);
+    monoSounding_ = false;
+  }
 }
 
 void TinySoundFontModule::collectRetiredSoundFonts() noexcept {
@@ -177,14 +184,24 @@ void TinySoundFontModule::beginBlock() noexcept {
     deferredRetired_ = nullptr;
   }
 
-  auto* prepared = pending_.exchange(nullptr, std::memory_order_acq_rel);
+  auto* prepared = fadingOut_ == nullptr ? pending_.exchange(nullptr, std::memory_order_acq_rel) : nullptr;
   if (prepared != nullptr) {
     if (active_ != nullptr) {
-      tsf_channel_note_off_all(active_, kChannel);
-      if (!retired_.tryPush(active_)) deferredRetired_ = active_;
+      if (tsf_active_voice_count(active_) > 0) {
+        // Finish a few milliseconds of the old waveform before retiring its
+        // sample bank. The loaded bank can receive new notes in this block.
+        fadingOut_ = active_;
+        fadeOutFrames_ = fadeOutRemaining_ = static_cast<std::size_t>(sampleRate_ * 0.006);
+        outgoingGlide_ = glide_;
+        outgoingStereoGain_ = renderedStereoGain_;
+      } else if (!retired_.tryPush(active_)) {
+        deferredRetired_ = active_;
+      }
     }
     active_ = prepared == unloadMarker() ? nullptr : prepared;
     glide_ = {};
+    monoHeld_.fill(false);
+    monoSounding_ = false;
     appliedEnvelopeGeneration_ = 0;
     if (active_ != nullptr) {
       tsf_set_no_velocity_sensitivity(active_, noVelocitySensitivity_ ? 1 : 0);
@@ -347,7 +364,7 @@ void TinySoundFontModule::killReleasedVoices() noexcept {
 }
 
 bool TinySoundFontModule::hasActiveVoices() const noexcept {
-  return active_ != nullptr && tsf_active_voice_count(active_) > 0;
+  return fadingOut_ != nullptr || (active_ != nullptr && tsf_active_voice_count(active_) > 0);
 }
 
 bool TinySoundFontModule::isVoicePoolNearlyFull() const noexcept {
@@ -360,7 +377,30 @@ bool TinySoundFontModule::isVoicePoolNearlyFull() const noexcept {
 
 void TinySoundFontModule::renderAdd(
     float* left, float* right, std::size_t frames, float gainLinear) noexcept {
-  if (active_ == nullptr || left == nullptr || right == nullptr || frames == 0 || gainLinear <= 0.0f) return;
+  if (left == nullptr || right == nullptr || frames == 0) return;
+
+  if (fadingOut_ != nullptr) {
+    const auto fadingFrames = std::min(frames, fadeOutRemaining_);
+    for (std::size_t frame = 0; frame < fadingFrames;) {
+      const auto count = std::min(maximumBlockFrames_, fadingFrames - frame);
+      hook_keys_tsf_render_glide(fadingOut_, outgoingGlide_, scratchInterleaved_.data(),
+          static_cast<int>(count), true);
+      for (std::size_t index = 0; index < count; ++index) {
+        const auto t = static_cast<float>(fadeOutRemaining_ - frame - index - 1) /
+            static_cast<float>(fadeOutFrames_ - 1);
+        const auto gain = t * t * (3.0f - 2.0f * t) * gainLinear;
+        left[frame + index] += scratchInterleaved_[index * 2] * gain * outgoingStereoGain_[0];
+        right[frame + index] += scratchInterleaved_[index * 2 + 1] * gain * outgoingStereoGain_[1];
+      }
+      frame += count;
+    }
+    fadeOutRemaining_ -= fadingFrames;
+    if (fadeOutRemaining_ == 0) {
+      if (!retired_.tryPush(fadingOut_)) deferredRetired_ = fadingOut_;
+      fadingOut_ = nullptr;
+    }
+  }
+  if (active_ == nullptr || gainLinear <= 0.0f) return;
 
   std::size_t rendered = 0;
   while (rendered < frames) {
@@ -399,6 +439,7 @@ void TinySoundFontModule::renderAdd(
       };
       const float startPan = panAt(modulationPhase_, modulationDepth_);
       const float endPan = panAt(modulationPhase_ + phaseStep, modulationDepth_);
+      renderedStereoGain_ = {1.0f - std::max(0.0f, endPan), 1.0f + std::min(0.0f, endPan)};
       for (std::size_t frame = 0; frame < blockFrames; ++frame) {
         const float mix = blockFrames > 1 ? static_cast<float>(frame) / static_cast<float>(blockFrames - 1) : 1.0f;
         const float pan = startPan + (endPan - startPan) * mix;
@@ -413,6 +454,7 @@ void TinySoundFontModule::renderAdd(
       };
       const float startGain = tremoloGain(modulationPhase_, modulationDepth_);
       const float endGain = tremoloGain(modulationPhase_ + phaseStep, modulationDepth_);
+      renderedStereoGain_ = {endGain, endGain};
       for (std::size_t frame = 0; frame < blockFrames; ++frame) {
         const float mix = blockFrames > 1 ? static_cast<float>(frame) / static_cast<float>(blockFrames - 1) : 1.0f;
         const float gain = (startGain + (endGain - startGain) * mix) * gainLinear;
@@ -420,6 +462,7 @@ void TinySoundFontModule::renderAdd(
         right[rendered + frame] += scratchInterleaved_[frame * 2 + 1] * gain;
       }
     } else {
+      renderedStereoGain_ = {1.0f, 1.0f};
       for (std::size_t frame = 0; frame < blockFrames; ++frame) {
         left[rendered + frame] += scratchInterleaved_[frame * 2] * gainLinear;
         right[rendered + frame] += scratchInterleaved_[frame * 2 + 1] * gainLinear;

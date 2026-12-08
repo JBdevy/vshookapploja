@@ -257,7 +257,7 @@ extern "C" std::size_t hook_keys_tsf_sample_bytes(const tsf* synth) noexcept {
   return static_cast<std::size_t>(synth->fontSampleCount) * sizeof(TSF_SAMPLE_TYPE);
 }
 
-tsf* hook_keys_tsf_open_partial(const char* path, std::size_t budget) noexcept {
+tsf* hook_keys_tsf_open_partial(const char* path, bool warmAttacks, bool streamPads) noexcept {
   tsf* font = nullptr;
   try {
     using Samples = hook_keys::ProgressiveSamples;
@@ -274,29 +274,36 @@ tsf* hook_keys_tsf_open_partial(const char* path, std::size_t budget) noexcept {
       tsf_close(font); return nullptr;
     }
     auto samples = std::make_shared<Samples>(file, offset, font->fontSampleCount);
-    // The Bronze Keys keyboard labels MIDI 0 as C-2 and MIDI 60 as C3.
-    constexpr int firstStandbyKey = 36; // C1
-    constexpr int lastStandbyKey = 84;  // C5, inclusive
-    std::vector<std::pair<int, int>> order;
-    std::vector<Samples::Attack> standby, other;
+    if (streamPads) {
+      std::vector<Samples::PadRegion> regions;
+      if (font->presetNum > 0) {
+        const auto& preset = font->presets[0];
+        for (int i = 0; i < preset.regionNum; ++i) {
+          const auto& region = preset.regions[i];
+          if (region.offset >= region.end || region.end > font->fontSampleCount) continue;
+          const bool loops = region.loop_mode != TSF_LOOPMODE_NONE && region.loop_start < region.loop_end;
+          regions.push_back({region.offset, region.end, loops ? region.loop_start : 0u,
+              loops ? region.loop_end : 0u});
+        }
+      }
+      if (!samples->startPadStream(regions)) { tsf_close(font); return nullptr; }
+      font->samplePages = new std::shared_ptr<Samples>(std::move(samples));
+      return font;
+    }
+    std::vector<Samples::Attack> attacks;
     if (font->presetNum > 0) {
-      // The playable module selects TSF preset zero, including multi-program SoundFonts.
+      // Every region of the program played by the module, across all keys
+      // and velocity layers, contributes the beginning of its sample.
       const auto& preset = font->presets[0];
       for (int i = 0; i < preset.regionNum; ++i) {
-        const auto& r = preset.regions[i];
-        if (r.offset >= r.end || r.end > font->fontSampleCount) continue;
-        const int distance = std::max({0, int(r.lokey) - 60, 60 - int(r.hikey)});
-        order.emplace_back(distance, i);
-      }
-      std::sort(order.begin(), order.end());
-      for (const auto& entry : order) {
-        const auto& r = preset.regions[entry.second];
-        auto& attacks = r.lokey <= lastStandbyKey && r.hikey >= firstStandbyKey ? standby : other;
-        attacks.push_back({r.offset, r.end});
+        const auto& region = preset.regions[i];
+        if (region.offset < region.end && region.end <= font->fontSampleCount)
+          attacks.push_back({region.offset, region.end, region.loop_start,
+              region.loop_mode == TSF_LOOPMODE_NONE ? 0u : region.loop_end});
       }
     }
-    samples->prioritizeAttacks(standby, other);
-    if (!samples->warm(budget)) { tsf_close(font); return nullptr; }
+    samples->prioritizeAttacks(attacks);
+    if (warmAttacks && !samples->warmAttacks()) { tsf_close(font); return nullptr; }
     font->samplePages = new std::shared_ptr<Samples>(std::move(samples));
     return font;
   } catch (...) { tsf_close(font); return nullptr; }

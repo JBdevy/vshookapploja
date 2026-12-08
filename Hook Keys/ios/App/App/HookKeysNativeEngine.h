@@ -254,6 +254,7 @@ typedef void (^HKMidiPitchHandler)(NSInteger slot, NSString *deviceId, NSInteger
                                   gainDb:(float)gainDb
                                  enabled:(BOOL)enabled;
 - (void)setCompatibilityMode:(BOOL)enabled;
+- (void)setLiteMode:(BOOL)enabled;
 - (void)setSeamlessPresetSwitching:(BOOL)enabled;
 - (void)setPresetBankSounds:(NSArray<NSString *> *)paths usesOrgan:(BOOL)usesOrgan NS_SWIFT_NAME(setPresetBankSounds(_:usesOrgan:));
 - (void)stopAllNotes;

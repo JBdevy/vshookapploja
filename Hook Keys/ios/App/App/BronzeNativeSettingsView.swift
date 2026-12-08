@@ -64,6 +64,9 @@ struct BronzeNativeSettingsView: View {
                                 .accessibilityIdentifier("bronze.settings.compatibilityCard")
                             settingToggle("Troca de preset sem corte", detail: "Maior consumo de RAM.", value: $seamless, height: cardHeight)
                         }
+                        settingToggle("Modo Lite", detail: "Desativa o Organ e libera a memória das amostras.",
+                                      value: Binding(get: { model.liteMode }, set: model.setLiteMode), height: cardHeight)
+                            .accessibilityIdentifier("bronze.settings.lite")
                         BronzeBackupControls(model: model, account: account, height: controlHeight)
                     }.frame(maxWidth: 1000)
                 } else if page == 1 {

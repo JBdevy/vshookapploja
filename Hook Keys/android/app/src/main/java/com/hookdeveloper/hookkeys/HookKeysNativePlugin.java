@@ -80,6 +80,7 @@ public class HookKeysNativePlugin extends Plugin {
     private final Map<Integer, UploadSession> uploads = new HashMap<>();
     private final ExecutorService playlistExecutor = Executors.newSingleThreadExecutor();
     private PlaylistFiles playlistFiles;
+    private CatalogSoundFiles catalogSoundFiles;
     private MidiManager midiManager;
     private BluetoothMidiPicker bluetoothPicker;
     private String[] selectedDeviceIds = new String[MIDI_SLOT_COUNT];
@@ -133,6 +134,7 @@ public class HookKeysNativePlugin extends Plugin {
 
     @Override
     public void load() {
+        catalogSoundFiles = new CatalogSoundFiles(getContext().getFilesDir());
         playlistFiles = new PlaylistFiles(getContext().getCacheDir());
         midiManager = (MidiManager) getContext().getSystemService(Context.MIDI_SERVICE);
         if (midiManager != null) midiManager.registerDeviceCallback(deviceCallback, mainHandler);
@@ -152,6 +154,7 @@ public class HookKeysNativePlugin extends Plugin {
         playlistExecutor.shutdown();
         memoryExecutor.shutdownNow();
         organExecutor.shutdownNow();
+        catalogSoundFiles.close();
         nativeStop();
         organVoicesLoaded = false;
         padBankLoaded = false;
@@ -1121,12 +1124,117 @@ public class HookKeysNativePlugin extends Plugin {
     private static native void nativeSetSeamlessPresetSwitching(boolean enabled);
 
     @PluginMethod
+    public void setLiteMode(PluginCall call) {
+        nativeSetLiteMode(call.getBoolean("enabled", false));
+        call.resolve();
+    }
+
+    private static native void nativeSetLiteMode(boolean enabled);
+
+    @PluginMethod
     public void stopAllNotes(PluginCall call) {
         nativeStopAllNotes();
         call.resolve();
     }
 
     private static native void nativeSetPresetBankSounds(String[] paths, boolean usesOrgan);
+
+    @PluginMethod
+    public void catalogAvailableStorage(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("bytes", catalogSoundFiles.availableBytes());
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void downloadCatalogSound(PluginCall call) {
+        String id = call.getString("transferId", "");
+        if (!id.matches("[a-fA-F0-9-]{36}")) {
+            call.reject("sound_transfer_id_invalid");
+            return;
+        }
+        try {
+            catalogSoundFiles.start(id, call.getString("key", ""), call.getString("url", ""),
+                call.getInt("byteSize", 0), call.getString("sha256", ""), new CatalogSoundFiles.Callback() {
+                    @Override
+                    public void progress(long received, long total) {
+                        JSObject event = new JSObject();
+                        event.put("transferId", id);
+                        event.put("received", received);
+                        event.put("total", total);
+                        notifyListeners("catalogDownloadProgress", event);
+                    }
+
+                    @Override
+                    public void complete(long bytes, String sha256) {
+                        JSObject result = new JSObject();
+                        result.put("byteSize", bytes);
+                        result.put("sha256", sha256);
+                        call.resolve(result);
+                    }
+
+                    @Override
+                    public void fail(String message) { call.reject(message); }
+                });
+        } catch (IllegalArgumentException error) {
+            call.reject(error.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void cancelCatalogDownload(PluginCall call) {
+        catalogSoundFiles.cancel(call.getString("transferId", ""));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void existingCatalogSounds(PluginCall call) {
+        JSArray keys = call.getArray("keys", new JSArray());
+        JSArray existing = new JSArray();
+        try {
+            for (int index = 0; index < keys.length(); index++) {
+                String key = keys.optString(index);
+                if (catalogSoundFiles.file(key).isFile()) existing.put(key);
+            }
+            JSObject result = new JSObject();
+            result.put("keys", existing);
+            call.resolve(result);
+        } catch (IllegalArgumentException error) {
+            call.reject(error.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void removeCatalogSound(PluginCall call) {
+        try {
+            File file = catalogSoundFiles.file(call.getString("key", ""));
+            if (file.isFile() && !file.delete()) {
+                call.reject("sound_storage_unavailable");
+                return;
+            }
+            call.resolve();
+        } catch (IllegalArgumentException error) {
+            call.reject(error.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void loadCatalogSound(PluginCall call) {
+        int moduleIndex = call.getInt("moduleIndex", -1);
+        if (moduleIndex < 0 || moduleIndex >= MODULE_COUNT) {
+            call.reject("invalid_module");
+            return;
+        }
+        try {
+            File file = catalogSoundFiles.file(call.getString("key", ""));
+            new Thread(() -> {
+                if (file.isFile() && nativeLoadSoundFont(moduleIndex, file.getAbsolutePath())) call.resolve();
+                else call.reject("sound_storage_unavailable");
+            }, "HookKeys-Catalog-Loader").start();
+        } catch (IllegalArgumentException error) {
+            call.reject(error.getMessage());
+        }
+    }
 
     @PluginMethod
     public void setPresetBankAssets(PluginCall call) {

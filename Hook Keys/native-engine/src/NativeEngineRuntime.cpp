@@ -103,7 +103,7 @@ NativeEngineRuntime::NativeEngineRuntime(double sampleRate, std::size_t maximumB
 
 bool NativeEngineRuntime::loadOrganVoice(std::size_t drawbarIndex, const char* utf8Path) noexcept {
   std::scoped_lock lock(soundFontMutex_);
-  return organModule_->loadVoice(drawbarIndex, utf8Path);
+  return !organModule_->suspended() && organModule_->loadVoice(drawbarIndex, utf8Path);
 }
 
 void NativeEngineRuntime::setOrganDrawbarPosition(std::size_t drawbarIndex, std::uint8_t position) noexcept {
@@ -113,7 +113,7 @@ void NativeEngineRuntime::setOrganDrawbarPosition(std::size_t drawbarIndex, std:
 bool NativeEngineRuntime::loadPadBank(std::size_t bankIndex, const char* utf8Path) noexcept {
   std::scoped_lock lock(soundFontMutex_);
   if (bankIndex >= padModules_.size() || utf8Path == nullptr || *utf8Path == '\0') return false;
-  if (!padModules_[bankIndex]->loadFromFile(utf8Path)) return false;
+  if (!padModules_[bankIndex]->loadStreamedPadBank(utf8Path)) return false;
   // Preserva o desenho original do SF2, mas garante que desligar/trocar um
   // pad contínuo não corte seco. O novo pad já entra enquanto o anterior
   // termina esta cauda curta.
@@ -347,7 +347,7 @@ bool NativeEngineRuntime::loadSoundFont(std::size_t moduleIndex, const char* utf
     if (seamlessPresetSwitching_) {
       const auto cached = sampleLoader_->sources.find(path);
       std::unique_ptr<TinySoundFontModule> cold;
-      if (cached == sampleLoader_->sources.end()) cold = sampleLoader_->open(path, 32 * 1024);
+      if (cached == sampleLoader_->sources.end()) cold = sampleLoader_->open(path);
       auto* source = cached == sampleLoader_->sources.end() ? cold.get() : cached->second.get();
       if (!source) return false;
       auto pages = layer->modules[moduleIndex]->playBankSource(*source);
@@ -385,9 +385,24 @@ bool NativeEngineRuntime::registerOrganVoice(std::size_t index, const char* path
   return true;
 }
 
+void NativeEngineRuntime::setLiteMode(bool enabled) noexcept {
+  if (organModule_->suspended() == enabled) return;
+  try {
+    std::scoped_lock lock(configMutex_, soundFontMutex_);
+    if (organModule_->suspended() == enabled) return;
+    organModule_->setSuspended(enabled);
+    if (enabled) {
+      sampleLoader_->forgetOrganVoices();
+      organModule_->unloadBankVoices();
+    }
+    sampleLoader_->refreshLocked();
+    sampleLoader_->setOrganEnabled(!enabled && (pendingTransitionLayer_ ? previousControlLayer_ : controlLayer_)->configs[6].enabled);
+  } catch (...) {}
+}
+
 void NativeEngineRuntime::updateSampleDemandLocked() noexcept {
   if (pendingTransitionLayer_) return;
-  sampleLoader_->setOrganEnabled(controlLayer_->configs[6].enabled);
+  sampleLoader_->setOrganEnabled(!organModule_->suspended() && controlLayer_->configs[6].enabled);
   for (std::size_t i = 0; i < controlLayer_->pendingSamples.size(); ++i) {
     auto& pending = controlLayer_->pendingSamples[i];
     if (pending && controlLayer_->configs[i].enabled) sampleLoader_->finish(std::move(pending));
@@ -453,6 +468,7 @@ void NativeEngineRuntime::collectRetiredSoundFonts() noexcept {
   std::scoped_lock lock(configMutex_, soundFontMutex_);
   collectLayersLocked();
   organModule_->collectRetired();
+  for (auto& pad : padModules_) pad->collectRetiredSoundFonts();
   for (const auto& layer : layers_) {
     for (auto& module : layer->modules) {
       if (module) module->collectRetiredSoundFonts();
@@ -895,6 +911,9 @@ void NativeEngineRuntime::processRuntimeCommands() noexcept {
         // na camada antiga e na nova avançava as mesmas nove vozes duas vezes
         // por callback, dobrando o custo e produzindo som picotado na troca.
         renderLayer_->engine->excludeSharedModuleFromTail(6);
+        organHandoffPending_ = organModule_->sounding() || std::any_of(organLastFrame_.begin(), organLastFrame_.end(),
+            [](float sample) { return std::abs(sample) > 0.000001f; });
+        organHandoffRemaining_ = 0;
         tailLayers_[tailLayerCount_++] = renderLayer_;
       }
       renderLayer_ = command.layer;
@@ -1048,7 +1067,6 @@ std::array<float, 2> NativeEngineRuntime::consumeMetronomePeaks() noexcept {
 }
 
 std::array<float, 2> NativeEngineRuntime::consumePadPeaks() noexcept {
-  for (auto& pad : padModules_) pad->collectRetiredSoundFonts();
   return {
       padPeaks_[0].exchange(0.0f, std::memory_order_acq_rel),
       padPeaks_[1].exchange(0.0f, std::memory_order_acq_rel),
@@ -1081,10 +1099,42 @@ void NativeEngineRuntime::renderInterleaved(float* output, std::size_t frames, s
   prepareRealtimeFloatingPoint();
   for (auto& pad : padModules_) pad->beginBlock();
   processRuntimeCommands();
+  const bool organSuspended = organModule_->suspended();
+  if (organSuspended && !organWasSuspended_) {
+    renderLayer_->engine->clearSuspendedModule(6);
+    for (std::size_t i = 0; i < tailLayerCount_; ++i) tailLayers_[i]->engine->clearSuspendedModule(6);
+    organHandoffPending_ = std::any_of(organLastFrame_.begin(), organLastFrame_.end(),
+        [](float sample) { return std::abs(sample) > 0.000001f; });
+    organHandoffRemaining_ = 0;
+  }
+  organWasSuspended_ = organSuspended;
   for (std::size_t rendered = 0; rendered < frames;) {
     const auto count = std::min(maximumBlockFrames_, frames - rendered);
     auto* destination = output + rendered * channels;
-    renderLayer_->engine->renderInterleaved(destination, count, channels, &eqSpectrum_);
+    const bool organHandoff = organHandoffPending_ || organHandoffRemaining_ != 0;
+    renderLayer_->engine->renderInterleaved(destination, count, channels, &eqSpectrum_,
+        organHandoff ? layerScratch_.data() : nullptr, organHandoff ? nullptr : organLastFrame_.data());
+    if (organHandoff) {
+      const auto duration = static_cast<std::size_t>(sampleRate_ * 0.006);
+      if (organHandoffPending_) {
+        // The shared Organ is rendered once. Its new effects and output route
+        // may change on this frame, so bridge only its old output into the new.
+        for (std::size_t channel = 0; channel < channels; ++channel)
+          organHandoffOffset_[channel] = organLastFrame_[channel] - layerScratch_[channel];
+        organHandoffPending_ = false;
+        organHandoffRemaining_ = duration;
+      }
+      for (std::size_t frame = 0; frame < count; ++frame) {
+        const float t = organHandoffRemaining_ == 0 ? 0.0f
+            : static_cast<float>(--organHandoffRemaining_) / static_cast<float>(duration - 1);
+        const auto gain = t * t * (3.0f - 2.0f * t);
+        for (std::size_t channel = 0; channel < channels; ++channel) {
+          const auto sample = frame * channels + channel;
+          organLastFrame_[channel] = layerScratch_[sample] + organHandoffOffset_[channel] * gain;
+          destination[sample] += organLastFrame_[channel];
+        }
+      }
+    }
     for (std::size_t index = 0; index < tailLayerCount_;) {
       auto* tail = tailLayers_[index];
       tail->engine->renderInterleaved(layerScratch_.data(), count, channels);
@@ -1303,8 +1353,6 @@ void NativeEngineRuntime::addPadsInterleaved(
     std::fill_n(padLeftScratch_.data(), count, 0.0f);
     std::fill_n(padRightScratch_.data(), count, 0.0f);
     for (auto& pad : padModules_) {
-      // Um banco carregado, mas silencioso, não precisa percorrer todas as
-      // vozes reservadas em cada callback do celular.
       if (!pad->hasActiveVoices()) continue;
       pad->renderAdd(padLeftScratch_.data(), padRightScratch_.data(), count, 1.0f);
     }

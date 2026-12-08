@@ -31,14 +31,16 @@ public:
   // Control/loader thread only. A successful load becomes active on the next
   // audio block. Calling this never blocks the audio callback.
   [[nodiscard]] bool loadFromFile(const char* utf8Path) noexcept;
+  [[nodiscard]] bool loadStreamedPadBank(const char* utf8Path) noexcept;
   [[nodiscard]] bool loadFromMemory(const void* data, std::size_t size) noexcept;
   // Creates another playback instance sharing only the immutable SoundFont
   // regions/samples. Voices, channels, envelopes and effects stay independent.
   // Both modules must be accessed from the same serialized loader thread.
   [[nodiscard]] bool copySoundFontFrom(const TinySoundFontModule& source) noexcept;
-  bool prepareBankSource(const char* path, std::size_t budget) noexcept;
+  bool prepareBankSource(const char* path, bool warmAttacks = true) noexcept;
   std::shared_ptr<ProgressiveSamples> playBankSource(const TinySoundFontModule& source) noexcept;
   void unload() noexcept;
+  void discardAudioSoundFont() noexcept;
   void collectRetiredSoundFonts() noexcept;
   // sustainDb: quanto o som cai depois do Decay, de -60 dB a 0 dB (0 = cheio).
   void setVolumeEnvelope(
@@ -92,6 +94,7 @@ public:
   void killReleasedVoices() noexcept;
 
 private:
+  [[nodiscard]] bool installSoundFont(tsf* prepared) noexcept;
   void stage(tsf* prepared) noexcept;
   [[nodiscard]] bool configure(tsf* synth) const noexcept;
   [[nodiscard]] static tsf* unloadMarker() noexcept;
@@ -102,6 +105,12 @@ private:
   std::vector<float> scratchInterleaved_;
 
   tsf* active_ = nullptr;
+  tsf* fadingOut_ = nullptr;
+  std::size_t fadeOutFrames_ = 0;
+  std::size_t fadeOutRemaining_ = 0;
+  HookKeysGlideState outgoingGlide_{};
+  std::array<float, 2> renderedStereoGain_{1.0f, 1.0f};
+  std::array<float, 2> outgoingStereoGain_{1.0f, 1.0f};
   // Loader-thread-only reference used as a stable tsf_copy source even while
   // the audio callback swaps active_/pending_.
   tsf* shareable_ = nullptr;

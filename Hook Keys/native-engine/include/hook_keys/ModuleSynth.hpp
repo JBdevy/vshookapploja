@@ -38,6 +38,7 @@ public:
   virtual void controlChange(std::uint8_t controller, std::uint8_t value) noexcept = 0;
   virtual void pitchBend(std::uint16_t value) noexcept = 0;
   virtual void allNotesOff() noexcept = 0;
+  virtual bool suspended() const noexcept { return false; }
   virtual bool hasActiveVoices() const noexcept { return false; }
   // O banco interno de vozes esta perto de encher. Uma unica nota SF2 acende
   // varias regioes, entao o motor precisa perguntar em vez de estimar: e esse

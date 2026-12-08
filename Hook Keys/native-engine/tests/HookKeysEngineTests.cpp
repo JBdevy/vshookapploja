@@ -1065,6 +1065,83 @@ void testModulesMeterUsesEveryOutput() {
   }), "Modules fader keeps every timbre output muted");
 }
 
+void testLiteModeSuspendsOrganOnly() {
+  constexpr auto* path = "third_party/TinySoundFont/examples/florestan-subset.sf2";
+  hook_keys::NativeEngineRuntime runtime(48000.0, 128);
+  runtime.setSeamlessPresetSwitching(true);
+  runtime.setLiteMode(true);
+  expect(!runtime.loadOrganVoice(0, path), "Lite rejects direct Organ loads");
+  expect(runtime.loadPadBank(0, path) && runtime.loadPadBank(1, path), "Lite loads both pad banks");
+  std::array<float, 512 * 2> output{};
+  const auto rendersSignal = [&] {
+    runtime.renderInterleaved(output.data(), 512, 2);
+    return std::any_of(output.begin(), output.end(), [](float sample) { return std::abs(sample) > 0.0001f; });
+  };
+  runtime.setPerformanceMapping(48, 1, 0, 0, 0, 0.0f);
+  expect(runtime.sendMidi(0, 0x99, 48, 127) && rendersSignal(), "Lite keeps mapped Pad 1 MIDI active");
+  runtime.setLiteMode(false);
+  expect(rendersSignal(), "leaving Lite preserves the playing pad");
+  expect(runtime.setPadNote(0, 60, false, 127) && runtime.setPadNote(1, 64, true, 127),
+      "both banks accept control from the app");
+  runtime.setLiteMode(true);
+  expect(rendersSignal(), "entering Lite preserves the playing pad");
+
+  hook_keys::OrganModule organ(48000.0, 128);
+  std::weak_ptr<hook_keys::ProgressiveSamples> samples;
+  {
+    hook_keys::TinySoundFontModule source(48000.0, 1, 1);
+    expect(source.prepareBankSource(path), "prepare partial Organ samples");
+    samples = organ.playBankVoice(0, source);
+  }
+  organ.beginBlock();
+  expect(!samples.expired(), "the Organ keeps its loaded sample data");
+  organ.setSuspended(true);
+  organ.unloadBankVoices();
+  organ.beginBlock();
+  organ.collectRetired();
+  expect(samples.expired(), "Lite releases the Organ sample data");
+}
+
+void testContinuousPadStreaming() {
+  constexpr std::size_t block = 512;
+  constexpr double sampleRate = 48000;
+  for (const auto* path : {"assets/pads/pads-1.sf2", "assets/pads/pads-2.sf2"}) {
+    hook_keys::TinySoundFontModule resident(sampleRate, block, 16), streamed(sampleRate, block, 16);
+    expect(resident.loadFromFile(path), "load reference Pad samples");
+    expect(streamed.loadStreamedPadBank(path), "prime streamed Pad attacks and loop boundaries");
+    expect(streamed.sampleBytes() < 12 * 1024 * 1024, "Pad sample cache stays below 12 MiB per bank");
+    std::cout << path << ": Pad PCM cache " << streamed.sampleBytes()
+              << " bytes, resident bank " << resident.sampleBytes() << " bytes\n";
+    for (auto* synth : {&resident, &streamed}) {
+      synth->setReleaseOverride(5000.0f);
+      synth->beginBlock();
+      synth->noteOn(60, 127);
+    }
+    std::array<float, block> referenceL{}, referenceR{}, streamedL{}, streamedR{};
+    float largestDifference = 0.0f;
+    const auto releaseAfter = static_cast<std::size_t>(sampleRate * 59.0 / block);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(sampleRate * 65.0 / block); ++i) {
+      if (i == releaseAfter) {
+        for (auto* synth : {&resident, &streamed}) {
+          synth->noteOff(60);
+          synth->noteOn(71, 127);
+        }
+      }
+      referenceL.fill(0.0f); referenceR.fill(0.0f); streamedL.fill(0.0f); streamedR.fill(0.0f);
+      resident.renderAdd(referenceL.data(), referenceR.data(), block, 1.0f);
+      streamed.renderAdd(streamedL.data(), streamedR.data(), block, 1.0f);
+      for (std::size_t frame = 0; frame < block; ++frame) {
+        largestDifference = std::max({largestDifference, std::abs(referenceL[frame] - streamedL[frame]),
+            std::abs(referenceR[frame] - streamedR[frame])});
+      }
+      // Keep the accelerated test's clock within the I/O worker's scheduling window.
+      if (i % 16 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    expect(largestDifference < 0.000001f, "streamed Pad matches resident PCM through the loop and crossfade");
+    expect(streamed.sampleBytes() < 12 * 1024 * 1024, "a long-running pad cannot grow the PCM cache");
+  }
+}
+
 void testNativeRuntimeOrganDrawbars() {
   hook_keys::NativeEngineRuntime runtime(48000.0, 128);
   for (std::size_t index = 0; index < 9; ++index) {
@@ -1393,13 +1470,88 @@ void testCancelledNativePresetLeavesCurrentAudioUntouched() {
   compare();
 }
 
+
+void testSoundFontReplacementKeepsWaveformContinuous() {
+  constexpr std::size_t frames = 64;
+  const char* oldFont = "assets/hook-b3/drawbar-2.sf2";
+  const char* newFont = "assets/hook-b3/drawbar-0.sf2";
+  hook_keys::TinySoundFontModule actual(48000, frames), reference(48000, frames);
+  for (auto* module : {&actual, &reference}) {
+    expect(module->loadFromFile(oldFont), "load starting sample bank");
+    module->beginBlock();
+    module->noteOn(60, 120);
+  }
+  std::array<float, frames> left{}, right{}, refLeft{}, refRight{};
+  for (int block = 0; block < 32; ++block) {
+    left.fill(0); right.fill(0); refLeft.fill(0); refRight.fill(0);
+    actual.renderAdd(left.data(), right.data(), frames, 1);
+    reference.renderAdd(refLeft.data(), refRight.data(), frames, 1);
+    if (block >= 8 && std::abs(left.back()) > 0.02f) break;
+  }
+  expect(std::abs(left.back()) > 0.02f, "pick a nonzero waveform boundary");
+  expect(actual.loadFromFile(newFont), "stage a different bank during the note");
+  actual.beginBlock();
+  left.fill(0); right.fill(0); refLeft.fill(0); refRight.fill(0);
+  actual.renderAdd(left.data(), right.data(), frames, 1);
+  reference.renderAdd(refLeft.data(), refRight.data(), frames, 1);
+  expect(std::abs(left.front() - refLeft.front()) < 0.00001f &&
+         std::abs(right.front() - refRight.front()) < 0.00001f,
+      "the first sample of a replacement matches uninterrupted playback");
+  for (int block = 0; block < 8; ++block) {
+    actual.beginBlock();
+    left.fill(0); right.fill(0);
+    actual.renderAdd(left.data(), right.data(), frames, 1);
+  }
+  expect(!actual.hasActiveVoices() && left.back() == 0, "replacement releases the outgoing waveform promptly");
+  actual.noteOn(64, 110);
+  for (int block = 0; block < 8; ++block) {
+    left.fill(0); right.fill(0);
+    actual.renderAdd(left.data(), right.data(), frames, 1);
+  }
+  expect(std::any_of(left.begin(), left.end(), [](float sample) { return std::abs(sample) > 0.001f; }),
+      "the new bank accepts fresh notes");
+}
+
+void testPresetTransitionKeepsSharedOrganOutputContinuous() {
+  constexpr std::size_t frames = 64;
+  hook_keys::NativeEngineRuntime runtime(48000, frames);
+  expect(runtime.loadOrganVoice(0, "assets/hook-b3/drawbar-0.sf2"), "load Organ for preset transition");
+  for (std::size_t i = 0; i < 9; ++i) runtime.setOrganDrawbarPosition(i, i == 0 ? 8 : 0);
+  hook_keys::ModuleConfig config;
+  config.gainLinear = 1;
+  expect(runtime.setModuleConfig(6, config), "enable outgoing Organ");
+  expect(runtime.sendMidi(0, 0x90, 60, 120), "hold an Organ note during preset switch");
+  std::array<float, frames * 4> audio{};
+  float previous = 0;
+  for (int block = 0; block < 64; ++block) {
+    runtime.renderInterleaved(audio.data(), frames, 4);
+    previous = audio[(frames - 1) * 4];
+    if (block >= 8 && std::abs(previous) > 0.02f) break;
+  }
+  expect(std::abs(previous) > 0.02f, "test crosses a nonzero Organ waveform");
+  expect(runtime.beginPresetTransition(true, true), "stage Apple preset handoff");
+  config.outputChannelStart = 2;
+  expect(runtime.setModuleConfig(6, config), "change the shared Organ output route");
+  expect(runtime.commitPresetTransition(), "commit new Organ route during the held note");
+  runtime.renderInterleaved(audio.data(), frames, 4);
+  expect(std::abs(audio.front() - previous) < 0.00001f && std::abs(audio[2]) < 0.00001f,
+      "preset handoff starts from the previous Organ sample on its original output");
+  for (int block = 0; block < 8; ++block) runtime.renderInterleaved(audio.data(), frames, 4);
+  bool newOutput = false;
+  for (std::size_t frame = 0; frame < frames; ++frame) {
+    expect(audio[frame * 4] == 0, "old Organ output retires after the handoff");
+    newOutput |= std::abs(audio[frame * 4 + 2]) > 0.0001f;
+  }
+  expect(newOutput, "held Organ note continues on the new route");
+}
+
 void testProgressiveBankPlayback() {
   using hook_keys::TinySoundFontModule;
   const char* path = "assets/hook-b3/drawbar-2.sf2";
   TinySoundFontModule bank(48000, 128), live(48000,128), reference(48000,128);
-  expect(bank.prepareBankSource(path, 64 * 1024), "partial bank reads a real packaged instrument");
+  expect(bank.prepareBankSource(path), "partial bank reads a real packaged instrument");
   const auto standby = bank.sampleBytes();
-  expect(standby > 0 && standby <= 64 * 1024, "standby PCM is bounded");
+  expect(standby > 0 && standby < 2 * 1024 * 1024, "standby PCM is bounded");
   auto pages = live.playBankSource(bank);
   expect(pages && live.sampleBytes() == standby, "selection initially borrows only standby PCM");
   while (pages->fillStep()) {}
@@ -1420,7 +1572,7 @@ void testProgressiveBankPlayback() {
   std::cout << "Standby PCM " << standby << " bytes, full instrument " << reference.sampleBytes() << " bytes\n";
 
   TinySoundFontModule cold(48000,128), late(48000,128);
-  expect(cold.prepareBankSource(path, 0), "stage metadata without PCM");
+  expect(cold.prepareBankSource(path, false), "stage metadata without PCM");
   for (bool release : {true,false}) {
     auto fill = late.playBankSource(cold);
     late.beginBlock(); late.noteOn(60, 110);
@@ -1438,45 +1590,36 @@ void testProgressiveBankPlayback() {
   }
 }
 
-void testStandbyC1ThroughC5() {
+void testStandbyCoversAllPlayableKeys() {
   using hook_keys::TinySoundFontModule;
-  const char* path = "assets/hook-b3/drawbar-2.sf2";
-  TinySoundFontModule bank(48000, 128), full(48000, 128);
-  expect(bank.prepareBankSource(path, 256 * 1024), "prepare standby note range");
-  expect(full.loadFromFile(path), "load complete reference for standby keys");
-
-  for (int key = 36; key <= 84; ++key) {
-    TinySoundFontModule active(48000, 128), reference(48000, 128);
-    auto pages = active.playBankSource(bank);
-    expect(pages != nullptr && reference.copySoundFontFrom(full), "activate both instruments");
-    active.beginBlock();
-    reference.beginBlock();
-    active.noteOn(key, 110);
-    reference.noteOn(key, 110);
-    std::array<float, 128> left{}, right{}, refLeft{}, refRight{};
-    bool heard = false;
-    for (int block = 0; block < 4; ++block) {
-      left.fill(0); right.fill(0); refLeft.fill(0); refRight.fill(0);
-      active.renderAdd(left.data(), right.data(), 128, 1);
-      reference.renderAdd(refLeft.data(), refRight.data(), 128, 1);
-      expect(left == refLeft && right == refRight, "each C1-C5 note starts with the full instrument's attack");
-      heard |= std::any_of(left.begin(), left.end(), [](float x) { return x != 0; });
+  bool heardBelowC1 = false, heardAboveC5 = false;
+  for (const auto* path : {"assets/hook-b3/drawbar-2.sf2",
+                           "third_party/TinySoundFont/examples/florestan-subset.sf2"}) {
+    TinySoundFontModule bank(48000, 128), full(48000, 128);
+    expect(bank.prepareBankSource(path), "prepare the attack of every sample zone");
+    expect(full.loadFromFile(path), "load complete reference for all notes");
+    for (int key = 0; key < 128; ++key) {
+      for (int velocity : {25, 64, 110, 127}) {
+        TinySoundFontModule active(48000, 128), reference(48000, 128);
+        expect(active.playBankSource(bank) && reference.copySoundFontFrom(full), "activate both instruments");
+        active.beginBlock();
+        reference.beginBlock();
+        active.noteOn(key, velocity);
+        reference.noteOn(key, velocity);
+        bool heard = false;
+        for (int block = 0; block < 8; ++block) {
+          std::array<float, 128> left{}, right{}, refLeft{}, refRight{};
+          active.renderAdd(left.data(), right.data(), 128, 1);
+          reference.renderAdd(refLeft.data(), refRight.data(), 128, 1);
+          expect(left == refLeft && right == refRight, "each note attack matches full PCM before the worker fills");
+          heard |= std::any_of(left.begin(), left.end(), [](float x) { return x != 0; });
+        }
+        if (heard && key < 36) heardBelowC1 = true;
+        if (heard && key > 84) heardAboveC5 = true;
+      }
     }
-    expect(heard, "each C1-C5 note sounds before background completion");
   }
-  TinySoundFontModule active(48000, 128);
-  auto pages = active.playBankSource(bank);
-  expect(pages != nullptr, "activate source for out-of-range note");
-  active.beginBlock();
-  active.noteOn(85, 110);
-  std::array<float, 128> left{}, right{};
-  active.renderAdd(left.data(), right.data(), 128, 1);
-  expect(std::all_of(left.begin(), left.end(), [](float x) { return x == 0; }),
-      "the independent sample above C5 waits for selection");
-  while (pages->fillStep()) {}
-  for (int i = 0; i < 8; ++i) active.renderAdd(left.data(), right.data(), 128, 1);
-  expect(std::any_of(left.begin(), left.end(), [](float x) { return x != 0; }),
-      "held out-of-range key sounds once the active instrument fills");
+  expect(heardBelowC1 && heardAboveC5, "SF2 notes outside the old standby range start immediately");
 }
 
 void testPresetSoundFontWarmupIsBoundedAndReused() {
@@ -4902,6 +5045,8 @@ void testNativePerformanceAndTonePreserveEffects() {
 }
 
 int main() {
+  testSoundFontReplacementKeepsWaveformContinuous();
+  testPresetTransitionKeepsSharedOrganOutputContinuous();
   testPostEqSpectrum();
   testNativePresetArpeggiatorPreservesSustainChannel();
   testNativePerformanceAndTonePreserveEffects();
@@ -4962,6 +5107,8 @@ int main() {
   testRuntimeSoundFontUsesConfiguredEnvelope();
   testSoundFontReleaseDuration();
   testModulesMeterUsesEveryOutput();
+  testLiteModeSuspendsOrganOnly();
+  testContinuousPadStreaming();
   testNativeRuntimeOrganDrawbars();
   testDryOrganPreservesItsSoundFontVoice();
   testOrganEnvelopeAndPermanentNoSens();
@@ -4970,7 +5117,7 @@ int main() {
   testCancelledNativePresetLeavesCurrentAudioUntouched();
   testDeferredNativePresetEffectsMatchPreparedTransition();
   testProgressiveBankPlayback();
-  testStandbyC1ThroughC5();
+  testStandbyCoversAllPlayableKeys();
   testPresetSoundFontWarmupIsBoundedAndReused();
   testExternalMidiControllersDoNotOverrideSoundFontParameters();
   testExternalWheelAndSustainWorkWithoutLearn();

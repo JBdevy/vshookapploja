@@ -1,3 +1,5 @@
+import { androidCatalogStorage } from '../../platform/native/HookKeysNative';
+
 export interface UserSoundfont {
   id: string;
   name: string;
@@ -9,7 +11,8 @@ export interface UserSoundfont {
 
 export interface InstalledFixedSound {
   soundId: string;
-  file: Blob;
+  file: Blob | null;
+  nativeAssetKey?: string;
   byteSize: number;
   sha256: string;
   catalogVersion: number;
@@ -116,9 +119,13 @@ export class SoundLibraryStore {
 
   async listInstalledFixedIds(): Promise<Set<string>> {
     const records = await this.readAll<StoredFixedSound>(FIXED_STORE_NAME);
-    return new Set(
-      records.filter((record) => record.accountKey === this.accountKey).map((record) => record.soundId),
-    );
+    const owned = records.filter((record) => record.accountKey === this.accountKey);
+    const nativeKeys = owned.flatMap(record => record.nativeAssetKey ? [record.nativeAssetKey] : []);
+    const available = nativeKeys.length > 0 && androidCatalogStorage.isAvailable()
+      ? await androidCatalogStorage.availableKeys(nativeKeys).catch(() => new Set<string>())
+      : new Set<string>();
+    return new Set(owned.filter(record => record.file || (record.nativeAssetKey && available.has(record.nativeAssetKey)))
+      .map(record => record.soundId));
   }
 
   async getFixed(soundId: string): Promise<InstalledFixedSound | null> {
@@ -129,8 +136,8 @@ export class SoundLibraryStore {
         .get(this.fixedStorageKey(soundId)),
     );
     if (!record) return null;
-    const { file, byteSize, sha256, catalogVersion, installedAt } = record;
-    return { soundId, file, byteSize, sha256, catalogVersion, installedAt };
+    const { file, nativeAssetKey, byteSize, sha256, catalogVersion, installedAt } = record;
+    return { soundId, file, nativeAssetKey, byteSize, sha256, catalogVersion, installedAt };
   }
 
   async installFixed(sound: InstalledFixedSound): Promise<void> {
@@ -172,6 +179,10 @@ export class SoundLibraryStore {
       accountKey: this.accountKey,
     };
     await this.put(PREVIEW_STORE_NAME, record);
+  }
+
+  catalogAssetIdentity(soundId: string, identity: string): string {
+    return this.fixedStorageKey(soundId) + '\u0000' + identity;
   }
 
   private fixedStorageKey(soundId: string): string {

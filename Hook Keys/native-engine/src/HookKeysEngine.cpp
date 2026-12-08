@@ -134,6 +134,13 @@ void HookKeysEngine::excludeSharedModuleFromTail(std::size_t moduleIndex) noexce
   if (moduleIndex < kModuleCount) tailExcludedModules_[moduleIndex] = true;
 }
 
+void HookKeysEngine::clearSuspendedModule(std::size_t moduleIndex) noexcept {
+  sustainDown_[moduleIndex] = false;
+  clearActiveNoteState(moduleIndex);
+  effects_[moduleIndex].reset();
+  moduleLimiterGains_[moduleIndex] = 1.0f;
+}
+
 void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpectrum* spectrum) noexcept {
   if (left == nullptr || right == nullptr || frames == 0) return;
   std::fill_n(left, frames, 0.0f);
@@ -155,7 +162,7 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpe
       // continua até acabar, então ele segue sendo renderizado.
       auto* synth = modules_[index];
       auto* tap = static_cast<int>(index) == spectrumModule ? spectrum : nullptr;
-      if (synth == nullptr || tailExcludedModules_[index]) {
+      if (synth == nullptr || synth->suspended() || tailExcludedModules_[index]) {
         if (tap) tap->append(nullptr, nullptr, blockFrames);
         continue;
       }
@@ -198,10 +205,13 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpe
 }
 
 void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::size_t channels,
-                                       EqSpectrum* spectrum) noexcept {
+                                       EqSpectrum* spectrum, float* organOutput,
+                                       float* organLastFrame) noexcept {
   if (output == nullptr || frames == 0 || channels == 0) return;
   channels = std::min<std::size_t>(channels, 32);
   std::fill_n(output, frames * channels, 0.0f);
+  if (organOutput) std::fill_n(organOutput, frames * channels, 0.0f);
+  if (organLastFrame) std::fill_n(organLastFrame, channels, 0.0f);
   for (auto* synth : modules_) if (synth != nullptr) synth->beginBlock();
   EngineCommand command;
   while (commands_.tryPop(command)) applyCommand(command);
@@ -213,7 +223,7 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
       auto* synth = modules_[index];
       const auto& config = configs_[index];
       auto* tap = static_cast<int>(index) == spectrumModule ? spectrum : nullptr;
-      if (synth == nullptr || tailExcludedModules_[index] || config.outputChannelStart >= channels) {
+      if (synth == nullptr || synth->suspended() || tailExcludedModules_[index] || config.outputChannelStart >= channels) {
         if (tap) tap->append(nullptr, nullptr, blockFrames);
         continue;
       }
@@ -233,6 +243,18 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
       publishProcessorLevels(index, processorLevels);
       const auto first = static_cast<std::size_t>(config.outputChannelStart);
       const bool stereo = config.outputChannelCount == 2 && first + 1 < channels;
+      auto* moduleOutput = index == 6 && organOutput ? organOutput : output;
+      const auto routeSignal = [&](float* destination, float left, float right) {
+        if (stereo && !config.outputDualMono) {
+          destination[first] += left;
+          destination[first + 1] += right;
+        } else {
+          // MONO uses intentional L+R, while a one-channel stereo route uses the average.
+          const float mono = (left + right) * (config.outputDualMono ? 1.0f : 0.5f);
+          destination[first] += mono;
+          if (stereo) destination[first + 1] += mono;
+        }
+      };
       float leftPeak = 0.0f;
       float rightPeak = 0.0f;
       for (std::size_t frame = 0; frame < blockFrames; ++frame) {
@@ -240,25 +262,14 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
         auto sampleLeft = scratchLeft_[frame] * gain;
         auto sampleRight = scratchRight_[frame] * gain;
         applyModuleLimiter(index, sampleLeft, sampleRight);
-        auto* destination = output + (rendered + frame) * channels;
         leftPeak = std::max(leftPeak, std::abs(sampleLeft));
         rightPeak = std::max(rightPeak, std::abs(sampleRight));
-        if (stereo && !config.outputDualMono) {
-          destination[first] += sampleLeft;
-          destination[first + 1] += sampleRight;
-        } else {
-          // O botão MONO é uma soma intencional, sem compensação de -6 dB:
-          // L+R entrega o ganho adicional esperado pelo usuário. Uma rota de
-          // apenas um canal, ainda em modo Stereo, preserva a média anterior.
-          const auto mono = config.outputDualMono
-              ? sampleLeft + sampleRight
-              : (sampleLeft + sampleRight) * 0.5f;
-          destination[first] += mono;
-          if (stereo) destination[first + 1] += mono;
-        }
+        routeSignal(moduleOutput + (rendered + frame) * channels, sampleLeft, sampleRight);
         scratchLeft_[frame] = sampleLeft;
         scratchRight_[frame] = sampleRight;
       }
+      if (index == 6 && organLastFrame && rendered + blockFrames == frames)
+        routeSignal(organLastFrame, scratchLeft_[blockFrames - 1], scratchRight_[blockFrames - 1]);
       publishModulePeak(index, leftPeak, rightPeak);
     }
     advanceArpeggiators(blockFrames);
@@ -620,7 +631,7 @@ void HookKeysEngine::routeNoteOn(
          inputSlot != config.midiInputSlot));
     // Limite Velocity reads the raw key: above it the key plays nothing here.
     if (velocity > config.velocityIgnoreAbove) continue;
-    if (synth == nullptr || !config.enabled ||
+    if (synth == nullptr || synth->suspended() || !config.enabled ||
         generatedForDifferentModule || regularInputMismatch ||
         (generatedModule < 0 && (sourceNote < config.lowNote || sourceNote > config.highNote))) {
       continue;

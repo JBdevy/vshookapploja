@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct BronzeNativeRootView: View {
@@ -114,8 +115,10 @@ struct BronzeNativeRootView: View {
 
     private var playerView: some View {
         BronzeNativePlayerView(model: model, phoneLandscapeLayout: phoneLandscapeLayout, openModule: { index in
+            guard model.moduleIsAvailable(index) else { return }
             model.selectModule(index); modulePage = .initial(for: index); showModuleEditor = true
         }, openSound: { index in
+            guard model.moduleIsAvailable(index) else { return }
             model.selectModule(index)
             if index == 6 { showOrgan = true }
             else if index == 7 { modulePage = .synth; showModuleEditor = true }
@@ -1604,6 +1607,7 @@ struct BronzeNativeSoundFontLibrary: View {
     @State private var showingUnlock = false
     @State private var selectedSound: BronzeCatalogSound?
     @State private var confirmDownloadAll = false
+    @State private var confirmDownloadAllOnIPad = false
     @State private var confirmDeleteAll = false
     @State private var removeUserFont: BronzeNativeAppModel.UserSoundFont?
     @State private var userBytes = 0.0
@@ -1620,6 +1624,16 @@ struct BronzeNativeSoundFontLibrary: View {
     private var allSounds: [BronzeCatalogSound] { account.availableLibraryCategories.flatMap(\.sounds).filter { !$0.objectKey.isEmpty } }
     private var allDownloaded: Bool { !allSounds.isEmpty && allSounds.allSatisfy { model.catalogFont($0.id) != nil && !model.catalogNeedsUpdate($0) } }
     private var totalBytes: Double { userBytes + allSounds.reduce(0) { $0 + Double($1.byteSize ?? 0) } }
+    private var downloadAllMessage: String {
+        "\(allSounds.count) timbres · Total - \(gigabytes(totalBytes)). Os timbres já instalados serão mantidos."
+    }
+    private var usesTabletDownloadAlert: Bool {
+        #if targetEnvironment(macCatalyst)
+        return false
+        #else
+        return UIDevice.current.userInterfaceIdiom == .pad && !ProcessInfo.processInfo.isiOSAppOnMac
+        #endif
+    }
     private var busy: Bool { model.loadingSoundFontModule != nil || model.isApplyingSnapshot || model.backupBusy || model.updatingEffects }
     var body: some View {
         GeometryReader { geometry in
@@ -1634,11 +1648,17 @@ struct BronzeNativeSoundFontLibrary: View {
                     }.accessibilityElement(children: .combine).accessibilityIdentifier("bronze.library.total")
                     Spacer()
                     Button(model.catalogDownloadName != nil ? "Baixado \(model.catalogDownloadCompleted)/\(model.catalogDownloadTotal)" : allDownloaded ? "Apagar biblioteca" : "Baixar tudo") {
-                        if allDownloaded { confirmDeleteAll = true } else { confirmDownloadAll = true }
+                        if allDownloaded { confirmDeleteAll = true }
+                        else if usesTabletDownloadAlert { confirmDownloadAllOnIPad = true }
+                        else { confirmDownloadAll = true }
                     }
                         .buttonStyle(BronzeDeckButtonStyle(palette: allDownloaded ? .red : .green)).frame(width: compact ? 105 : 150)
                         .disabled(allSounds.isEmpty || model.backupBusy || model.catalogDownloadName != nil)
                         .accessibilityIdentifier("bronze.library.downloadAll")
+                        .alert("Baixar biblioteca?", isPresented: $confirmDownloadAllOnIPad) {
+                            Button("Baixar tudo") { model.downloadCatalogSounds(allSounds, account: account) }
+                            Button("Cancelar", role: .cancel) {}
+                        } message: { Text(downloadAllMessage) }
                 }.frame(height: compact ? 38 : 48)
                 if model.catalogDownloadName != nil {
                     BronzeCatalogDownloadStatus(model: model).frame(height: compact ? 52 : 62)
@@ -1735,7 +1755,7 @@ struct BronzeNativeSoundFontLibrary: View {
         .confirmationDialog("Baixar biblioteca?", isPresented: $confirmDownloadAll, titleVisibility: .visible) {
             Button("Baixar tudo") { model.downloadCatalogSounds(allSounds, account: account) }
             Button("Cancelar", role: .cancel) {}
-        } message: { Text("\(allSounds.count) timbres · Total - \(gigabytes(totalBytes)). Os timbres já instalados serão mantidos.") }
+        } message: { Text(downloadAllMessage) }
         .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
             switch result {
             case .success(let urls): if let url = urls.first { selecting = true; model.importSoundFont(url, moduleIndex: moduleIndex) }

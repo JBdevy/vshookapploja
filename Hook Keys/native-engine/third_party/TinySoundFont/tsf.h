@@ -1350,7 +1350,10 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 	struct tsf_region* region = v->region;
 	const TSF_SAMPLE_TYPE* input = f->fontSamples;
 #ifdef HOOK_KEYS_PROGRESSIVE_SF2
-    tsf_page_reader pages{ f->samplePages ? f->samplePages->get() : nullptr };
+    auto* samples = f->samplePages ? f->samplePages->get() : nullptr;
+    if (samples) samples->prefetch(static_cast<unsigned int>(v->sourceSamplePosition),
+        region->end, v->loopStart, v->loopEnd);
+    tsf_page_reader pages{samples};
     if (pages.samples && v->sourceSamplePosition == region->offset) {
         if (v->ampenv.segment >= TSF_SEGMENT_RELEASE) { tsf_voice_kill(v); return; }
         if (!pages.samples->page(region->offset / hook_keys::ProgressiveSamples::pageFrames)) return;

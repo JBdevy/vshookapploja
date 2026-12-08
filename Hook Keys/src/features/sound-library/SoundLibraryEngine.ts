@@ -2,6 +2,7 @@ import type { SoundAssetGateway, SoundDownloadResponse } from './SoundAssetGatew
 import { SoundCatalog, type FixedSoundDefinition } from './SoundCatalog';
 import { SoundLibraryStore, type InstalledFixedSound } from './SoundLibraryStore';
 import { SoundPreviewPlayer } from './SoundPreviewPlayer';
+import { androidCatalogStorage } from '../../platform/native/HookKeysNative';
 
 export type SoundInstallPhase = 'downloading' | 'verifying' | 'saving' | 'complete';
 
@@ -51,7 +52,11 @@ export class SoundLibraryEngine {
     return task;
   }
 
-  remove(soundId: string): Promise<boolean> {
+  async remove(soundId: string): Promise<boolean> {
+    const record = await this.store.getFixed(soundId);
+    if (record?.nativeAssetKey && androidCatalogStorage.isAvailable()) {
+      await androidCatalogStorage.remove(record.nativeAssetKey);
+    }
     return this.store.removeFixed(soundId);
   }
 
@@ -66,13 +71,39 @@ export class SoundLibraryEngine {
   ): Promise<InstalledFixedSound> {
     const sound = this.requireSound(soundId);
     const existing = await this.store.getFixed(soundId);
-    if (existing && existing.catalogVersion >= sound.catalogVersion) return existing;
+    if (existing && existing.catalogVersion >= sound.catalogVersion) {
+      if (existing.file) return existing;
+      if (existing.nativeAssetKey &&
+          (await androidCatalogStorage.availableKeys([existing.nativeAssetKey])).has(existing.nativeAssetKey)) return existing;
+    }
 
     const controller = new AbortController();
     const abort = () => controller.abort(externalSignal?.reason);
     externalSignal?.addEventListener('abort', abort, { once: true });
     if (externalSignal?.aborted) abort();
     try {
+      if (androidCatalogStorage.isAvailable()) {
+        const identity = this.store.catalogAssetIdentity(soundId,
+          JSON.stringify([sound.catalogVersion, sound.sf2ObjectKey, sound.sha256, sound.byteSize]));
+        const asset = await androidCatalogStorage.download(identity, sound.sf2ObjectKey, sound.byteSize ?? 0,
+          sound.sha256?.toLowerCase() ?? '', controller.signal, (received, total) =>
+            reportProgress(onProgress, soundId, 'downloading', received, total));
+        const installed: InstalledFixedSound = {
+          soundId, file: null, nativeAssetKey: asset.key, byteSize: asset.byteSize, sha256: asset.sha256,
+          catalogVersion: sound.catalogVersion, installedAt: new Date().toISOString(),
+        };
+        try {
+          await this.store.installFixed(installed);
+        } catch (error) {
+          await androidCatalogStorage.remove(asset.key).catch(() => {});
+          throw error;
+        }
+        if (existing?.nativeAssetKey && existing.nativeAssetKey !== asset.key) {
+          await androidCatalogStorage.remove(existing.nativeAssetKey).catch(() => {});
+        }
+        reportProgress(onProgress, soundId, 'complete', asset.byteSize, asset.byteSize);
+        return installed;
+      }
       const response = await this.gateway.openSoundfont(sound, controller.signal);
       const file = await readDownload(sound, response, onProgress, controller.signal);
       let sha256 = '';
@@ -82,6 +113,9 @@ export class SoundLibraryEngine {
         if (sha256 !== sound.sha256.toLowerCase()) {
           throw new Error('sound_integrity_failed');
         }
+      }
+      if (controller.signal.aborted) {
+        throw controller.signal.reason ?? new DOMException('Cancelado', 'AbortError');
       }
       reportProgress(onProgress, soundId, 'saving', file.size, response.byteSize);
       const installed: InstalledFixedSound = {
