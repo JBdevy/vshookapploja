@@ -21,9 +21,10 @@ import UIKit
         updateOrientations()
     }
 
+    /// Native mode and Remote Director also run in portrait, so nothing locks landscape any more.
     static func setRemoteOrientation(active: Bool, director: Bool = false) {
         guard UIDevice.current.userInterfaceIdiom == .pad else { return }
-        setLandscapeOnly(active && director)
+        setLandscapeOnly(false)
     }
 
     static func updateOrientations() {

@@ -1364,6 +1364,10 @@ extension UTType {
                 self.openingProgress?.fraction = max(progress.fraction, start + (0.9 - start) * Double(done) / Double(max(1, total)))
             }
         }
+        await TimelineAudioWaveform.prepareSeekIndexes(files, cancelled: { cancellation?.cancelled == true }) { done, total in
+            guard cancellation?.cancelled != true else { return }
+            self.status = "Preparing audio… \(done)/\(total)"
+        }
         return missing
     }
     private func closeProjectEditors() {
@@ -1530,11 +1534,7 @@ extension UTType {
         }
         #endif
         status = "Preparing waveforms…"
-        #if os(macOS)
         let externalOverviewIsCurrent: (@Sendable (URL) -> Bool)? = { TimelineAudioWaveform.hasCurrentPeakFile($0) }
-        #else
-        let externalOverviewIsCurrent: (@Sendable (URL) -> Bool)? = nil
-        #endif
         let prepared = try await ProjectOpeningWork.run {
             var ignored = Set<String>(), notices: [String] = []
             let enriched = try StemProjectImporter.populateChannelOverviews(project, directory: url.deletingLastPathComponent(),

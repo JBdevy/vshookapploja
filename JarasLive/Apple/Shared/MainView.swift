@@ -184,6 +184,7 @@ struct MainView: View {
     @State private var rightPanel = DesktopRightPanelSelection()
     @State private var proNotesTab = WorkspaceNotesDock.Tab.notes
     @StateObject private var midiPreviewWindow = RecordingPianoWindow()
+    @StateObject private var sheetMusicWindow = SheetMusicWindow()
     @StateObject private var detachedMixer = DetachedMixerWindow()
     @StateObject private var detachedParts = DetachedPartsWindow()
     @StateObject private var detachedSetlist = DetachedSetlistWindow()
@@ -926,7 +927,7 @@ struct MainView: View {
             #endif
             .onDisappear {
                 #if os(macOS)
-                toolWindows.closeAll(); midiPreviewWindow.dock()
+                toolWindows.closeAll(); midiPreviewWindow.dock(); sheetMusicWindow.close()
                 WorkspaceToolWindows.closePatch(for: show)
                 #endif
                 guard !remotePresentation else { return }
@@ -1199,6 +1200,7 @@ struct MainView: View {
                     if midiPreviewWindow.visible { midiPreviewWindow.hide() } else { midiPreviewWindow.present(show) }
                 } else { midiPreviewOpen.toggle() }
             }
+            workspacePanelToggle("Sheet Music", active: sheetMusicWindow.visible) { sheetMusicWindow.toggle(show) }
             Divider()
             Button(midiPreviewWindow.detached ? "Dock MIDI Preview" : "Undock MIDI Preview") {
                 activatePerformancePanel(.midiPreview)

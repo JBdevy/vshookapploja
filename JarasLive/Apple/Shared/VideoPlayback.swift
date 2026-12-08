@@ -214,10 +214,25 @@ enum IpadVideoPlacement: Equatable {
     }
     #else
     func toggle() { setVisible(!visible) }
-    func setVisible(_ value: Bool) {
+    private static let placementKey = "jaras.ipad.video.placement"
+    /// Video reopens docked or floating, as it was when the workspace closed.
+    private func rememberPlacement() {
+        guard trackKind == .video else { return }
+        preferences.set(!visible ? "hidden" : ipadPlacement == .docked ? "docked" : "floating", forKey: Self.placementKey)
+    }
+    func restoreIpadPlacement() {
+        guard trackKind == .video, !visible else { return }
+        switch preferences.string(forKey: Self.placementKey) {
+        case "docked": setVisible(true, remember: false)
+        case "floating": setVisible(true, remember: false); ipadPlacement = .floating
+        default: break
+        }
+    }
+    func setVisible(_ value: Bool, remember: Bool = true) {
         guard visible != value else { return }
         visible = value
         ipadPlacement = value ? .docked : .hidden
+        if remember { rememberPlacement() }
         if !value { IpadExternalProjection.shared.close(.video); endVideoWindow() }
         if !active { reset() }
         else {
@@ -230,6 +245,7 @@ enum IpadVideoPlacement: Equatable {
     func detachVideo(openWindow: OpenWindowAction, supportsMultipleWindows: Bool) {
         guard ipadPlacement == .docked else { return }
         ipadPlacement = .floating
+        rememberPlacement()
         openDetachedWindow(openWindow, supportsMultipleWindows: supportsMultipleWindows)
     }
     func openDetachedWindow(_ openWindow: OpenWindowAction, supportsMultipleWindows: Bool) {
@@ -246,6 +262,7 @@ enum IpadVideoPlacement: Equatable {
     func dockVideo() {
         guard visible else { return }
         ipadPlacement = .docked
+        rememberPlacement()
         endVideoWindow()
     }
     func attachVideoWindow(_ scene: UIWindowScene, request: UUID?) -> Bool {
@@ -672,7 +689,7 @@ struct IpadNativeVideoPanel: View {
     var body: some View {
         IpadProjectionPanel(title: Text("Video"), icon: "video", placement: placement, dockAnchor: dockAnchor,
             fullscreen: fullscreen, placementLabel: placement == .docked ? "Detach video" : "Dock video",
-            closeLabel: "Fechar vídeo", changePlacement: {
+            closeLabel: "Fechar vídeo", storageKey: "jaras.ipad.video.frame", changePlacement: {
                 if placement == .docked { video.detachVideo(openWindow: openWindow, supportsMultipleWindows: supportsMultipleWindows) }
                 else { video.dockVideo() }
             }, toggleExternal: output.isAvailable ? toggleExternal : nil, close: { video.setVisible(false) }) {
@@ -702,6 +719,7 @@ struct IpadProjectionPanel<Content: View>: View {
     let fullscreen: Binding<Bool>?
     let placementLabel: LocalizedStringKey
     let closeLabel: LocalizedStringKey
+    var storageKey: String? = nil
     let changePlacement: () -> Void
     let toggleExternal: (() -> Void)?
     let close: () -> Void
@@ -709,20 +727,38 @@ struct IpadProjectionPanel<Content: View>: View {
     var floatingOffset: CGFloat = 0
     @ViewBuilder let content: () -> Content
     @State private var origin: CGPoint?
+    @State private var size: CGSize?
     @GestureState private var drag = CGSize.zero
+    @GestureState private var resize = CGSize.zero
+    private static var minimumSize: CGSize { CGSize(width: 240, height: 171) }
     private var floating: Bool { placement == .floating && fullscreen?.wrappedValue != true }
+    /// The floating frame the person left, kept between launches.
+    private var stored: CGRect? {
+        guard let storageKey, let values = UserDefaults.standard.array(forKey: storageKey) as? [Double], values.count == 4 else { return nil }
+        return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
+    }
+    private func floatingSize(_ viewport: CGSize, delta: CGSize = .zero) -> CGSize {
+        let standard = min(480, max(240, viewport.width * 0.55), viewport.width)
+        let base = size ?? stored?.size ?? CGSize(width: standard, height: standard * 9 / 16 + 36)
+        return CGSize(width: min(viewport.width, max(min(Self.minimumSize.width, viewport.width), base.width + delta.width)),
+                      height: min(viewport.height, max(min(Self.minimumSize.height, viewport.height), base.height + delta.height)))
+    }
+    private func remember(origin: CGPoint, size: CGSize) {
+        self.origin = origin; self.size = size
+        guard let storageKey else { return }
+        UserDefaults.standard.set([origin.x, origin.y, size.width, size.height].map { Double($0) }, forKey: storageKey)
+    }
 
     var body: some View {
         GeometryReader { geometry in
             let docked = placement == .docked && fullscreen?.wrappedValue != true
             let dock = dockAnchor.map { geometry[$0] } ?? .zero
-            let width = docked ? dock.width : floating
-                ? min(480, max(240, geometry.size.width * 0.55), geometry.size.width) : geometry.size.width
-            let height = docked ? dock.height : floating
-                ? min(geometry.size.height, width * 9 / 16 + 36) : geometry.size.height
+            let panelSize = floatingSize(geometry.size, delta: resize)
+            let width = docked ? dock.width : floating ? panelSize.width : geometry.size.width
+            let height = docked ? dock.height : floating ? panelSize.height : geometry.size.height
             let maxX = max(0, geometry.size.width - width), maxY = max(0, geometry.size.height - height)
             let inset = 12 + floatingOffset
-            let initial = origin ?? CGPoint(x: max(0, maxX - inset), y: max(0, maxY - inset))
+            let initial = origin ?? stored?.origin ?? CGPoint(x: max(0, maxX - inset), y: max(0, maxY - inset))
             VStack(spacing: 0) {
                 HStack(spacing: 4) {
                     HStack(spacing: 6) {
@@ -755,6 +791,28 @@ struct IpadProjectionPanel<Content: View>: View {
                     .frame(height: 36).background(JarasTheme.panel).foregroundStyle(Color.white).buttonStyle(.plain)
                 content().frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
             }.frame(width: width, height: height)
+                .overlay(alignment: .bottomTrailing) {
+                    if floating {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.white.opacity(0.8))
+                            .frame(width: 30, height: 30)
+                            .background(Color.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                            .padding(4).frame(width: 44, height: 44, alignment: .bottomTrailing)
+                            .contentShape(Rectangle())
+                            .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global).updating($resize) { value, current, _ in
+                                current = value.translation
+                            }.onChanged { _ in
+                                activate?()
+                            }.onEnded { value in
+                                // Growing past the screen edge moves the panel back inside it.
+                                let next = floatingSize(geometry.size, delta: value.translation)
+                                remember(origin: CGPoint(x: min(max(0, geometry.size.width - next.width), max(0, initial.x)),
+                                                         y: min(max(0, geometry.size.height - next.height), max(0, initial.y))),
+                                         size: next)
+                            })
+                            .accessibilityLabel(Text("Redimensionar"))
+                    }
+                }
                 .background(IpadFloatingPanelInput())
                 .background { Color.black.onTapGesture {} }
                 .clipShape(RoundedRectangle(cornerRadius: floating ? 8 : 0))
@@ -769,9 +827,10 @@ struct IpadProjectionPanel<Content: View>: View {
                 }.onChanged { _ in
                     activate?()
                 }.onEnded { value in
-                    origin = CGPoint(x: min(maxX, max(0, initial.x + value.translation.width)),
-                                     y: min(maxY, max(0, initial.y + value.translation.height)))
-                }, including: floating ? .all : .subviews)
+                    remember(origin: CGPoint(x: min(maxX, max(0, initial.x + value.translation.width)),
+                                             y: min(maxY, max(0, initial.y + value.translation.height))),
+                             size: CGSize(width: width, height: height))
+                }, including: floating && resize == .zero ? .all : .subviews)
                 .allowsHitTesting(width > 0 && height > 0)
                 .offset(x: docked ? dock.minX : floating ? min(maxX, max(0, initial.x + drag.width)) : 0,
                         y: docked ? dock.minY : floating ? min(maxY, max(0, initial.y + drag.height)) : 0)

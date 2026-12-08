@@ -1509,6 +1509,7 @@ private struct IpadSongProgress: UIViewRepresentable {
         let scale: Double
     }
     @GestureState private var trackHeightPreview: TrackHeightPreview? = nil
+    @AppStorage(IpadNativeInterfaceScale.key) private var nativeInterfacePercent = 100
     @State private var trackMixFeedback = TrackMixFeedback()
     @AppStorage(IpadTransportControl.hiddenKey) private var hiddenTransport = IpadTransportControl.defaultHidden
     @State private var fadeoutSettingsOpen = false
@@ -1569,6 +1570,7 @@ private struct IpadSongProgress: UIViewRepresentable {
     @State private var nativeKeyboardBrowsing = false
     @State private var nativePianoOpen = false
     @State private var nativeMIDIPreviewOpen = false
+    @AppStorage("jaras.ipad.sheetMusic.open") private var nativeSheetMusicOpen = false
     @State private var nativeMIDIPreviewDetached = false
     @State private var nativeMIDIPreviewViewport = MIDIPianoViewport()
     @AppStorage("jaras.ipad.midiPreview.height") private var nativeMIDIPreviewHeight = 273.0
@@ -1588,8 +1590,26 @@ private struct IpadSongProgress: UIViewRepresentable {
         local ? openNativePrompters.contains(panel) : prompterPanel == panel
     }
 
-    private func togglePrompter(_ panel: PrompterPanel) {
+    private static let nativePromptersKey = "jaras.ipad.teleprompters.open"
+    private static let dockedPrompterKey = "jaras.ipad.teleprompters.docked"
+    /// The teleprompters reopen as they were left: which are open and which one is docked.
+    private func rememberNativePrompters() {
+        guard local else { return }
+        UserDefaults.standard.set(openNativePrompters.map(\.rawValue), forKey: Self.nativePromptersKey)
+        UserDefaults.standard.set(dockedNativePrompter?.rawValue ?? 0, forKey: Self.dockedPrompterKey)
+    }
+    private func restoreNativePrompters() {
+        guard local, openNativePrompters.isEmpty else { return }
+        let open = (UserDefaults.standard.array(forKey: Self.nativePromptersKey) as? [Int] ?? []).compactMap(PrompterPanel.init(rawValue:))
+        guard !open.isEmpty else { return }
+        for panel in open { togglePrompter(panel, remember: false) }
+        let docked = PrompterPanel(rawValue: UserDefaults.standard.integer(forKey: Self.dockedPrompterKey))
+        dockedNativePrompter = docked.flatMap { open.contains($0) && VideoPlayback.shared.ipadPlacement != .docked ? $0 : nil }
+    }
+
+    private func togglePrompter(_ panel: PrompterPanel, remember: Bool = true) {
         guard local else { showPrompter(prompterPanel == panel ? nil : panel); return }
+        defer { if remember { rememberNativePrompters() } }
         let player = panel == .first ? VideoPlayback.teleprompter : .teleprompter2
         if openNativePrompters.contains(panel) {
             projectionOutput.close(.teleprompter(panel.rawValue))
@@ -1633,11 +1653,13 @@ private struct IpadSongProgress: UIViewRepresentable {
         return IpadProjectionPanel(title: Text("TP-\(panel.rawValue)"), icon: "text.alignleft",
             placement: docked ? .docked : .floating, dockAnchor: dockAnchor, fullscreen: fullscreen,
             placementLabel: docked ? "Detach teleprompter" : "Dock teleprompter", closeLabel: "Close teleprompter",
+            storageKey: "jaras.ipad.teleprompter\(panel.rawValue).frame",
             changePlacement: {
                 if docked {
                     dockedNativePrompter = nil
                     raiseNativePrompter(panel)
                 } else { dockNativePrompter(panel) }
+                rememberNativePrompters()
             }, toggleExternal: projectionOutput.isAvailable ? {
                 if projectionOutput.source == source { projectionOutput.close(source) }
                 else { projectionOutput.present(source, content: AnyView(stage)) }
@@ -2063,6 +2085,7 @@ private struct IpadSongProgress: UIViewRepresentable {
                 localShow.toggleLibraryPanel = { setNativeLibrary(open: !nativeLibraryOpen) }
                 localShow.toggleTracksPanel = { toggleMainTrackMixer() }
                 localShow.toggleTeleprompterWindow = { togglePrompter(.first) }
+                restoreNativePrompters()
             }
         }
         .task(id: localShow?.projectSessionID, priority: .utility) {
@@ -3264,7 +3287,7 @@ private struct IpadSongProgress: UIViewRepresentable {
             }
             .onDisappear {
                 guard local else { return }
-                for panel in openNativePrompters { togglePrompter(panel) }
+                for panel in openNativePrompters { togglePrompter(panel, remember: false) }
                 projectionOutput.close()
             }
             .overlayPreferenceValue(IpadVideoDockBounds.self) { grid in
@@ -3296,6 +3319,13 @@ private struct IpadSongProgress: UIViewRepresentable {
                         nativeMIDIPreview(show: localShow)
                     }
                 }
+                if local, nativeSheetMusicOpen, !prompterFullscreen, let localShow {
+                    // activate registers the panel's input boundary, so touches stay out of the grid behind it.
+                    IpadWorkspaceFloatingPanel(title: "Sheet Music", close: { nativeSheetMusicOpen = false },
+                                              preferredSize: CGSize(width: 520, height: 720), activate: {}, resizesWidth: true) {
+                        SheetMusicPanel(show: localShow)
+                    }
+                }
                 if local, hozMixerOpen, nativeHozMixerDetached, !prompterFullscreen, let localShow, let toggleHozMixer {
                     IpadWorkspaceFloatingPanel(title: "Hoz Mixer", minimumHeight: CGFloat(Self.nativeHozMixerStandardHeight),
                                               dock: { nativeHozMixerDetached = false },
@@ -3308,7 +3338,7 @@ private struct IpadSongProgress: UIViewRepresentable {
             .onReceive(VideoPlayback.shared.$ipadPlacement.removeDuplicates()) { placement in
                 guard local else { return }
                 if placement == .docked {
-                    dockedNativePrompter = nil
+                    if dockedNativePrompter != nil { dockedNativePrompter = nil; rememberNativePrompters() }
                     fullscreenNativePrompter = nil
                 }
                 nativeVideoPlacement = placement
@@ -4173,9 +4203,11 @@ private struct IpadSongProgress: UIViewRepresentable {
                 nativePanelToggle("Matrix Control", active: nativeMatrixOpen, action: openMatrixPatch)
             }
             nativePanelToggle("MIDI Preview", active: nativeMIDIPreviewOpen, action: toggleNativeMIDIPreview)
+            nativePanelToggle("Sheet Music", active: nativeSheetMusicOpen) { nativeSheetMusicOpen.toggle() }
         } label: {
             nativeSelectorLabel("Panel", height: height,
-                active: verticalParts || horizontalPartsOpen || nativeVinhetasOpen || nativePianoOpen || nativeMatrixOpen || nativeMIDIPreviewOpen)
+                active: verticalParts || horizontalPartsOpen || nativeVinhetasOpen || nativePianoOpen || nativeMatrixOpen || nativeMIDIPreviewOpen
+                    || nativeSheetMusicOpen)
         }.buttonStyle(RemoteFullAreaButtonStyle(surface: true))
             .accessibilityIdentifier("native-panel-selector")
     }
@@ -4560,21 +4592,27 @@ private struct IpadSongProgress: UIViewRepresentable {
             guard nativeInputEnabled, let scale = scaleForDrag(distance) else { return }
             localShow?.setTrackHeightScale(row.id, scale: scale, project: project, song: song)
         }
+        // Rows live in their own hosting controllers, where the workspace's
+        // named space does not resolve: measured there, the drag would follow
+        // the growing row itself and oscillate. The screen stays still; divide
+        // out the workspace scale to get logical points.
+        let interfaceScale = CGFloat(IpadNativeInterfaceScale.normalized(nativeInterfacePercent)) / 100
+        let logical: (CGFloat) -> CGFloat = { $0 / max(0.01, interfaceScale) }
         return Capsule()
             .fill(trackHeightPreview?.track == row.id ? JarasTheme.green : JarasTheme.secondary.opacity(0.6))
             .frame(width: 30, height: 2)
             .frame(maxWidth: .infinity)
             .frame(height: 12)
             .contentShape(Rectangle())
-            .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: dragCoordinateSpace)
+            .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
                 .updating($trackHeightPreview) { drag, preview, transaction in
                     guard nativeInputEnabled else { return }
                     transaction.disablesAnimations = true
-                    preview = scaleForDrag(drag.translation.height).map {
+                    preview = scaleForDrag(logical(drag.translation.height)).map {
                         TrackHeightPreview(project: project, song: song, track: row.id, scale: $0)
                     }
                 }
-                .onEnded { apply($0.translation.height) })
+                .onEnded { apply(logical($0.translation.height)) })
             .accessibilityLabel("Adjust track height")
             .accessibilityAdjustableAction { direction in
                 switch direction {
@@ -7801,6 +7839,10 @@ private struct RemoteTimelineTrackRow: View, Equatable {
                     } == true),
                     clickBeats: nativeClickBeats(clip, left: left, right: right, width: itemWidth, sections: drawing?.tempoSections),
                     loopSeams: seams,
+                    midiNotes: local && item?.midi != nil ? (fragments ?? []).flatMap { $0.midiDisplayNotes() } : [],
+                    midiPitchRange: item?.midi.map { midi in
+                        max(0, (midi.notes.map(\.pitch).min() ?? 60) - 2)...min(127, (midi.notes.map(\.pitch).max() ?? 72) + 2)
+                    },
                     itemTitle: local ? item.map { TimelineItemPlaybackRate.title(clip.name, rates: fragments?.map(\.audioRate) ?? [$0.audioRate], pitchSemitones: $0.pitchSemitones) } : nil,
                     itemMix: { parameter, value, finished, cancelled in itemMix?(clip.id, parameter, value, finished, cancelled) },
                     itemPhase: { itemPhase?(clip.id) },
@@ -8175,6 +8217,9 @@ private struct RemoteNativeGridItem: View, Equatable {
     var invertedWaveformColors = false
     var clickBeats: [Double] = []
     var loopSeams: [Double] = []
+    /// Timeline-time notes of a native MIDI item, already mapped through its tempo fragments.
+    var midiNotes: [MIDIPlaybackNote] = []
+    var midiPitchRange: ClosedRange<Int>? = nil
     var itemTitle: String? = nil
     var itemMix: ((IpadItemMixParameter, Double, Bool, Bool) -> Void)? = nil
     var itemPhase: (() -> Void)? = nil
@@ -8189,7 +8234,7 @@ private struct RemoteNativeGridItem: View, Equatable {
             lhs.gainMask == rhs.gainMask && lhs.highlightHeader == rhs.highlightHeader && lhs.lyric == rhs.lyric &&
             lhs.nameColor == rhs.nameColor && lhs.scrolling === rhs.scrolling &&
             lhs.sourceFraction == rhs.sourceFraction && lhs.visibleFraction == rhs.visibleFraction &&
-            lhs.invertedWaveformColors == rhs.invertedWaveformColors && lhs.local == rhs.local && lhs.headersHidden == rhs.headersHidden && lhs.trackSilenced == rhs.trackSilenced && lhs.nativeClip == rhs.nativeClip && lhs.itemMixLocks == rhs.itemMixLocks && lhs.nativeKind == rhs.nativeKind && lhs.clickBeats == rhs.clickBeats && lhs.nativeWaveform == rhs.nativeWaveform && lhs.loopSeams == rhs.loopSeams && lhs.itemTitle == rhs.itemTitle && (lhs.openMenu != nil) == (rhs.openMenu != nil) &&
+            lhs.invertedWaveformColors == rhs.invertedWaveformColors && lhs.local == rhs.local && lhs.headersHidden == rhs.headersHidden && lhs.trackSilenced == rhs.trackSilenced && lhs.nativeClip == rhs.nativeClip && lhs.itemMixLocks == rhs.itemMixLocks && lhs.nativeKind == rhs.nativeKind && lhs.clickBeats == rhs.clickBeats && lhs.nativeWaveform == rhs.nativeWaveform && lhs.loopSeams == rhs.loopSeams && lhs.midiNotes == rhs.midiNotes && lhs.midiPitchRange == rhs.midiPitchRange && lhs.itemTitle == rhs.itemTitle && (lhs.openMenu != nil) == (rhs.openMenu != nil) &&
             (lhs.openFX != nil) == (rhs.openFX != nil)
     }
     var body: some View {
@@ -8244,6 +8289,21 @@ private struct RemoteNativeGridItem: View, Equatable {
                         wave.addLine(to: CGPoint(x: x, y: middle + amplitude)); wave.closeSubpath()
                     }
                     context.fill(wave, with: .color(waveformColor ?? (silenced ? .gray : Color(white: 0.8))))
+                    return
+                }
+                if local, let midiPitchRange {
+                    // Same piano-roll preview as the macOS timeline item.
+                    let visibleStart = clip.start + sourceFraction * clip.duration
+                    let scale = size.width / max(0.001, visibleFraction * clip.duration)
+                    let step = size.height / CGFloat(max(12, midiPitchRange.count))
+                    var notes = Path()
+                    for note in midiNotes {
+                        let rectangle = CGRect(x: (note.start - visibleStart) * scale,
+                                               y: size.height - CGFloat(note.pitch - midiPitchRange.lowerBound + 1) * step,
+                                               width: max(1, (note.end - note.start) * scale), height: max(1, step * 0.75))
+                        if rectangle.maxX >= 0, rectangle.minX <= size.width { notes.addRect(rectangle) }
+                    }
+                    context.fill(notes, with: .color(.white.opacity(silenced ? 0.45 : 0.85)))
                     return
                 }
                 let seed = local ? 0 : clip.id.uuidString.utf8.reduce(0) { ($0 + Int($1)) % 997 }

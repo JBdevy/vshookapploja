@@ -2053,6 +2053,11 @@ struct TimecodePlaybackSpan {
     func hasInputMonitor(_ track: UUID) -> Bool { inputMonitors[track] != nil }
     private var armedInstrumentTracks: Set<UUID> = []
     private var synthPreviews: [SynthPreviewTarget: SynthPreview] = [:]
+    /// Piano-roll keys held per track (note → zero-based channel), and the
+    /// tracks still rendering their release after the last key went up.
+    private var auditionHeld: [UUID: [UInt8: UInt8]] = [:]
+    private var auditionTracks: Set<UUID> = []
+    private var auditionTail: Task<Void, Never>?
     var hasInstrumentMonitoring: Bool { !armedInstrumentTracks.isEmpty }
     func setArmedInstrumentTracks(_ armed: Set<UUID>) {
         guard armedInstrumentTracks != armed else { return }
@@ -2060,7 +2065,7 @@ struct TimecodePlaybackSpan {
         for id in armedInstrumentTracks.subtracting(armed) { hardwareMIDIRoutes[id]?.sender.releaseLive() }
         armedInstrumentTracks = armed
         #if os(macOS)
-        bufferedOutput?.setLiveInstrumentMonitoring(!armed.isEmpty || !synthPreviews.isEmpty)
+        bufferedOutput?.setLiveInstrumentMonitoring(!armed.isEmpty || !synthPreviews.isEmpty || !auditionTracks.isEmpty)
         #endif
         if !armed.isEmpty { instrumentRenderPending = true }
         setGraphRenderEnabled(transportWasRunning || instrumentRenderPending)
@@ -2079,7 +2084,7 @@ struct TimecodePlaybackSpan {
         // including a keyboard in their own editor or an effect generator.
         // Their capability is unknown, so retain their existing render policy.
         let enabled = requested || countInToken != nil || instrumentRenderPending || liveRenderPending
-            || !synthPreviews.isEmpty
+            || !synthPreviews.isEmpty || !auditionTracks.isEmpty
             || !inputMonitors.isEmpty || !recordingTaps.isEmpty || hasPadPlayback
             || !effectTails.isEmpty || !boundaryTails.isEmpty || !clockedIdlePlayers.isEmpty
             || !masterEffects.externalNodes.isEmpty
@@ -2894,6 +2899,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         contiguousNext.removeAll(); contiguousPrevious.removeAll(); contiguousSourceEnd.removeAll(); itemContinuations.removeAll()
         analysisEffects.removeAll(); armedMIDIRecordingTracks.removeAll(); armedInstrumentTracks.removeAll()
         synthPreviews.removeAll()
+        auditionHeld.removeAll(); auditionTracks.removeAll(); auditionTail?.cancel(); auditionTail = nil
         #if os(macOS)
         bufferedOutput?.setLiveInstrumentMonitoring(false)
         #endif
@@ -3435,7 +3441,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
     }
     private func prepareChangedMobileTrackGraph() throws {
         guard mobileTrackGraphNeedsRestart, let mobileOutput, outputAllowed,
-              !transportWasRunning, voices.isEmpty, !hasPadPlayback, synthPreviews.isEmpty,
+              !transportWasRunning, voices.isEmpty, !hasPadPlayback, synthPreviews.isEmpty, auditionTracks.isEmpty,
               inputMonitors.isEmpty, !instrumentRenderPending else { return }
         // prepare() and pause/start retain the stale topology on iOS 16.
         // Stop hardware pulls before releasing the render resources; retain
@@ -3453,7 +3459,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         guard !usesSelectedHardware || AudioDeviceSettings.shared.localSessionEnabled else { return }
         #endif
         refreshGraphRendering()
-        let active = transportWasRunning || instrumentRenderPending || !synthPreviews.isEmpty || !inputMonitors.isEmpty || hasPadPlayback
+        let active = transportWasRunning || instrumentRenderPending || !synthPreviews.isEmpty || !auditionTracks.isEmpty || !inputMonitors.isEmpty || hasPadPlayback
             || masterMeter.level > 0 || masterMeter.vuLevel > -20
             || meters.values.contains { $0.level > 0 || $0.vuLevel > -20 }
         guard meterTimer == nil || meterTimerActive != active else { return }
@@ -6171,7 +6177,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         }
         guard synthPreviews.isEmpty else { return }
         #if os(macOS)
-        bufferedOutput?.setLiveInstrumentMonitoring(!armedInstrumentTracks.isEmpty)
+        bufferedOutput?.setLiveInstrumentMonitoring(!armedInstrumentTracks.isEmpty || !auditionTracks.isEmpty)
         #endif
         refreshGraphRendering()
     }
@@ -6263,6 +6269,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         releaseKeyboardNotes()
         for id in Array(liveArpeggiators.keys) { stopLiveArpeggiator(id) }
         virtualNoteTargets.removeAll(); InstrumentKeyboardState.shared.reset()
+        auditionHeld.removeAll()
         #if os(macOS)
         for bus in trackBuses.values { bus.effects.silenceExternal() }
         #endif
@@ -6341,6 +6348,51 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         }
     }
     func releaseKeyboardNotes() { for note in Array(virtualNoteTargets.keys) { releaseKeyboardNote(note) } }
+
+    /// Plays a piano-roll key on the item's own track, armed or not.
+    func auditionNote(_ track: UUID, note: UInt8, velocity: UInt8, channel: Int) {
+        guard tracks[track]?.kind == .standard, outputAllowed, licenseAllowed, note < 128 else { return }
+        do {
+            #if os(iOS)
+            try prepareChangedMobileTrackGraph()
+            #endif
+            if !outputIsRunning { try prepareDevice() }
+        } catch { onError(error); return }
+        releaseAuditionNote(track, note: note)
+        auditionTail?.cancel(); auditionTail = nil
+        if auditionTracks.insert(track).inserted {
+            #if os(macOS)
+            if !armedInstrumentTracks.contains(track) { trackBuses[track]?.effects.enableInstrumentMIDI(true) }
+            bufferedOutput?.setLiveInstrumentMonitoring(true)
+            #endif
+        }
+        refreshGraphRendering()
+        let ch = UInt8(max(1, min(16, channel)) - 1)
+        auditionHeld[track, default: [:]][note] = ch
+        sendInstrumentMIDI(track, status: 0x90 | ch, number: note, value: max(1, min(127, velocity)))
+        startMeterClock()
+    }
+    func releaseAuditionNote(_ track: UUID, note: UInt8) {
+        guard let ch = auditionHeld[track]?.removeValue(forKey: note) else { return }
+        if auditionHeld[track]?.isEmpty == true { auditionHeld[track] = nil }
+        sendInstrumentMIDI(track, status: 0x80 | ch, number: note, value: 0)
+        guard auditionHeld.isEmpty else { return }
+        // Keep the graph rendering through the instrument's release tail.
+        auditionTail = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard let self, !Task.isCancelled, self.auditionHeld.isEmpty else { return }
+            self.finishAudition()
+        }
+    }
+    private func finishAudition() {
+        let ended = auditionTracks
+        auditionTracks.removeAll(); auditionTail = nil
+        #if os(macOS)
+        for id in ended where !armedInstrumentTracks.contains(id) { trackBuses[id]?.effects.enableInstrumentMIDI(false) }
+        bufferedOutput?.setLiveInstrumentMonitoring(!armedInstrumentTracks.isEmpty || !synthPreviews.isEmpty)
+        #endif
+        refreshGraphRendering()
+    }
     // Only a few milliseconds are read on the scheduling thread. The remaining
     // file continues streaming through AVAudioPlayerNode, without a PCM copy.
     private func scheduleLoop(file: AVAudioFile, player: SourcePlayer, clip: AudioClip, from start: Double, until end: Double, onset: Bool, at playbackTime: AVAudioTime? = nil) throws -> Double {

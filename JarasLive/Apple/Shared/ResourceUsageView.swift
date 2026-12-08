@@ -143,7 +143,7 @@ enum ResourceMemoryScope { case application, device }
 enum TransportPanelColor: String, CaseIterable {
     static let key = "jaras.transport.panelColor"
     static let defaultColor: Self = .darkGray
-    case darkGray, lightGray, purple, lilac, black, orange, blue
+    case darkGray, lightGray, purple, lilac, black, orange, blue, red
 
     static func resolved(_ preference: String) -> Self {
         Self(rawValue: preference) ?? defaultColor
@@ -158,6 +158,7 @@ enum TransportPanelColor: String, CaseIterable {
         case .black: return "Black"
         case .orange: return "Orange"
         case .blue: return "Blue"
+        case .red: return "Red"
         }
     }
 
@@ -170,6 +171,7 @@ enum TransportPanelColor: String, CaseIterable {
         case .black: return .black
         case .orange: return Color(hex: 0x793919)
         case .blue: return Color(hex: 0x2E526D)
+        case .red: return Color(hex: 0x6E1A1A)
         }
     }
 
@@ -182,6 +184,7 @@ enum TransportPanelColor: String, CaseIterable {
         case .black: return Gradient(colors: [.black, .black])
         case .orange: return Gradient(colors: [topColor, Color(hex: 0xC26B2D)])
         case .blue: return Gradient(colors: [topColor, Color(hex: 0x93C5ED)])
+        case .red: return Gradient(colors: [topColor, Color(hex: 0xC23B3B)])
         }
     }
 }

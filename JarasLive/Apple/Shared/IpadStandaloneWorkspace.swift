@@ -38,6 +38,7 @@ import Combine
         ControlMappings.shared.bind(show, session: mappingSession)
         show.toggleVideoWindow = { VideoPlayback.shared.toggle() }
         if let directory = documents.currentURL?.deletingLastPathComponent() { VideoPlayback.shared.open(directory: directory) }
+        VideoPlayback.shared.restoreIpadPlacement()
         VinhetasController.shared.bind(show: show)
         DAWRemoteHostBridge.documents = documents
         DAWRemoteHostBridge.bind(show, session: session)
@@ -178,7 +179,7 @@ import Combine
         DAWRemoteSession.nativeHost.stop()
         for index in 1...2 { TeleprompterRemote.panel(index).setEnabled(false) }
         TPNoticeController.shared.clear()
-        VideoPlayback.shared.setVisible(false)
+        VideoPlayback.shared.setVisible(false, remember: false)
         VideoPlayback.teleprompter.setProjectionEnabled(false)
         VideoPlayback.teleprompter2.setProjectionEnabled(false)
         }
