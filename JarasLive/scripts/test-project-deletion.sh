@@ -7,10 +7,14 @@ python3 - "$test_dir/main.swift" <<'EXTRACT'
 from pathlib import Path
 import sys
 source=Path('Apple/Shared/ProjectDocuments.swift').read_text()
+prompt_start=source.index('struct ProjectDeletionPrompt:')
+prompt=source[prompt_start:source.index('\n\nextension', prompt_start)]
 start=source.index('    @Published var pendingDeletion:')
 subject=source[start:source.index('    func rememberProjectMedia', start)]
 subject=subject.replace('UserDefaults.standard', 'testPreferences')
-Path(sys.argv[1]).write_text(Path('Tests/Apple/ProjectDeletionTests.swift').read_text().replace('    // INSERT_DELETION_CONTROLLER',subject))
+Path(sys.argv[1]).write_text(Path('Tests/Apple/ProjectDeletionTests.swift').read_text()
+    .replace('// INSERT_DELETION_PROMPT', prompt)
+    .replace('    // INSERT_DELETION_CONTROLLER', subject))
 EXTRACT
 swiftc -swift-version 5 "$test_dir/main.swift" -o "$test_dir/test"
 "$test_dir/test"

@@ -86,10 +86,15 @@ public struct ProjectFolderDeletion: Identifiable, Sendable {
     }
     private static func validateLocation(_ document: URL) throws {
         let folder = document.deletingLastPathComponent()
-        guard folder.standardizedFileURL == folder.resolvingSymlinksInPath().standardizedFileURL,
-              try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true,
-              localFile(document, inside: folder) else {
+        let folderValues = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        let documentValues = try document.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard folderValues.isSymbolicLink != true, documentValues.isSymbolicLink != true,
+              folder.path == folder.resolvingSymlinksInPath().standardizedFileURL.path,
+              document.path == document.resolvingSymlinksInPath().standardizedFileURL.path else {
             throw ProjectError.invalid("Choose a CatLive project file, not a symbolic link.")
+        }
+        guard folderValues.isDirectory == true, documentValues.isRegularFile == true else {
+            throw ProjectError.invalid("Choose a CatLive project to delete.")
         }
     }
     private static func localFile(_ url: URL, inside root: URL) -> Bool {

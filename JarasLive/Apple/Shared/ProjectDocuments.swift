@@ -220,12 +220,11 @@ extension UTType {
             nativeStorageScopes.contains(where: { NativeStemFolderBrowser.contains(url, in: $0) }) {
             open(url); return
         }
-        // Open in place using the selected document's parent. Retain the
-        // document grant for providers that expose the enclosing project folder.
+        // A document grant can open the .jl without granting access to its stems.
         nativePendingProject = url
         if url.startAccessingSecurityScopedResource() { nativeProjectScope = url }
         let root = url.deletingLastPathComponent()
-        if root.startAccessingSecurityScopedResource() { nativeStorageScopes.append(root) }
+        if root.startAccessingSecurityScopedResource() { retainNativeImportedFolder(root) }
         open(url)
     }
     func chooseMigration(_ fileExtension: String) {
@@ -281,25 +280,34 @@ extension UTType {
     }
     private func receiveNativeProjectFolder(_ root: URL) {
         guard let project = nativePendingProject else { return }
-        defer { cancelNativeProjectOpen() }
+        let scoped = root.startAccessingSecurityScopedResource()
         guard NativeStemFolderBrowser.contains(project, in: root) else {
+            if scoped { root.stopAccessingSecurityScopedResource() }
+            nativePicker = .projectFolder
             error = "Choose the folder containing the selected project and its media."; return
         }
-        guard root.startAccessingSecurityScopedResource() else {
+        let container = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        guard scoped || NativeStemFolderBrowser.contains(root, in: container) ||
+                nativeStorageScopes.contains(where: { NativeStemFolderBrowser.contains(root, in: $0) }) else {
             error = "Could not access the selected folder."; return
         }
-        do {
-            let bookmark = try root.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
-            var bookmarks = UserDefaults.standard.array(forKey: "jaras.nativeImportedProjectBookmarks") as? [Data] ?? []
-            bookmarks.removeAll { (try? Self.resolveNativeImportBookmark($0).standardizedFileURL) == root.standardizedFileURL }
+        if scoped { retainNativeImportedFolder(root) }
+        cancelNativeProjectOpen()
+        if project.pathExtension.lowercased() == "rpp" { importNativeDAW(project, folderAuthorized: true) }
+        else { open(project) }
+    }
+    private func retainNativeImportedFolder(_ root: URL) {
+        let bookmarksKey = "jaras.nativeImportedProjectBookmarks"
+        if let bookmark = try? root.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+            var bookmarks = UserDefaults.standard.array(forKey: bookmarksKey) as? [Data] ?? []
+            let path = root.standardizedFileURL.resolvingSymlinksInPath().path
+            bookmarks.removeAll {
+                (try? Self.resolveNativeImportBookmark($0).standardizedFileURL.resolvingSymlinksInPath().path) == path
+            }
             bookmarks.append(bookmark)
-            UserDefaults.standard.set(bookmarks, forKey: "jaras.nativeImportedProjectBookmarks")
-            if nativeStorageScopes.contains(where: { $0.standardizedFileURL == root.standardizedFileURL }) {
-                root.stopAccessingSecurityScopedResource()
-            } else { nativeStorageScopes.append(root) }
-            if project.pathExtension.lowercased() == "rpp" { importNativeDAW(project, folderAuthorized: true) }
-            else { open(project) }
-        } catch { root.stopAccessingSecurityScopedResource(); self.error = error.localizedDescription }
+            UserDefaults.standard.set(bookmarks, forKey: bookmarksKey)
+        }
+        retainNativeStorageScope(root)
     }
     func continueNativePackageImport(_ prompt: PortableProjectImportPrompt) {
         guard nativePackagePrompt == prompt else { return }
@@ -1116,6 +1124,12 @@ extension UTType {
         remember(destination)
     }
     @Published var pendingDeletion: ProjectDeletionPrompt?
+    func removeFromRecents(_ url: URL) {
+        error = ""
+        let path = url.standardizedFileURL.path
+        recent.removeAll { $0.standardizedFileURL.path == path }
+        persistRecentProjects()
+    }
     func requestDeletion(_ url: URL) {
         guard !busy, !show.saving, !TrackRecording.shared.recording,
               !TrackRecording.shared.busy, !importingAudio else { return }
@@ -1130,13 +1144,14 @@ extension UTType {
                 }.value
                 guard pendingDeletion?.id == prompt.id else { return }
                 guard let plan else {
-                    recent.removeAll { $0.standardizedFileURL == url.standardizedFileURL }
-                    persistRecentProjects(); pendingDeletion = nil
+                    removeFromRecents(url)
+                    pendingDeletion = nil
                     return
                 }
                 pendingDeletion?.plan = plan
             } catch {
                 guard pendingDeletion?.id == prompt.id else { return }
+                pendingDeletion = nil
                 self.error = error.localizedDescription
             }
         }
@@ -1604,10 +1619,25 @@ extension UTType {
             try Task.checkCancellation()
             try project.validate()
             if !isBackup { self.openingProgress?.fraction = 0.15 }
-            let missing = try await ProjectOpeningWork.run {
-                ProjectAudioRecovery.missingPaths(in: project, directory: url.deletingLastPathComponent())
+            let directory = url.deletingLastPathComponent()
+            let (missing, needsFolderAccess) = try await ProjectOpeningWork.run {
+                let missing = ProjectAudioRecovery.missingPaths(in: project, directory: directory)
+                #if os(iOS)
+                let needsFolderAccess = !missing.isEmpty && !isBackup &&
+                    (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) == nil
+                #else
+                let needsFolderAccess = false
+                #endif
+                return (missing, needsFolderAccess)
             }
             try Task.checkCancellation()
+            #if os(iOS)
+            if needsFolderAccess, self.nativePendingProject == url {
+                // Retry the open with the folder grant before treating its media as missing.
+                self.nativePicker = .projectFolder
+                return
+            }
+            #endif
             if !isBackup { self.openingProgress?.fraction = 0.25 }
             if !missing.isEmpty {
                 self.missingAudioPrompt = MissingAudioPrompt(project: project, url: url, paths: missing, openingProgress: self.openingProgress)
@@ -1618,6 +1648,19 @@ extension UTType {
     }
     func searchMissingAudio(in folder: URL) {
         guard !busy, let prompt = missingAudioPrompt else { return }
+        // Acquire the grant in the picker callback, before Files dismisses.
+        let accessing = folder.startAccessingSecurityScopedResource()
+        let directory = prompt.url.deletingLastPathComponent()
+        #if os(iOS)
+        let retainAccess = accessing && (NativeStemFolderBrowser.contains(directory, in: folder) ||
+            NativeStemFolderBrowser.contains(folder, in: directory))
+        if retainAccess {
+            // Playback, waveforms and later opens still need this grant.
+            retainNativeImportedFolder(folder)
+        }
+        #else
+        let retainAccess = false
+        #endif
         busy = true; status = "Searching for missing audio…"
         Task {
             defer {
@@ -1626,11 +1669,10 @@ extension UTType {
                 finishRemoteOpening()
                 #endif
             }
-            let accessing = folder.startAccessingSecurityScopedResource()
-            defer { if accessing { folder.stopAccessingSecurityScopedResource() } }
+            defer { if accessing && !retainAccess { folder.stopAccessingSecurityScopedResource() } }
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
-                    try ProjectAudioRecovery.restore(prompt.project, directory: prompt.url.deletingLastPathComponent(), searching: folder)
+                    try ProjectAudioRecovery.restore(prompt.project, directory: directory, searching: folder)
                 }.value
                 if result.remaining.isEmpty {
                     try await finishOpening(prompt.project, at: prompt.url)
@@ -1641,7 +1683,7 @@ extension UTType {
                     missingAudioPrompt?.errors = result.errors
                 }
             } catch {
-                missingAudioPrompt?.paths = ProjectAudioRecovery.missingPaths(in: prompt.project, directory: prompt.url.deletingLastPathComponent())
+                missingAudioPrompt?.paths = ProjectAudioRecovery.missingPaths(in: prompt.project, directory: directory)
                 missingAudioPrompt?.errors = [error.localizedDescription]
             }
         }
@@ -2491,17 +2533,29 @@ struct ProjectBrowserView: View {
                                     .padding(10).frame(maxWidth: .infinity, alignment: .leading).background(JarasTheme.panel).contentShape(Rectangle())
                             }.buttonStyle(.plain)
                                 .contextMenu {
+                                    let missing = RecentProjectEntry.isMissing(url)
                                     #if os(macOS)
                                     Button("Open project location") {
                                         NSWorkspace.shared.activateFileViewerSelecting([url])
-                                    }.disabled(RecentProjectEntry.isMissing(url))
+                                    }.disabled(missing)
                                     #endif
-                                    if documents.ready, !RecentProjectEntry.isMissing(url), documents.openInNewProjectTab != nil {
+                                    if documents.ready, !missing, documents.openInNewProjectTab != nil {
                                         Button("Open in new tab") { documents.openInNewProjectTab?(url); completed() }
                                     }
-                                    Button(role: .destructive) { documents.requestDeletion(url) } label: {
-                                        Label(RecentProjectEntry.isMissing(url) ? "Remove from recents" : "Delete project", systemImage: "trash")
+                                    #if os(iOS)
+                                    Button { documents.removeFromRecents(url) } label: {
+                                        Label("Remove from recents", systemImage: "xmark.circle")
                                     }
+                                    if !missing {
+                                        Button(role: .destructive) { documents.requestDeletion(url) } label: {
+                                            Label("Delete project", systemImage: "trash")
+                                        }
+                                    }
+                                    #else
+                                    Button(role: .destructive) { documents.requestDeletion(url) } label: {
+                                        Label(missing ? "Remove from recents" : "Delete project", systemImage: "trash")
+                                    }
+                                    #endif
                                 }
                         }
                     }

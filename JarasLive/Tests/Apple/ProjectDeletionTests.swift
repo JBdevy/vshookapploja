@@ -23,11 +23,15 @@ actor Store {
 struct ProjectFolderDeletion: Identifiable, Sendable {
     var id = UUID(), remainingSeconds = 0, fail = false
     let document: URL
-    init(document: URL) throws { self.document = document }
+    init(document: URL, availableAt: TimeInterval? = nil) throws {
+        if document.lastPathComponent == "Inaccessible.jl" { throw Failure.disk }
+        self.document = document
+    }
     func contains(_ url: URL) -> Bool { url.path.hasPrefix(document.deletingLastPathComponent().path + "/") }
     func validate() throws { if remainingSeconds > 0 { throw Failure.disk } }
     func remove() throws { if fail { throw Failure.disk } }
 }
+// INSERT_DELETION_PROMPT
 @MainActor final class TrackRecording {
     static let shared = TrackRecording()
     var recording = false, busy = false
@@ -47,7 +51,8 @@ struct ProjectFolderDeletion: Identifiable, Sendable {
 }
 @MainActor final class StemAudioPlayback {
     static let shared = StemAudioPlayback()
-    func prepareForClosing() {}; func open(directory: URL) {}
+    func prepareForClosing() {}
+    func openPreparedProject(directory: URL, project: Project) async throws {}
 }
 let testPreferences = UserDefaults(suiteName: "jaras-delete-test-\(UUID())")!
 @MainActor final class ProjectDocuments {
@@ -73,9 +78,23 @@ Task { @MainActor in
     let staleURL = stale.recent[0], existingURL = stale.recent[1]
     RecentProjectEntry.missing = true
     stale.requestDeletion(staleURL)
+    while stale.pendingDeletion != nil { try await Task.sleep(nanoseconds: 1_000_000) }
     require(stale.recent == [existingURL], "missing entry alone is removed")
     require(stale.pendingDeletion == nil && !stale.busy && stale.ready, "no file deletion or session transition for missing recent")
     RecentProjectEntry.missing = false
+
+    let inaccessible = ProjectDocuments()
+    let missingFolderURL = staleURL.deletingLastPathComponent().appendingPathComponent("Inaccessible.jl")
+    inaccessible.recent = [missingFolderURL, existingURL]
+    inaccessible.requestDeletion(missingFolderURL)
+    while inaccessible.pendingDeletion != nil { try await Task.sleep(nanoseconds: 1_000_000) }
+    require(!inaccessible.error.isEmpty && inaccessible.recent.contains(missingFolderURL), "failed disk deletion closes its prompt and leaves the recent entry")
+    inaccessible.show.isPlaying = true
+    inaccessible.show.saving = true
+    inaccessible.removeFromRecents(missingFolderURL)
+    require(inaccessible.recent == [existingURL] && inaccessible.error.isEmpty, "remove from recents works without planning a disk deletion")
+    require(testPreferences.stringArray(forKey: "jaras.recentProjects") == [existingURL.path], "removed entry stays gone after reopening")
+    require(inaccessible.show.isPlaying && inaccessible.ready && inaccessible.show.saves == 0, "removing a recent entry leaves the live session untouched")
 
     for (other, failure) in [(false, false), (true, false), (false, true)] {
         let docs = ProjectDocuments(), oldProject = UUID()
@@ -84,10 +103,11 @@ Task { @MainActor in
         let target = docs.recent[other ? 1 : 0]
         var deletion = try ProjectFolderDeletion(document: target)
         deletion.remainingSeconds = 3
-        docs.pendingDeletion = deletion
+        var prompt = ProjectDeletionPrompt(document: target)
+        prompt.plan = deletion; docs.pendingDeletion = prompt
         docs.deleteProject(deletion)
         require(!docs.busy && docs.ready && docs.show.isPlaying, "countdown cannot be bypassed or interrupt playback")
-        deletion.remainingSeconds = 0; deletion.fail = failure; docs.pendingDeletion = deletion
+        deletion.remainingSeconds = 0; deletion.fail = failure; prompt.plan = deletion; docs.pendingDeletion = prompt
         docs.deleteProject(deletion)
         while docs.busy { try await Task.sleep(nanoseconds: 1_000_000) }
         let selected = await docs.store.selected
@@ -107,7 +127,8 @@ Task { @MainActor in
     }
     let docs = ProjectDocuments()
     docs.show.failSave = true
-    let deletion = try ProjectFolderDeletion(document: docs.recent[1]); docs.pendingDeletion = deletion
+    let deletion = try ProjectFolderDeletion(document: docs.recent[1])
+    var prompt = ProjectDeletionPrompt(document: docs.recent[1]); prompt.plan = deletion; docs.pendingDeletion = prompt
     docs.deleteProject(deletion)
     while docs.busy { try await Task.sleep(nanoseconds: 1_000_000) }
     require(docs.ready && docs.recent.count == 2 && !docs.error.isEmpty, "failed save aborts deletion")

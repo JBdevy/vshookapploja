@@ -669,14 +669,51 @@ struct IpadNativeVideoPanel: View {
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     @ObservedObject private var output = IpadExternalProjection.shared
     private let video = VideoPlayback.shared
+    var body: some View {
+        IpadProjectionPanel(title: Text("Video"), icon: "video", placement: placement, dockAnchor: dockAnchor,
+            fullscreen: fullscreen, placementLabel: placement == .docked ? "Detach video" : "Dock video",
+            closeLabel: "Fechar vídeo", changePlacement: {
+                if placement == .docked { video.detachVideo(openWindow: openWindow, supportsMultipleWindows: supportsMultipleWindows) }
+                else { video.dockVideo() }
+            }, toggleExternal: output.isAvailable ? toggleExternal : nil, close: { video.setVisible(false) }) {
+                Group { if output.source == .video { Color.black } else { VideoSurface(controller: video) } }
+                    .clipped().contentShape(Rectangle())
+                    .gesture(TapGesture(count: 2).onEnded { fullscreen?.wrappedValue.toggle() },
+                             including: fullscreen == nil ? .none : .gesture)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIScreen.didConnectNotification)) { _ in
+                guard placement == .floating, fullscreen?.wrappedValue != true else { return }
+                video.openDetachedWindow(openWindow, supportsMultipleWindows: supportsMultipleWindows)
+            }
+    }
+
+    private func toggleExternal() {
+        if output.source == .video { output.close(.video) }
+        else { output.present(.video, content: AnyView(VideoSurface(controller: video).background(Color.black))) }
+    }
+}
+
+/// Video and Teleprompter share the same workspace placement and input boundary.
+struct IpadProjectionPanel<Content: View>: View {
+    let title: Text
+    let icon: String
+    let placement: IpadVideoPlacement
+    let dockAnchor: Anchor<CGRect>?
+    let fullscreen: Binding<Bool>?
+    let placementLabel: LocalizedStringKey
+    let closeLabel: LocalizedStringKey
+    let changePlacement: () -> Void
+    let toggleExternal: (() -> Void)?
+    let close: () -> Void
+    var activate: (() -> Void)? = nil
+    var floatingOffset: CGFloat = 0
+    @ViewBuilder let content: () -> Content
     @State private var origin: CGPoint?
     @GestureState private var drag = CGSize.zero
     private var floating: Bool { placement == .floating && fullscreen?.wrappedValue != true }
 
     var body: some View {
         GeometryReader { geometry in
-            // Preserve the same AVPlayerLayer when the panel moves inside the
-            // workspace. The dock slot provides geometry without owning the player.
             let docked = placement == .docked && fullscreen?.wrappedValue != true
             let dock = dockAnchor.map { geometry[$0] } ?? .zero
             let width = docked ? dock.width : floating
@@ -684,42 +721,39 @@ struct IpadNativeVideoPanel: View {
             let height = docked ? dock.height : floating
                 ? min(geometry.size.height, width * 9 / 16 + 36) : geometry.size.height
             let maxX = max(0, geometry.size.width - width), maxY = max(0, geometry.size.height - height)
-            let initial = origin ?? CGPoint(x: max(0, maxX - 12), y: max(0, maxY - 12))
+            let inset = 12 + floatingOffset
+            let initial = origin ?? CGPoint(x: max(0, maxX - inset), y: max(0, maxY - inset))
             VStack(spacing: 0) {
                 HStack(spacing: 4) {
                     HStack(spacing: 6) {
-                        Image(systemName: "video")
-                        Text("Video").lineLimit(1)
+                        Image(systemName: icon)
+                        title.lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     Button {
                         fullscreen?.wrappedValue = false
-                        if placement == .docked { video.detachVideo(openWindow: openWindow, supportsMultipleWindows: supportsMultipleWindows) }
-                        else { video.dockVideo() }
+                        changePlacement()
                     } label: {
                         Image(systemName: placement == .docked ? "arrow.up.right.square" : "pin.fill")
-                            .frame(width: 36, height: 36)
-                    }.accessibilityLabel(LocalizedStringKey(placement == .docked ? "Detach video" : "Dock video"))
-                    if output.isAvailable {
-                        Button {
-                            if output.source == .video { output.close(.video) }
-                            else { output.present(.video, content: AnyView(VideoSurface(controller: video).background(Color.black))) }
-                        } label: { Image(systemName: "display").frame(width: 36, height: 36) }
-                        .accessibilityLabel(Text("External display"))
+                            .frame(width: 36, height: 36).contentShape(Rectangle())
+                    }.accessibilityLabel(placementLabel)
+                    if let toggleExternal {
+                        Button(action: toggleExternal) {
+                            Image(systemName: "display").frame(width: 36, height: 36).contentShape(Rectangle())
+                        }.accessibilityLabel(Text("External display"))
                     }
                     if let fullscreen {
                         Button { fullscreen.wrappedValue.toggle() } label: {
                             Image(systemName: fullscreen.wrappedValue ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                                .frame(width: 36, height: 36)
+                                .frame(width: 36, height: 36).contentShape(Rectangle())
                         }.accessibilityLabel(fullscreen.wrappedValue ? "Sair da tela cheia" : "Tela cheia")
                     }
-                    Button { video.setVisible(false) } label: { Image(systemName: "xmark").frame(width: 36, height: 36) }
-                        .accessibilityLabel("Fechar vídeo")
+                    Button(action: close) {
+                        Image(systemName: "xmark").frame(width: 36, height: 36).contentShape(Rectangle())
+                    }.accessibilityLabel(closeLabel)
                 }.padding(.leading, 12).font(.system(size: 13, weight: .semibold))
                     .frame(height: 36).background(JarasTheme.panel).foregroundStyle(Color.white).buttonStyle(.plain)
-                Group { if output.source == .video { Color.black } else { VideoSurface(controller: video) } }.clipped().contentShape(Rectangle())
-                    .gesture(TapGesture(count: 2).onEnded { fullscreen?.wrappedValue.toggle() },
-                             including: fullscreen == nil ? .none : .gesture)
+                content().frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
             }.frame(width: width, height: height)
                 .background(IpadFloatingPanelInput())
                 .background { Color.black.onTapGesture {} }
@@ -732,6 +766,8 @@ struct IpadNativeVideoPanel: View {
                 .contentShape(Rectangle())
                 .simultaneousGesture(DragGesture(minimumDistance: 5, coordinateSpace: .global).updating($drag) { value, current, _ in
                     current = value.translation
+                }.onChanged { _ in
+                    activate?()
                 }.onEnded { value in
                     origin = CGPoint(x: min(maxX, max(0, initial.x + value.translation.width)),
                                      y: min(maxY, max(0, initial.y + value.translation.height)))
@@ -740,10 +776,6 @@ struct IpadNativeVideoPanel: View {
                 .offset(x: docked ? dock.minX : floating ? min(maxX, max(0, initial.x + drag.width)) : 0,
                         y: docked ? dock.minY : floating ? min(maxY, max(0, initial.y + drag.height)) : 0)
         }.clipped()
-            .onReceive(NotificationCenter.default.publisher(for: UIScreen.didConnectNotification)) { _ in
-                guard floating else { return }
-                video.openDetachedWindow(openWindow, supportsMultipleWindows: supportsMultipleWindows)
-            }
     }
 }
 

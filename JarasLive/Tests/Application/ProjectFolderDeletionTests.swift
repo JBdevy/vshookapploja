@@ -107,7 +107,9 @@ final class ProjectFolderDeletionTests: XCTestCase {
         try fm.createSymbolicLink(at: other, withDestinationURL: document)
         XCTAssertThrowsError(try ProjectFolderDeletion(document: other))
         XCTAssertThrowsError(try ProjectFolderDeletion(document: fm.homeDirectoryForCurrentUser.appendingPathComponent("nonexistent.jl")))
-        XCTAssertThrowsError(try ProjectFolderDeletion(document: root.appendingPathComponent("missing.jl")))
+        XCTAssertThrowsError(try ProjectFolderDeletion(document: root.appendingPathComponent("missing.jl"))) {
+            XCTAssertEqual(($0 as NSError).domain, NSCocoaErrorDomain)
+        }
     }
     func testRejectsReplacedDirectoryAndNewSharedProjectAfterCountdown() async throws {
         let (_, document) = try fixture(), fm = FileManager.default

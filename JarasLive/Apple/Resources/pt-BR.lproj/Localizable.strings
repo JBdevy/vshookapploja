@@ -2958,3 +2958,6 @@
 
 "Hide" = "Ocultar";
 "Show" = "Mostrar";
+"Detach teleprompter" = "Desindexar teleprompter";
+"Dock teleprompter" = "Indexar teleprompter";
+"Close teleprompter" = "Fechar teleprompter";

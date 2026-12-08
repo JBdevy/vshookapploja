@@ -1579,22 +1579,74 @@ private struct IpadSongProgress: UIViewRepresentable {
         case first = 1, second = 2
         var id: Int { rawValue }
     }
-    @State private var floatingPrompters: [PrompterPanel] = []
+    @State private var openNativePrompters: [PrompterPanel] = []
+    @State private var dockedNativePrompter: PrompterPanel?
+    @State private var fullscreenNativePrompter: PrompterPanel?
     @ObservedObject private var projectionOutput = IpadExternalProjection.shared
+
     private func prompterOpen(_ panel: PrompterPanel) -> Bool {
-        local ? floatingPrompters.contains(panel) : prompterPanel == panel
+        local ? openNativePrompters.contains(panel) : prompterPanel == panel
     }
+
     private func togglePrompter(_ panel: PrompterPanel) {
         guard local else { showPrompter(prompterPanel == panel ? nil : panel); return }
         let player = panel == .first ? VideoPlayback.teleprompter : .teleprompter2
-        if floatingPrompters.contains(panel) {
+        if openNativePrompters.contains(panel) {
             projectionOutput.close(.teleprompter(panel.rawValue))
-            floatingPrompters.removeAll { $0 == panel }
+            openNativePrompters.removeAll { $0 == panel }
+            if dockedNativePrompter == panel { dockedNativePrompter = nil }
+            if fullscreenNativePrompter == panel { fullscreenNativePrompter = nil }
             player.setProjectionEnabled(false)
         } else {
             player.setProjectionEnabled(true)
-            floatingPrompters.append(panel)
+            openNativePrompters.append(panel)
+            dockNativePrompter(panel)
         }
+    }
+
+    private func dockNativePrompter(_ panel: PrompterPanel) {
+        if VideoPlayback.shared.ipadPlacement == .docked { VideoPlayback.shared.setVisible(false) }
+        nativeVideoFullscreen = false
+        fullscreenNativePrompter = nil
+        dockedNativePrompter = panel
+    }
+
+    private func raiseNativePrompter(_ panel: PrompterPanel) {
+        guard openNativePrompters.last != panel else { return }
+        openNativePrompters.removeAll { $0 == panel }
+        openNativePrompters.append(panel)
+    }
+
+    private func nativePrompterProjection(_ panel: PrompterPanel, show: ShowController, dockAnchor: Anchor<CGRect>?) -> some View {
+        let source = IpadExternalProjection.Source.teleprompter(panel.rawValue)
+        let docked = dockedNativePrompter == panel
+        let stage = IpadLocalPrompterProjection(index: panel.rawValue, show: show, remote: remote, timer: timer,
+            directory: nativeDocuments?.currentURL?.deletingLastPathComponent(), initialState: state)
+        let fullscreen = Binding(get: { fullscreenNativePrompter == panel }, set: { enabled in
+            if enabled {
+                nativeVideoFullscreen = false
+                fullscreenNativePrompter = panel
+            } else if fullscreenNativePrompter == panel {
+                fullscreenNativePrompter = nil
+            }
+        })
+        return IpadProjectionPanel(title: Text("TP-\(panel.rawValue)"), icon: "text.alignleft",
+            placement: docked ? .docked : .floating, dockAnchor: dockAnchor, fullscreen: fullscreen,
+            placementLabel: docked ? "Detach teleprompter" : "Dock teleprompter", closeLabel: "Close teleprompter",
+            changePlacement: {
+                if docked {
+                    dockedNativePrompter = nil
+                    raiseNativePrompter(panel)
+                } else { dockNativePrompter(panel) }
+            }, toggleExternal: projectionOutput.isAvailable ? {
+                if projectionOutput.source == source { projectionOutput.close(source) }
+                else { projectionOutput.present(source, content: AnyView(stage)) }
+            } : nil, close: { togglePrompter(panel) }, activate: { raiseNativePrompter(panel) },
+            floatingOffset: CGFloat(panel.rawValue - 1) * 32) {
+                if projectionOutput.source == source { Color.black }
+                else { stage }
+            }
+            .zIndex(fullscreenNativePrompter == panel ? 4 : docked ? 0 : openNativePrompters.last == panel ? 3 : 2)
     }
     @State private var prompterPanel: PrompterPanel?
     @State private var prompterFullscreen = false
@@ -2968,7 +3020,7 @@ private struct IpadSongProgress: UIViewRepresentable {
             let partsHeight = partsDockedHorizontally
                 ? min(192, geometry.size.height * 0.42) * min(1.5, max(1, horizontalPartsHeightScale)) : 0
             let editingBarHeight = local ? TimelineEditingBarMetrics.nativeHeight : 0
-            let videoReplacesGrid = local && nativeVideoPlacement == .docked
+            let projectionReplacesGrid = local && (nativeVideoPlacement == .docked || dockedNativePrompter != nil)
             let previewDockBudget = max(0, geometry.size.height - 250 - editingBarHeight - padsHeight - pianoHeight - partsHeight)
             let footerHeight: CGFloat = keyboardVisible || prompterFullscreen ? 0 : 31
             let mixerDockBudget = max(0, geometry.size.height - tabletTransportHeight - editingBarHeight
@@ -3097,11 +3149,11 @@ private struct IpadSongProgress: UIViewRepresentable {
                                         if TimelineEditPreferences.enabled(TimelineEditPreferences.native) { localShow?.send(TimelineEditPreferences.seekCommand(TimelineEditPreferences.native), value: position) }
                                         else { action(.seek, value: position) }
                                     } : nil).equatable().frame(width: timelineWidth).clipped()
-                                        .allowsHitTesting(gridWidth > 0 && !videoReplacesGrid)
-                                        .accessibilityHidden(gridWidth == 0 || videoReplacesGrid)
+                                        .allowsHitTesting(gridWidth > 0 && !projectionReplacesGrid)
+                                        .accessibilityHidden(gridWidth == 0 || projectionReplacesGrid)
                                         .environment(\.timelineSetlistResize, local ? TimelineSetlistResize(change: { resizeSetlist(Double($0)) }, finish: finishPanelResize) : nil)
                                         .overlay {
-                                            if videoReplacesGrid && timelineWidth > 0 {
+                                            if projectionReplacesGrid && timelineWidth > 0 {
                                                 HStack(spacing: 0) {
                                                     Color.clear
                                                         .anchorPreference(key: IpadVideoDockBounds.self, value: .bounds) { $0 }
@@ -3210,45 +3262,24 @@ private struct IpadSongProgress: UIViewRepresentable {
                 .background {
                 if local { IpadProjectionRegistration().frame(width: 1, height: 1).allowsHitTesting(false) }
             }
-            .overlay(alignment: .topLeading) {
-                if let localShow {
-                    ForEach(floatingPrompters) { panel in
-                        let source = IpadExternalProjection.Source.teleprompter(panel.rawValue)
-                        if projectionOutput.source != source {
-                            IpadWorkspaceFloatingPanel(title: "TP-\(panel.rawValue)", close: { togglePrompter(panel) },
-                                preferredSize: CGSize(width: 330, height: 280), placementOffset: CGFloat(panel.rawValue - 1) * 32,
-                                activate: {
-                                    if floatingPrompters.last != panel {
-                                        floatingPrompters.removeAll { $0 == panel }
-                                        floatingPrompters.append(panel)
-                                    }
-                                }, resizesWidth: true) {
-                                let stage = IpadLocalPrompterProjection(index: panel.rawValue, show: localShow, remote: remote, timer: timer,
-                                    directory: nativeDocuments?.currentURL?.deletingLastPathComponent(), initialState: state)
-                                VStack(spacing: 0) {
-                                    if projectionOutput.isAvailable {
-                                        HStack { Spacer()
-                                            Button { projectionOutput.present(source, content: AnyView(stage)) } label: {
-                                                Label("External display", systemImage: "display")
-                                            }
-                                        }.padding(.horizontal, 8)
-                                    }
-                                    stage
-                                }
-                            }
+            .onDisappear {
+                guard local else { return }
+                for panel in openNativePrompters { togglePrompter(panel) }
+                projectionOutput.close()
+            }
+            .overlayPreferenceValue(IpadVideoDockBounds.self) { grid in
+                if let localShow, local {
+                    ZStack {
+                        if nativeVideoPlacement == .docked || nativeVideoPlacement == .floating {
+                            IpadNativeVideoPanel(placement: nativeVideoPlacement, dockAnchor: grid, fullscreen: $nativeVideoFullscreen)
+                                .zIndex(nativeVideoFullscreen ? 4 : nativeVideoPlacement == .floating ? 1 : 0)
+                        }
+                        ForEach(openNativePrompters) { panel in
+                            nativePrompterProjection(panel, show: localShow, dockAnchor: grid)
                         }
                     }
                 }
             }
-            .onDisappear {
-                for panel in floatingPrompters { (panel == .first ? VideoPlayback.teleprompter : .teleprompter2).setProjectionEnabled(false) }
-                if local { projectionOutput.close(); floatingPrompters.removeAll() }
-            }
-            .overlayPreferenceValue(IpadVideoDockBounds.self) { grid in
-                    if local && (nativeVideoPlacement == .docked || nativeVideoPlacement == .floating) {
-                        IpadNativeVideoPanel(placement: nativeVideoPlacement, dockAnchor: grid, fullscreen: $nativeVideoFullscreen)
-                    }
-                }
             }.frame(width: contentWidth).disabled(state.projects?.busy == true)
             .overlay(alignment: .top) {
                 if local, let localShow { nativeClocks(show: localShow, available: geometry.size) }
@@ -3276,9 +3307,15 @@ private struct IpadSongProgress: UIViewRepresentable {
             }
             .onReceive(VideoPlayback.shared.$ipadPlacement.removeDuplicates()) { placement in
                 guard local else { return }
-                if placement == .docked && prompterPanel != nil { showPrompter(nil) }
+                if placement == .docked {
+                    dockedNativePrompter = nil
+                    fullscreenNativePrompter = nil
+                }
                 nativeVideoPlacement = placement
                 if placement == .hidden || placement == .window { nativeVideoFullscreen = false }
+            }
+            .onChange(of: nativeVideoFullscreen) { fullscreen in
+                if fullscreen { fullscreenNativePrompter = nil }
             }
             .sheet(isPresented: $projectsOpen) {
                 NativeRemoteProjectsView(state: state, computerName: computerName,
@@ -4191,7 +4228,7 @@ private struct IpadSongProgress: UIViewRepresentable {
             }
         } label: {
             nativeSelectorLabel("Teleprompter", height: height,
-                active: prompterPanel != nil || nativeTeleprompterPopup != nil || timerActive)
+                active: prompterOpen(.first) || prompterOpen(.second) || nativeTeleprompterPopup != nil || timerActive)
         }.buttonStyle(RemoteFullAreaButtonStyle(surface: true))
             .accessibilityIdentifier("native-teleprompter-selector")
             .popover(item: $nativeTeleprompterPopup) { popup in

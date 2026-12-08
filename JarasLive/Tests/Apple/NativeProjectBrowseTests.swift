@@ -11,7 +11,7 @@ enum NativeStemFolderBrowser {
     }
 }
 @MainActor final class ProjectDocuments {
-    enum NativePicker { case project, projectFolder, package }
+    enum NativePicker { case project, projectFile, projectFolder, package }
     var error = ""
     var busy = false
     var nativePicker: NativePicker?
@@ -24,12 +24,16 @@ enum NativeStemFolderBrowser {
     func importPortablePackage(_ url: URL) { archives.append(url) }
     func importNativeDAW(_ url: URL) { migrated.append(url) }
     func cancelNativePackageImport() { nativePackagePrompt = nil }
+    func retainNativeImportedFolder(_ url: URL) { nativeStorageScopes.append(url) }
     // PRODUCTION_METHODS
     func choose(_ url: URL) { nativePicker = nil; receiveNativeProject(url) }
 }
 @main struct NativeProjectBrowseTests {
     @MainActor static func main() {
         let documents = ProjectDocuments()
+        documents.browse(onlyCatLiveProject: true)
+        precondition(documents.nativePicker == .projectFile)
+        documents.nativePicker = nil
         documents.browse()
         precondition(documents.nativePicker == .project && documents.nativePackagePrompt == nil)
         let internalFile = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents/CatLive/Test.jl")
