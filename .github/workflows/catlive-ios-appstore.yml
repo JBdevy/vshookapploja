@@ -42,9 +42,9 @@ concurrency:
 
 jobs:
   remote-item-volume:
-    # Run the UIKit fixture on a stable simulator. The Xcode 27 runner
-    # stalled in simctl install before the fixture could launch.
-    runs-on: macos-26
+    # Keep the UIKit fixture off the macOS arm64 queue, which repeatedly
+    # canceled this job before assigning a runner.
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
