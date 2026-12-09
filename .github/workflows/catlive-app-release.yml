@@ -11,7 +11,7 @@ on:
       build_number:
         description: 'Número da build'
         required: true
-        default: '1508'
+        default: '1509'
       upload_to_store:
         description: 'Enviar o IPA ao App Store Connect'
         type: boolean
