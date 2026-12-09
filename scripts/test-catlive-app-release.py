@@ -78,7 +78,7 @@ raise SystemExit('Unexpected gh command: '+repr(args))
         assert [asset.strip() for asset in assets] == ['release/CatLive.ipa', 'release/CatLive.apk', 'release/CatLive.aab']
         assert 'fetch-depth: 2' in workflow
         code=textwrap.dedent('          import json, os, re, subprocess'+workflow.split('          import json, os, re, subprocess',1)[1].split('\n          PY',1)[0])
-        prepare=run('python3','-c',code,cwd=app,env=dict(env,RELEASE_TAG=tag,GITHUB_OUTPUT=str(base/'outputs')),check=False)
+        prepare=run('python3','-c',code,cwd=app,env=dict(env,GITHUB_EVENT_NAME='push',RELEASE_TAG=tag,GITHUB_OUTPUT=str(base/'outputs')),check=False)
         assert prepare.returncode == 0,prepare.stderr
         assert run('git','diff','--cached','--name-only',cwd=app).stdout.strip() == 'README'
         assert run('git','show','HEAD:README',cwd=app).stdout == 'original\n'

@@ -26,7 +26,7 @@ class PatchPanel final : public Component, private Timer {
     }
     String windowTitle() const {
         if(targets.size()>1)return localization::translate("Patch");
-        return localization::translate("Patch")+" · "+(track()?text(track()->name):String("Main"));
+        return localization::translate("Patch")+String::fromUTF8(" · ")+(track()?text(track()->name):String("Main"));
     }
     void paint(Graphics &g) override {
         g.setColour(Colour(0xff1f1f1f)); g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(.5f),18);
