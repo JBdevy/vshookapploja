@@ -1151,7 +1151,16 @@ static void tsf_voice_envelope_nextsegment(struct tsf_voice_envelope* e, short a
 		case TSF_SEGMENT_SUSTAIN:
 			e->segment = TSF_SEGMENT_RELEASE;
 			e->samplesUntilNextSegment = tsf_voice_envelope_release_samples(e, outSampleRate);
-			if (e->isAmpEnv)
+			if (e->isAmpEnv && e->samplesUntilNextSegment <= (int)(TSF_FASTRELEASETIME * outSampleRate))
+			{
+				// Hook Keys: release curto (voz roubada no Mono, fim rápido ou Release
+				// em 0 ms) desce em linha reta pelos 10 ms. A curva exponencial nesse
+				// tempo derrubava 40 dB em ~2 ms e a nota estalava ao ser cortada.
+				e->samplesUntilNextSegment = (int)(TSF_FASTRELEASETIME * outSampleRate);
+				e->slope = -e->level / e->samplesUntilNextSegment;
+				e->segmentIsExponential = TSF_FALSE;
+			}
+			else if (e->isAmpEnv)
 			{
 				// I don't truly understand this; just following what LinuxSampler does.
 				float mysterySlope = -9.226f / e->samplesUntilNextSegment;

@@ -339,10 +339,10 @@ struct BronzeModulePerformanceCards: View {
     private var pedalVolume: Binding<Double> {
         let range = BronzeModulePerformance.pedalNoiseRange
         return Binding(
-            get: { ((config.pedalNoiseDb ?? 0) - range.lowerBound) / (range.upperBound - range.lowerBound) },
+            get: { ((config.pedalNoiseDb ?? BronzeModulePerformance.pedalNoiseDefaultDb) - range.lowerBound) / (range.upperBound - range.lowerBound) },
             set: { normalized in
                 let db = (range.lowerBound + min(1, max(0, normalized)) * (range.upperBound - range.lowerBound)).rounded()
-                edit { $0.pedalNoiseDb = db == 0 ? nil : db }
+                edit { $0.pedalNoiseDb = db == BronzeModulePerformance.pedalNoiseDefaultDb ? nil : db }
             })
     }
     var body: some View {
@@ -362,7 +362,7 @@ struct BronzeModulePerformanceCards: View {
                     .buttonStyle(BronzeDeckButtonStyle(palette: on ? .green : .red))
                     .bronzeTapHold(tap: { edit { $0.pedalNoise = $0.pedalNoise == true ? nil : true } }, hold: { pedalFocus = true })
                     .background(BronzeKnobFocusPresenter(isPresented: $pedalFocus, value: pedalVolume, label: "Pedal Noise",
-                        displayValue: String(format: "%+.0f dB", config.pedalNoiseDb ?? 0), step: 1 / 52, tint: .green))
+                        displayValue: String(format: "%+.0f dB", config.pedalNoiseDb ?? BronzeModulePerformance.pedalNoiseDefaultDb), step: 1 / 52, tint: .green))
                     .frame(width: compact ? 54 : 76)
                     .disabled(!available).opacity(available ? 1 : 0.4)
                     .accessibilityLabel("Pedal Noise \(on ? "ligado" : "desligado")")

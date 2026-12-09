@@ -83,15 +83,17 @@ public:
             std::memory_order_relaxed);
     }
     bool hasActiveVoices() const noexcept {
-        return splicePending_ || spliceRemaining_ ||
-            std::any_of(voices_.begin(), voices_.end(), [](const auto& v) { return v.active; });
+        return std::any_of(voices_.begin(), voices_.end(), [](const auto& v) { return v.active; });
     }
     void stealKey(unsigned key) noexcept {
         for (auto& mk : monoKeys_) if (mk.key == key) mk = {};
         for (auto& v : voices_) if (v.active && v.key == key) {
             if (v.keyDown) decrement(key);
-            if (patch_[mono] >= .5f) splicePending_ = true;
-            v = {};
+            // Mono: a voz só solta; a nota que vem a passa para a cauda de 10 ms.
+            if (patch_[mono] >= .5f) { v.keyDown = false; releaseVoice(v); continue; }
+            // Poly: a voz roubada desce em 10 ms (zerar na hora cortava a nota e estalava).
+            v.keyDown = false;
+            if (!v.tailRemaining) v.tailRemaining = tailFrames_;
         }
     }
     void silence() noexcept { reset_.store(true, std::memory_order_release); }
@@ -114,7 +116,6 @@ public:
             for (auto& key : held_) key.store(0, std::memory_order_relaxed);
             monoKeys_.fill({});
             pedals_.fill(false);
-            clearMonoSplice();
             for (auto& key : screenKeys_) {
                 key.sounding = false;
                 key.minimumUntil = 0;
@@ -188,6 +189,11 @@ public:
                 const float gain = voice.amp.next(patch_[attack], patch_[decay], patch_[sustain], patch_[release], rate, holdSeconds_);
                 const float env = voice.filter.next(patch_[filterAttack],patch_[filterDecay],patch_[filterSustain],patch_[filterRelease],rate);
                 if (voice.amp.stage == Envelope::done) { voice.active = false; continue; }
+                float tail = 1.f;
+                if (voice.tailRemaining) {
+                    tail = float(voice.tailRemaining) / float(tailFrames_);
+                    if (--voice.tailRemaining == 0) voice.active = false;
+                }
                 voice.hz += (voice.target - voice.hz) * glideAmount;
                 float scoop = 1.f;
                 if (voice.scoopAge < voice.scoopHold + voice.scoopRise) {
@@ -219,26 +225,12 @@ public:
                     voice.velocity += voice.velocityStep;
                     if (!--voice.velocityRemaining) voice.velocity = voice.targetVelocity;
                 }
-                const float signal = filtered * gain * voice.velocity;
+                const float signal = filtered * gain * tail * voice.velocity;
                 const float pan = voice.pan * patch_[spread];
                 mixedL += signal * (1.f - std::max(0.f, pan));
                 mixedR += signal * (1.f + std::min(0.f, pan));
             }
-            if (patch_[mono] >= .5f) {
-                // A retrigger resets oscillator and filter history. Remove just the
-                // jump at that sample and taper the correction to zero in 3 ms.
-                // A second retrigger starts from the last *audible* sample.
-                if (splicePending_) {
-                    spliceOffset_ = lastMonoSample_ - mixedL;
-                    spliceRemaining_ = transitionFrames_;
-                    splicePending_ = false;
-                }
-                if (spliceRemaining_) {
-                    const float w = static_cast<float>(spliceRemaining_--) * transitionStep_;
-                    mixedL += spliceOffset_ * (w * w * (3.f - 2.f * w));
-                }
-                lastMonoSample_ = mixedR = mixedL;
-            }
+            if (patch_[mono] >= .5f) mixedR = mixedL;
             left[n] += moduleGain * limit(mixedL * output);
             if (right) right[n] += moduleGain * limit(mixedR * output);
         }
@@ -259,7 +251,8 @@ private:
             case falling: level -= (1.f - sustain) / std::max(1.f, decay * rate);
                 if (level <= sustain) { level = sustain; stage = held; } break;
             case held: level = sustain; break;
-            case releasing: level -= releaseStart / std::max(1.f, release * rate);
+            // Release em 0 ms: 5 ms no mínimo, em linha reta. Zerar numa amostra estalava.
+            case releasing: level -= releaseStart / std::max(rate * .005f, release * rate);
                 if (level <= .00001f) { level = 0; stage = done; } break;
             case done: break;
             }
@@ -273,6 +266,7 @@ private:
         float hz = 0, target = 0, velocity = 0, pan = 0, integrator1 = 0, integrator2 = 0;
         float targetVelocity = 0, velocityStep = 0;
         unsigned velocityRemaining = 0;
+        unsigned tailRemaining = 0; // > 0: cauda do Mono saindo
         unsigned scoopAge = 0, scoopHold = 0, scoopRise = 0; // curva do Glide Auto, em frames
         std::array<float,3> phase{};
         Envelope amp, filter;
@@ -282,9 +276,9 @@ private:
     double rate_;
     const unsigned transitionFrames_;
     const float transitionStep_;
-    float lastMonoSample_ = 0, spliceOffset_ = 0;
-    unsigned spliceRemaining_ = 0;
-    bool splicePending_ = false;
+    // Mono: a nota que sai ainda no release vira uma cauda de 10 ms nas vozes 1..4.
+    static constexpr unsigned monoTailSlots = 4;
+    const unsigned tailFrames_ = static_cast<unsigned>(std::ceil(rate_ * .01));
     Patch patch_ = factory(0);
     std::array<float,3> ratios_{};
     static constexpr unsigned voiceCapacity = 128;
@@ -314,10 +308,16 @@ private:
         for (unsigned i = 0; i < ratios_.size(); ++i)
             ratios_[i] = std::exp2((patch_[i*4+2] + patch_[i*4+3] / 100.f) / 12.f);
     }
-    void clearMonoSplice() noexcept {
-        lastMonoSample_ = spliceOffset_ = 0;
-        spliceRemaining_ = 0;
-        splicePending_ = false;
+    void fadeOutTail(const Voice& voice) noexcept {
+        auto* slot = &voices_[1];
+        for (unsigned i = 1; i <= monoTailSlots; ++i) {
+            auto& entry = voices_[i];
+            if (!entry.active) { slot = &entry; break; }
+            if (entry.tailRemaining < slot->tailRemaining) slot = &entry;
+        }
+        *slot = voice;
+        slot->keyDown = false;
+        slot->tailRemaining = tailFrames_;
     }
 
     void noteOn(unsigned channel, unsigned key, unsigned value) noexcept {
@@ -344,7 +344,10 @@ private:
         const auto frequency = 440.f * std::exp2((int(key) - 69) / 12.f);
         const float velocity = float(value) / 127.f;
         if (!legato) {
-            if (monophonic && voice.active) splicePending_ = true;
+            // Mono: a nota anterior, ainda no release, sai em 10 ms numa voz à parte e
+            // esta começa do zero como uma nota nova. Cortar a onda no meio estalava
+            // conforme o ponto em que ela estava.
+            if (monophonic && voice.active) fadeOutTail(voice);
             voice = {};
             voice.hz = lastNoteHz_ > 0 && monophonic ? lastNoteHz_ : frequency;
             voice.velocity = velocity;
@@ -413,7 +416,9 @@ private:
                 if (immediately) voice.active = false;
                 resumeMono(voice);
             }
-            if (immediately && (!voice.active || voice.channel == channel)) clearMonoSplice();
+            if (immediately)
+                for (unsigned i = 1; i <= monoTailSlots; ++i)
+                    if (voices_[i].channel == channel) voices_[i] = {};
             return;
         }
         for (auto& voice : voices_) {

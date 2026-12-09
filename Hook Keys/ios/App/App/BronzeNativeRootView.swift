@@ -1761,7 +1761,7 @@ struct BronzeNativeSoundFontLibrary: View {
                                             Button { selecting = true; model.selectUserSoundFont(entry, moduleIndex: moduleIndex) } label: {
                                                 Text(entry.name).font(.bronzeUI(compact ? 11 : 14)).lineLimit(2).frame(maxWidth: .infinity).frame(height: height)
                                                     .foregroundStyle(.black).modifier(BronzeCatalogSurface(color: Color(bronzeHex: Self.userColor)))
-                                                    .overlay { if model.moduleSoundFonts[moduleIndex] == entry { BronzePresetHighlight().allowsHitTesting(false) } }
+                                                    .overlay { if model.soundFont(forModule: moduleIndex) == entry { BronzePresetHighlight().allowsHitTesting(false) } }
                                             }.buttonStyle(.plain)
                                                 .bronzeTapHold(tap: { selecting = true; model.selectUserSoundFont(entry, moduleIndex: moduleIndex) }, hold: { removeUserFont = entry })
                                         }
@@ -1797,7 +1797,7 @@ struct BronzeNativeSoundFontLibrary: View {
         }
         .onAppear {
             category = model.catalogSound(forModule: moduleIndex)?.categoryID
-                ?? (model.moduleSoundFonts[moduleIndex] == nil ? categories.first?.id ?? "User" : "User")
+                ?? (model.soundFont(forModule: moduleIndex) == nil ? categories.first?.id ?? "User" : "User")
         }
         .onChange(of: model.loadingSoundFontModule) { loading in
             if selecting && loading == nil { selecting = false; if model.controlError == nil { dismiss() } }

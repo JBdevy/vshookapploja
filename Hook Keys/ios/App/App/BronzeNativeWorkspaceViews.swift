@@ -446,7 +446,6 @@ struct BronzeNativeSynthPresetEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var color: Int
-    @State private var replacing = false
     init(model: BronzeNativeAppModel, index: Int) {
         self.model = model; self.index = index
         let preset = model.workspace.synthPresets[index]
@@ -490,27 +489,17 @@ struct BronzeNativeSynthPresetEditor: View {
                             .accessibilityIdentifier("bronze.synth.color.\(i)")
                     }
                 }
-                if index != (model.workspace.activeSynthPreset ?? 0) {
-                    Divider()
-                    Button("Copiar o som atual para este preset") {
-                        if model.workspace.synthPresets[index].sound != nil { replacing = true } else { save(copyCurrentSound: true) }
-                    }.buttonStyle(.bordered).disabled(!model.persistenceAvailable || model.isApplyingSnapshot)
-                }
             }
         } actions: {
             Button("Cancelar") { dismiss() }.buttonStyle(BronzeConfigActionStyle(kind: .back))
-            Button(index == (model.workspace.activeSynthPreset ?? 0) ? "Salvar" : "Salvar nome e cor") { save() }
+            Button("OK") { save() }
                 .buttonStyle(BronzeDeckButtonStyle(palette: .green))
                 .disabled(!model.persistenceAvailable || model.isApplyingSnapshot)
                 .accessibilityIdentifier("bronze.synth.preset.save")
         }
-        .confirmationDialog("Substituir este preset do Bronze Synth?", isPresented: $replacing, titleVisibility: .visible) {
-            Button("Substituir", role: .destructive) { save(copyCurrentSound: true) }
-            Button("Cancelar", role: .cancel) {}
-        }
     }
-    private func save(copyCurrentSound: Bool = false) {
-        model.saveSynthPreset(index, name: name, color: color, copyCurrentSound: copyCurrentSound)
+    private func save() {
+        model.renameSynthPreset(index, name: name, color: color)
         dismiss()
     }
 }

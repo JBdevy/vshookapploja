@@ -173,17 +173,19 @@ struct BronzeUserWorkspace: Codable, Equatable, Sendable {
         })
     }
 
-    mutating func saveSynthPreset(at index: Int, name: String, color: Int, currentSound: BronzeSynth, copyCurrentSound: Bool = false) {
+    /// O editor do preset só muda nome e cor; o som se grava sozinho (storeActiveSynth).
+    mutating func renameSynthPreset(at index: Int, name: String, color: Int) {
         guard synthPresets.indices.contains(index) else { return }
-        var preset = synthPresets[index]
-        preset.name = Self.name(name, fallback: preset.displayName(at: index))
-        preset.color = min(7, max(0, color))
-        if index == (activeSynthPreset ?? 0) || copyCurrentSound {
-            preset.sound = currentSound
-            preset.envelope = currentSound.envelope
-            activeSynthPreset = index
-        }
-        synthPresets[index] = preset
+        synthPresets[index].name = Self.name(name, fallback: synthPresets[index].displayName(at: index))
+        synthPresets[index].color = min(7, max(0, color))
+    }
+
+    /// Cada ajuste do Bronze Synth fica no preset selecionado, sem botão de salvar.
+    mutating func storeActiveSynth(_ sound: BronzeSynth) {
+        let index = activeSynthPreset ?? 0
+        guard synthPresets.indices.contains(index) else { return }
+        synthPresets[index].sound = sound
+        synthPresets[index].envelope = sound.envelope
     }
 
     mutating func restoreFactorySynthPreset(at index: Int) -> BronzeSynth? {

@@ -95,7 +95,7 @@ struct BronzeNativeCatalogList: View {
                                 .modifier(BronzeCatalogSurface(color: Color(bronzeHex: sound.color)))
                                 .modifier(BronzeDownloadCompletionHighlight(active: model.downloadedSoundID == sound.id, color: Color(bronzeHex: sound.color)))
                                 .overlay {
-                                    if !locked, let font, font.id == model.moduleSoundFonts[moduleIndex]?.id {
+                                    if !locked, let font, font.id == model.soundFont(forModule: moduleIndex)?.id {
                                         BronzePresetHighlight().allowsHitTesting(false)
                                     }
                                 }

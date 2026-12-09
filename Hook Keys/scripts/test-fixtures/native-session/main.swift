@@ -37,6 +37,13 @@ expect(mxBank.presetSlot(channel: 1, program: 16) == nil, "other bank")
 for (index, voices) in [(0, 64), (1, 64), (2, 64), (3, 64), (6, 128), (7, 64)] {
     expect(BronzeModuleSnapshot.defaults[index].performance?.polyphony == voices, "factory polyphony at module index \(index)")
 }
+let factorySynth = BronzeModuleSettings.factory(7)
+expect(!factorySynth.reverb.enabled && factorySynth.pulse?.enabled != true
+       && !BronzeModuleSnapshot.defaults[7].reverb.enabled && BronzeModuleSnapshot.defaults[7].pulse?.enabled != true,
+       "the Bronze Synth factory settings and new presets start with Reverb and Pulse off")
+expect(BronzeModulePerformance.initial(0).pedalNoiseDb == nil && BronzeModulePerformance.pedalNoiseDefaultDb == -22
+       && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true).last == -22 + 60,
+       "Pedal Noise starts at -22 dB")
 var customVoices = BronzeModulePerformance.initial(0)
 customVoices.polyphony = 91
 expect(try JSONDecoder().decode(BronzeModulePerformance.self, from: JSONEncoder().encode(customVoices)).polyphony == 91,
@@ -809,23 +816,28 @@ do {
     sound.catPatch[21] = 0.71
     sound.holdMs = 1234
     workspace.activeSynthPreset = 1
-    workspace.saveSynthPreset(at: 1, name: "Meu baixo", color: 7, currentSound: sound)
-    workspace.saveSynthPreset(at: 2, name: "Minha corda", color: 2, currentSound: sound)
+    workspace.storeActiveSynth(sound)
+    workspace.renameSynthPreset(at: 1, name: "Meu baixo", color: 7)
+    workspace.renameSynthPreset(at: 2, name: "Minha corda", color: 2)
     expect(workspace.synthPresets[2].sound == stockSlots[2].sound && workspace.activeSynthPreset == 1,
            "renaming an inactive slot preserves its sound and the current selection")
+    expect(workspace.synthPresets[2].name == "Minha corda" && workspace.synthPresets[2].color == 2,
+           "the preset editor changes only the name and the color")
     session.workspace = workspace
     try store.save(session)
     workspace = try store.load()!.workspace!
     expect(workspace.synthPresets[1] == BronzeSynthPreset(name: "Meu baixo", sound: sound, envelope: sound.envelope, color: 7),
-           "Save on the selected slot persists its actual parameters, Hold, name and color")
+           "every synth edit is kept in the selected slot, with Hold, name and color, without a Save button")
     var untouched = workspace.synthPresets
     untouched[1] = stockSlots[1]
     workspace.activeSynthPreset = 2
     expect(workspace.restoreFactorySynthPreset(at: 1) == stockSlots[1].sound && workspace.activeSynthPreset == 2,
            "a reset confirmation stays attached to its original slot after a selection change")
     expect(workspace.synthPresets == untouched, "reset restores sound, envelope, name and color only on the confirmed slot")
-    workspace.saveSynthPreset(at: 4, name: "Cópia", color: 5, currentSound: sound, copyCurrentSound: true)
-    expect(workspace.activeSynthPreset == 4 && workspace.synthPresets[4].sound == sound, "explicit copy saves into the chosen slot")
+    workspace.activeSynthPreset = 4
+    workspace.storeActiveSynth(sound)
+    expect(workspace.synthPresets[4].sound == sound && workspace.synthPresets[1] == untouched[1],
+           "an edit goes only into the slot selected at that moment")
     expect(workspace.restoreFactorySynthPreset(at: 4) == stockSlots[4].sound, "reset on the active slot returns its own factory patch")
     expect(workspace.restoreFactorySynthPreset(at: 8) == nil && workspace.synthPresets == untouched, "slots without a factory sound are untouched")
     session.workspace = workspace

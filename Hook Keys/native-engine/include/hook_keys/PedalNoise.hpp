@@ -14,10 +14,10 @@
 
 namespace hook_keys {
 
-// Ruído do pedal de sustain de um piano acústico, a partir de duas gravações
-// (assets/pedal: pisar e soltar). Pisar levanta os abafadores (baque e a
-// ressonância das cordas); soltar devolve os abafadores, que calam o que ainda
-// soava do pisar. O volume vem das configurações do módulo (dB).
+// Ruído do pedal de sustain de um piano acústico, a partir de uma gravação
+// (assets/pedal: pedal-press.wav ao pisar, pedal-release.wav ao soltar). Um novo
+// toque abafa o anterior em 80 ms. O volume vem das configurações do módulo
+// (dB, padrão -22).
 class PedalNoise final {
 public:
   struct Sample { std::vector<float> left, right; };
@@ -43,6 +43,7 @@ public:
     gain_ = db <= -60.0f ? 0.0f : std::pow(10.0f, db / 20.0f);
   }
 
+  // Pisar toca o press; soltar toca o release e abafa o que ainda soa.
   void trigger(bool down) noexcept {
     if (!bank_) return;
     for (auto& voice : voices_) if (voice.sample) voice.fading = true;

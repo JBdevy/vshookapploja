@@ -324,22 +324,12 @@ public final class NativePreviewActivity extends Activity implements BronzeDeck.
         }
         layout.addView(swatches);
         paint.run();
-        boolean active = deck.activeSynth() == index;
-        AlertDialog.Builder builder = new AlertDialog.Builder(this, DIALOG)
+        new AlertDialog.Builder(this, DIALOG)
             .setTitle("Bronze Synth · Preset " + (index + 1))
             .setView(layout)
             .setNegativeButton("Cancelar", null)
-            .setPositiveButton(active ? "Salvar" : "Salvar nome e cor",
-                (dialog, which) -> deck.saveSynthPreset(index, name.getText().toString(), color[0], false));
-        if (!active) builder.setNeutralButton("Copiar o som atual", (dialog, which) -> {
-            if (!deck.synthPresetHasSound(index)) { deck.saveSynthPreset(index, name.getText().toString(), color[0], true); return; }
-            new AlertDialog.Builder(this, DIALOG)
-                .setTitle("Substituir este preset do Bronze Synth?")
-                .setNegativeButton("Cancelar", null)
-                .setPositiveButton("Substituir", (d, w) -> deck.saveSynthPreset(index, name.getText().toString(), color[0], true))
-                .show();
-        });
-        builder.show();
+            .setPositiveButton("OK", (dialog, which) -> deck.renameSynthPreset(index, name.getText().toString(), color[0]))
+            .show();
     }
 
     // MARK: presets and banks (BronzeNativePresetEditor, bankEditor)

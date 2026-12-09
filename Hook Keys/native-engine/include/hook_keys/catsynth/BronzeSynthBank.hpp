@@ -17,7 +17,7 @@ inline constexpr std::array<std::array<float, 34>, names.size()> patches{{
         0.0f, 18000.0f, 0.22f, 0.0f, 0.0f, 0.4f,
         0.008f, 25.0f, 0.72f, 0.029999999999999995f,
         0.011f, 0.28f, 0.4f, 0.24f,
-        0.0f, 4.7f, 0.05f, 0.0f, 0.035f, 0.0f, 1.0f, 1.0f
+        0.0f, 6.38f, 0.05f, 0.0f, 0.035f, 0.0f, 1.0f, 1.0f
     }},
     {{ // Sub Circuit
         2.0f, 0.65f, 0.0f, 0.0f,

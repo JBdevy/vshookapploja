@@ -75,7 +75,7 @@ struct ModuleConfig final {
   std::array<std::uint8_t, 5> velocityCurveInputs{0, 32, 64, 96, 127};
   // Pedal Noise: ruído mecânico ao pisar/soltar o sustain (só pianos).
   bool pedalNoise = false;
-  float pedalNoiseDb = 0.0f; // volume do Pedal Noise, -60..+12 dB
+  float pedalNoiseDb = -22.0f; // volume do Pedal Noise, -60..+12 dB (padrão -22)
   // Limite Velocity: a key struck harder than this plays no note at all.
   std::uint8_t velocityIgnoreAbove = 127;
   // Velocity limiter: the curve output never goes above this value.

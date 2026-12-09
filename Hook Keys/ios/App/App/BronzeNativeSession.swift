@@ -437,7 +437,7 @@ struct BronzeCatSynthCatalog: Decodable, Sendable {
            catalog.presets.allSatisfy({ $0.values.count == 34 && catalog.presetColors.indices.contains($0.color) && (0...15000).contains($0.holdMs) }) { return catalog }
         let fallback = Preset(name: "Sine moog", color: 3, holdMs: 15000, values: [
             0, 1, -12, 0, 0, 1, 0, 0, 0, 1, 12, 0, 0, 18000, 0.22, 0, 0, 0.4,
-            0.008, 25, 0.72, 0.03, 0.011, 0.28, 0.4, 0.24, 0, 4.7, 0.05, 0, 0.035, 0, 1, 1,
+            0.008, 25, 0.72, 0.03, 0.011, 0.28, 0.4, 0.24, 0, 6.38, 0.05, 0, 0.035, 0, 1, 1,
         ])
         return Self(bankRevision: 1, presets: [fallback],
                     presetColors: [PresetColor(name: "Verde", hex: "#66d88c")], controls: [], sections: [])
@@ -630,6 +630,8 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     // Volume do Pedal Noise em dB (nil = 0 dB, a gravação como está).
     var pedalNoiseDb: Double?
     static let pedalNoiseRange = -40.0...12.0
+    /// Level used while the module keeps no volume of its own (nil).
+    static let pedalNoiseDefaultDb = -22.0
     var velocityIgnoreAbove = 127
     var velocityCeiling = 127
     var modulationMode = 1
@@ -657,7 +659,7 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     // Contrato do motor: alturas, Limite, Teto, posições e Pedal Noise.
     func engineVelocityValues(pedalNoise allowed: Bool) -> [Int] {
         velocityValues + (velocityInputs ?? BronzeVelocityInputs.grid) + [allowed && pedalNoise == true ? 1 : 0,
-            Int((pedalNoiseDb ?? 0).rounded()) + 60]
+            Int((pedalNoiseDb ?? Self.pedalNoiseDefaultDb).rounded()) + 60]
     }
     func validate() throws {
         guard (-1...2).contains(input), (0...127).contains(lowNote), (lowNote...127).contains(highNote),

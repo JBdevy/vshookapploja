@@ -2596,6 +2596,33 @@ void testMonoNoteReturnsToStillHeldKey() {
       "releasing the sounding mono note returns to the previous still-held key instead of going silent");
 }
 
+// Mono dos módulos normais: a nota roubada (e o Release em 0 ms) desce em linha
+// reta por 10 ms. A curva exponencial do TinySoundFont derrubava 40 dB em ~2 ms.
+void testMonoStolenSoundFontNoteFadesSmoothly() {
+  const char* path = "assets/hook-b3/drawbar-0.sf2";
+  const std::size_t on = 14400, total = 19200;
+  std::vector<float> both(total, 0.0f), bothRight(total, 0.0f), only(total, 0.0f), onlyRight(total, 0.0f);
+  hook_keys::TinySoundFontModule stolen(48000.0, 128), fresh(48000.0, 128);
+  expect(stolen.loadFromFile(path) && fresh.loadFromFile(path), "load drawbar SF2 for the mono steal fade test");
+  stolen.setVoiceMode(true, false);
+  fresh.setVoiceMode(true, false);
+  stolen.beginBlock();
+  fresh.beginBlock();
+  stolen.noteOn(48, 100);
+  stolen.renderAdd(both.data(), bothRight.data(), on, 1.0f);
+  fresh.renderAdd(only.data(), onlyRight.data(), on, 1.0f);
+  stolen.noteOn(55, 100);
+  fresh.noteOn(55, 100);
+  stolen.renderAdd(both.data() + on, bothRight.data() + on, total - on, 1.0f);
+  fresh.renderAdd(only.data() + on, onlyRight.data() + on, total - on, 1.0f);
+  float level = 0.0f;
+  for (std::size_t i = 9600; i < on; ++i) level = std::max(level, std::abs(both[i]));
+  std::size_t last = on;
+  for (std::size_t i = on; i < total; ++i) if (std::abs(both[i] - only[i]) > level * 0.01f) last = i;
+  const double fadeMs = static_cast<double>(last - on) / 48.0;
+  expect(level > 0.01f && fadeMs > 8.0 && fadeMs < 12.0, "a stolen mono SF2 note fades over 10 ms instead of being cut");
+}
+
 void testMonoLegatoRetunePreservesEnvelope() {
   const char* path = "third_party/TinySoundFont/examples/florestan-subset.sf2";
   // Attack de 2 s: o ganho do envelope domina o resultado, então o teste não
@@ -3100,6 +3127,49 @@ void testOrganCabinetHasFixedGain() {
   expect(std::abs(render(0.4f) - 0.25) < 0.01, "organ cabinet keeps a quieter passage quieter");
 }
 
+// Mono: tocar a próxima nota com a anterior ainda no release não pode estalar.
+// A voz segue (fase, filtro, envelope) e a troca não tem mais agudos que o
+// ataque normal do preset, seja qual for o ponto da onda na hora da troca.
+void testCatSynthMonoRetriggerIsSmooth() {
+  using hook_keys::CatSynth;
+  struct HighPass { float x1 = 0, y1 = 0; float run(float x) { const float y = .7f * (y1 + x - x1); x1 = x; y1 = y; return y; } };
+  const auto treble = [](const std::vector<float>& values, std::size_t from, std::size_t to) {
+    HighPass first, second;
+    float result = 0.0f;
+    for (std::size_t i = 0; i < to; ++i) {
+      const float value = std::abs(second.run(first.run(values[i])));
+      if (i >= from) result = std::max(result, value);
+    }
+    return result;
+  };
+  auto patch = CatSynth::factory(0); // Sine moog, mono de fábrica
+  patch[CatSynth::noise] = 0;
+  expect(patch[CatSynth::mono] >= .5f, "Sine moog is a mono preset");
+  float worst = 0.0f;
+  for (int gap = 0; gap <= 40; ++gap) {
+    CatSynth synth(48000.0);
+    synth.configure(patch, 0.f, 0);
+    std::vector<float> left(28800, 0.0f), right(28800, 0.0f);
+    const std::size_t off = 14400, on = off + static_cast<std::size_t>(gap) * 48;
+    synth.beginBlock();
+    synth.midi(0x90, 36, 100);
+    synth.render(left.data(), right.data(), off);
+    synth.midi(0x80, 36, 0);
+    if (on > off) synth.render(left.data() + off, right.data() + off, static_cast<unsigned>(on - off));
+    synth.midi(0x90, 43, 100);
+    synth.render(left.data() + on, right.data() + on, static_cast<unsigned>(left.size() - on));
+    CatSynth fresh(48000.0);
+    fresh.configure(patch, 0.f, 0);
+    std::vector<float> freshLeft(4800, 0.0f), freshRight(4800, 0.0f);
+    fresh.beginBlock();
+    fresh.midi(0x90, 43, 100);
+    fresh.render(freshLeft.data(), freshRight.data(), 4800);
+    const float reference = std::max({treble(freshLeft, 0, 1440), treble(left, 7200, off), 1.0e-9f});
+    worst = std::max(worst, treble(left, on - 288, on + 288) / reference);
+  }
+  expect(worst < 2.0f, "a mono note played over the previous release does not click");
+}
+
 // Bronze Synth: ON/OFF de cada OSC silencia só aquele oscilador (o Level e o
 // nível dos outros ficam iguais) e o Glide Auto só desliza em legato.
 void testCatSynthOscillatorSwitchAndAutoGlide() {
@@ -3239,39 +3309,45 @@ void testVelocityCurveFreePoints() {
 // Pedal Noise: pisar e soltar fazem um ruído curto, bem abaixo das notas, e
 // depois o gerador volta a ficar parado.
 void testPedalNoiseIsShortAndQuiet() {
-  // Gravações reais (pisar e soltar); volume em dB nas configurações do módulo.
-  const auto peakOf = [](float db, bool down, std::size_t frames) {
+  // Gravações reais: o press ao pisar e o release ao soltar; volume em dB, padrão -22.
+  const auto render = [](float db, bool down, std::size_t frames) {
     hook_keys::PedalNoise noise;
     noise.prepare(48000.0);
     noise.setGainDb(db);
     std::vector<float> left(frames, 0.0f), right(frames, 0.0f);
     noise.trigger(down);
     noise.renderAdd(left.data(), right.data(), frames);
-    float peak = 0.0f;
-    for (float value : left) peak = std::max(peak, std::abs(value));
-    return std::make_pair(peak, noise.active());
+    return std::make_pair(left, noise.active());
+  };
+  const auto peak = [](const std::vector<float>& values) {
+    float result = 0.0f;
+    for (float value : values) result = std::max(result, std::abs(value));
+    return result;
   };
   hook_keys::PedalNoise idle;
   idle.prepare(48000.0);
   std::vector<float> left(4800, 0.0f), right(4800, 0.0f);
   idle.renderAdd(left.data(), right.data(), left.size());
   expect(std::all_of(left.begin(), left.end(), [](float v) { return v == 0.0f; }), "pedal noise is silent until the pedal moves");
-  const auto [press, pressActive] = peakOf(0.0f, true, 48000 * 4);
-  expect(press > 0.02f && press < 0.2f, "pressing the pedal plays the recording softly");
-  expect(!pressActive, "the pedal noise ends by itself");
-  const auto [release, releaseActive] = peakOf(0.0f, false, 48000);
-  expect(release > 0.02f && release < 0.3f && !releaseActive, "releasing the pedal plays its own short recording");
-  expect(std::abs(peakOf(6.0f, true, 48000 * 4).first / press - 1.995f) < 0.05f, "the pedal volume follows the dB setting");
-  expect(peakOf(-60.0f, true, 48000 * 4).first == 0.0f, "-60 dB silences the pedal noise");
-  // Soltar o pedal cala a ressonância do pisar em ~80 ms.
+  const auto [press, pressActive] = render(0.0f, true, 48000 * 3);
+  const auto [release, releaseActive] = render(0.0f, false, 48000);
+  expect(peak(release) > 0.02f && peak(release) < 0.3f && !releaseActive, "releasing the pedal plays its short recording");
+  expect(peak(press) > 0.02f && peak(press) < 0.3f && !pressActive, "pressing the pedal plays its recording and ends by itself");
+  expect(!std::equal(release.begin(), release.end(), press.begin()), "pressing and releasing the pedal play different recordings");
+  expect(hook_keys::ModuleConfig{}.pedalNoiseDb == -22.0f, "the pedal noise volume starts at -22 dB");
+  const float quieter = peak(render(-22.0f, true, 48000 * 3).first) / peak(press);
+  expect(std::abs(quieter - std::pow(10.0f, -22.0f / 20.0f)) < 0.01f, "-22 dB lowers the pedal noise by 22 dB");
+  expect(std::abs(peak(render(6.0f, false, 48000).first) / peak(release) - 1.995f) < 0.05f, "the pedal volume follows the dB setting");
+  expect(peak(render(-60.0f, true, 48000).first) == 0.0f, "-60 dB silences the pedal noise");
+  // Um novo toque abafa o anterior em ~80 ms e o som termina sozinho.
   hook_keys::PedalNoise noise;
   noise.prepare(48000.0);
-  std::vector<float> l(48000 * 4, 0.0f), r(48000 * 4, 0.0f);
+  std::vector<float> l(48000 * 2, 0.0f), r(48000 * 2, 0.0f);
   noise.trigger(true);
   noise.renderAdd(l.data(), r.data(), 4800);
   noise.trigger(false);
   noise.renderAdd(l.data() + 4800, r.data() + 4800, 48000);
-  expect(!noise.active(), "the press resonance stops after the release noise");
+  expect(!noise.active(), "a new pedal movement fades the previous noise and both end by themselves");
 }
 
 void testBypassedModuleEffectsAreBitTransparent() {
@@ -4371,6 +4447,49 @@ void testBronzeSynthMonoNoteChanges() {
   }
 }
 
+// Release em 0 ms no Bronze Synth: a nota some em ~5 ms, sem degrau.
+void testBronzeSynthZeroReleaseDoesNotClick() {
+  using Synth = hook_keys::CatSynth;
+  auto patch = Synth::factory(0);
+  patch[Synth::mono] = 0; patch[Synth::noise] = 0; patch[Synth::sustain] = 1; patch[Synth::release] = 0;
+  Synth synth(48000.0);
+  synth.configure(patch, 0.f, 0);
+  synth.beginBlock();
+  synth.midi(0x90, 60, 110);
+  std::vector<float> before(4800, 0.0f), after(480, 0.0f);
+  synth.render(before.data(), nullptr, static_cast<unsigned>(before.size()));
+  synth.midi(0x80, 60, 0);
+  synth.render(after.data(), nullptr, static_cast<unsigned>(after.size()));
+  float steady = 0.0f, step = std::abs(after.front() - before.back());
+  for (std::size_t i = 2400; i < before.size(); ++i) steady = std::max(steady, std::abs(before[i] - before[i - 1]));
+  for (std::size_t i = 1; i < after.size(); ++i) step = std::max(step, std::abs(after[i] - after[i - 1]));
+  expect(steady > 0.0f && step <= steady * 1.05f, "Release at 0 ms fades the note instead of cutting it");
+  expect(!synth.hasActiveVoices(), "Release at 0 ms still ends the note within 10 ms");
+}
+
+// Poly: a voz que o motor rouba (polifonia cheia) desce em 10 ms, sem degrau.
+void testBronzeSynthPolyStealFadesOut() {
+  using Synth = hook_keys::CatSynth;
+  auto patch = Synth::factory(0);
+  patch[Synth::mono] = 0; patch[Synth::noise] = 0; patch[Synth::sustain] = 1; patch[Synth::release] = 2;
+  Synth synth(48000.0);
+  synth.configure(patch);
+  synth.beginBlock();
+  synth.midi(0x90, 48, 110);
+  std::vector<float> before(4800, 0.0f), after(960, 0.0f), later(480, 0.0f);
+  synth.render(before.data(), nullptr, static_cast<unsigned>(before.size()));
+  synth.stealKey(48);
+  synth.render(after.data(), nullptr, static_cast<unsigned>(after.size()));
+  float steady = 0.0f, step = 0.0f;
+  for (std::size_t i = 2400; i < before.size(); ++i) steady = std::max(steady, std::abs(before[i] - before[i - 1]));
+  step = std::abs(after.front() - before.back());
+  for (std::size_t i = 1; i < after.size(); ++i) step = std::max(step, std::abs(after[i] - after[i - 1]));
+  expect(steady > 0.0f && step <= steady * 1.05f, "a stolen poly synth voice fades instead of being cut");
+  expect(!synth.keyIsActive(48), "the stolen key no longer counts as held");
+  synth.render(later.data(), nullptr, static_cast<unsigned>(later.size()));
+  expect(!synth.hasActiveVoices(), "the stolen voice is gone after its 10 ms fade");
+}
+
 void testSynthRetriggerHasNoClick() {
   const auto largestStep = [](const std::vector<float>& samples, std::size_t from, std::size_t to) {
     double largest = 0.0;
@@ -5300,6 +5419,7 @@ int main() {
   testEffectDeclickKeepsTrebleClean();
   testOrganRotaryStaysLinearWhenHot();
   testCatSynthOscillatorSwitchAndAutoGlide();
+  testCatSynthMonoRetriggerIsSmooth();
   testOrganRotaryOffIsTransparent();
   testOrganCabinetHasFixedGain();
   testSoundFontReplacementKeepsWaveformContinuous();
@@ -5326,6 +5446,8 @@ int main() {
   testPolyAutoGlide();
   testBronzeSynthFactoryPolyphony();
   testBronzeSynthMonoNoteChanges();
+  testBronzeSynthPolyStealFadesOut();
+  testBronzeSynthZeroReleaseDoesNotClick();
   testSynthRetriggerHasNoClick();
   testGlidePortamentoAndVelocityGate();
   testSynthModCard();
@@ -5393,6 +5515,7 @@ int main() {
   testNoVelocitySensitivity();
   testMonoNoteReturnsToStillHeldKey();
   testMonoLegatoRetunePreservesEnvelope();
+  testMonoStolenSoundFontNoteFadesSmoothly();
   testEqualizerProcessing();
   testNativeEqualizerEditsPreserveOtherEffects();
   testNativeReverbEditsPreserveOtherEffects();

@@ -118,7 +118,7 @@ final class BronzeSynthCatalog {
         } catch (Exception error) {
             Log.e("BronzeSynth", "CatSynth bank unavailable, using the fallback preset", error);
             double[] fallback = {0, 1, -12, 0, 0, 1, 0, 0, 0, 1, 12, 0, 0, 18000, 0.22, 0, 0, 0.4,
-                0.008, 25, 0.72, 0.03, 0.011, 0.28, 0.4, 0.24, 0, 4.7, 0.05, 0, 0.035, 0, 1, 1};
+                0.008, 25, 0.72, 0.03, 0.011, 0.28, 0.4, 0.24, 0, 6.38, 0.05, 0, 0.035, 0, 1, 1};
             return new BronzeSynthCatalog(1, new Preset[]{new Preset("Sine moog", 3, 15000, fallback)},
                 new String[]{"Verde"}, new int[]{0xff66d88c}, new Control[0], new Section[0]);
         }

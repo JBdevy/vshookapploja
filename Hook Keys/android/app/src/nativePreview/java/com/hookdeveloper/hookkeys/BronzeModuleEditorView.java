@@ -808,12 +808,12 @@ final class BronzeModuleEditorView extends View {
             pedal.enabled = available;
             // Long press: the pedal volume (-40..+12 dB) in the knob panel.
             pedal.hold = () -> BronzeKnobFocus.show(getContext(), "Pedal Noise", GREEN, new BronzeKnobFocus.Source() {
-                private double db() { return deck.page(module, "performance").optDouble("pedalNoiseDb", 0); }
+                private double db() { return deck.page(module, "performance").optDouble("pedalNoiseDb", BronzeModuleSettings.PEDAL_NOISE_DEFAULT_DB); }
                 @Override public double value() { return (db() + 40) / 52; }
                 @Override public String text() { return String.format(java.util.Locale.US, "%+.0f dB", db()); }
                 @Override public void set(double normalized) {
                     long db = Math.round(-40 + clamp01(normalized) * 52);
-                    edit("performance", v -> { if (db == 0) v.remove("pedalNoiseDb"); else v.put("pedalNoiseDb", db); });
+                    edit("performance", v -> { if (db == BronzeModuleSettings.PEDAL_NOISE_DEFAULT_DB) v.remove("pedalNoiseDb"); else v.put("pedalNoiseDb", db); });
                 }
             });
             l += pedalWidth + spacing;

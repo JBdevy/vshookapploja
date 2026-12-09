@@ -658,11 +658,11 @@ final class BronzeDeck {
 
     void toggleOscillator(int index) {
         if (index < 0 || index > 2) return;
-        if (applySynth(synth, synthHold, synthOptions ^ (1 << index), "Não foi possível ajustar o synth.")) changed();
+        if (applySynth(synth, synthHold, synthOptions ^ (1 << index), "Não foi possível ajustar o synth.")) { storeActiveSynth(); changed(); }
     }
 
     void toggleGlideAuto() {
-        if (applySynth(synth, synthHold, synthOptions ^ 8, "Não foi possível ajustar o synth.")) changed();
+        if (applySynth(synth, synthHold, synthOptions ^ 8, "Não foi possível ajustar o synth.")) { storeActiveSynth(); changed(); }
     }
 
     private JSONObject factorySynthPreset(int index) {
@@ -719,7 +719,7 @@ final class BronzeDeck {
         double[] next = synth.clone();
         next[index] = synthCatalog.controls[index].quantize(value);
         if (next[index] == synth[index]) return;
-        if (applySynth(next, synthHold, "Não foi possível ajustar o synth.")) changed();
+        if (applySynth(next, synthHold, "Não foi possível ajustar o synth.")) { storeActiveSynth(); changed(); }
     }
 
     void recallSynthPreset(int index) {
@@ -745,23 +745,30 @@ final class BronzeDeck {
         changed();
     }
 
-    void saveSynthPreset(int index, String name, int color, boolean copyCurrentSound) {
+    /** O editor do preset só muda nome e cor; o som se grava sozinho (storeActiveSynth). */
+    void renameSynthPreset(int index, String name, int color) {
         if (index < 0 || index >= 16) return;
         JSONObject preset = BronzeModuleSettings.copy(synthPresets[index]);
         String clean = name == null ? "" : name.replace("\0", "").trim();
         if (clean.length() > 120) clean = clean.substring(0, 120);
         try {
             preset.put("name", clean.isEmpty() ? synthPresetName(index) : clean).put("color", clamp(color, 0, 7));
-            if (index == activeSynth() || copyCurrentSound) {
-                preset.put("sound", synthSound(synth, synthHold, synthOptions)).put("envelope", synthEnvelope(null, synth, synthHold));
-                activeSynthPreset = index;
-            }
         } catch (org.json.JSONException error) { return; }
         synthPresets[index] = preset;
         changed();
     }
 
-    boolean synthPresetHasSound(int index) { return presetPatch(synthPresets[index]) != null; }
+    /** Cada ajuste do Bronze Synth fica no preset selecionado, sem botão de salvar. */
+    private void storeActiveSynth() {
+        int index = activeSynth();
+        if (index < 0 || index >= 16) return;
+        JSONObject preset = BronzeModuleSettings.copy(synthPresets[index]);
+        try {
+            if (presetPatch(preset) == null && preset.optString("name", "Empty").equals("Empty")) preset.put("name", synthPresetName(index));
+            preset.put("sound", synthSound(synth, synthHold, synthOptions)).put("envelope", synthEnvelope(null, synth, synthHold));
+        } catch (org.json.JSONException error) { return; }
+        synthPresets[index] = preset;
+    }
 
     // MARK: editor pages
 
@@ -881,6 +888,7 @@ final class BronzeDeck {
             synth[20] = sustain <= -60 ? 0 : Math.pow(10, sustain / 20);
             synth[21] = value.optDouble("releaseMs", synth[21] * 1000) / 1000;
             synthHold = value.optDouble("holdMs", synthHold);
+            storeActiveSynth();
         }
         put(index, key, value);
         if (key.equals("performance")) { readPerformance(index, value); mono = value.optBoolean("dualMono", mono); }

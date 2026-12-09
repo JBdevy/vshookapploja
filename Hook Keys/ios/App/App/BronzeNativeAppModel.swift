@@ -841,8 +841,14 @@ final class BronzeNativeAppModel: ObservableObject {
         return soundFontsByKey[key]
     }
 
+    /// Only the six instrument modules hold a sound font; Organ (6) and the
+    /// Bronze Synth (7) have none, so their index must not reach the array.
+    func soundFont(forModule index: Int) -> UserSoundFont? {
+        moduleSoundFonts.indices.contains(index) ? moduleSoundFonts[index] : nil
+    }
+
     func catalogSound(forModule index: Int) -> BronzeCatalogSound? {
-        guard let key = moduleSoundFonts[index]?.id, let soundID = catalogIDsByFontKey[key] else { return nil }
+        guard let key = soundFont(forModule: index)?.id, let soundID = catalogIDsByFontKey[key] else { return nil }
         return account.sound(withID: soundID)
     }
 
@@ -1050,7 +1056,7 @@ final class BronzeNativeAppModel: ObservableObject {
             controlError = "Não foi possível ajustar o envelope."
             return
         }
-        if moduleIndex == 7 { synth.apply(envelope) }
+        if moduleIndex == 7 { synth.apply(envelope); if !isApplyingSnapshot { workspace.storeActiveSynth(synth) } }
         moduleEnvelopes[moduleIndex] = envelope
     }
 
@@ -1221,6 +1227,7 @@ final class BronzeNativeAppModel: ObservableObject {
             return false
         }
         synth = next
+        workspace.storeActiveSynth(next)
         moduleEnvelopes[7] = next.envelope
         scheduleSessionSave()
         return true
@@ -1313,7 +1320,7 @@ final class BronzeNativeAppModel: ObservableObject {
         do { try value.validate() } catch { return }
         refreshPedalNoiseFonts()
         guard Self.sendPerformance(value, moduleIndex: moduleIndex,
-                pedalNoise: BronzePedalNoise.allows(fontKey: moduleSoundFonts[moduleIndex]?.id), engine: engine),
+                pedalNoise: BronzePedalNoise.allows(fontKey: soundFont(forModule: moduleIndex)?.id), engine: engine),
               Self.sendPerformanceGlide(value, envelope: moduleEnvelopes[moduleIndex], moduleIndex: moduleIndex,
                 tempo: tempo, engine: engine) else {
             controlError = "Não foi possível ajustar a configuração do módulo."
@@ -1799,9 +1806,9 @@ final class BronzeNativeAppModel: ObservableObject {
         }
     }
 
-    func saveSynthPreset(_ index: Int, name: String, color: Int, copyCurrentSound: Bool = false) {
+    func renameSynthPreset(_ index: Int, name: String, color: Int) {
         guard persistenceAvailable, !isApplyingSnapshot else { return }
-        workspace.saveSynthPreset(at: index, name: name, color: color, currentSound: synth, copyCurrentSound: copyCurrentSound)
+        workspace.renameSynthPreset(at: index, name: name, color: color)
         saveSessionNow()
     }
 

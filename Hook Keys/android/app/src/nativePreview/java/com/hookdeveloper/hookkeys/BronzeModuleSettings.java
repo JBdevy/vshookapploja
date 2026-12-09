@@ -19,6 +19,8 @@ final class BronzeModuleSettings {
     static final String[] KEYS = {"envelope", "equalizer", "reverb", "delay", "soundEffects", "pulse", "arpeggiator", "performance", "tone"};
     static final String[] REVERB_NAMES = {"Room 1", "Room 2", "Hall 1", "Hall 2"};
     static final String[] DELAY_DIVISIONS = {"1/1", "1/2", "1/4", "1/8", "1/16", "1/8 D", "1/8 T"};
+    /** Pedal Noise level while the module keeps no volume of its own. */
+    static final double PEDAL_NOISE_DEFAULT_DB = -22;
     static final double[] DELAY_MULTIPLIERS = {4, 2, 1, 0.5, 0.25, 0.75, 1.0 / 3};
     static final String[] PULSE_DIVISIONS = {"1/4", "1/8", "1/16", "1/32", "1/4 T", "1/8 T", "1/16 T", "1/32 T"};
     static final double[] PULSE_MULTIPLIERS = {1, 0.5, 0.25, 0.125, 2.0 / 3, 1.0 / 3, 1.0 / 6, 1.0 / 12};
@@ -460,7 +462,7 @@ final class BronzeModuleSettings {
         boolean pedal = index < 6 && p.optBoolean("pedalNoise") && pedalNoiseAllowed.test(index);
         float[] velocity = {curve[0], curve[1], curve[2], curve[3], curve[4], p.optInt("velocityIgnoreAbove", 127), p.optInt("velocityCeiling", 127),
             inputs[0], inputs[1], inputs[2], inputs[3], inputs[4], pedal ? 1 : 0,
-            (float) Math.max(0, Math.min(72, Math.round(p.optDouble("pedalNoiseDb", 0)) + 60))};
+            (float) Math.max(0, Math.min(72, Math.round(p.optDouble("pedalNoiseDb", PEDAL_NOISE_DEFAULT_DB)) + 60))};
         if (!BronzeEngine.nativeConfigurePerformance(index, routing, velocity, p.optBoolean("sustain", true),
             p.optBoolean("modulation", true), p.optBoolean("noSens"), p.optBoolean("dualMono"))) return false;
         // The organ's modulation is sent on its own; the synth routes the wheel itself.
