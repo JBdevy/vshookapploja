@@ -461,7 +461,7 @@
       },
       "envelope": {
         "attackMs": 0,
-        "releaseMs": 140,
+        "releaseMs": 60,
         "sustainDb": 0,
         "holdMs": 15000,
         "decayMs": 25000
@@ -636,7 +636,7 @@
       "noVelocitySensitivity": true,
       "decayMs": 25000,
       "attackMs": 0,
-      "releaseMs": 140,
+      "releaseMs": 60,
       "voiceMode": "poly",
       "glideMs": 0,
       "glideSync": false,
@@ -830,6 +830,192 @@
         "fastHz": 7.75,
         "rampSeconds": 1.2,
         "depth": 1.0
+      }
+    }
+  },
+  "synth": {
+    "apple": {
+      "envelope": {
+        "attackMs": 8,
+        "releaseMs": 29.999999999999996,
+        "sustainDb": -2.8533500713746314,
+        "holdMs": 15000,
+        "decayMs": 25000
+      },
+      "equalizer": {
+        "enabled": false,
+        "bands": [
+          {
+            "cutStages": 1,
+            "quality": 0.7071,
+            "type": 1,
+            "frequency": 80,
+            "gain": 0
+          },
+          {
+            "cutStages": 1,
+            "quality": 0.7071,
+            "type": 2,
+            "frequency": 250,
+            "gain": 0
+          },
+          {
+            "cutStages": 1,
+            "quality": 0.7071,
+            "type": 2,
+            "frequency": 1000,
+            "gain": 0
+          },
+          {
+            "cutStages": 1,
+            "quality": 0.7071,
+            "type": 2,
+            "frequency": 4000,
+            "gain": 0
+          },
+          {
+            "cutStages": 1,
+            "quality": 0.7071,
+            "type": 3,
+            "frequency": 12000,
+            "gain": 0
+          }
+        ]
+      },
+      "reverb": {
+        "decays": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "enabled": false,
+        "mixes": [
+          0.5,
+          0.5,
+          0.5,
+          0.5
+        ],
+        "impulse": 0
+      },
+      "delay": {
+        "mix": 0.25,
+        "division": 2,
+        "enabled": false,
+        "milliseconds": 500,
+        "feedback": 0.35,
+        "sync": false
+      },
+      "soundEffects": {
+        "chorus": {
+          "enabled": false,
+          "values": [
+            0.6,
+            0.5,
+            0.35
+          ],
+          "vinylEnabled": true
+        },
+        "vibes": {
+          "enabled": false,
+          "values": [
+            1,
+            0.25,
+            -24
+          ],
+          "vinylEnabled": false
+        },
+        "compressor": {
+          "enabled": false,
+          "values": [
+            -18,
+            4,
+            10,
+            160,
+            0,
+            1
+          ],
+          "vinylEnabled": true
+        }
+      },
+      "pulse": {
+        "rateMs": 125,
+        "length": 16,
+        "depth": 1,
+        "division": 2,
+        "steps": 65535,
+        "sync": true,
+        "enabled": false,
+        "gate": 0.5,
+        "attack": 3,
+        "release": 3,
+        "swing": 0
+      },
+      "arpeggiator": {
+        "rateMs": 125,
+        "autoFaderDepthDb": 5,
+        "enabled": false,
+        "division": 2,
+        "mode": 0,
+        "sync": true,
+        "octaves": 1,
+        "gate": 0.72,
+        "autoFaderEnabled": false,
+        "swing": 0,
+        "autoFaderHalf": false
+      },
+      "performance": {
+        "modulationRate": 6.85,
+        "sustain": true,
+        "modulation": true,
+        "octave": 0,
+        "outputCount": 2,
+        "outputStart": 0,
+        "glideVelocityInverted": false,
+        "velocityIgnoreAbove": 127,
+        "glideMs": 0,
+        "glideVelocityGate": false,
+        "input": -1,
+        "velocityCeiling": 127,
+        "modulationMode": 0,
+        "noSens": false,
+        "highNote": 127,
+        "lowNote": 0,
+        "dualMono": false,
+        "portamento": false,
+        "glideVelocityThreshold": 64,
+        "modulationIntensity": 1,
+        "glideSync": false,
+        "polyphony": 64,
+        "mode": 0,
+        "velocityCurve": [
+          0,
+          32,
+          64,
+          96,
+          127
+        ]
+      },
+      "tone": {
+        "envelopeEnabled": false,
+        "enabled": false,
+        "type": 0,
+        "velocity": [
+          127,
+          127,
+          127,
+          127,
+          127
+        ],
+        "values": [
+          20000,
+          0,
+          5,
+          200,
+          1,
+          200,
+          4
+        ]
       }
     }
   }

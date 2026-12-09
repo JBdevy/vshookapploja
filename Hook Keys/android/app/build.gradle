@@ -23,9 +23,6 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:loops'
         }
     }
-    sourceSets {
-        main.assets.srcDir '../../native-engine/assets'
-    }
     externalNativeBuild {
         cmake {
             path file('src/main/cpp/CMakeLists.txt')
@@ -33,10 +30,21 @@ android {
         }
     }
     buildTypes {
+        nativePreview {
+            initWith debug
+            applicationIdSuffix '.nativepreview'
+            matchingFallbacks = ['debug']
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
+    }
+    sourceSets {
+        main.assets.setSrcDirs([])
+        debug.assets.srcDirs 'src/main/assets', '../../native-engine/assets'
+        release.assets.srcDirs 'src/main/assets', '../../native-engine/assets'
+        nativePreview.assets.srcDirs 'src/nativePreview/assets', '../../assets', '../../native-engine/assets', '../../public/assets/fx'
     }
 }
 

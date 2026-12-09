@@ -29,7 +29,8 @@ public:
   NativeEngineRuntime(const NativeEngineRuntime&) = delete;
   NativeEngineRuntime& operator=(const NativeEngineRuntime&) = delete;
 
-  [[nodiscard]] bool loadSoundFont(std::size_t moduleIndex, const char* utf8Path) noexcept;
+  [[nodiscard]] bool loadSoundFont(std::size_t moduleIndex, const char* utf8Path,
+      bool prepareAttacksFirst = false) noexcept;
   // Worker-only, optional warm-up. Does not change a module or evict another
   // bank to make room. Disk parsing never holds the live configuration lock.
   [[nodiscard]] bool preloadSoundFont(const char* utf8Path) noexcept;

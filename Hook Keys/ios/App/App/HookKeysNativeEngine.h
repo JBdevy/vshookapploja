@@ -194,7 +194,7 @@ typedef void (^HKMidiPitchHandler)(NSInteger slot, NSString *deviceId, NSInteger
       velocityGateEnabled:(BOOL)velocityGateEnabled
      velocityGateInverted:(BOOL)velocityGateInverted
         velocityThreshold:(NSInteger)velocityThreshold;
-- (BOOL)configureCatSynth:(NSArray<NSNumber *> *)patch holdMs:(float)holdMs;
+- (BOOL)configureCatSynth:(NSArray<NSNumber *> *)patch holdMs:(float)holdMs options:(NSInteger)options;
 - (BOOL)sendMidiFromSlot:(NSInteger)slot
                   status:(NSInteger)status
                    data1:(NSInteger)data1

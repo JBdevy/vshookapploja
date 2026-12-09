@@ -11,6 +11,7 @@ struct BronzeLibraryUnlockView: View {
     var body: some View {
         BronzeNativeModal(title: "Desbloquear biblioteca", canDismiss: !submitting) {
             VStack(alignment: .leading, spacing: 12) {
+                Text("Use o e-mail e o CPF da sua compra ou cadastro.").foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("E-mail")
                     TextField("E-mail cadastrado", text: $email)
@@ -50,40 +51,58 @@ struct BronzeLibraryUnlockView: View {
 
 struct BronzeNativeCatalogList: View {
     @ObservedObject var model: BronzeNativeAppModel
+    @ObservedObject var account: BronzeNativeAccount
     let moduleIndex: Int
     let sounds: [BronzeCatalogSound]
     let preview: (BronzeCatalogSound) -> Void
+    let purchase: (BronzeCatalogSound) -> Void
     let selected: () -> Void
+
+    private func openSound(_ sound: BronzeCatalogSound, font: BronzeNativeAppModel.UserSoundFont?, locked: Bool) {
+        if locked {
+            purchase(sound)
+        } else {
+            model.clearDownloadHighlight()
+            if let font {
+                selected()
+                model.selectUserSoundFont(font, moduleIndex: moduleIndex, catalogSound: sound)
+            } else {
+                preview(sound)
+            }
+        }
+    }
     var body: some View {
         GeometryReader { geometry in
             let height: CGFloat = geometry.size.height < 300 ? 40 : 46
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
                     ForEach(sounds) { sound in
-                        Button {
-                            model.clearDownloadHighlight()
-                            if let font = model.catalogFont(sound.id) { selected(); model.selectUserSoundFont(font, moduleIndex: moduleIndex, catalogSound: sound) }
-                            else { preview(sound) }
-                        } label: {
+                        let font = model.catalogFont(sound.id)
+                        let locked = !account.canAccess(sound)
+                        Button { openSound(sound, font: font, locked: locked) } label: {
                             VStack(spacing: 4) {
                                 Text(sound.name).font(.bronzeUI(12)).foregroundStyle(.black).lineLimit(2)
-                                if model.catalogDownloadID == sound.id {
+                                if locked {
+                                    Label("Comprar biblioteca", systemImage: "lock.fill").font(.bronzeUI(9)).lineLimit(1)
+                                } else if model.catalogDownloadID == sound.id {
                                     ProgressView(value: model.catalogDownloadProgress.fraction).progressViewStyle(.linear).tint(.white).padding(.horizontal, 8)
                                     Text(model.catalogDownloadInstalling ? "Salvando…" : model.catalogDownloadProgress.fraction.map { "\(Int($0 * 100))%" } ?? "Baixando…").font(.bronzeUI(9))
                                 } else {
-                                    Text(model.catalogDownloadQueued(sound.id) ? "Aguardando" : model.catalogFont(sound.id) == nil ? "Baixar" : "No dispositivo").font(.bronzeUI(9))
-                                        .foregroundStyle(model.catalogFont(sound.id) == nil ? Color.white.opacity(0.7) : Color(bronzeHex: 0x8dffb4))
+                                    Text(model.catalogDownloadQueued(sound.id) ? "Aguardando" : font == nil ? "Baixar" : "No dispositivo")
+                                        .font(.bronzeUI(9)).foregroundStyle(font == nil ? Color.white.opacity(0.7) : Color(bronzeHex: 0x8dffb4))
                                 }
                             }.foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: height)
                                 .modifier(BronzeCatalogSurface(color: Color(bronzeHex: sound.color)))
                                 .modifier(BronzeDownloadCompletionHighlight(active: model.downloadedSoundID == sound.id, color: Color(bronzeHex: sound.color)))
-                                .overlay { if model.catalogFont(sound.id) == model.moduleSoundFonts[moduleIndex] && model.catalogFont(sound.id) != nil { BronzePresetHighlight().allowsHitTesting(false) } }
+                                .overlay {
+                                    if !locked, let font, font.id == model.moduleSoundFonts[moduleIndex]?.id {
+                                        BronzePresetHighlight().allowsHitTesting(false)
+                                    }
+                                }
                         }.buttonStyle(.plain).accessibilityIdentifier("bronze.library.sound.\(sound.id)")
-                            .bronzeTapHold(tap: {
-                                model.clearDownloadHighlight()
-                                if let font = model.catalogFont(sound.id) { selected(); model.selectUserSoundFont(font, moduleIndex: moduleIndex, catalogSound: sound) }
-                                else { preview(sound) }
-                            }, hold: { preview(sound) })
+                            .bronzeTapHold(tap: { openSound(sound, font: font, locked: locked) },
+                                           hold: { if locked { purchase(sound) } else { preview(sound) } })
+                            .disabled(locked && account.storeOperationInProgress)
                     }
                 }
                 if sounds.isEmpty { Text("Nenhum timbre nesta categoria.").foregroundStyle(.secondary).padding(20) }
@@ -96,13 +115,17 @@ private struct BronzeDownloadCompletionHighlight: ViewModifier {
     let active: Bool
     let color: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    func body(content: Content) -> some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !active || reduceMotion)) { context in
-            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.82) / 0.82
-            let pulse = !active ? 0 : reduceMotion ? 0.6 : (1 - cos(phase * .pi * 2)) / 2
-            content.brightness(pulse * 0.18)
-                .overlay(BronzeTheme.buttonShape.stroke(.white.opacity(active ? 0.3 + pulse * 0.7 : 0), lineWidth: 1 + pulse).allowsHitTesting(false))
-                .shadow(color: active ? color.opacity(0.6) : .clear, radius: 2 + pulse * 5)
+    @ViewBuilder func body(content: Content) -> some View {
+        if active {
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
+                let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.82) / 0.82
+                let pulse = reduceMotion ? 0.6 : (1 - cos(phase * .pi * 2)) / 2
+                content.brightness(pulse * 0.18)
+                    .overlay(BronzeTheme.buttonShape.stroke(.white.opacity(0.3 + pulse * 0.7), lineWidth: 1 + pulse).allowsHitTesting(false))
+                    .shadow(color: color.opacity(0.6), radius: 2 + pulse * 5)
+            }
+        } else {
+            content
         }
     }
 }

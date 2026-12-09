@@ -6,6 +6,7 @@
 #include <jni.h>
 
 #include <algorithm>
+#include <initializer_list>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -18,6 +19,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -145,13 +147,13 @@ public:
         activeRuntime_.load(std::memory_order_acquire) != nullptr;
   }
 
-  bool loadSoundFont(std::size_t moduleIndex, const char* path) noexcept {
+  bool loadSoundFont(std::size_t moduleIndex, const char* path, bool prepareAttacksFirst = false) noexcept {
     std::shared_ptr<hook_keys::NativeEngineRuntime> engine;
     {
       std::scoped_lock lock(controlMutex_);
       engine = runtime_;
     }
-    return engine != nullptr && engine->loadSoundFont(moduleIndex, path);
+    return engine != nullptr && engine->loadSoundFont(moduleIndex, path, prepareAttacksFirst);
   }
 
   bool loadOrganVoice(std::size_t drawbarIndex, const char* path) noexcept {
@@ -170,6 +172,81 @@ public:
       engine = runtime_;
     }
     return engine != nullptr && engine->loadPadBank(bankIndex, path);
+  }
+
+  // Effects: decoded once off the audio thread at the stream's rate (decodeEffectFile on iOS).
+  bool loadEffect(int bankIndex, int itemIndex, const std::string& path) noexcept {
+    std::shared_ptr<hook_keys::NativeEngineRuntime> engine;
+    double rate = 0.0;
+    {
+      std::scoped_lock lock(controlMutex_);
+      engine = runtime_;
+      rate = sampleRate_;
+    }
+    if (!engine || rate <= 0.0 || path.empty() || bankIndex < 0 || bankIndex >= 8 || itemIndex < 0 || itemIndex >= 12) return false;
+    auto decoder = openAndroidTrack(path, rate);
+    if (!decoder) return false;
+    const auto expected = decoder->frameCount();
+    if (expected == 0 || expected > static_cast<std::uint64_t>(rate * 60.0 * 20.0)) return false;
+    std::vector<float> stereo;
+    // The duration is an estimate: leave room for a little more audio.
+    const auto capacity = static_cast<std::size_t>(expected) + static_cast<std::size_t>(rate);
+    try { stereo.assign(capacity * 2, 0.0f); } catch (...) { return false; }
+    std::size_t decoded = 0;
+    while (decoded < capacity) {
+      const auto count = decoder->read(stereo.data() + decoded * 2, capacity - decoded);
+      if (count == 0) break;
+      decoded += count;
+    }
+    if (decoded == 0) return false;
+    return engine->loadEffectSample(static_cast<std::size_t>(bankIndex * 12 + itemIndex), stereo.data(), decoded, rate);
+  }
+
+  bool triggerEffect(int bankIndex, int itemIndex, bool enabled, float gainDb) noexcept {
+    auto* runtime = activeRuntime_.load(std::memory_order_acquire);
+    if (runtime == nullptr || bankIndex < 0 || bankIndex >= 8 || itemIndex < 0 || itemIndex >= 12) return false;
+    return runtime->triggerEffectSample(static_cast<std::size_t>(bankIndex * 12 + itemIndex), enabled, gainDb);
+  }
+
+  bool setEffectGain(int bankIndex, int itemIndex, float gainDb) noexcept {
+    auto* runtime = activeRuntime_.load(std::memory_order_acquire);
+    if (runtime == nullptr || bankIndex < 0 || bankIndex >= 8 || itemIndex < 0 || itemIndex >= 12) return false;
+    return runtime->setEffectSampleGain(static_cast<std::size_t>(bankIndex * 12 + itemIndex), gainDb);
+  }
+
+  bool setEffectOutput(float db, bool enabled, int channelStart, int channelCount) noexcept {
+    auto* runtime = activeRuntime_.load(std::memory_order_acquire);
+    if (runtime == nullptr) return false;
+    runtime->setEffectOutput(db, enabled, static_cast<std::uint8_t>(std::clamp(channelStart, 0, 31)), channelCount == 1 ? 1 : 2);
+    return true;
+  }
+
+  std::array<bool, 96> effectActivity() noexcept {
+    std::array<bool, 96> result{};
+    if (auto* runtime = activeRuntime_.load(std::memory_order_acquire)) {
+      for (std::size_t index = 0; index < result.size(); ++index) result[index] = runtime->effectIsActive(index);
+    }
+    return result;
+  }
+
+  // Channel 10 notes learned for Pads (kind 1) and FX (kind 2); kind 0 clears every mapping first.
+  void setPerformanceMapping(int note, int kind, int bankIndex, int itemIndex, int mode, float gainDb) noexcept {
+    auto* runtime = activeRuntime_.load(std::memory_order_acquire);
+    if (runtime == nullptr) return;
+    if (kind == 0) { runtime->clearPerformanceMappings(); return; }
+    runtime->setPerformanceMapping(static_cast<std::uint8_t>(std::clamp(note, 0, 127)), static_cast<std::uint8_t>(std::clamp(kind, 0, 2)),
+        static_cast<std::uint8_t>(std::clamp(bankIndex, 0, 7)), static_cast<std::uint8_t>(std::clamp(itemIndex, 0, 11)),
+        static_cast<std::uint8_t>(std::clamp(mode, 0, 2)), gainDb);
+  }
+
+  std::array<float, 2> consumeEffectPeaks() noexcept {
+    std::shared_ptr<hook_keys::NativeEngineRuntime> runtime;
+    {
+      std::unique_lock lock(controlMutex_, std::try_to_lock);
+      if (!lock.owns_lock()) return {};
+      runtime = runtime_;
+    }
+    return runtime ? runtime->consumeEffectPeaks() : std::array<float, 2>{};
   }
 
   bool setPadNote(int bankIndex, int note, bool enabled, int velocity) noexcept {
@@ -195,6 +272,17 @@ public:
     if (auto* runtime = activeRuntime_.load(std::memory_order_acquire)) {
       runtime->setOrganDrawbarPosition(drawbarIndex, position);
     }
+  }
+
+  bool setOrganRotary(int speed, float slowHz, float fastHz, float rampSeconds, float depth) noexcept {
+    auto* runtime = activeRuntime_.load(std::memory_order_acquire);
+    return runtime != nullptr && runtime->setOrganRotaryParameters(
+        static_cast<std::uint8_t>(std::clamp(speed, 0, 2)), slowHz, fastHz, rampSeconds, depth);
+  }
+
+  bool setOrganCabinet(bool enabled) noexcept {
+    auto* runtime = activeRuntime_.load(std::memory_order_acquire);
+    return runtime != nullptr && runtime->setOrganCabinetEnabled(enabled);
   }
 
   bool cloneSoundFont(std::size_t sourceModuleIndex, std::size_t targetModuleIndex) noexcept {
@@ -421,6 +509,17 @@ public:
     return runtime->setModuleConfig(moduleIndex, config);
   }
 
+  // The native Android host configures each editor page directly, through
+  // the same runtime calls the iOS bridge uses.
+  hook_keys::NativeEngineRuntime* activeRuntime() noexcept {
+    return activeRuntime_.load(std::memory_order_acquire);
+  }
+
+  bool setModuleEnabledMask(std::uint8_t mask) noexcept {
+    auto* runtime = activeRuntime_.load(std::memory_order_acquire);
+    return runtime != nullptr && runtime->setModuleEnabledMask(mask);
+  }
+
   bool setModuleGain(std::size_t moduleIndex, float db) noexcept {
     auto* runtime = activeRuntime_.load(std::memory_order_acquire);
     return runtime != nullptr && runtime->setModuleGainDb(moduleIndex, db);
@@ -551,6 +650,17 @@ public:
   bool commitPresetTransition() noexcept {
     auto* runtime = activeRuntime_.load(std::memory_order_acquire);
     return runtime != nullptr && runtime->commitPresetTransition();
+  }
+
+  // Native host: the whole snapshot, every reverb and delay included, is sent
+  // before commit, so the fresh layer starts from the current config.
+  bool beginNativePresetTransition() noexcept {
+    auto* runtime = activeRuntime_.load(std::memory_order_acquire);
+    return runtime != nullptr && runtime->beginPresetTransition(true, true);
+  }
+
+  void cancelPresetTransition() noexcept {
+    if (auto* runtime = activeRuntime_.load(std::memory_order_acquire)) runtime->cancelPresetTransition();
   }
 
   void setLiteMode(bool enabled) noexcept {
@@ -773,13 +883,13 @@ std::array<Value, Size> javaArray(
 } // namespace
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeStart(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeStart(
     JNIEnv*, jclass, jint bufferFrames, jint sampleRate) {
   return gEngine.start(bufferFrames, AAUDIO_UNSPECIFIED, 2, sampleRate) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeRestart(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeRestart(
     JNIEnv*, jclass, jint bufferFrames, jint deviceId, jint channels, jint sampleRate,
     jboolean preserveRuntime) {
   const bool preserve = preserveRuntime == JNI_TRUE;
@@ -790,39 +900,39 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeRestart(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeStop(JNIEnv*, jclass) {
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeStop(JNIEnv*, jclass) {
   gEngine.stop();
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetMidiInputEnabled(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetMidiInputEnabled(
     JNIEnv*, jclass, jboolean enabled) {
   gEngine.setMidiInputEnabled(enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeAudioDiagnostics(JNIEnv* env, jclass) {
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeAudioDiagnostics(JNIEnv* env, jclass) {
   return env->NewStringUTF(gEngine.diagnostics().c_str());
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeAudioOutputReady(JNIEnv*, jclass) {
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeAudioOutputReady(JNIEnv*, jclass) {
   return gEngine.audioOutputReady() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jdouble JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeLoadTrack(JNIEnv* env, jclass, jint id, jstring path) {
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeLoadTrack(JNIEnv* env, jclass, jint id, jstring path) {
   return gEngine.loadTrack(id, javaString(env, path));
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeControlTrack(JNIEnv* env, jclass, jint id,
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeControlTrack(JNIEnv* env, jclass, jint id,
     jstring action, jdouble seconds, jboolean flag, jfloat rate, jboolean sync) {
   return gEngine.controlTrack(id, javaString(env, action), seconds, flag, rate, sync);
 }
 
 extern "C" JNIEXPORT jdoubleArray JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeTrackStatus(JNIEnv* env, jclass) {
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeTrackStatus(JNIEnv* env, jclass) {
   const auto status = gEngine.trackStatus();
   const auto result = env->NewDoubleArray(status.size());
   if (result) env->SetDoubleArrayRegion(result, 0, status.size(), status.data());
@@ -830,25 +940,26 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeTrackStatus(JNIEnv* e
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetTrackOutput(JNIEnv*, jclass,
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetTrackOutput(JNIEnv*, jclass,
     jint start, jint count, jfloat db, jboolean enabled) {
   return gEngine.setTrackOutput(start, count, db, enabled);
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeOutputChannels(JNIEnv*, jclass) {
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeOutputChannels(JNIEnv*, jclass) {
   return gEngine.outputChannels();
 }
 
 extern "C" JNIEXPORT jfloatArray JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeModuleMeterLevels(JNIEnv* env, jclass) {
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeModuleMeterLevels(JNIEnv* env, jclass) {
   const auto peaks = gEngine.consumeModulePeaks();
   const auto master = gEngine.consumeMasterPeaks();
   const auto tracks = gEngine.consumeTrackPeaks();
   const auto click = gEngine.consumeMetronomePeaks();
   const auto pads = gEngine.consumePadPeaks();
+  const auto effects = gEngine.consumeEffectPeaks();
   auto result = env->NewFloatArray(static_cast<jsize>(
-      peaks.size() + master.size() + tracks.size() + click.size() + pads.size()));
+      peaks.size() + master.size() + tracks.size() + click.size() + pads.size() + effects.size()));
   if (result) {
     env->SetFloatArrayRegion(result, 0, static_cast<jsize>(peaks.size()), peaks.data());
     env->SetFloatArrayRegion(result, static_cast<jsize>(peaks.size()),
@@ -860,12 +971,15 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeModuleMeterLevels(JNI
     env->SetFloatArrayRegion(result,
         static_cast<jsize>(peaks.size() + master.size() + tracks.size() + click.size()),
         static_cast<jsize>(pads.size()), pads.data());
+    env->SetFloatArrayRegion(result,
+        static_cast<jsize>(peaks.size() + master.size() + tracks.size() + click.size() + pads.size()),
+        static_cast<jsize>(effects.size()), effects.data());
   }
   return result;
 }
 
 extern "C" JNIEXPORT jfloatArray JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeEqSpectrum(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeEqSpectrum(
     JNIEnv* env, jclass, jint moduleIndex) {
   const auto levels = gEngine.readEqSpectrum(moduleIndex);
   if (!levels) return env->NewFloatArray(0);
@@ -876,7 +990,7 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeEqSpectrum(
 }
 
 extern "C" JNIEXPORT jfloatArray JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeModuleAnalysis(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeModuleAnalysis(
     JNIEnv* env, jclass, jint moduleIndex) {
   const auto analysis = gEngine.consumeModuleAnalysis(static_cast<std::size_t>(moduleIndex));
   auto result = env->NewFloatArray(static_cast<jsize>(analysis.size()));
@@ -886,14 +1000,14 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeModuleAnalysis(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeLoadSoundFont(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeLoadSoundFont(
     JNIEnv* environment, jclass, jint moduleIndex, jstring path) {
   const auto nativePath = javaString(environment, path);
   return gEngine.loadSoundFont(static_cast<std::size_t>(moduleIndex), nativePath.c_str()) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeLoadOrganVoice(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeLoadOrganVoice(
     JNIEnv* environment, jclass, jint drawbarIndex, jstring path) {
   const auto nativePath = javaString(environment, path);
   return gEngine.loadOrganVoice(static_cast<std::size_t>(drawbarIndex), nativePath.c_str())
@@ -901,20 +1015,20 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeLoadOrganVoice(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeLoadPadBank(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeLoadPadBank(
     JNIEnv* environment, jclass, jint bankIndex, jstring path) {
   const auto nativePath = javaString(environment, path);
   return gEngine.loadPadBank(static_cast<std::size_t>(bankIndex), nativePath.c_str()) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetPadNote(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetPadNote(
     JNIEnv*, jclass, jint bankIndex, jint note, jboolean enabled, jint velocity) {
   return gEngine.setPadNote(bankIndex, note, enabled == JNI_TRUE, velocity) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetPadOutput(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetPadOutput(
     JNIEnv*, jclass, jfloat db, jboolean enabled, jint channelStart, jint channelCount,
     jfloat lowCutHz, jfloat highCutHz) {
   return gEngine.setPadOutput(
@@ -923,7 +1037,7 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetPadOutput(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetOrganDrawbarPosition(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetOrganDrawbarPosition(
     JNIEnv*, jclass, jint drawbarIndex, jint position) {
   gEngine.setOrganDrawbarPosition(
       static_cast<std::size_t>(drawbarIndex),
@@ -931,7 +1045,18 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetOrganDrawbarPositi
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeCloneSoundFont(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetOrganRotary(
+    JNIEnv*, jclass, jint speed, jfloat slowHz, jfloat fastHz, jfloat rampSeconds, jfloat depth) {
+  return gEngine.setOrganRotary(speed, slowHz, fastHz, rampSeconds, depth) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetOrganCabinet(JNIEnv*, jclass, jboolean enabled) {
+  return gEngine.setOrganCabinet(enabled == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeCloneSoundFont(
     JNIEnv*, jclass, jint sourceModuleIndex, jint targetModuleIndex) {
   return gEngine.cloneSoundFont(
       static_cast<std::size_t>(sourceModuleIndex), static_cast<std::size_t>(targetModuleIndex))
@@ -939,13 +1064,13 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeCloneSoundFont(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeUnloadSoundFont(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeUnloadSoundFont(
     JNIEnv*, jclass, jint moduleIndex) {
   gEngine.unloadSoundFont(static_cast<std::size_t>(moduleIndex));
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSendMidi(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSendMidi(
     JNIEnv*, jclass, jint slot, jint status, jint data1, jint data2, jlong timestamp) {
   return gEngine.sendMidi(
              static_cast<std::uint8_t>(slot),
@@ -958,7 +1083,7 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSendMidi(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureModule(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModule(
     JNIEnv*,
     jclass,
     jint moduleIndex,
@@ -1019,14 +1144,14 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureModule(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetModuleGain(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetModuleGain(
     JNIEnv*, jclass, jint moduleIndex, jfloat db) {
   return gEngine.setModuleGain(static_cast<std::size_t>(moduleIndex), db)
       ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureTranceGate(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureTranceGate(
     JNIEnv*, jclass, jint moduleIndex, jboolean enabled, jint steps, jint length,
     jfloat beatMultiplier, jfloat measureBeats, jfloat gate, jfloat depth, jfloat attackMs, jfloat releaseMs, jfloat swing) {
   return gEngine.configureTranceGate(static_cast<std::size_t>(moduleIndex), enabled == JNI_TRUE,
@@ -1034,22 +1159,72 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureTranceGate(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeBeginPresetTransition(JNIEnv*, jclass) {
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeBeginPresetTransition(JNIEnv*, jclass) {
   return gEngine.beginPresetTransition() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeCommitPresetTransition(JNIEnv*, jclass) {
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeCommitPresetTransition(JNIEnv*, jclass) {
   return gEngine.commitPresetTransition() ? JNI_TRUE : JNI_FALSE;
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeBeginNativePresetTransition(JNIEnv*, jclass) {
+  return gEngine.beginNativePresetTransition() ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT void JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetCompatibilityMode(JNIEnv*, jclass, jboolean enabled) {
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeCancelPresetTransition(JNIEnv*, jclass) {
+  gEngine.cancelPresetTransition();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeLoadEffect(
+    JNIEnv* env, jclass, jint bankIndex, jint itemIndex, jstring path) {
+  return gEngine.loadEffect(bankIndex, itemIndex, javaString(env, path)) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeTriggerEffect(
+    JNIEnv*, jclass, jint bankIndex, jint itemIndex, jboolean enabled, jfloat gainDb) {
+  return gEngine.triggerEffect(bankIndex, itemIndex, enabled == JNI_TRUE, gainDb) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetEffectGain(
+    JNIEnv*, jclass, jint bankIndex, jint itemIndex, jfloat gainDb) {
+  return gEngine.setEffectGain(bankIndex, itemIndex, gainDb) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetEffectOutput(
+    JNIEnv*, jclass, jfloat db, jboolean enabled, jint channelStart, jint channelCount) {
+  return gEngine.setEffectOutput(db, enabled == JNI_TRUE, channelStart, channelCount) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jbooleanArray JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeEffectActivity(JNIEnv* env, jclass) {
+  const auto activity = gEngine.effectActivity();
+  std::array<jboolean, 96> values{};
+  for (std::size_t index = 0; index < values.size(); ++index) values[index] = activity[index] ? JNI_TRUE : JNI_FALSE;
+  auto result = env->NewBooleanArray(static_cast<jsize>(values.size()));
+  if (result) env->SetBooleanArrayRegion(result, 0, static_cast<jsize>(values.size()), values.data());
+  return result;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetPerformanceMapping(
+    JNIEnv*, jclass, jint note, jint kind, jint bankIndex, jint itemIndex, jint mode, jfloat gainDb) {
+  gEngine.setPerformanceMapping(note, kind, bankIndex, itemIndex, mode, gainDb);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetCompatibilityMode(JNIEnv*, jclass, jboolean enabled) {
   gEngine.setCompatibilityMode(enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetPresetBankSounds(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetPresetBankSounds(
     JNIEnv* env, jclass, jobjectArray names, jboolean organ) {
   std::vector<std::string> paths;
   for (jsize i = 0; i < env->GetArrayLength(names); ++i) {
@@ -1061,17 +1236,17 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetPresetBankSounds(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetLiteMode(JNIEnv*, jclass, jboolean enabled) {
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetLiteMode(JNIEnv*, jclass, jboolean enabled) {
   gEngine.setLiteMode(enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetSeamlessPresetSwitching(JNIEnv*, jclass, jboolean enabled) {
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetSeamlessPresetSwitching(JNIEnv*, jclass, jboolean enabled) {
   gEngine.setSeamlessPresetSwitching(enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureModuleEffects(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModuleEffects(
     JNIEnv* environment,
     jclass,
     jint moduleIndex,
@@ -1148,7 +1323,7 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureModuleEffect
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureModuleEnvelope(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModuleEnvelope(
     JNIEnv*, jclass, jint moduleIndex, jfloat attackMs, jfloat holdMs,
     jfloat decayMs, jfloat releaseMs, jfloat glideMs, jfloat sustainDb) {
   return gEngine.configureModuleEnvelope(
@@ -1159,7 +1334,7 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureModuleEnvelo
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureVelocityLimits(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureVelocityLimits(
     JNIEnv*, jclass, jint moduleIndex, jint ignoreAbove, jint ceiling,
     jint oscillator1Limit, jint oscillator2Limit, jint oscillator3Limit) {
   if (moduleIndex < 0) return JNI_FALSE;
@@ -1169,7 +1344,7 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureVelocityLimi
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureGlide(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureGlide(
     JNIEnv*, jclass, jint moduleIndex, jboolean portamento, jboolean velocityGateEnabled,
     jboolean velocityGateInverted, jint velocityThreshold) {
   if (moduleIndex < 0) return JNI_FALSE;
@@ -1182,7 +1357,7 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureGlide(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureModuleModulation(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModuleModulation(
     JNIEnv*, jclass, jint moduleIndex, jint mode, jfloat rateHz, jfloat intensity) {
   return gEngine.configureModuleModulation(
              static_cast<std::size_t>(moduleIndex),
@@ -1192,7 +1367,7 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureModuleModula
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureSynth(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureSynth(
     JNIEnv* env, jclass, jfloatArray patch, jfloat holdMs) {
   hook_keys::CatSynthSettings config;
   if (!patch || env->GetArrayLength(patch) != static_cast<jsize>(config.patch.size())) return JNI_FALSE;
@@ -1203,23 +1378,35 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureSynth(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetTempo(JNIEnv*, jclass, jfloat bpm) {
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureSynthOptions(
+    JNIEnv* env, jclass, jfloatArray patch, jfloat holdMs, jint options) {
+  hook_keys::CatSynthSettings config;
+  if (!patch || env->GetArrayLength(patch) != static_cast<jsize>(config.patch.size())) return JNI_FALSE;
+  env->GetFloatArrayRegion(patch, 0, static_cast<jsize>(config.patch.size()), config.patch.data());
+  if (env->ExceptionCheck()) return JNI_FALSE;
+  config.holdMs = holdMs;
+  config.options = static_cast<unsigned>(options) & 15u;
+  return gEngine.configureSynth(config) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetTempo(JNIEnv*, jclass, jfloat bpm) {
   return gEngine.setTempo(bpm) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetGlobalTranspose(JNIEnv*, jclass, jint semitones) {
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetGlobalTranspose(JNIEnv*, jclass, jint semitones) {
   return gEngine.setGlobalTranspose(static_cast<int>(semitones)) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetMetronomeOutput(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetMetronomeOutput(
     JNIEnv*, jclass, jint channelStart, jint channelCount) {
   return gEngine.setMetronomeOutput(static_cast<int>(channelStart), static_cast<int>(channelCount)) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureMetronome(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureMetronome(
     JNIEnv*, jclass, jboolean enabled, jfloat bpm, jfloat volume, jint clickSound,
     jboolean accentEnabled, jboolean doubleTimeEnabled, jint numerator, jint denominator, jboolean restart) {
   return gEngine.configureMetronome(
@@ -1231,13 +1418,179 @@ Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeConfigureMetronome(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeSetOutputGain(
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetOutputGain(
     JNIEnv*, jclass, jfloat db, jboolean enabled, jint channelStart, jint channelCount) {
   return gEngine.setOutputGain(db, enabled == JNI_TRUE, channelStart, channelCount)
       ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_hookdeveloper_hookkeys_HookKeysNativePlugin_nativeStopAllNotes(JNIEnv*, jclass) {
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeStopAllNotes(JNIEnv*, jclass) {
   gEngine.stopAllNotes();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetModuleEnabledMask(JNIEnv*, jclass, jint mask) {
+  return gEngine.setModuleEnabledMask(static_cast<std::uint8_t>(mask)) ? JNI_TRUE : JNI_FALSE;
+}
+
+// ---- Native host editor pages (same contract as HookKeysNativeEngine.mm) ----
+namespace {
+template <typename T, std::size_t N>
+bool readArray(JNIEnv* env, jfloatArray array, std::array<T, N>& out) {
+  if (array == nullptr || env->GetArrayLength(array) != static_cast<jsize>(N)) return false;
+  jfloat values[N];
+  env->GetFloatArrayRegion(array, 0, static_cast<jsize>(N), values);
+  for (std::size_t index = 0; index < N; ++index) {
+    if (!std::isfinite(values[index])) return false;
+    out[index] = static_cast<T>(values[index]);
+  }
+  return true;
+}
+
+// Lista de tamanho variável: aceita só os tamanhos em `sizes` (até N).
+template <typename T, std::size_t N>
+bool readArrayOf(JNIEnv* env, jfloatArray array, std::array<T, N>& out, std::size_t& count,
+                 std::initializer_list<std::size_t> sizes) {
+  if (array == nullptr) return false;
+  count = static_cast<std::size_t>(env->GetArrayLength(array));
+  if (std::find(sizes.begin(), sizes.end(), count) == sizes.end() || count > N) return false;
+  jfloat values[N];
+  env->GetFloatArrayRegion(array, 0, static_cast<jsize>(count), values);
+  for (std::size_t index = 0; index < count; ++index) {
+    if (!std::isfinite(values[index])) return false;
+    out[index] = static_cast<T>(values[index]);
+  }
+  return true;
+}
+}  // namespace
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureEqualizer(
+    JNIEnv* env, jclass, jint moduleIndex, jboolean enabled, jfloatArray types, jfloatArray frequencies,
+    jfloatArray gains, jfloatArray qualities, jfloatArray cutStages) {
+  auto* runtime = gEngine.activeRuntime();
+  std::array<float, 5> type{}, frequency{}, gain{}, quality{}, stage{};
+  if (runtime == nullptr || moduleIndex < 0 || moduleIndex >= 8 || !readArray(env, types, type) ||
+      !readArray(env, frequencies, frequency) || !readArray(env, gains, gain) ||
+      !readArray(env, qualities, quality) || !readArray(env, cutStages, stage)) return JNI_FALSE;
+  hook_keys::EqConfig eq;
+  eq.enabled = enabled == JNI_TRUE;
+  for (std::size_t index = 0; index < 5; ++index) {
+    const int kind = static_cast<int>(type[index]), stages = static_cast<int>(stage[index]);
+    if (kind < 0 || kind > 4 || stages < 1 || stages > 8) return JNI_FALSE;
+    eq.bands[index] = {true, static_cast<hook_keys::EqBandType>(kind), frequency[index], gain[index],
+        quality[index], static_cast<std::uint8_t>(stages)};
+  }
+  return runtime->setModuleEqualizer(static_cast<std::size_t>(moduleIndex), eq) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureReverb(
+    JNIEnv*, jclass, jint moduleIndex, jboolean enabled, jint impulse, jfloat mix, jfloat decay) {
+  auto* runtime = gEngine.activeRuntime();
+  return runtime != nullptr && moduleIndex >= 0 && moduleIndex < 8 && impulse >= 0 && impulse < 4 &&
+      runtime->setModuleReverb(static_cast<std::size_t>(moduleIndex), enabled == JNI_TRUE,
+          static_cast<std::uint8_t>(impulse), mix, decay) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureDelay(
+    JNIEnv*, jclass, jint moduleIndex, jboolean enabled, jboolean sync, jfloat milliseconds,
+    jfloat beatMultiplier, jfloat feedback, jfloat mix) {
+  auto* runtime = gEngine.activeRuntime();
+  if (runtime == nullptr || moduleIndex < 0 || moduleIndex >= 8) return JNI_FALSE;
+  hook_keys::DelayConfig delay;
+  delay.enabled = enabled == JNI_TRUE; delay.sync = sync == JNI_TRUE;
+  delay.delayMs = milliseconds; delay.beatMultiplier = beatMultiplier;
+  delay.feedback = feedback; delay.mix = mix;
+  return runtime->setModuleDelay(static_cast<std::size_t>(moduleIndex), delay) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureSoundEffects(
+    JNIEnv* env, jclass, jint moduleIndex, jboolean compressorEnabled, jfloatArray compressor,
+    jboolean chorusEnabled, jfloatArray chorus, jboolean vibesEnabled, jfloatArray vibes, jboolean vinylEnabled) {
+  auto* runtime = gEngine.activeRuntime();
+  std::array<float, 6> c{}; std::array<float, 3> h{}, v{};
+  if (runtime == nullptr || moduleIndex < 0 || moduleIndex >= 8 || !readArray(env, compressor, c) ||
+      !readArray(env, chorus, h) || !readArray(env, vibes, v)) return JNI_FALSE;
+  return runtime->setModuleSoundEffects(static_cast<std::size_t>(moduleIndex),
+      {compressorEnabled == JNI_TRUE, c[0], c[1], c[2], c[3], c[4], c[5]},
+      {chorusEnabled == JNI_TRUE, h[0], h[1], h[2]},
+      {vibesEnabled == JNI_TRUE, v[0], v[1], vinylEnabled == JNI_TRUE, v[2]}) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureTone(
+    JNIEnv* env, jclass, jint moduleIndex, jboolean enabled, jint type, jfloatArray values,
+    jfloatArray velocity, jboolean envelopeEnabled) {
+  auto* runtime = gEngine.activeRuntime();
+  // velocity: 5 alturas, ou 5 alturas + 5 posições (pontos livres do modo User).
+  std::array<float, 7> value{}; std::array<float, 10> curve{}; std::size_t curveCount = 0;
+  if (runtime == nullptr || moduleIndex < 0 || moduleIndex >= 8 || type < 0 || type > 3 ||
+      !readArray(env, values, value) || !readArrayOf(env, velocity, curve, curveCount, {5, 10})) return JNI_FALSE;
+  hook_keys::CutoffConfig filter;
+  filter.enabled = enabled == JNI_TRUE; filter.type = static_cast<hook_keys::FilterKind>(type);
+  filter.frequencyHz = value[0];
+  for (std::size_t index = 0; index < 5; ++index) {
+    if (curve[index] < 0 || curve[index] > 127 || std::floor(curve[index]) != curve[index]) return JNI_FALSE;
+    filter.velocityCurve[index] = static_cast<std::uint8_t>(curve[index]);
+  }
+  for (std::size_t index = 5; index < curveCount; ++index) {
+    if (curve[index] < 0 || curve[index] > 127 || std::floor(curve[index]) != curve[index]) return JNI_FALSE;
+    filter.velocityInputs[index - 5] = static_cast<std::uint8_t>(curve[index]);
+  }
+  filter.envelope = {envelopeEnabled == JNI_TRUE, value[2], value[3], value[4], value[5], value[6]};
+  return runtime->setModuleTone(static_cast<std::size_t>(moduleIndex), filter, value[1]) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigurePerformance(
+    JNIEnv* env, jclass, jint moduleIndex, jfloatArray routing, jfloatArray velocity, jboolean sustain,
+    jboolean modulation, jboolean noSens, jboolean dualMono) {
+  auto* runtime = gEngine.activeRuntime();
+  // velocity: 5 alturas, Limite, Teto; opcionais: 5 posições livres, Pedal Noise e o volume dele (dB + 60).
+  std::array<float, 8> route{}; std::array<float, 14> curve{}; std::size_t curveCount = 0;
+  if (runtime == nullptr || moduleIndex < 0 || moduleIndex >= 8 || !readArray(env, routing, route) ||
+      !readArrayOf(env, velocity, curve, curveCount, {7, 12, 13, 14})) return JNI_FALSE;
+  const std::array<int, 8> lower{-1, 0, 0, -3, 1, 0, 1, 0}, upper{2, 127, 127, 3, 128, 31, 2, 2};
+  for (std::size_t index = 0; index < lower.size(); ++index) {
+    if (route[index] < lower[index] || route[index] > upper[index] || std::floor(route[index]) != route[index]) return JNI_FALSE;
+  }
+  for (std::size_t index = 0; index < curveCount; ++index) {
+    if (curve[index] < 0 || curve[index] > 127 || std::floor(curve[index]) != curve[index]) return JNI_FALSE;
+  }
+  const auto r = [&](std::size_t index) { return static_cast<int>(route[index]); };
+  if (r(1) > r(2) || curve[6] == 0 || r(5) + r(6) > 32) return JNI_FALSE;
+  hook_keys::ModuleConfig config;
+  config.midiInputSlot = r(0) < 0 ? hook_keys::kAllMidiInputs : static_cast<std::uint8_t>(r(0));
+  config.lowNote = static_cast<std::uint8_t>(r(1)); config.highNote = static_cast<std::uint8_t>(r(2));
+  config.octaveShift = static_cast<std::int8_t>(r(3)); config.polyphony = static_cast<std::uint16_t>(r(4));
+  config.outputChannelStart = static_cast<std::uint8_t>(r(5)); config.outputChannelCount = static_cast<std::uint8_t>(r(6));
+  config.mono = r(7) > 0; config.legato = r(7) == 2;
+  config.sustainInputEnabled = sustain == JNI_TRUE; config.modulationInputEnabled = modulation == JNI_TRUE;
+  config.noVelocitySensitivity = noSens == JNI_TRUE; config.outputDualMono = dualMono == JNI_TRUE;
+  for (std::size_t index = 0; index < 5; ++index) config.velocityCurve[index] = static_cast<std::uint8_t>(curve[index]);
+  config.velocityIgnoreAbove = static_cast<std::uint8_t>(curve[5]); config.velocityCeiling = static_cast<std::uint8_t>(curve[6]);
+  if (curveCount >= 12) for (std::size_t index = 0; index < 5; ++index) config.velocityCurveInputs[index] = static_cast<std::uint8_t>(curve[7 + index]);
+  config.pedalNoise = curveCount >= 13 && curve[12] > 0;
+  if (curveCount == 14) config.pedalNoiseDb = std::min(72.0f, curve[13]) - 60.0f;
+  return runtime->setModulePerformance(static_cast<std::size_t>(moduleIndex), config) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureArpeggiator(
+    JNIEnv*, jclass, jint moduleIndex, jboolean enabled, jint mode, jint octaves, jfloat beatMultiplier,
+    jfloat measureBeats, jfloat gate, jfloat swing, jboolean autoFaderEnabled, jfloat autoFaderBeats,
+    jfloat autoFaderDepthDb) {
+  auto* runtime = gEngine.activeRuntime();
+  if (runtime == nullptr || moduleIndex < 0 || moduleIndex >= 8 || mode < 0 || mode > 4 || octaves < 1 || octaves > 4) return JNI_FALSE;
+  hook_keys::NativeArpeggiatorConfig config;
+  config.enabled = enabled == JNI_TRUE; config.mode = static_cast<std::uint8_t>(mode);
+  config.octaves = static_cast<std::uint8_t>(octaves); config.beatMultiplier = beatMultiplier;
+  config.measureBeats = measureBeats; config.gate = gate; config.swing = swing;
+  config.autoFaderEnabled = autoFaderEnabled == JNI_TRUE; config.autoFaderBeats = autoFaderBeats;
+  config.autoFaderDepthDb = autoFaderDepthDb;
+  return runtime->setNativeArpeggiator(static_cast<std::size_t>(moduleIndex), config) ? JNI_TRUE : JNI_FALSE;
 }

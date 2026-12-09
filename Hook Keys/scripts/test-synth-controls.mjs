@@ -319,7 +319,7 @@ test('Param clips every preview inside its available grid row', () => {
 
 test('factory modules use the saved instrument and B3 settings, and the Synth starts with the saved Sine moog patch', () => {
   const factory = JSON.parse(readFileSync(new URL('../assets/ModuleFactory.json', import.meta.url)));
-  for (const [group, expected] of [[factory.instrument, 270], [factory.organ, 140]]) {
+  for (const [group, expected] of [[factory.instrument, 270], [factory.organ, 60]]) {
     assert.equal(group.settings.releaseMs, expected);
     assert.equal(group.apple.envelope.releaseMs, expected);
     assert.equal(group.settings.filterVelocityEnabled, false);

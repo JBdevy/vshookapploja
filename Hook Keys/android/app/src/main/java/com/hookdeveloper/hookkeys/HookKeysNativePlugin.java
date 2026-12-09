@@ -155,7 +155,7 @@ public class HookKeysNativePlugin extends Plugin {
         memoryExecutor.shutdownNow();
         organExecutor.shutdownNow();
         catalogSoundFiles.close();
-        nativeStop();
+        BronzeEngine.nativeStop();
         organVoicesLoaded = false;
         padBankLoaded = false;
         super.handleOnDestroy();
@@ -166,7 +166,7 @@ public class HookKeysNativePlugin extends Plugin {
         int bufferSize = Math.max(64, Math.min(512, call.getInt("bufferSize", 128)));
         currentBufferSize = bufferSize;
         currentSampleRate = call.getInt("sampleRate", currentSampleRate) == 44100 ? 44100 : 48000;
-        if (!nativeStart(bufferSize, currentSampleRate)) {
+        if (!BronzeEngine.nativeStart(bufferSize, currentSampleRate)) {
             call.reject("Não foi possível iniciar o áudio nativo.");
             return;
         }
@@ -185,7 +185,7 @@ public class HookKeysNativePlugin extends Plugin {
         currentSampleRate = call.getInt("sampleRate", currentSampleRate) == 44100 ? 44100 : 48000;
         int channels = Math.max(1, Math.min(32, call.getInt("channels", 2)));
         boolean preserveEngine = Boolean.TRUE.equals(call.getBoolean("preserveEngine", false));
-        if (!nativeRestart(currentBufferSize, deviceId, channels, currentSampleRate, preserveEngine)) {
+        if (!BronzeEngine.nativeRestart(currentBufferSize, deviceId, channels, currentSampleRate, preserveEngine)) {
             call.reject("Não foi possível abrir o dispositivo de áudio selecionado.");
             return;
         }
@@ -197,13 +197,13 @@ public class HookKeysNativePlugin extends Plugin {
     private void finishOrganInitialization(PluginCall call, boolean initializationResult) {
         organExecutor.execute(() -> {
             if (!organVoicesLoaded && !loadBundledOrganVoices()) {
-                nativeStop();
+                BronzeEngine.nativeStop();
                 call.reject("Não foi possível carregar os bancos SF2 do Organ.");
                 return;
             }
             organVoicesLoaded = true;
             if (!padBankLoaded && !loadBundledPadBanks()) {
-                nativeStop();
+                BronzeEngine.nativeStop();
                 call.reject("Não foi possível carregar os bancos SF2 dos Pads.");
                 return;
             }
@@ -248,7 +248,7 @@ public class HookKeysNativePlugin extends Plugin {
             } catch (IOException error) {
                 return false;
             }
-            if (!nativeLoadOrganVoice(index, destination.getAbsolutePath())) return false;
+            if (!BronzeEngine.nativeLoadOrganVoice(index, destination.getAbsolutePath())) return false;
         }
         return true;
     }
@@ -283,24 +283,24 @@ public class HookKeysNativePlugin extends Plugin {
             } catch (IOException error) {
                 return false;
             }
-            if (!nativeLoadPadBank(bankIndex, destination.getAbsolutePath())) return false;
+            if (!BronzeEngine.nativeLoadPadBank(bankIndex, destination.getAbsolutePath())) return false;
         }
         return true;
     }
 
     @PluginMethod
     public void audioOutputStatus(PluginCall call) {
-        boolean ready = nativeAudioOutputReady();
+        boolean ready = BronzeEngine.nativeAudioOutputReady();
         JSObject result = new JSObject();
         result.put("ready", ready);
         result.put("failed", !ready);
-        result.put("outputChannels", nativeOutputChannels());
+        result.put("outputChannels", BronzeEngine.nativeOutputChannels());
         call.resolve(result);
     }
 
     @PluginMethod
     public void setMidiInputEnabled(PluginCall call) {
-        nativeSetMidiInputEnabled(call.getBoolean("enabled", false));
+        BronzeEngine.nativeSetMidiInputEnabled(call.getBoolean("enabled", false));
         call.resolve();
     }
 
@@ -353,7 +353,7 @@ public class HookKeysNativePlugin extends Plugin {
     public void loadTrack(PluginCall call) {
         onPlaylistIO(call, () -> {
             File file = playlistFiles.file(call.getString("key"), call.getString("extension"));
-            double duration = nativeLoadTrack(call.getInt("sourceId", 0), file.getAbsolutePath());
+            double duration = BronzeEngine.nativeLoadTrack(call.getInt("sourceId", 0), file.getAbsolutePath());
             if (duration <= 0) call.reject("Não foi possível ler a música.");
             else call.resolve(new JSObject().put("durationSeconds", duration));
         });
@@ -361,7 +361,7 @@ public class HookKeysNativePlugin extends Plugin {
 
     @PluginMethod
     public void controlTrack(PluginCall call) {
-        boolean ok = nativeControlTrack(call.getInt("sourceId", 0), call.getString("action", ""),
+        boolean ok = BronzeEngine.nativeControlTrack(call.getInt("sourceId", 0), call.getString("action", ""),
                 call.getData().optDouble("seconds", 0), call.getBoolean("loop", false),
                 (float) call.getData().optDouble("playbackRate", 1), call.getBoolean("syncMetronome", false));
         if (ok) call.resolve();
@@ -370,7 +370,7 @@ public class HookKeysNativePlugin extends Plugin {
 
     @PluginMethod
     public void trackStatus(PluginCall call) {
-        double[] s = nativeTrackStatus();
+        double[] s = BronzeEngine.nativeTrackStatus();
         JSObject result = new JSObject();
         result.put("activeId", (int) s[0]);
         result.put("playing", s[1] != 0);
@@ -381,27 +381,20 @@ public class HookKeysNativePlugin extends Plugin {
 
     @PluginMethod
     public void configureTrackOutput(PluginCall call) {
-        if (nativeSetTrackOutput(call.getInt("channelStart", 0), call.getInt("channelCount", 2),
+        if (BronzeEngine.nativeSetTrackOutput(call.getInt("channelStart", 0), call.getInt("channelCount", 2),
                 (float) call.getData().optDouble("db", 0), call.getBoolean("enabled", true))) call.resolve();
         else call.reject("Motor de áudio indisponível.");
     }
 
-    private static native double nativeLoadTrack(int sourceId, String path);
-    private static native boolean nativeControlTrack(int sourceId, String action, double seconds, boolean flag, float rate, boolean sync);
-    private static native double[] nativeTrackStatus();
-    private static native boolean nativeSetTrackOutput(int start, int count, float db, boolean enabled);
-    private static native int nativeOutputChannels();
 
-    private static native boolean nativeBeginPresetTransition();
-    private static native boolean nativeCommitPresetTransition();
     @PluginMethod
     public void commitPresetTransition(PluginCall call) {
-        if (nativeCommitPresetTransition()) call.resolve();
+        if (BronzeEngine.nativeCommitPresetTransition()) call.resolve();
         else call.reject("Não foi possível aplicar o novo preset.");
     }
     @PluginMethod
     public void beginPresetTransition(PluginCall call) {
-        if (nativeBeginPresetTransition()) call.resolve();
+        if (BronzeEngine.nativeBeginPresetTransition()) call.resolve();
         else call.reject("Não foi possível preparar o preset sem interromper as notas anteriores.");
     }
 
@@ -414,7 +407,7 @@ public class HookKeysNativePlugin extends Plugin {
     @PluginMethod
     public void moduleMeterLevels(PluginCall call) {
         JSArray levels = new JSArray();
-        for (float peak : nativeModuleMeterLevels()) levels.put(Double.valueOf(finiteLevel(peak)));
+        for (float peak : BronzeEngine.nativeModuleMeterLevels()) levels.put(Double.valueOf(finiteLevel(peak)));
         JSObject result = new JSObject();
         result.put("levels", levels);
         call.resolve(result);
@@ -427,7 +420,7 @@ public class HookKeysNativePlugin extends Plugin {
             call.reject("Módulo inválido.");
             return;
         }
-        float[] levels = nativeEqSpectrum(moduleIndex);
+        float[] levels = BronzeEngine.nativeEqSpectrum(moduleIndex);
         ByteBuffer packed = ByteBuffer.allocate(levels.length * Float.BYTES).order(ByteOrder.LITTLE_ENDIAN);
         packed.asFloatBuffer().put(levels);
         JSObject result = new JSObject();
@@ -443,7 +436,7 @@ public class HookKeysNativePlugin extends Plugin {
             return;
         }
         JSArray values = new JSArray();
-        for (float value : nativeModuleAnalysis(moduleIndex)) values.put(Double.valueOf(finiteLevel(value)));
+        for (float value : BronzeEngine.nativeModuleAnalysis(moduleIndex)) values.put(Double.valueOf(finiteLevel(value)));
         JSObject result = new JSObject();
         result.put("values", values);
         call.resolve(result);
@@ -481,7 +474,7 @@ public class HookKeysNativePlugin extends Plugin {
     private void showBluetoothMidi(PluginCall call) {
         mainHandler.post(() -> {
             if (bluetoothPicker == null) bluetoothPicker = new BluetoothMidiPicker(getActivity(), midiManager, mainHandler, this::notifyMidiDevicesChanged);
-            bluetoothPicker.show(call);
+            bluetoothPicker.show(error -> { if (error == null) call.resolve(); else call.reject(error); });
         });
     }
 
@@ -612,7 +605,7 @@ public class HookKeysNativePlugin extends Plugin {
     @PluginMethod
     public void audioRouteLog(PluginCall call) {
         JSObject result = new JSObject();
-        result.put("current", nativeAudioDiagnostics());
+        result.put("current", BronzeEngine.nativeAudioDiagnostics());
         JSArray events = new JSArray();
         synchronized (audioRouteEvents) {
             for (String event : audioRouteEvents) events.put(event);
@@ -816,7 +809,7 @@ public class HookKeysNativePlugin extends Plugin {
         int inputSlot = requestedInputSlot >= 0 && requestedInputSlot < ROUTABLE_MIDI_INPUT_COUNT
             ? requestedInputSlot
             : ALL_MIDI_INPUTS;
-        boolean ok = nativeConfigureModule(
+        boolean ok = BronzeEngine.nativeConfigureModule(
             moduleIndex,
             call.getBoolean("enabled", true),
             inputSlot,
@@ -856,7 +849,7 @@ public class HookKeysNativePlugin extends Plugin {
             return;
         }
         for (int index = 0; index < 9; index += 1) {
-            nativeSetOrganDrawbarPosition(index, Math.max(0, Math.min(8, drawbars.optInt(index, 0))));
+            BronzeEngine.nativeSetOrganDrawbarPosition(index, Math.max(0, Math.min(8, drawbars.optInt(index, 0))));
         }
         call.resolve();
     }
@@ -868,7 +861,7 @@ public class HookKeysNativePlugin extends Plugin {
             call.reject("Módulo inválido.");
             return;
         }
-        if (nativeSetModuleGain(moduleIndex, call.getFloat("db", 0.0f))) call.resolve();
+        if (BronzeEngine.nativeSetModuleGain(moduleIndex, call.getFloat("db", 0.0f))) call.resolve();
         else call.reject("O motor ainda não foi inicializado.");
     }
 
@@ -879,7 +872,7 @@ public class HookKeysNativePlugin extends Plugin {
             call.reject("Módulo inválido.");
             return;
         }
-        boolean ok = nativeConfigureModuleEffects(
+        boolean ok = BronzeEngine.nativeConfigureModuleEffects(
             moduleIndex,
             call.getFloat("cutoffHz", 20000.0f),
             new int[] {
@@ -946,7 +939,7 @@ public class HookKeysNativePlugin extends Plugin {
 
     @PluginMethod
     public void configureModuleEnvelope(PluginCall call) {
-        boolean ok = nativeConfigureModuleEnvelope(
+        boolean ok = BronzeEngine.nativeConfigureModuleEnvelope(
             call.getInt("moduleIndex", -1),
             call.getFloat("attackMs", 0.0f),
             call.getFloat("holdMs", 15000.0f),
@@ -967,7 +960,7 @@ public class HookKeysNativePlugin extends Plugin {
             return;
         }
         // mode: 0 User, 1 LFO de pitch, 2 Tremolo.
-        if (nativeConfigureModuleModulation(
+        if (BronzeEngine.nativeConfigureModuleModulation(
                 moduleIndex, call.getInt("mode", 1), call.getFloat("rateHz", 6.85f),
                 call.getFloat("intensity", 1.0f))) call.resolve();
         else call.reject("O motor ainda não foi inicializado.");
@@ -980,7 +973,7 @@ public class HookKeysNativePlugin extends Plugin {
             call.reject("Módulo inválido.");
             return;
         }
-        if (nativeConfigureVelocityLimits(
+        if (BronzeEngine.nativeConfigureVelocityLimits(
                 moduleIndex,
                 Math.max(0, Math.min(127, call.getInt("ignoreAbove", 127))),
                 Math.max(0, Math.min(127, call.getInt("ceiling", 127))),
@@ -997,7 +990,7 @@ public class HookKeysNativePlugin extends Plugin {
             call.reject("Módulo inválido.");
             return;
         }
-        if (nativeConfigureGlide(
+        if (BronzeEngine.nativeConfigureGlide(
                 moduleIndex,
                 Boolean.TRUE.equals(call.getBoolean("portamento", false)),
                 Boolean.TRUE.equals(call.getBoolean("velocityGateEnabled", false)),
@@ -1013,13 +1006,13 @@ public class HookKeysNativePlugin extends Plugin {
             call.reject("Patch Bronze Synth inválido.");
             return;
         }
-        if (nativeConfigureSynth(floatArray(patch, 34, Float.NaN), call.getFloat("holdMs", 0f))) call.resolve();
+        if (BronzeEngine.nativeConfigureSynth(floatArray(patch, 34, Float.NaN), call.getFloat("holdMs", 0f))) call.resolve();
         else call.reject("O motor não pôde aplicar o patch do Bronze Synth.");
     }
 
     @PluginMethod
     public void sendMidi(PluginCall call) {
-        boolean ok = nativeSendMidi(
+        boolean ok = BronzeEngine.nativeSendMidi(
             Math.max(0, Math.min(ROUTABLE_MIDI_INPUT_COUNT - 1, call.getInt("inputSlot", 0))),
             call.getInt("status", 0),
             call.getInt("data1", 0),
@@ -1042,14 +1035,14 @@ public class HookKeysNativePlugin extends Plugin {
             call.reject("Banco de Pads inválido.");
             return;
         }
-        if (nativeSetPadNote(bankIndex, note, call.getBoolean("enabled", false),
+        if (BronzeEngine.nativeSetPadNote(bankIndex, note, call.getBoolean("enabled", false),
                 Math.max(1, Math.min(127, call.getInt("velocity", 127))))) call.resolve();
         else call.reject("A fila de áudio dos Pads está ocupada.");
     }
 
     @PluginMethod
     public void configurePadOutput(PluginCall call) {
-        if (nativeSetPadOutput(
+        if (BronzeEngine.nativeSetPadOutput(
                 call.getFloat("db", 0.0f), call.getBoolean("enabled", true),
                 call.getInt("channelStart", 0), call.getInt("channelCount", 2),
                 Math.max(20.0f, Math.min(20000.0f, call.getFloat("lowCutHz", 20.0f))),
@@ -1059,19 +1052,19 @@ public class HookKeysNativePlugin extends Plugin {
 
     @PluginMethod
     public void setTempo(PluginCall call) {
-        if (nativeSetTempo(call.getFloat("bpm", 120.0f))) call.resolve();
+        if (BronzeEngine.nativeSetTempo(call.getFloat("bpm", 120.0f))) call.resolve();
         else call.reject("O motor ainda não foi inicializado.");
     }
 
     @PluginMethod
     public void setGlobalTranspose(PluginCall call) {
-        if (nativeSetGlobalTranspose(call.getInt("semitones", 0))) call.resolve();
+        if (BronzeEngine.nativeSetGlobalTranspose(call.getInt("semitones", 0))) call.resolve();
         else call.reject("O motor ainda não foi inicializado.");
     }
 
     @PluginMethod
     public void setMetronomeOutput(PluginCall call) {
-        boolean ok = nativeSetMetronomeOutput(
+        boolean ok = BronzeEngine.nativeSetMetronomeOutput(
             Math.max(0, Math.min(31, call.getInt("channelStart", 0))),
             call.getInt("channelCount", 2) == 1 ? 1 : 2
         );
@@ -1083,7 +1076,7 @@ public class HookKeysNativePlugin extends Plugin {
     public void configureMetronome(PluginCall call) {
         int denominator = call.getInt("timeSignatureDenominator", 4);
         if (denominator != 2 && denominator != 4 && denominator != 8 && denominator != 16) denominator = 4;
-        boolean ok = nativeConfigureMetronome(
+        boolean ok = BronzeEngine.nativeConfigureMetronome(
             call.getBoolean("enabled", false),
             call.getFloat("bpm", 120.0f),
             Math.max(0.0f, Math.min(1.0f, call.getFloat("volume", 1.0f))),
@@ -1100,7 +1093,7 @@ public class HookKeysNativePlugin extends Plugin {
 
     @PluginMethod
     public void setOutputGain(PluginCall call) {
-        if (nativeSetOutputGain(
+        if (BronzeEngine.nativeSetOutputGain(
                 call.getFloat("db", 0.0f), call.getBoolean("enabled", true),
                 call.getInt("channelStart", 0), call.getInt("channelCount", 2))) call.resolve();
         else call.reject("O motor ainda não foi inicializado.");
@@ -1109,35 +1102,31 @@ public class HookKeysNativePlugin extends Plugin {
     @PluginMethod
     public void setCompatibilityMode(PluginCall call) {
         compatibilityMode = call.getBoolean("enabled", false);
-        nativeSetCompatibilityMode(compatibilityMode);
+        BronzeEngine.nativeSetCompatibilityMode(compatibilityMode);
         call.resolve();
     }
 
-    private static native void nativeSetCompatibilityMode(boolean enabled);
 
     @PluginMethod
     public void setSeamlessPresetSwitching(PluginCall call) {
-        nativeSetSeamlessPresetSwitching(call.getBoolean("enabled", false));
+        BronzeEngine.nativeSetSeamlessPresetSwitching(call.getBoolean("enabled", false));
         call.resolve();
     }
 
-    private static native void nativeSetSeamlessPresetSwitching(boolean enabled);
 
     @PluginMethod
     public void setLiteMode(PluginCall call) {
-        nativeSetLiteMode(call.getBoolean("enabled", false));
+        BronzeEngine.nativeSetLiteMode(call.getBoolean("enabled", false));
         call.resolve();
     }
 
-    private static native void nativeSetLiteMode(boolean enabled);
 
     @PluginMethod
     public void stopAllNotes(PluginCall call) {
-        nativeStopAllNotes();
+        BronzeEngine.nativeStopAllNotes();
         call.resolve();
     }
 
-    private static native void nativeSetPresetBankSounds(String[] paths, boolean usesOrgan);
 
     @PluginMethod
     public void catalogAvailableStorage(PluginCall call) {
@@ -1228,7 +1217,7 @@ public class HookKeysNativePlugin extends Plugin {
         try {
             File file = catalogSoundFiles.file(call.getString("key", ""));
             new Thread(() -> {
-                if (file.isFile() && nativeLoadSoundFont(moduleIndex, file.getAbsolutePath())) call.resolve();
+                if (file.isFile() && BronzeEngine.nativeLoadSoundFont(moduleIndex, file.getAbsolutePath())) call.resolve();
                 else call.reject("sound_storage_unavailable");
             }, "HookKeys-Catalog-Loader").start();
         } catch (IllegalArgumentException error) {
@@ -1249,7 +1238,7 @@ public class HookKeysNativePlugin extends Plugin {
             if (file.isFile()) paths.add(file.getAbsolutePath());
             else missing.put(id);
         }
-        nativeSetPresetBankSounds(paths.toArray(new String[0]), call.getBoolean("usesOrgan", false));
+        BronzeEngine.nativeSetPresetBankSounds(paths.toArray(new String[0]), call.getBoolean("usesOrgan", false));
         JSObject result = new JSObject();
         result.put("missing", missing);
         call.resolve(result);
@@ -1289,7 +1278,7 @@ public class HookKeysNativePlugin extends Plugin {
                 return;
             }
             new Thread(() -> {
-                if (nativeLoadSoundFont(moduleIndex, destination.getAbsolutePath())) {
+                if (BronzeEngine.nativeLoadSoundFont(moduleIndex, destination.getAbsolutePath())) {
                     JSObject result = new JSObject();
                     result.put("cached", true);
                     call.resolve(result);
@@ -1359,7 +1348,7 @@ public class HookKeysNativePlugin extends Plugin {
         }
         if (moduleIndex == MODULE_COUNT) { call.resolve(); return; }
         new Thread(() -> {
-            boolean loaded = nativeLoadSoundFont(moduleIndex, session.destination.getAbsolutePath());
+            boolean loaded = BronzeEngine.nativeLoadSoundFont(moduleIndex, session.destination.getAbsolutePath());
             if (loaded) call.resolve();
             else call.reject("O arquivo SF2 não pôde ser carregado.");
         }, "HookKeys-SF2-Loader").start();
@@ -1375,7 +1364,7 @@ public class HookKeysNativePlugin extends Plugin {
             return;
         }
         new Thread(() -> {
-            if (nativeCloneSoundFont(sourceModuleIndex, targetModuleIndex)) call.resolve();
+            if (BronzeEngine.nativeCloneSoundFont(sourceModuleIndex, targetModuleIndex)) call.resolve();
             else call.reject("O timbre compartilhado não pôde ser preparado.");
         }, "HookKeys-SF2-Cloner").start();
     }
@@ -1388,7 +1377,7 @@ public class HookKeysNativePlugin extends Plugin {
             return;
         }
         new Thread(() -> {
-            nativeUnloadSoundFont(moduleIndex);
+            BronzeEngine.nativeUnloadSoundFont(moduleIndex);
             call.resolve();
         }, "HookKeys-SF2-Unloader").start();
     }
@@ -1523,7 +1512,7 @@ public class HookKeysNativePlugin extends Plugin {
             boolean blockedProgramChange = type == 0xc0 && compatibilityMode;
             boolean reservedPadNote = (type == 0x80 || type == 0x90) && (status & 0x0f) == 9;
             if (!blockedProgramChange && !reservedPadNote) {
-                nativeSendMidi(inputSlot, status, data1, data2, timestamp);
+                BronzeEngine.nativeSendMidi(inputSlot, status, data1, data2, timestamp);
             }
             if (type == 0x80 || type == 0x90) {
                 JSObject event = new JSObject();
@@ -1567,137 +1556,14 @@ public class HookKeysNativePlugin extends Plugin {
         }
     }
 
-    private static native boolean nativeStart(int bufferFrames, int sampleRate);
-    private static native boolean nativeRestart(
-        int bufferFrames, int deviceId, int channels, int sampleRate, boolean preserveEngine
-    );
-    private static native void nativeStop();
-    private static native void nativeSetMidiInputEnabled(boolean enabled);
-    private static native boolean nativeAudioOutputReady();
-    private static native String nativeAudioDiagnostics();
-    private static native float[] nativeModuleMeterLevels();
-    private static native float[] nativeEqSpectrum(int moduleIndex);
-    private static native float[] nativeModuleAnalysis(int moduleIndex);
-    private static native boolean nativeLoadSoundFont(int moduleIndex, String path);
-    private static native boolean nativeLoadOrganVoice(int drawbarIndex, String path);
-    private static native boolean nativeLoadPadBank(int bankIndex, String path);
-    private static native boolean nativeSetPadNote(
-        int bankIndex, int note, boolean enabled, int velocity
-    );
-    private static native boolean nativeSetPadOutput(
-        float db, boolean enabled, int channelStart, int channelCount,
-        float lowCutHz, float highCutHz
-    );
-    private static native void nativeSetOrganDrawbarPosition(int drawbarIndex, int position);
-    private static native boolean nativeCloneSoundFont(int sourceModuleIndex, int targetModuleIndex);
-    private static native void nativeUnloadSoundFont(int moduleIndex);
-    private static native boolean nativeSendMidi(int inputSlot, int status, int data1, int data2, long timestamp);
-    private static native boolean nativeConfigureModule(
-        int moduleIndex,
-        boolean enabled,
-        int inputSlot,
-        int lowNote,
-        int highNote,
-        int octave,
-        boolean sustain,
-        boolean modulation,
-        boolean gmDrumHiHatChoke,
-        int drumZeroReleaseMask0,
-        int drumZeroReleaseMask1,
-        int drumZeroReleaseMask2,
-        int drumZeroReleaseMask3,
-        float volumeDb,
-        int polyphony,
-        int velocityCurve0,
-        int velocityCurve1,
-        int velocityCurve2,
-        int velocityCurve3,
-        int velocityCurve4,
-        boolean noVelocitySensitivity,
-        boolean mono,
-        boolean legato,
-        int outputChannelStart,
-        int outputChannelCount,
-        boolean outputDualMono
-    );
-    private static native boolean nativeSetModuleGain(int moduleIndex, float db);
-    private static native boolean nativeConfigureModuleEffects(
-        int moduleIndex,
-        float cutoffHz,
-        int[] cutoffVelocity,
-        int cutoffFilterType,
-        boolean cutoffEnvelopeEnabled,
-        float cutoffEnvelopeAttackMs,
-        float cutoffEnvelopeDecayMs,
-        float cutoffEnvelopeSustain,
-        float cutoffEnvelopeReleaseMs,
-        float cutoffEnvelopeDepthOctaves,
-        int[] eqTypes,
-        float[] eqFrequencies,
-        float[] eqGains,
-        float[] eqQualities,
-        int[] eqCutStages,
-        float compressorThresholdDb,
-        float compressorRatio,
-        float compressorAttackMs,
-        float compressorReleaseMs,
-        float compressorGainDb,
-        float compressorMix,
-        boolean delaySync,
-        float delayMs,
-        float delayBeatMultiplier,
-        float delayFeedback,
-        float delayMix,
-        float reverbDecay,
-        float reverbDampen,
-        float reverbMod,
-        float reverbSize,
-        float reverbMix, int reverbImpulse, boolean rotaryEnabled, int rotarySpeed,
-        float rotarySlowHz, float rotaryFastHz, float rotaryRampSeconds,
-        float rotaryDepth, float rotaryMix, boolean rotaryModulationEnabled,
-        boolean rotaryCabinetEnabled,
-        boolean chorusEnabled, float chorusRateHz, float chorusDepth, float chorusMix,
-        boolean loFiEnabled, float loFiBitDepth, float loFiSampleRateHz, float loFiMix,
-        boolean loFiVinylEnabled, float loFiNoise,
-        boolean autoFaderEnabled, float autoFaderBeats, float autoFaderDepthDb,
-        float inputGainDb
-    );
-    private static native boolean nativeConfigureModuleEnvelope(
-        int moduleIndex, float attackMs, float holdMs, float decayMs, float releaseMs, float glideMs,
-        float sustainDb
-    );
-    private static native boolean nativeConfigureModuleModulation(
-        int moduleIndex, int mode, float rateHz, float intensity
-    );
-    private static native boolean nativeConfigureVelocityLimits(
-        int moduleIndex, int ignoreAbove, int ceiling, int oscillator1Limit, int oscillator2Limit, int oscillator3Limit
-    );
-    private static native boolean nativeConfigureGlide(
-        int moduleIndex, boolean portamento, boolean velocityGateEnabled,
-        boolean velocityGateInverted, int velocityThreshold
-    );
-    private static native boolean nativeConfigureSynth(float[] patch, float holdMs);
-    private static native boolean nativeSetTempo(float bpm);
-    private static native boolean nativeSetGlobalTranspose(int semitones);
-    private static native boolean nativeConfigureTranceGate(int moduleIndex, boolean enabled, int steps,
-        int length, float beatMultiplier, float measureBeats, float gate, float depth, float attackMs, float releaseMs, float swing);
 
     @PluginMethod
     public void configureTranceGate(PluginCall call) {
-        boolean ok = nativeConfigureTranceGate(call.getInt("moduleIndex", -1), call.getBoolean("enabled", false),
+        boolean ok = BronzeEngine.nativeConfigureTranceGate(call.getInt("moduleIndex", -1), call.getBoolean("enabled", false),
             call.getInt("steps", 65535), call.getInt("length", 16), call.getFloat("beatMultiplier", 0.25f),
             call.getFloat("measureBeats", 0.0f),
             call.getFloat("gate", 0.5f), call.getFloat("depth", 1.0f), call.getFloat("attackMs", 3.0f),
             call.getFloat("releaseMs", 3.0f), call.getFloat("swing", 0.0f));
         if (ok) call.resolve(); else call.reject("Não foi possível configurar o Trance Gate.");
     }
-    private static native boolean nativeSetMetronomeOutput(int channelStart, int channelCount);
-    private static native boolean nativeConfigureMetronome(
-        boolean enabled, float bpm, float volume, int clickSound,
-        boolean accentEnabled, boolean doubleTimeEnabled, int timeSignatureNumerator, int timeSignatureDenominator,
-        boolean restart
-    );
-    private static native boolean nativeSetOutputGain(
-        float db, boolean enabled, int channelStart, int channelCount);
-    private static native void nativeStopAllNotes();
 }

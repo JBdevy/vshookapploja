@@ -3,7 +3,21 @@ import UIKit
 
 @MainActor
 final class BronzePhoneLandscapeLayout: ObservableObject {
+    /// One per app: full-screen editors read it to match the player's side margins.
+    static let shared = BronzePhoneLandscapeLayout()
     @Published private(set) var cameraOnLeft: Bool?
+
+    /// iPhone landscape margins of the player: the camera side keeps the hardware inset
+    /// less 8 pt, the opposite side only clears the rounded corner (at most 24 pt).
+    func margins(for safeArea: EdgeInsets, layoutDirection: LayoutDirection) -> EdgeInsets? {
+        guard !BronzePlayerLayout.runsOnMac, UIDevice.current.userInterfaceIdiom == .phone,
+              safeArea.leading > 0 || safeArea.trailing > 0 else { return nil }
+        let cameraOnLeading = cameraOnLeft.map { $0 == (layoutDirection == .leftToRight) }
+        return EdgeInsets(top: 0,
+                          leading: cameraOnLeading == false ? min(safeArea.leading, 24) : max(1, safeArea.leading - 8),
+                          bottom: 0,
+                          trailing: cameraOnLeading == true ? min(safeArea.trailing, 24) : max(1, safeArea.trailing - 8))
+    }
 
     func update(from scene: UIWindowScene) {
         let orientation: UIInterfaceOrientation
@@ -19,12 +33,36 @@ final class BronzePhoneLandscapeLayout: ObservableObject {
     }
 }
 
+/// Gives a full-screen editor the same lateral space as the player on iPhone.
+private struct BronzePhoneMargins: ViewModifier {
+    @ObservedObject private var layout = BronzePhoneLandscapeLayout.shared
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    func body(content: Content) -> some View {
+        GeometryReader { viewport in
+            if let margins = layout.margins(for: viewport.safeAreaInsets, layoutDirection: layoutDirection) {
+                content
+                    .padding(.leading, margins.leading)
+                    .padding(.trailing, margins.trailing)
+                    .ignoresSafeArea(.container, edges: .horizontal)
+            } else {
+                content
+            }
+        }
+        .background(BronzeScreenBackground())
+    }
+}
+
+extension View {
+    func bronzePhoneMargins() -> some View { modifier(BronzePhoneMargins()) }
+}
+
 /// Shared native host for iPad/iPhone and macOS via Mac Catalyst.
 final class BronzeNativeHostingController: UIHostingController<BronzeNativeRootView> {
     private let phoneLandscapeLayout: BronzePhoneLandscapeLayout
 
     init() {
-        let phoneLandscapeLayout = BronzePhoneLandscapeLayout()
+        let phoneLandscapeLayout = BronzePhoneLandscapeLayout.shared
         self.phoneLandscapeLayout = phoneLandscapeLayout
         super.init(rootView: BronzeNativeRootView(account: BronzeNativeAccount(), phoneLandscapeLayout: phoneLandscapeLayout))
     }

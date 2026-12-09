@@ -37,21 +37,22 @@ final class Model {
 }
 func check(_ condition: @autoclosure ()->Bool,_ label: String) { if !condition() { fatalError(label) } }
 let root=Model.directory
-let key=UUID().uuidString+"/catalog.sf2", other=UUID().uuidString+"/user.sf2"
-for name in [key,other] { let file=root.appendingPathComponent(name); try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true); try Data([1,2,3]).write(to:file) }
-let m=Model(); let fixed=Font(id:key), user=Font(id:other)
-m.userSoundFonts=[fixed,user]; m.moduleSoundFonts=[fixed,user,fixed];m.presets=[Preset(modules:[Module(soundFontKey:key),Module(soundFontKey:other)]),Preset(modules:nil)]
-m.workspace=Workspace(catalogDownloads:["sound":key],catalogInstalls:["sound":"1"]);m.downloadedSoundID="sound"
-m.catalogDownloadTask=1;m.removeCatalogSounds([BronzeCatalogSound(id:"sound")]);check(m.saves==0,"download blocks delete");m.catalogDownloadTask=nil
+let key=UUID().uuidString+"/catalog.sf2", second=UUID().uuidString+"/second.sf2", other=UUID().uuidString+"/user.sf2"
+for name in [key,second,other] { let file=root.appendingPathComponent(name); try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true); try Data([1,2,3]).write(to:file) }
+let m=Model(); let fixed=Font(id:key), fixedSecond=Font(id:second), user=Font(id:other)
+let catalog = [BronzeCatalogSound(id:"sound"), BronzeCatalogSound(id:"second")]
+m.userSoundFonts=[fixed,fixedSecond,user]; m.moduleSoundFonts=[fixed,user,fixedSecond];m.presets=[Preset(modules:[Module(soundFontKey:key),Module(soundFontKey:other)]),Preset(modules:nil)]
+m.workspace=Workspace(catalogDownloads:["sound":key,"second":second],catalogInstalls:["sound":"1","second":"1"]);m.downloadedSoundID="sound"
+m.catalogDownloadTask=1;m.removeCatalogSounds(catalog);check(m.saves==0,"download blocks delete");m.catalogDownloadTask=nil
 m.removeUserSoundFont(fixed);check(m.saves==0,"User deletion cannot bypass official catalog")
-m.removeCatalogSounds([BronzeCatalogSound(id:"sound")])
-check(!FileManager.default.fileExists(atPath:root.appendingPathComponent(key).path),"SF2 removed")
+m.removeCatalogSounds(catalog)
+check([key,second].allSatisfy { !FileManager.default.fileExists(atPath:root.appendingPathComponent($0).path) },"official SF2 files removed")
 check(FileManager.default.fileExists(atPath:root.appendingPathComponent(other).path),"unrelated User SF2 retained")
 check(m.moduleSoundFonts[0]==nil && m.moduleSoundFonts[2]==nil && m.moduleSoundFonts[1]==user,"active modules unload only removed sound")
 check(m.presets[0].modules![0].soundFontKey==nil && !m.presets[0].modules![0].enabled,"preset references cleared")
 check(m.presets[0].modules![1].soundFontKey==other && m.presets[1].modules==nil,"other presets unchanged")
-check(m.workspace.catalogDownloads?["sound"]==nil && m.workspace.catalogInstalls?["sound"]==nil && m.downloadedSoundID==nil,"download status cleared")
-check(m.saves==1,"persist deletion")
+check(m.workspace.catalogDownloads?.isEmpty==true && m.workspace.catalogInstalls?.isEmpty==true && m.downloadedSoundID==nil,"download status cleared")
+check(m.saves==1,"persist the whole deletion once")
 m.removeUserSoundFont(user);check(m.userSoundFonts.isEmpty && m.saves==2,"User removal uses same persistence path")
 let bad=Font(id:"../outside.sf2");m.userSoundFonts=[bad];m.workspace.catalogDownloads=["bad":bad.id]
 m.removeCatalogSounds([BronzeCatalogSound(id:"bad")]);check(m.catalogDownloadError != nil && m.userSoundFonts==[bad],"invalid path rejected without losing metadata")

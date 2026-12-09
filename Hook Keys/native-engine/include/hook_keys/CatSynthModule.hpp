@@ -9,6 +9,7 @@ using CatSynth = jaras::audio::CatSynth;
 struct CatSynthSettings {
   CatSynth::Patch patch = CatSynth::factory(0);
   float holdMs = CatSynth::factoryHoldMilliseconds(0);
+  unsigned options = 0; // CatSynth::oscillatorOff << n, CatSynth::glideAuto
 };
 
 class CatSynthModule final : public ModuleSynth {
@@ -17,7 +18,7 @@ public:
   bool setConfig(const CatSynthSettings& config) noexcept {
     if (!std::isfinite(config.holdMs) || !std::all_of(config.patch.begin(), config.patch.end(),
         [](float value) { return std::isfinite(value); })) return false;
-    synth_.configure(config.patch, config.holdMs * .001f);
+    synth_.configure(config.patch, config.holdMs * .001f, config.options);
     return true;
   }
   void beginBlock() noexcept override { synth_.beginBlock(); }

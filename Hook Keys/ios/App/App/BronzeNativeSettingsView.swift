@@ -19,9 +19,10 @@ private struct BluetoothMIDISetup: UIViewControllerRepresentable {
 
 struct BronzeNativeSettingsView: View {
     @ObservedObject var model: BronzeNativeAppModel
-    let account: BronzeNativeAccount
+    @ObservedObject var account: BronzeNativeAccount
     @State private var page = 0
     @State private var showingBluetoothMIDI = false
+    @State private var showingLibraryUnlock = false
     @Environment(\.dismiss) private var dismiss
     @State private var channels = max(1, AVAudioSession.sharedInstance().outputNumberOfChannels)
     @State private var bufferBusy = false
@@ -64,9 +65,18 @@ struct BronzeNativeSettingsView: View {
                                 .accessibilityIdentifier("bronze.settings.compatibilityCard")
                             settingToggle("Troca de preset sem corte", detail: "Maior consumo de RAM.", value: $seamless, height: cardHeight)
                         }
-                        settingToggle("Modo Lite", detail: "Desativa o Organ e libera a memória das amostras.",
-                                      value: Binding(get: { model.liteMode }, set: model.setLiteMode), height: cardHeight)
-                            .accessibilityIdentifier("bronze.settings.lite")
+                        HStack(spacing: 8) {
+                            settingToggle("Modo Lite", detail: "Desativa o Organ e libera a memória das amostras.",
+                                          value: Binding(get: { model.liteMode }, set: model.setLiteMode), height: cardHeight)
+                                .accessibilityIdentifier("bronze.settings.lite")
+                            navigationCard(account.libraryUnlocked ? "Biblioteca desbloqueada" : "Desbloquear biblioteca",
+                                           detail: "Acesse uma compra existente com e-mail e CPF.", height: cardHeight) {
+                                showingLibraryUnlock = true
+                            }
+                            .disabled(account.libraryUnlocked)
+                            .accessibilityIdentifier("bronze.settings.libraryUnlock")
+                            .sheet(isPresented: $showingLibraryUnlock) { BronzeLibraryUnlockView(account: account) }
+                        }
                         BronzeBackupControls(model: model, account: account, height: controlHeight)
                     }.frame(maxWidth: 1000)
                 } else if page == 1 {
@@ -130,7 +140,6 @@ struct BronzeNativeSettingsView: View {
                 Spacer(minLength: 0)
                 if BronzePlayerLayout.mobile && page == 0 {
                     HStack(spacing: 12) {
-                        Text(verbatim: "Contato — reivsoficial7@gmail.com").foregroundStyle(.secondary)
                         if let url = URL(string: "https://www.privacidade.vshook.app/hook-keys/") {
                             Link("Privacidade", destination: url)
                                 .accessibilityLabel("Política de privacidade")
@@ -242,12 +251,8 @@ struct BronzeNativeSettingsView: View {
             refreshAudioStatus()
             return
         }
-        #if targetEnvironment(macCatalyst)
+        // Alto-falante e interfaces trocam a categoria/rota da sessão: o motor reabre o stream.
         resumeAudioRoute()
-        #else
-        audioError = ""
-        refreshAudioStatus()
-        #endif
     }
     private func resumeAudioRoute() {
         guard !bufferBusy else { return }

@@ -335,7 +335,8 @@ void NativeEngineRuntime::cancelPresetTransition() noexcept {
       [discarded](const auto& layer) { return layer.get() == discarded; }), layers_.end());
 }
 
-bool NativeEngineRuntime::loadSoundFont(std::size_t moduleIndex, const char* utf8Path) noexcept {
+bool NativeEngineRuntime::loadSoundFont(
+    std::size_t moduleIndex, const char* utf8Path, bool prepareAttacksFirst) noexcept {
   // Parsing must never own configMutex_: mapped faders/OFF still respond while
   // a large SF2 loads. soundFontMutex_ pins the layer against reclamation.
   std::scoped_lock soundLock(soundFontMutex_);
@@ -344,18 +345,24 @@ bool NativeEngineRuntime::loadSoundFont(std::size_t moduleIndex, const char* utf
   if (moduleIndex >= layer->modules.size() || !playerHasModule(moduleIndex) || utf8Path == nullptr || *utf8Path == '\0') return false;
   const std::string path(utf8Path);
   try {
-    if (seamlessPresetSwitching_) {
+    std::shared_ptr<ProgressiveSamples> pages;
+    if (seamlessPresetSwitching_ || prepareAttacksFirst) {
       const auto cached = sampleLoader_->sources.find(path);
       std::unique_ptr<TinySoundFontModule> cold;
       if (cached == sampleLoader_->sources.end()) cold = sampleLoader_->open(path);
       auto* source = cached == sampleLoader_->sources.end() ? cold.get() : cached->second.get();
-      if (!source) return false;
-      auto pages = layer->modules[moduleIndex]->playBankSource(*source);
-      if (!pages) return false;
+      if (source) {
+        pages = layer->modules[moduleIndex]->playBankSource(*source);
+        if (!pages) return false;
+      } else if (seamlessPresetSwitching_ || !layer->modules[moduleIndex]->loadFromFile(utf8Path)) {
+        return false;
+      }
+    } else if (!layer->modules[moduleIndex]->loadFromFile(utf8Path)) return false;
+    {
       std::scoped_lock configLock(configMutex_);
       layer->pendingSamples[moduleIndex] = std::move(pages);
       updateSampleDemandLocked();
-    } else if (!layer->modules[moduleIndex]->loadFromFile(utf8Path)) return false;
+    }
     currentSoundFontPaths_[moduleIndex] = path;
     enqueueCurrentExpression(layer);
     return true;
@@ -533,6 +540,10 @@ bool NativeEngineRuntime::setModuleConfig(std::size_t moduleIndex, ModuleConfig 
   // Effects and the velocity limits arrive through their own commands.
   config.effects = controlLayer_->configs[moduleIndex].effects;
   config.nativeArpeggiator = controlLayer_->configs[moduleIndex].nativeArpeggiator;
+  // Pontos livres e Pedal Noise chegam pela performance.
+  config.velocityCurveInputs = controlLayer_->configs[moduleIndex].velocityCurveInputs;
+  config.pedalNoise = controlLayer_->configs[moduleIndex].pedalNoise;
+  config.pedalNoiseDb = controlLayer_->configs[moduleIndex].pedalNoiseDb;
   config.velocityIgnoreAbove = controlLayer_->configs[moduleIndex].velocityIgnoreAbove;
   config.velocityCeiling = controlLayer_->configs[moduleIndex].velocityCeiling;
   if (moduleIndex == 6) {
@@ -598,6 +609,7 @@ bool NativeEngineRuntime::setModulePerformance(std::size_t moduleIndex, ModuleCo
     config.noVelocitySensitivity = true;
     config.velocityIgnoreAbove = 127; config.velocityCeiling = 127;
     config.mono = false; config.legato = false;
+    config.pedalNoise = false;
   }
   config.normalize();
   if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, config)) return false;

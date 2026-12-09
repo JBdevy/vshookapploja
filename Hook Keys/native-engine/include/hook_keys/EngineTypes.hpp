@@ -70,6 +70,12 @@ struct ModuleConfig final {
   // cada canal da rota. Em 1+2, os canais 1 e 2 recebem o mesmo sinal somado.
   bool outputDualMono = false;
   std::array<std::uint8_t, 5> velocityCurve{0, 32, 64, 96, 127};
+  // Posição (velocity de entrada) de cada ponto. No modo User os pontos são
+  // livres; o padrão reproduz a grade antiga de quartos.
+  std::array<std::uint8_t, 5> velocityCurveInputs{0, 32, 64, 96, 127};
+  // Pedal Noise: ruído mecânico ao pisar/soltar o sustain (só pianos).
+  bool pedalNoise = false;
+  float pedalNoiseDb = 0.0f; // volume do Pedal Noise, -60..+12 dB
   // Limite Velocity: a key struck harder than this plays no note at all.
   std::uint8_t velocityIgnoreAbove = 127;
   // Velocity limiter: the curve output never goes above this value.
@@ -103,6 +109,7 @@ struct ModuleConfig final {
     outputChannelStart = std::min<std::uint8_t>(outputChannelStart, 31);
     outputChannelCount = outputChannelCount == 1 ? 1 : 2;
     for (auto& point : velocityCurve) point = std::min<std::uint8_t>(point, 127);
+    normalizeVelocityInputs(velocityCurveInputs);
     velocityIgnoreAbove = std::min<std::uint8_t>(velocityIgnoreAbove, 127);
     velocityCeiling = std::clamp<std::uint8_t>(velocityCeiling, 1, 127);
     polyphony = std::clamp<std::uint16_t>(polyphony, 1, 128);

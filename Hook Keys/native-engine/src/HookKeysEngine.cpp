@@ -22,13 +22,9 @@ constexpr float kSampleModuleOutputTrim = 1.58489319f; // +4 dB on sample module
 constexpr float kModuleLimiterCeiling = 0.97723722096f; // -0.2 dBFS
 constexpr float kModuleLimiterReleaseSeconds = 0.08f;
 
-std::uint8_t applyVelocityCurve(
-    std::uint8_t velocity, const std::array<std::uint8_t, 5>& curve) noexcept {
-  const auto position = (static_cast<float>(velocity) / 127.0f) * 4.0f;
-  const auto segment = std::min<std::size_t>(3, static_cast<std::size_t>(position));
-  const auto fraction = position - static_cast<float>(segment);
-  const auto mapped = static_cast<float>(curve[segment]) +
-      (static_cast<float>(curve[segment + 1]) - static_cast<float>(curve[segment])) * fraction;
+std::uint8_t applyVelocityCurve(std::uint8_t velocity, const std::array<std::uint8_t, 5>& curve,
+                                const std::array<std::uint8_t, 5>& inputs) noexcept {
+  const auto mapped = mapVelocityCurve(static_cast<float>(velocity), curve, inputs);
   return static_cast<std::uint8_t>(std::clamp(std::lround(mapped), 1L, 127L));
 }
 }
@@ -42,6 +38,7 @@ HookKeysEngine::HookKeysEngine(SynthModules modules, EngineSettings settings)
   for (auto& peak : compressorInputPeaks_) peak.store(0.0f, std::memory_order_relaxed);
   for (auto& peak : compressorOutputPeaks_) peak.store(0.0f, std::memory_order_relaxed);
   for (auto& request : compressorMeterRequests_) request.store(false, std::memory_order_relaxed);
+  for (auto& noise : pedalNoise_) noise.prepare(settings_.sampleRate);
   currentModuleGains_.fill(1.0f);
   moduleGainSteps_.fill(0.0f);
   moduleGainRampFrames_.fill(0);
@@ -167,7 +164,7 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpe
         continue;
       }
       if (synth->canSkipRenderingWhenIdle() && !synth->hasActiveVoices() &&
-          !effects_[index].requiresSilentProcessing()) {
+          !effects_[index].requiresSilentProcessing() && !pedalNoise_[index].active()) {
         // O relógio do fader pertence ao áudio, não às vozes. Se a rampa
         // congelar durante o silêncio, a primeira nota seguinte começa no
         // ganho antigo e faz um vai-e-volta antes de alcançar o valor salvo.
@@ -179,6 +176,8 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpe
       std::fill_n(scratchLeft_.data(), blockFrames, 0.0f);
       std::fill_n(scratchRight_.data(), blockFrames, 0.0f);
       synth->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
+      // O ruído do pedal entra antes dos efeitos: soa na mesma sala do piano.
+      pedalNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
       const auto processorLevels = effects_[index].process(
           scratchLeft_.data(), scratchRight_.data(), blockFrames,
           compressorMeterRequests_[index].exchange(false, std::memory_order_acq_rel), tap);
@@ -228,7 +227,7 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
         continue;
       }
       if (synth->canSkipRenderingWhenIdle() && !synth->hasActiveVoices() &&
-          !effects_[index].requiresSilentProcessing()) {
+          !effects_[index].requiresSilentProcessing() && !pedalNoise_[index].active()) {
         if (tap) tap->append(nullptr, nullptr, blockFrames);
         advanceSilentModuleGain(index, blockFrames);
         moduleLimiterGains_[index] = 1.0f;
@@ -237,6 +236,8 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
       std::fill_n(scratchLeft_.data(), blockFrames, 0.0f);
       std::fill_n(scratchRight_.data(), blockFrames, 0.0f);
       synth->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
+      // O ruído do pedal entra antes dos efeitos: soa na mesma sala do piano.
+      pedalNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
       const auto processorLevels = effects_[index].process(
           scratchLeft_.data(), scratchRight_.data(), blockFrames,
           compressorMeterRequests_[index].exchange(false, std::memory_order_acq_rel), tap);
@@ -591,7 +592,12 @@ void HookKeysEngine::routeMidi(const MidiMessage& message) noexcept {
         // Ao soltar o pedal as vozes seguradas entram em release dentro do SF2.
         // Tira-las da contagem aqui devolve a polifonia as proximas notas.
         if (message.data2 < 64) releaseSustainedNotes(index);
-        sustainDown_[index] = message.data2 >= 64;
+        const bool down = message.data2 >= 64;
+        if (config.pedalNoise && config.enabled && down != sustainDown_[index]) {
+          pedalNoise_[index].setGainDb(config.pedalNoiseDb);
+          pedalNoise_[index].trigger(down);
+        }
+        sustainDown_[index] = down;
       }
       synth->controlChange(message.data1, message.data2);
     }
@@ -685,7 +691,7 @@ void HookKeysEngine::routeNoteOn(
     }
     if (count < std::numeric_limits<std::uint16_t>::max()) ++count;
     synth->noteOnWithFilterVelocity(targetNote,
-        std::min(applyVelocityCurve(velocity, config.velocityCurve), config.velocityCeiling), velocity);
+        std::min(applyVelocityCurve(velocity, config.velocityCurve, config.velocityCurveInputs), config.velocityCeiling), velocity);
     if (isGmHiHat) hiHatTailNotes_[index][targetNote] = true;
   }
 }

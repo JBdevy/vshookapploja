@@ -3204,11 +3204,6 @@ export class PlayerScreen {
     const target = event.target;
     if (!this.desktopRuntime || !(target instanceof Element)) return;
     event.preventDefault();
-    const libraryUser = target.closest<HTMLButtonElement>('button[data-sound-category="user"]');
-    if (libraryUser && this.currentModalKind === 'sound-selection') {
-      this.openLibraryUnlock(libraryUser);
-      return;
-    }
 
     const voiceModeButton = target.closest<HTMLButtonElement>('button[data-module-setting-action="toggle-voice-mode"]');
     if (voiceModeButton && this.modal && this.currentModalKind === 'module-settings' && this.currentModalModuleNumber !== null) {
@@ -5681,6 +5676,7 @@ export class PlayerScreen {
     } else if (kind === 'library-unlock') {
       bodyMarkup = `
         <form class="library-unlock-form" autocomplete="off">
+          <p>Use o e-mail e o CPF da sua compra ou cadastro.</p>
           <label>E-mail<input name="email" type="email" maxlength="254" autocapitalize="none" required></label>
           <label>CPF<input name="cpf" type="text" inputmode="numeric" maxlength="14" required></label>
           <p data-library-unlock-status role="status"></p>
@@ -5830,6 +5826,7 @@ export class PlayerScreen {
         true,
         this.liteMode,
         !this.desktopRuntime,
+        this.libraryUnlock.unlocked,
       );
     } else if (kind === 'app-settings-midi') {
       bodyMarkup = createMidiSettingsMarkup(this.midiInput.getInputDevices(), this.selectedMidiInputIds);
@@ -6439,7 +6436,7 @@ export class PlayerScreen {
         </div>
 
         <footer class="player-modal__actions">
-          ${mobilePlayer && kind === 'app-settings' ? '<p class="app-settings-contact">Contato — reivsoficial7@gmail.com <a href="https://www.privacidade.vshook.app/hook-keys/" aria-label="Política de privacidade">Privacidade</a></p>' : ''}
+          ${mobilePlayer && kind === 'app-settings' ? '<p class="app-settings-contact"><a href="https://www.privacidade.vshook.app/hook-keys/" aria-label="Política de privacidade">Privacidade</a></p>' : ''}
           ${mobilePlayer && (kind === 'bank-name' || kind === 'tempo-edit')
             ? '<button class="player-modal__confirm-button" type="button" data-modal-action="confirm">Salvar</button>'
             : mobilePlayer && (kind === 'metronome' || kind === 'app-settings' || settingsDetail)
@@ -6810,6 +6807,7 @@ export class PlayerScreen {
         const page = settingsPageButton.dataset.settingsPage;
         if (page === 'midi') this.openChildModal('app-settings-midi', null, settingsPageButton);
         if (page === 'audio') this.openChildModal('app-settings-audio', null, settingsPageButton);
+        if (page === 'library' && !this.libraryUnlock.unlocked) this.openChildModal('library-unlock', null, settingsPageButton);
         return;
       }
       const keyboardMidiButton = target instanceof Element
@@ -7930,27 +7928,6 @@ export class PlayerScreen {
       modal.addEventListener('pointercancel', (event) => this.keyboardSettingsHoldGesture.end(event));
     }
     if (kind === 'sound-selection' && moduleNumber !== null) {
-      if (!this.libraryUnlock.unlocked && !this.desktopRuntime) {
-        const unlockPress = new LongPressGesture(3_000);
-        modal.addEventListener('pointerdown', event => {
-          const user = event.target instanceof Element
-            ? event.target.closest<HTMLButtonElement>('button[data-sound-category="user"]') : null;
-          if (!user || event.pointerType === 'mouse' || !event.isPrimary) return;
-          unlockPress.start(event, () => {
-            if (this.modal === modal) this.openLibraryUnlock(user);
-          });
-        });
-        modal.addEventListener('pointermove', event => unlockPress.move(event));
-        modal.addEventListener('pointerup', event => unlockPress.end(event));
-        modal.addEventListener('pointercancel', event => unlockPress.end(event));
-        modal.addEventListener('contextmenu', event => {
-          const user = event.target instanceof Element
-            ? event.target.closest<HTMLButtonElement>('button[data-sound-category="user"]') : null;
-          if (!user) return;
-          event.preventDefault();
-          if (event.pointerType === 'mouse') this.openLibraryUnlock(user);
-        });
-      }
       modal.addEventListener('pointerdown', (event) => {
         const button = event.target instanceof Element
           ? event.target.closest<HTMLButtonElement>('button[data-fixed-sound-id]')
@@ -11993,10 +11970,6 @@ export class PlayerScreen {
   private updateSoundDownloadMessage(message: string): void {
     const element = this.modal?.querySelector<HTMLElement>('[data-sound-download-message]');
     if (element) element.textContent = message;
-  }
-
-  private openLibraryUnlock(trigger: HTMLButtonElement): void {
-    if (!this.libraryUnlock.unlocked) this.openChildModal('library-unlock', null, trigger);
   }
 
   private async submitLibraryUnlock(form: HTMLFormElement, modal: HTMLElement): Promise<void> {

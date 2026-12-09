@@ -123,6 +123,9 @@ struct BronzeNativePlayerView<Pads: View>: View {
     @State private var showingPads = false
     @AppStorage("bronze.showKeyboard") private var showingKeyboard = false
     @State private var splitPlaylist = false
+    // Long press (clique direito no Mac) na logo troca a própria logo pelo
+    // display de acordes do MIDI 1; o toque normal continua igual.
+    @AppStorage("bronze.chordDisplay") private var showChords = false
     @State private var showClick = false
     @State private var showMetronomeWarning = false
     @State private var showTempo = false
@@ -191,12 +194,12 @@ struct BronzeNativePlayerView<Pads: View>: View {
         } message: {
             Text(model.loopPlaylistSelected ? "Saia da playlist de loops para usar o metrônomo." : "Pare o loop para usar o metrônomo.")
         }
-        .fullScreenCover(isPresented: $showClick) {
+        .fullScreenCover(isPresented: $showClick) { Group {
             BronzeMetronomeDialog(model: model)
-        }
+        }.bronzePhoneMargins() }
         .sheet(isPresented: $renameBank) { bankEditor }
         .onChange(of: model.presetBank) { _ in selectedSlot = nil; pasteTarget = nil }
-        .fullScreenCover(isPresented: $showTrackPosition) { BronzeNativeTrackPosition(model: model) }
+        .fullScreenCover(isPresented: $showTrackPosition) { Group { BronzeNativeTrackPosition(model: model) }.bronzePhoneMargins() }
         .sheet(isPresented: $showTempo) {
             BronzeNativeModal(title: "BPM") {
                 VStack(spacing: 12) {
@@ -211,7 +214,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
                     }.buttonStyle(BronzeDeckButtonStyle(palette: .green)).frame(height: 44).disabled(editedTempo == nil)
                 }.padding(20)
             }
-            .fullScreenCover(isPresented: $learnTapTempo) { BronzeMIDILearnDialog(model: model, target: "tap") }
+            .fullScreenCover(isPresented: $learnTapTempo) { Group { BronzeMIDILearnDialog(model: model, target: "tap") }.bronzePhoneMargins() }
             .alert("Limpar mapeamento?", isPresented: $clearTapTempo) {
                 Button("Cancelar", role: .cancel) {}
                 Button("Limpar", role: .destructive) { model.clearMIDIMapping("tap") }
@@ -230,14 +233,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
     }
 
     private func phoneLandscapeMargins(for safeArea: EdgeInsets) -> EdgeInsets? {
-        guard !BronzePlayerLayout.runsOnMac, UIDevice.current.userInterfaceIdiom == .phone,
-              safeArea.leading > 0 || safeArea.trailing > 0 else { return nil }
-        let cameraOnLeading = phoneLandscapeLayout.cameraOnLeft.map { $0 == (layoutDirection == .leftToRight) }
-        // Reclaim the space outside the camera and leave room for the opposite rounded corners.
-        return EdgeInsets(top: 0,
-                          leading: cameraOnLeading == false ? min(safeArea.leading, 24) : max(1, safeArea.leading - 8),
-                          bottom: 0,
-                          trailing: cameraOnLeading == true ? min(safeArea.trailing, 24) : max(1, safeArea.trailing - 8))
+        phoneLandscapeLayout.margins(for: safeArea, layoutDirection: layoutDirection)
     }
 
     private func transportInsets(for safeArea: EdgeInsets) -> EdgeInsets {
@@ -288,9 +284,9 @@ struct BronzeNativePlayerView<Pads: View>: View {
                     TextField("Nome", text: $bankName).textFieldStyle(BronzeNativeFieldStyle())
                     HStack {
                         Button("Learn CC") { learnBank = true }
-                            .fullScreenCover(isPresented: $learnBank) {
+                            .fullScreenCover(isPresented: $learnBank) { Group {
                                 BronzeMIDILearnDialog(model: model, target: "bank:\(bankToRename)")
-                            }
+                            }.bronzePhoneMargins() }
                         Button("Advanced") { bankAdvanced.toggle() }
                     }.buttonStyle(BronzeDeckButtonStyle(palette: .bronze)).frame(height: 38)
                     if bankAdvanced {
@@ -384,17 +380,27 @@ struct BronzeNativePlayerView<Pads: View>: View {
         let brandWidth: CGFloat = onMac ? min(172, max(144, width * 0.135)) : (compact ? 138 : (onIPad ? 154 : 176))
         return HStack(spacing: onMac ? 8 : 2) {
             HStack(spacing: 4) {
-                Image("BronzeBrand").resizable().scaledToFit().frame(width: logoWidth)
-                (Text("Bronze").foregroundColor(.bronzeLight) + Text(" Keys").foregroundColor(.white))
-                    .font(.bronzeUI(onMac ? 17 : (compact ? 12 : 16)))
+                if showChords {
+                    // A própria área da logo vira o display dos acordes do MIDI 1.
+                    BronzeLiveContent(source: model.chordDisplay) { chord in
+                        Text(chord.isEmpty ? "–" : chord).font(.bronzeUI(onMac ? 24 : (compact ? 16 : 22))).lineLimit(1)
+                            .minimumScaleFactor(0.5).foregroundStyle(Color.bronzeLight)
+                            .frame(maxWidth: .infinity)
+                    }
+                } else {
+                    Image("BronzeBrand").resizable().scaledToFit().frame(width: logoWidth)
+                    (Text("Bronze").foregroundColor(.bronzeLight) + Text(" Keys").foregroundColor(.white))
+                        .font(.bronzeUI(onMac ? 17 : (compact ? 12 : 16)))
+                }
             }
                 .padding(5).frame(width: brandWidth).frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
-                .bronzeTapHold(tap: { splitPlaylist.toggle() }, hold: { splitPlaylist.toggle() })
+                .bronzeTapHold(tap: { splitPlaylist.toggle() }, hold: { showChords.toggle() })
                 .accessibilityElement(children: .ignore)
-                .accessibilityAddTraits(.isButton).accessibilityLabel("Bronze Keys")
+                .accessibilityAddTraits(.isButton).accessibilityLabel(showChords ? "Display de acordes" : "Bronze Keys")
                 .accessibilityIdentifier("bronze.logo")
                 .accessibilityAction(named: "Mostrar ou ocultar playlist lateral") { splitPlaylist.toggle() }
+                .accessibilityAction(named: showChords ? "Mostrar a logo" : "Mostrar acordes do MIDI 1") { showChords.toggle() }
             transportMedia(compact: compact)
                 .frame(maxWidth: .infinity)
             if !compressForPlaylist {
@@ -440,8 +446,12 @@ struct BronzeNativePlayerView<Pads: View>: View {
                     .buttonStyle(BronzeDeckButtonStyle(palette: model.loopPlaying ? .red : .green, size: onMac ? 14 : (compact ? 9 : 11)))
                     .frame(width: onMac ? 55 : (compact ? 34 : 44)).disabled(model.selectedLoop == nil || model.loadingLoop)
                 HStack(spacing: 4) {
-                    Text(model.selectedLoop?.name ?? (onMac ? "Selecionar música" : "Nenhuma música selecionada"))
-                        .font(.bronzeUI(musicFont)).lineLimit(1).frame(maxWidth: .infinity, alignment: onMac ? .leading : .center)
+                    if let name = model.selectedLoop?.name {
+                        Text(name).font(.bronzeUI(musicFont)).lineLimit(1).frame(maxWidth: .infinity, alignment: onMac ? .leading : .center)
+                    } else {
+                        Text(onMac ? "Selecionar música" : "Nenhuma música selecionada").font(.bronzeUI(musicFont)).lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: onMac ? .leading : .center)
+                    }
                     BronzeLiveContent(source: model.trackClock) { Text(remainingTime(at: $0)) }
                         .font(.bronzeUI(musicFont)).monospacedDigit().foregroundStyle(.white).fixedSize()
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
@@ -1089,7 +1099,7 @@ private struct BronzeMetronomeDialog: View {
         } actions: {
             Button("Voltar") { dismiss() }.buttonStyle(BronzeConfigActionStyle(kind: .back))
         }
-        .fullScreenCover(isPresented: $learn) { BronzeMIDILearnDialog(model: model, target: "click") }
+        .fullScreenCover(isPresented: $learn) { Group { BronzeMIDILearnDialog(model: model, target: "click") }.bronzePhoneMargins() }
         .alert("Limpar mapeamento?", isPresented: $clear) {
             Button("Cancelar", role: .cancel) { }
             Button("Limpar", role: .destructive) { model.clearMIDIMapping("click") }

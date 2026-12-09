@@ -61,6 +61,7 @@ export function createAppSettingsMarkup(
   showKeyboardSettings: boolean = true,
   liteMode: boolean = false,
   showLiteMode: boolean = true,
+  libraryUnlocked: boolean = false,
 ): string {
   return `
     <section class="app-settings-panel app-settings-panel--main" aria-label="Settings do aplicativo">
@@ -105,6 +106,11 @@ export function createAppSettingsMarkup(
         <input type="checkbox" data-setting="lite-mode"${liteMode ? ' checked' : ''}>
         <i aria-hidden="true"></i>
       </label>` : ''}
+
+      <button class="app-settings-navigation-card" type="button" data-settings-page="library"${libraryUnlocked ? ' disabled' : ''}>
+        <strong>${libraryUnlocked ? 'Biblioteca desbloqueada' : 'Desbloquear biblioteca'}</strong>
+        <small>Acesse uma compra existente com e-mail e CPF.</small>
+      </button>
 
       ${mobilePlayer || !showKeyboardSettings ? '' : allowKeyboardView ? `<article class="app-settings-display-card">
         <strong>Mostrar</strong>

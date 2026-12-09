@@ -196,6 +196,77 @@ StereoImpulse decodeWav(const char* encoded, double targetSampleRate, bool rever
   return output;
 }
 
+// Os IRs da Leslie gravada têm ressonâncias estreitas (+12 dB perto de
+// 1 kHz no "Rotary On") e graves até -10 dB: soavam anasalados, como um efeito
+// a mais por cima do órgão. Aqui a curva é suavizada em 1/3 de oitava, picos e
+// vales abaixo de 4 kHz ficam com 35% (em dB) e acima disso só o abafamento
+// natural continua, sem reforço. O IR volta em fase mínima: a reflexão do gabinete já é feita
+// pelo próprio Rotary.
+std::vector<float> smoothCabinetImpulse(const std::vector<float>& impulse, double sampleRate) {
+  if (impulse.size() < 64) return impulse;
+  std::size_t size = 1;
+  while (size < impulse.size() * 2) size <<= 1;
+  audiofft::AudioFFT fft;
+  fft.init(size);
+  const auto bins = audiofft::AudioFFT::ComplexSize(size);
+  std::vector<float> buffer(size, 0.0f), re(bins), im(bins);
+  std::copy(impulse.begin(), impulse.end(), buffer.begin());
+  fft.fft(buffer.data(), re.data(), im.data());
+  std::vector<double> prefix(bins + 1, 0.0);
+  for (std::size_t bin = 0; bin < bins; ++bin) {
+    prefix[bin + 1] = prefix[bin] + static_cast<double>(re[bin]) * re[bin] + static_cast<double>(im[bin]) * im[bin];
+  }
+  const auto binHz = sampleRate / static_cast<double>(size);
+  const auto sixthOctave = std::pow(2.0, 1.0 / 6.0);
+  std::vector<double> levelDb(bins);
+  for (std::size_t bin = 0; bin < bins; ++bin) {
+    const auto center = static_cast<double>(std::max<std::size_t>(bin, 1));
+    const auto low = std::max<std::size_t>(1, static_cast<std::size_t>(std::floor(center / sixthOctave)));
+    const auto high = std::min(bins - 1, std::max(low, static_cast<std::size_t>(std::ceil(center * sixthOctave))));
+    const auto power = (prefix[high + 1] - prefix[low]) / static_cast<double>(high - low + 1);
+    levelDb[bin] = 10.0 * std::log10(power + 1.0e-20);
+  }
+  double reference = 0.0;
+  std::size_t counted = 0;
+  for (std::size_t bin = 0; bin < bins; ++bin) {
+    const auto hz = static_cast<double>(bin) * binHz;
+    if (hz < 150.0 || hz > 3000.0) continue;
+    reference += levelDb[bin];
+    ++counted;
+  }
+  if (counted == 0) return impulse;
+  reference /= static_cast<double>(counted);
+  const auto kneeBin = std::min(bins - 1, static_cast<std::size_t>(std::lround(4000.0 / binHz)));
+  constexpr double keep = 0.35;
+  const auto kneeDeviation = keep * (levelDb[kneeBin] - reference);
+  for (std::size_t bin = 0; bin < bins; ++bin) {
+    auto deviation = bin <= kneeBin ? keep * (levelDb[bin] - reference)
+                                    : kneeDeviation + std::min(0.0, levelDb[bin] - levelDb[kneeBin]);
+    deviation = std::clamp(deviation, -60.0, 4.0);
+    re[bin] = static_cast<float>(deviation * std::log(10.0) / 20.0);
+    im[bin] = 0.0f;
+  }
+  // Fase mínima pelo cepstro real.
+  fft.ifft(buffer.data(), re.data(), im.data());
+  for (std::size_t index = 1; index < size / 2; ++index) buffer[index] *= 2.0f;
+  std::fill(buffer.begin() + static_cast<std::ptrdiff_t>(size / 2 + 1), buffer.end(), 0.0f);
+  fft.fft(buffer.data(), re.data(), im.data());
+  for (std::size_t bin = 0; bin < bins; ++bin) {
+    const auto magnitude = std::exp(re[bin]);
+    const auto phase = im[bin];
+    re[bin] = magnitude * std::cos(phase);
+    im[bin] = magnitude * std::sin(phase);
+  }
+  fft.ifft(buffer.data(), re.data(), im.data());
+  const auto length = std::min<std::size_t>(impulse.size(), 8192);
+  std::vector<float> result(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(length));
+  const auto fade = length / 8;
+  for (std::size_t index = 0; index < fade; ++index) {
+    result[length - 1 - index] *= static_cast<float>(index) / static_cast<float>(fade);
+  }
+  return result;
+}
+
 std::shared_ptr<const ImpulseBank> impulseBank(double sampleRate) {
   static std::mutex mutex;
   static std::unordered_map<int, std::shared_ptr<const ImpulseBank>> cache;
@@ -206,6 +277,11 @@ std::shared_ptr<const ImpulseBank> impulseBank(double sampleRate) {
   auto bank = std::make_shared<ImpulseBank>();
   for (std::size_t index = 0; index < bank->size(); ++index) {
     (*bank)[index] = decodeWav(embedded_ir::kImpulses[index].base64Wav, sampleRate, index < 4);
+    if (index >= 4) {
+      auto& cabinet = (*bank)[index];
+      cabinet.left = smoothCabinetImpulse(cabinet.left, sampleRate);
+      cabinet.right = smoothCabinetImpulse(cabinet.right, sampleRate);
+    }
   }
   cache.emplace(key, bank);
   return bank;
@@ -306,6 +382,8 @@ void ModuleEffects::reset() noexcept {
   gateGain_ = 1.0f;
   currentInputGain_ = decibelsToLinear(config_.inputGainDb);
   lastOutputLeft_ = lastOutputRight_ = 0.0f;
+  previousOutputLeft_ = previousOutputRight_ = 0.0f;
+  recentStepLeft_ = recentStepRight_ = 0.0f;
   transitionOffsetLeft_ = transitionOffsetRight_ = 0.0f;
   hasProcessedOutput_ = false;
   effectTransitionPending_ = false;
@@ -331,8 +409,8 @@ void ModuleEffects::setConfig(ModuleEffectsConfig config, float tempoBpm) noexce
   // compressor, tamanho do reverb e estados ON/OFF inclusive. Cutoff e bandas
   // do EQ já interpolam seus próprios coeficientes amostra a amostra; aplicar
   // também este offset global em cada passo do arrasto produzia ruído.
-  const bool soundChanged = config_.inputGainDb != config.inputGainDb ||
-      cutoffBypassChanged || equalizerBypassChanged ||
+  // O Gain de entrada tem rampa própria de 30 ms: não precisa do de-click.
+  const bool soundChanged = cutoffBypassChanged || equalizerBypassChanged ||
       config_.compressor.enabled != config.compressor.enabled ||
       config_.delay.enabled != config.delay.enabled || reverbTopologyChanged ||
       (rotaryChanged && (config_.rotary.enabled || config.rotary.enabled)) ||
@@ -445,7 +523,10 @@ ModuleProcessorLevels ModuleEffects::process(
   // Em bypass esta chamada retorna antes da convolução. Com o Gabinet ligado,
   // somente o IR selecionado é processado; executar os dois IRs estéreo em
   // todo bloco roubava tempo do callback e podia interromper o Rotary.
-  cabinet_.process(left, right, frames, config_.rotary.cabinetEnabled, config_.rotary.enabled);
+  // O IR "Rotary On" só entra com os rotores girando; no Off (freio) volta ao
+  // IR do gabinete parado junto com o fade da rotação.
+  cabinet_.process(left, right, frames, config_.rotary.cabinetEnabled,
+      config_.rotary.enabled && rotary_.presence > 0.5f);
   if (config_.rotary.enabled) rotary_.process(left, right, frames);
   if (config_.chorus.enabled) chorus_.process(config_.chorus, left, right, frames);
   // O Vibes mantém a linha de atraso alimentada mesmo em bypass. Assim ele
@@ -460,12 +541,20 @@ ModuleProcessorLevels ModuleEffects::process(
   // De-click na saída de todos os processadores. Corrige apenas o salto na
   // fronteira da alteração, sem atrasar continuamente o áudio ou o controle.
   const auto release = std::exp(-1.0f / (0.015f * static_cast<float>(sampleRate_)));
+  const auto stepDecay = std::exp(-1.0f / (0.010f * static_cast<float>(sampleRate_)));
+  // Só corrige um salto anômalo: maior que os passos que o próprio sinal deu
+  // nos últimos 10 ms. Num agudo a diferença entre amostras vizinhas é grande
+  // sem haver salto, e tratá-la como salto fazia cada passo de knob estalar.
+  const auto jumpOffset = [](float current, float last, float previous, float recentStep) {
+    if (std::abs(current - last) <= 1.5f * recentStep + 0.0001f) return 0.0f;
+    return 2.0f * last - previous - current;
+  };
   for (std::size_t frame = 0; frame < frames; ++frame) {
     if (effectTransitionPending_) {
       // Não amortece o ataque de uma nota nova depois de silêncio.
       if (std::max(std::abs(lastOutputLeft_), std::abs(lastOutputRight_)) > 0.0001f) {
-        transitionOffsetLeft_ = lastOutputLeft_ - left[frame];
-        transitionOffsetRight_ = lastOutputRight_ - right[frame];
+        transitionOffsetLeft_ = jumpOffset(left[frame], lastOutputLeft_, previousOutputLeft_, recentStepLeft_);
+        transitionOffsetRight_ = jumpOffset(right[frame], lastOutputRight_, previousOutputRight_, recentStepRight_);
       }
       effectTransitionPending_ = false;
     }
@@ -473,6 +562,10 @@ ModuleProcessorLevels ModuleEffects::process(
     right[frame] += transitionOffsetRight_;
     transitionOffsetLeft_ *= release;
     transitionOffsetRight_ *= release;
+    recentStepLeft_ = std::max(std::abs(left[frame] - lastOutputLeft_), recentStepLeft_ * stepDecay);
+    recentStepRight_ = std::max(std::abs(right[frame] - lastOutputRight_), recentStepRight_ * stepDecay);
+    previousOutputLeft_ = lastOutputLeft_;
+    previousOutputRight_ = lastOutputRight_;
     lastOutputLeft_ = left[frame];
     lastOutputRight_ = right[frame];
   }
@@ -802,6 +895,8 @@ void ModuleEffects::RotarySpeaker::configure(RotaryConfig next) noexcept {
     hornDecSmoothing = hornAccSmoothing;
     hornBrakeSmoothing = constant(1.33f * rampScale);
     drumAccSmoothing = drumDecSmoothing = constant(2.17f * rampScale);
+    presenceRise = constant(0.08f);
+    presenceFall = constant(0.9f * rampScale);
   } else {
     hornAccSmoothing = constant(0.161f * rampScale);
     hornDecSmoothing = hornBrakeSmoothing = constant(0.321f * rampScale);
@@ -826,6 +921,7 @@ void ModuleEffects::RotarySpeaker::reset() noexcept {
   hornPhase = 0.0;
   drumPhase = 0.25;
   hornHz = drumHz = 0.0f;
+  presence = effectiveSpeed == 0 ? 0.0f : 1.0f;
   for (auto& stage : drumLowPass) stage.reset();
   for (auto& stage : hornHighPass) stage.reset();
   hornTone.fill(0.0f);
@@ -885,7 +981,11 @@ void ModuleEffects::RotarySpeaker::process(float* left, float* right, std::size_
   const float edgeGain = 1.0f / std::sqrt(1.0f + (17.0f / 128.0f) * hornEdgeDepth * hornEdgeDepth);
   const float drumGainAtCenter = 1.0f / std::sqrt(1.0f + 0.5f * drumDepth * drumDepth);
   const bool dryOnly = config.mix <= 0.0f;
+  const float presenceTarget = effectiveSpeed == 0 ? 0.0f : 1.0f;
   for (std::size_t frame = 0; frame < frames; ++frame) {
+    if (!config.dopplerEnabled) {
+      presence += (presenceTarget - presence) * (presenceTarget > presence ? presenceRise : presenceFall);
+    }
     hornHz += (targetHz - hornHz) * (targetHz > hornHz ? hornAccSmoothing : hornSlowing);
     drumHz += (drumTargetHz - drumHz) * (drumTargetHz > drumHz ? drumAccSmoothing : drumDecSmoothing);
     hornPhase += hornHz / sampleRate;
@@ -944,7 +1044,10 @@ void ModuleEffects::RotarySpeaker::process(float* left, float* right, std::size_
         // level. Independent rotor angles keep the stereo and mono sweeps.
         const auto reflectedHorn = read(hornBuffers[channel], hornReflectionSamples) * (0.075f * hornAway);
         const auto reflectedDrum = read(drumBuffers[channel], drumReflectionSamples) * (0.045f * drumAway);
-        wet[channel] = std::tanh((directHorn + directDrum + reflectedHorn + reflectedDrum) * drive) / drive;
+        // Linear: o Organ chega aqui antes do fader e com picos acima de 1
+        // (todos os drawbars). Qualquer saturação neste ponto sujava o som
+        // mesmo com o volume baixo; o limitador do módulo vem depois do fader.
+        wet[channel] = directHorn + directDrum + reflectedHorn + reflectedDrum;
         continue;
       }
 
@@ -983,8 +1086,10 @@ void ModuleEffects::RotarySpeaker::process(float* left, float* right, std::size_
     if (!dryOnly) {
       // O seco do Mix passa pelo mesmo crossover: Mix parcial não cancela
       // a região de 800 Hz.
-      left[frame] = reference[0] + (wet[0] - reference[0]) * config.mix;
-      right[frame] = reference[1] + (wet[1] - reference[1]) * config.mix;
+      // No Organ o Off tira o giro aos poucos, junto com a frenagem.
+      const float amount = config.dopplerEnabled ? config.mix : config.mix * presence;
+      left[frame] = reference[0] + (wet[0] - reference[0]) * amount;
+      right[frame] = reference[1] + (wet[1] - reference[1]) * amount;
     }
     writeIndex = (writeIndex + 1) % hornBuffers[0].size();
   }
@@ -1497,7 +1602,44 @@ void ModuleEffects::Cabinet::prepare(double nextSampleRate) {
     const auto rightReady = convolvers[index].right.init(
         headBlockSize, tailBlockSize, source.right.data(), source.right.size());
     convolvers[index].ready = leftReady && rightReady;
+    if (!convolvers[index].ready) continue;
+    // Ganho fixo: iguala a energia de um acorde de órgão (Dó maior com
+    // 16', 5 1/3', 8', 4', 2 2/3' e 2') antes e depois do IR.
+    const auto length = source.left.size() + static_cast<std::size_t>(sampleRate * 0.5);
+    const auto measureFrom = source.left.size();
+    std::vector<float> input(length), output(length);
+    constexpr std::array<int, 6> notes{48, 55, 60, 64, 67, 72};
+    constexpr std::array<double, 6> footages{0.5, 1.5, 1.0, 2.0, 3.0, 4.0};
+    constexpr std::array<double, 6> levels{1.0, 1.0, 1.0, 0.5, 0.5, 0.5};
+    for (std::size_t frame = 0; frame < length; ++frame) {
+      double value = 0.0;
+      for (const auto note : notes) {
+        const auto frequency = 440.0 * std::pow(2.0, (note - 69) / 12.0);
+        for (std::size_t harmonic = 0; harmonic < footages.size(); ++harmonic) {
+          const auto hz = frequency * footages[harmonic];
+          if (hz >= sampleRate * 0.45) continue;
+          value += 0.02 * levels[harmonic] *
+              std::sin(2.0 * kPi * hz * static_cast<double>(frame) / sampleRate + harmonic + note);
+        }
+      }
+      input[frame] = static_cast<float>(value);
+    }
+    double dryEnergy = 0.0, wetEnergy = 0.0;
+    for (auto* convolver : {&convolvers[index].left, &convolvers[index].right}) {
+      for (std::size_t offset = 0; offset < length; offset += 256) {
+        const auto count = std::min<std::size_t>(256, length - offset);
+        convolver->process(input.data() + offset, output.data() + offset, count);
+      }
+      for (std::size_t frame = measureFrom; frame < length; ++frame) {
+        dryEnergy += static_cast<double>(input[frame]) * input[frame];
+        wetEnergy += static_cast<double>(output[frame]) * output[frame];
+      }
+      convolver->clearHistory();
+    }
+    if (dryEnergy > 1.0e-12 && wetEnergy > 1.0e-12)
+      loudnessGain[index] = std::clamp(static_cast<float>(std::sqrt(dryEnergy / wetEnergy)), 0.25f, 8.0f);
   }
+  fadeFrames = std::max<std::size_t>(1, static_cast<std::size_t>(sampleRate * 0.3));
 }
 
 void ModuleEffects::Cabinet::reset() noexcept {
@@ -1506,9 +1648,9 @@ void ModuleEffects::Cabinet::reset() noexcept {
     pair.left.clearHistory();
     pair.right.clearHistory();
   }
-  loudnessGain = {{4.0f, 4.0f}};
   activeImpulse = 0;
   wasEnabled = false;
+  fadeRemaining = 0;
 }
 
 void ModuleEffects::Cabinet::process(
@@ -1516,57 +1658,50 @@ void ModuleEffects::Cabinet::process(
   const auto selected = rotaryOn ? std::size_t{1} : std::size_t{0};
   if (!enabled) {
     wasEnabled = false;
+    fadeRemaining = 0;
     return;
   }
   if (!convolvers[selected].ready) return;
-  if (!wasEnabled || selected != activeImpulse) {
+  if (!wasEnabled) {
     convolvers[selected].left.clearHistory();
     convolvers[selected].right.clearHistory();
-    loudnessGain[selected] = 4.0f;
     activeImpulse = selected;
     wasEnabled = true;
+    fadeRemaining = 0;
+  } else if (selected != activeImpulse) {
+    // O IR que entra começa do zero; o que sai continua soando e some em
+    // crossfade, então a troca não estala nem corta a cauda.
+    convolvers[selected].left.clearHistory();
+    convolvers[selected].right.clearHistory();
+    activeImpulse = selected;
+    fadeRemaining = fadeFrames;
   }
+  const auto active = activeImpulse;
+  const auto previous = 1 - active;
+  const auto activeGain = loudnessGain[active];
+  const auto previousGain = loudnessGain[previous];
   for (std::size_t offset = 0; offset < frames;) {
     const auto count = std::min<std::size_t>(wetLeft[0].size(), frames - offset);
-    double dryEnergy = 0.0;
+    const bool fading = fadeRemaining > 0 && convolvers[previous].ready;
+    convolvers[active].left.process(left + offset, wetLeft[active].data(), count);
+    convolvers[active].right.process(right + offset, wetRight[active].data(), count);
+    if (fading) {
+      convolvers[previous].left.process(left + offset, wetLeft[previous].data(), count);
+      convolvers[previous].right.process(right + offset, wetRight[previous].data(), count);
+    }
     for (std::size_t frame = 0; frame < count; ++frame) {
-      const auto dryLeft = left[offset + frame];
-      const auto dryRight = right[offset + frame];
-      dryEnergy += static_cast<double>(dryLeft) * dryLeft +
-          static_cast<double>(dryRight) * dryRight;
+      auto outLeft = wetLeft[active][frame] * activeGain;
+      auto outRight = wetRight[active][frame] * activeGain;
+      if (fading) {
+        const auto old = fadeRemaining > frame
+            ? static_cast<float>(fadeRemaining - frame) / static_cast<float>(fadeFrames) : 0.0f;
+        outLeft += (wetLeft[previous][frame] * previousGain - outLeft) * old;
+        outRight += (wetRight[previous][frame] * previousGain - outRight) * old;
+      }
+      left[offset + frame] = outLeft;
+      right[offset + frame] = outRight;
     }
-    convolvers[selected].left.process(left + offset, wetLeft[selected].data(), count);
-    convolvers[selected].right.process(right + offset, wetRight[selected].data(), count);
-
-    double wetEnergy = 0.0;
-    float wetPeak = 0.0f;
-    for (std::size_t frame = 0; frame < count; ++frame) {
-      const auto wetL = wetLeft[selected][frame];
-      const auto wetR = wetRight[selected][frame];
-      wetEnergy += static_cast<double>(wetL) * wetL + static_cast<double>(wetR) * wetR;
-      wetPeak = std::max(wetPeak, std::max(std::abs(wetL), std::abs(wetR)));
-    }
-    // Igualamos a energia do IR à entrada, mas o ganho nunca pode empurrar
-    // um pico acima de -1,1 dBFS. Isso recupera o volume sem reintroduzir a
-    // distorção que a antiga normalização por pico de amostra causava.
-    auto target = loudnessGain[selected];
-    if (dryEnergy > 1.0e-10 && wetEnergy > 1.0e-10) {
-      target = static_cast<float>(std::sqrt(dryEnergy / wetEnergy));
-    }
-    constexpr float ceiling = 0.88f;
-    const auto peakLimited = wetPeak > 1.0e-7f ? ceiling / wetPeak : 8.0f;
-    target = std::clamp(std::min(target, peakLimited), 0.25f, 8.0f);
-    const auto gainStart = std::min(loudnessGain[selected], peakLimited);
-    const auto smoothing = 1.0f - std::exp(
-        -static_cast<float>(count) / (0.080f * static_cast<float>(sampleRate)));
-    loudnessGain[selected] = gainStart + (target - gainStart) * smoothing;
-    const auto gainEnd = loudnessGain[selected];
-    for (std::size_t frame = 0; frame < count; ++frame) {
-      const auto progress = count > 1 ? static_cast<float>(frame) / static_cast<float>(count - 1) : 1.0f;
-      const auto gain = gainStart + (gainEnd - gainStart) * progress;
-      left[offset + frame] = wetLeft[selected][frame] * gain;
-      right[offset + frame] = wetRight[selected][frame] * gain;
-    }
+    if (fading) fadeRemaining -= std::min(count, fadeRemaining);
     offset += count;
   }
 }

@@ -32,6 +32,82 @@ struct BronzeEnvelope: Codable, Equatable, Sendable {
     }
 }
 
+// Nome do acorde a partir das notas presas. A nota mais grave vira o baixo:
+// se ela não for a fundamental, o nome ganha "/baixo" (C/E).
+enum BronzeChordName {
+    static let notes = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
+    // Leitura de acorde avançada: testa cada nota como fundamental, monta terça,
+    // quinta, sétima e tensões (b9, 9, #9, 11, #11, b13, 13) e fica com a leitura
+    // de maior pontuação; a nota do baixo pesa a favor e vira "/baixo" se não for a fundamental.
+    static func name(_ held: [Int]) -> String {
+        guard let bass = held.min() else { return "" }
+        let classes = Set(held.map { $0 % 12 })
+        let bassClass = bass % 12
+        if classes.count == 1 { return notes[bassClass] }
+        var best: (score: Int, text: String)?
+        for root in classes.sorted(by: { ($0 == bassClass ? -1 : $0) < ($1 == bassClass ? -1 : $1) }) {
+            let reading = read(Set(classes.map { ($0 - root + 12) % 12 }))
+            // Baixo na fundamental pesa a favor; baixo numa tensão (C/D lido como Cadd9/D) pesa contra.
+            let bassTone = reading.tones.contains((bassClass - root + 12) % 12)
+            let score = reading.score + (root == bassClass ? 3 : bassTone ? 0 : -2)
+            if best == nil || score > best!.score {
+                best = (score, notes[root] + reading.suffix + (root == bassClass ? "" : "/" + notes[bassClass]))
+            }
+        }
+        return best?.text ?? notes[bassClass]
+    }
+
+    static func read(_ iv: Set<Int>) -> (score: Int, suffix: String, tones: Set<Int>) {
+        func has(_ n: Int) -> Bool { iv.contains(n) }
+        let major = has(4), minor = has(3) && !has(4), third = major || minor
+        let sus4 = !third && has(5), sus2 = !third && !has(5) && has(2)
+        let perfect = has(7)
+        let dim = minor && has(6) && !perfect, aug = major && has(8) && !perfect
+        let dim7 = dim && has(9) && !has(10)
+        let flat7 = has(10), major7 = !flat7 && has(11)
+        let six = !flat7 && !major7 && !dim7 && has(9)
+        var used: Set<Int> = [0]
+        if major { used.insert(4) }
+        if minor { used.insert(3) }
+        if sus4 { used.insert(5) }
+        if sus2 { used.insert(2) }
+        if perfect { used.insert(7) }
+        if dim { used.insert(6) }
+        if aug { used.insert(8) }
+        if dim7 || six { used.insert(9) }
+        if flat7 { used.insert(10) }
+        if major7 { used.insert(11) }
+        let tones = used
+        var tensions: [String] = []
+        if major && !perfect && !aug && has(6) { tensions.append("b5"); used.insert(6) }
+        if has(1) { tensions.append("b9"); used.insert(1) }
+        if has(2) && !sus2 { tensions.append("9"); used.insert(2) }
+        if major && has(3) { tensions.append("#9"); used.insert(3) }
+        if has(5) && !sus4 { tensions.append("11"); used.insert(5) }
+        if has(6) && !used.contains(6) { tensions.append("#11"); used.insert(6) }
+        if has(8) && !aug { tensions.append(perfect || minor ? "b13" : "#5"); used.insert(8) }
+        if has(9) && !used.contains(9) { tensions.append("13"); used.insert(9) }
+        if has(11) && !used.contains(11) { tensions.append("7M"); used.insert(11) }
+        var score = (third ? 4 : sus4 || sus2 ? 2 : 0) + (perfect || dim || aug ? 3 : 0) + (flat7 || major7 || dim7 ? 1 : 0)
+        score -= tensions.count + 3 * iv.subtracting(used).count
+        let seventh = flat7 ? "7" : major7 ? "7M" : ""
+        var quality: String
+        if dim7 { quality = "dim7" }
+        else if dim { quality = flat7 ? "m7(b5)" : major7 ? "dim(7M)" : "dim" }
+        else if aug { quality = flat7 ? "7(#5)" : major7 ? "7M(#5)" : "aug" }
+        else if minor { quality = "m" + (six ? "6" : seventh) }
+        else if major { quality = six ? "6" : seventh }
+        else if sus4 || sus2 { quality = seventh + (sus4 ? "sus4" : "sus2") }
+        else if perfect && tensions.isEmpty && !six && seventh.isEmpty { quality = "5" }
+        else { quality = (six ? "6" : seventh) + "(no3)" }
+        if tensions.isEmpty { return (score, quality, tones) }
+        if tensions == ["9"] && seventh.isEmpty && !six && !dim7 {
+            return (score, quality.isEmpty ? "add9" : quality + "(add9)", tones)
+        }
+        return (score, quality + "(" + tensions.joined(separator: "/") + ")", tones)
+    }
+}
+
 enum BronzeEQParameter: String, CaseIterable, Identifiable {
     case frequency = "Frequência", gain = "Gain", quality = "Q"
     var id: String { rawValue }
@@ -374,6 +450,9 @@ struct BronzeSynth: Codable, Equatable, Sendable {
     static var factoryValues: [Double] { BronzeCatSynthCatalog.shared.presets[0].values }
     var catPatch: [Double]
     var holdMs: Double
+    // Fora do patch de 34 valores: arquivos antigos abrem com tudo ligado.
+    var oscillatorsOff: [Bool]?
+    var glideAuto: Bool?
     init() {
         let preset = BronzeCatSynthCatalog.shared.presets[0]
         self.init(catPatch: preset.values, holdMs: preset.holdMs)
@@ -387,6 +466,8 @@ struct BronzeSynth: Codable, Equatable, Sendable {
         let saved = try c.decodeIfPresent([Double].self, forKey: .catPatch)
         catPatch = saved ?? Self.factoryValues
         holdMs = try c.decodeIfPresent(Double.self, forKey: .holdMs) ?? (saved == nil ? BronzeCatSynthCatalog.shared.presets[0].holdMs : 0)
+        oscillatorsOff = try c.decodeIfPresent([Bool].self, forKey: .oscillatorsOff)
+        glideAuto = try c.decodeIfPresent(Bool.self, forKey: .glideAuto)
         try validate()
     }
     func validate() throws {
@@ -395,6 +476,17 @@ struct BronzeSynth: Codable, Equatable, Sendable {
         for (i, c) in BronzeCatSynthCatalog.shared.controls.enumerated() {
             guard (c.min...c.max).contains(catPatch[i]) else { throw BronzeSessionError.invalid }
         }
+    }
+    func oscillatorOn(_ index: Int) -> Bool { !(oscillatorsOff?.indices.contains(index) == true && oscillatorsOff![index]) }
+    mutating func setOscillator(_ index: Int, on: Bool) {
+        guard (0..<3).contains(index) else { return }
+        var off = (0..<3).map { !oscillatorOn($0) }
+        off[index] = !on
+        oscillatorsOff = off.contains(true) ? off : nil
+    }
+    // CatSynth: bits 0..2 desligam OSC 1..3, bit 3 é o Glide Auto.
+    var engineOptions: Int {
+        (0..<3).reduce(glideAuto == true ? 8 : 0) { $0 | (oscillatorOn($1) ? 0 : 1 << $1) }
     }
     var envelope: BronzeEnvelope {
         BronzeEnvelope(attackMs: catPatch[18] * 1000, releaseMs: catPatch[21] * 1000, holdMs: holdMs,
@@ -479,6 +571,37 @@ struct BronzeArpeggiator: Codable, Equatable, Sendable {
     }
 }
 
+// Posições (velocity de entrada) dos cinco pontos da curva. Fora do modo User
+// a grade é fixa; no User cada ponto anda também na horizontal.
+enum BronzeVelocityInputs {
+    static let grid = [0, 32, 64, 96, 127]
+    static func valid(_ inputs: [Int]?) -> Bool {
+        guard let inputs else { return true }
+        return inputs.count == 5 && inputs.allSatisfy({ (0...127).contains($0) }) && zip(inputs, inputs.dropFirst()).allSatisfy { $0 <= $1 }
+    }
+    // Arrasto de um ponto: fica entre os vizinhos, sem cruzar.
+    static func moving(_ inputs: [Int]?, point: Int, to value: Int) -> [Int] {
+        var next = inputs ?? grid
+        let low = point == 0 ? 0 : next[point - 1], high = point == 4 ? 127 : next[point + 1]
+        next[point] = min(high, max(low, value))
+        return next
+    }
+}
+
+// Pedal Noise só existe em pianos acústicos (Grand Piano e Upright).
+enum BronzePedalNoise {
+    static let categoryIDs: Set<String> = ["category-01", "category-02"]
+    static let categoryNames: Set<String> = ["grand piano", "grand pianos", "upright", "upright piano", "upright pianos"]
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var fontKeys = Set<String>()
+    static func setFontKeys(_ keys: Set<String>) { lock.lock(); fontKeys = keys; lock.unlock() }
+    static func allows(fontKey: String?) -> Bool {
+        guard let fontKey else { return false }
+        lock.lock(); defer { lock.unlock() }
+        return fontKeys.contains(fontKey)
+    }
+}
+
 struct BronzeModulePerformance: Codable, Equatable, Sendable {
     var input = -1
     var lowNote = 0
@@ -499,6 +622,14 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     var velocityMode: Int?
     var velocityUserCurve: [Int]?
     var velocityFixedValue: Int?
+    // Pontos livres do modo User (nil = grade fixa) e a cópia guardada do User.
+    var velocityInputs: [Int]?
+    var velocityUserInputs: [Int]?
+    // Ruído do pedal de sustain; só soa com Grand Piano ou Upright no módulo.
+    var pedalNoise: Bool?
+    // Volume do Pedal Noise em dB (nil = 0 dB, a gravação como está).
+    var pedalNoiseDb: Double?
+    static let pedalNoiseRange = -40.0...12.0
     var velocityIgnoreAbove = 127
     var velocityCeiling = 127
     var modulationMode = 1
@@ -523,6 +654,11 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     }
     var routingValues: [Int] { [input, lowNote, highNote, octave, polyphony, outputStart, outputCount, mode] }
     var velocityValues: [Int] { velocityCurve + [velocityIgnoreAbove, velocityCeiling] }
+    // Contrato do motor: alturas, Limite, Teto, posições e Pedal Noise.
+    func engineVelocityValues(pedalNoise allowed: Bool) -> [Int] {
+        velocityValues + (velocityInputs ?? BronzeVelocityInputs.grid) + [allowed && pedalNoise == true ? 1 : 0,
+            Int((pedalNoiseDb ?? 0).rounded()) + 60]
+    }
     func validate() throws {
         guard (-1...2).contains(input), (0...127).contains(lowNote), (lowNote...127).contains(highNote),
               (-3...3).contains(octave), (1...128).contains(polyphony), (0...31).contains(outputStart),
@@ -531,6 +667,8 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
               velocityMode.map({ (0...4).contains($0) }) ?? true,
               velocityUserCurve.map({ $0.count == 5 && $0.allSatisfy { (0...127).contains($0) } }) ?? true,
               velocityFixedValue.map({ (0...127).contains($0) }) ?? true,
+              BronzeVelocityInputs.valid(velocityInputs), BronzeVelocityInputs.valid(velocityUserInputs),
+              pedalNoiseDb.map { $0.isFinite && Self.pedalNoiseRange.contains($0) } ?? true,
               (0...127).contains(velocityIgnoreAbove), (1...127).contains(velocityCeiling),
               (0...4).contains(modulationMode), modulationRate.isFinite, (0.1...20).contains(modulationRate),
               modulationIntensity.isFinite, (0...1).contains(modulationIntensity),
@@ -567,6 +705,8 @@ struct BronzeTone: Codable, Equatable, Sendable {
     var velocityMode: Int?
     var velocityUserCurve: [Int]?
     var velocityFixedValue: Int?
+    var velocityInputs: [Int]?
+    var velocityUserInputs: [Int]?
     var engineVelocity: [Int] {
         guard let velocityEnabled else { return velocity }
         guard velocityEnabled else { return Array(repeating: 127, count: 5) }
@@ -589,6 +729,7 @@ struct BronzeTone: Codable, Equatable, Sendable {
         if let mode = velocityMode, !(0...4).contains(mode) { throw BronzeSessionError.invalid }
         if let fixed = velocityFixedValue, !(0...127).contains(fixed) { throw BronzeSessionError.invalid }
         if let points = velocityUserCurve, points.count != 5 || !points.allSatisfy({ (0...127).contains($0) }) { throw BronzeSessionError.invalid }
+        guard BronzeVelocityInputs.valid(velocityInputs), BronzeVelocityInputs.valid(velocityUserInputs) else { throw BronzeSessionError.invalid }
         for parameter in BronzeToneParameter.allCases {
             let p = parameter.definition
             guard self[parameter].isFinite, (p.minimum...p.maximum).contains(self[parameter]) else { throw BronzeSessionError.invalid }
@@ -664,7 +805,9 @@ struct BronzeModuleSettings: Codable, Equatable, Sendable {
         return bank
     }()
     static func factory(_ index: Int) -> Self {
-        if index < 7, let settings = factoryBank[index == 6 ? "organ" : "instrument"]?.apple { return settings }
+        // O Bronze Synth (7) tem entrada própria: a configuração de fábrica e
+        // do Reset é a que foi ajustada no Mac (efeitos desligados, 64 vozes).
+        if let settings = factoryBank[index == 7 ? "synth" : index == 6 ? "organ" : "instrument"]?.apple { return settings }
         var module = BronzeModuleSnapshot()
         module.performance = BronzeModulePerformance.initial(index)
         module.performance?.modulationMode = index == 6 ? 4 : 0
@@ -1023,3 +1166,4 @@ enum BronzeMeterDisplay {
         return 1
     }
 }
+

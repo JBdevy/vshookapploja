@@ -34,7 +34,15 @@ public:
         transitionStep_(1.f / static_cast<float>(transitionFrames_)) {
         updateRatios();
     }
-    void configure(Patch patch, float holdSeconds = 0.f) noexcept {
+    // Opções fora do patch de 34 valores (presets e backups continuam iguais):
+    // bits 0..2 desligam o OSC 1..3 sem mexer no Level; Auto faz cada nota
+    // nascer 2 semitons abaixo, segurar ali e subir até ela como a roda de
+    // pitch do tecladista: ~55% parado, depois uma subida em S (smoothstep).
+    static constexpr unsigned oscillatorOff = 1u, glideAuto = 8u;
+    static constexpr float autoGlideSemitones = 2.f;
+    static constexpr float autoGlideDefault = 0.15f;   // s no total, com o knob do Glide em 0
+    static constexpr float autoGlideHoldShare = 0.55f;
+    void configure(Patch patch, float holdSeconds = 0.f, unsigned options = 0) noexcept {
         constexpr Patch minimum{0,0,-24,-100, 0,0,-24,-100, 0,0,-24,-100, 0,20,0,0,0,-1,
             0,0,0,0, .001f,.005f,0,.006f, 0,.05f,0,0,0,0,0,0};
         constexpr Patch maximum{4,1,24,100, 4,1,24,100, 4,1,24,100, 1,18000,.98f,2,1,1,
@@ -42,7 +50,7 @@ public:
         constexpr auto fallback = factory(0);
         for (unsigned i = 0; i < patch.size(); ++i)
             patch[i] = std::clamp(std::isfinite(patch[i]) ? patch[i] : fallback[i], minimum[i], maximum[i]);
-        changes_.publish({patch, std::clamp(holdSeconds, 0.f, 15.f)});
+        changes_.publish({patch, std::clamp(holdSeconds, 0.f, 15.f), options & 15u});
     }
     void setEnabled(bool enabled) noexcept {
         if (enabled_.exchange(enabled, std::memory_order_relaxed) != enabled) reset_.store(true);
@@ -96,6 +104,7 @@ public:
             const bool wasMono = patch_[mono] >= .5f;
             patch_ = update.patch;
             holdSeconds_ = update.holdSeconds;
+            options_ = update.options;
             if (wasMono != (patch_[mono] >= .5f)) reset_.store(true);
             updateRatios();
         }
@@ -156,11 +165,13 @@ public:
         if (!enabled() || !left) return;
         renderedFrames_ += frames;
         const float rate = float(rate_);
-        const float glideAmount = patch_[glide] > .001f ? 1.f / (1.f + patch_[glide] * rate * .25f) : 1.f;
+        // No Auto o knob do Glide dá a duração da curva; o deslize normal fica desligado.
+        const float glideAmount = patch_[glide] > .001f && !(options_ & glideAuto) ? 1.f / (1.f + patch_[glide] * rate * .25f) : 1.f;
         const float lfoStep = patch_[lfoRate] / rate;
         const float basePitch = std::exp2(pitchBend_ / 12.f);
         const float damping = 2.f - 1.88f * patch_[resonance];
-        const float distortion = 1.f + 4.f * patch_[drive], output = patch_[volume] * .32f;
+        // Drive 0 leaves the oscillators clean: each wave keeps its own harmonics.
+        const float driveAmount = 8.f * patch_[drive], output = patch_[volume] * .32f;
         const float levelSum = std::max(1.f, patch_[level1] + patch_[level2] + patch_[level3] + patch_[noise]);
         const float mode = patch_[filterMode];
         std::array<Voice*, voiceCapacity> sounding;
@@ -178,15 +189,23 @@ public:
                 const float env = voice.filter.next(patch_[filterAttack],patch_[filterDecay],patch_[filterSustain],patch_[filterRelease],rate);
                 if (voice.amp.stage == Envelope::done) { voice.active = false; continue; }
                 voice.hz += (voice.target - voice.hz) * glideAmount;
+                float scoop = 1.f;
+                if (voice.scoopAge < voice.scoopHold + voice.scoopRise) {
+                    float x = voice.scoopAge < voice.scoopHold ? 0.f : float(voice.scoopAge - voice.scoopHold) / float(voice.scoopRise);
+                    x = x * x * (3.f - 2.f * x);
+                    scoop = std::exp2(-autoGlideSemitones * (1.f - x) / 12.f);
+                    ++voice.scoopAge;
+                }
                 float raw = 0;
                 for (unsigned i = 0; i < 3; ++i) {
-                    const auto step = std::min(.49f, voice.hz * vibrato * ratios_[i] / rate);
-                    raw += patch_[i * 4 + 1] * wave(voice.phase[i], step, unsigned(patch_[i * 4]));
+                    const auto step = std::min(.49f, voice.hz * scoop * vibrato * ratios_[i] / rate);
+                    if (!(options_ & (oscillatorOff << i)))
+                        raw += patch_[i * 4 + 1] * wave(voice.phase[i], step, unsigned(patch_[i * 4]));
                     voice.phase[i] = advance(voice.phase[i], step);
                 }
                 noiseSeed_ ^= noiseSeed_ << 13; noiseSeed_ ^= noiseSeed_ >> 17; noiseSeed_ ^= noiseSeed_ << 5;
                 raw += (float(noiseSeed_ >> 8) / 8388608.f - 1.f) * patch_[noise];
-                raw = saturate(raw * distortion / levelSum);
+                raw = oscillatorGain * shape(raw / levelSum, driveAmount);
                 const float hz = std::clamp(patch_[cutoff] * std::exp2(4.f * env * patch_[envelopeAmount] + 2.f * lfo * patch_[lfoFilter]), 20.f, rate * .41f);
                 const float angle = 3.14159265f * hz / rate;
                 const float g = std::tan(angle);
@@ -220,8 +239,8 @@ public:
                 }
                 lastMonoSample_ = mixedR = mixedL;
             }
-            left[n] += moduleGain * saturate(mixedL * output);
-            if (right) right[n] += moduleGain * saturate(mixedR * output);
+            left[n] += moduleGain * limit(mixedL * output);
+            if (right) right[n] += moduleGain * limit(mixedR * output);
         }
     }
 
@@ -254,6 +273,7 @@ private:
         float hz = 0, target = 0, velocity = 0, pan = 0, integrator1 = 0, integrator2 = 0;
         float targetVelocity = 0, velocityStep = 0;
         unsigned velocityRemaining = 0;
+        unsigned scoopAge = 0, scoopHold = 0, scoopRise = 0; // curva do Glide Auto, em frames
         std::array<float,3> phase{};
         Envelope amp, filter;
     };
@@ -280,7 +300,8 @@ private:
     std::uint64_t renderedFrames_ = 0;
     std::atomic<bool> enabled_{true}, reset_{false};
     std::atomic<bool> screenVoiceActive_{false};
-    struct Settings { Patch patch; float holdSeconds; };
+    struct Settings { Patch patch; float holdSeconds; unsigned options; };
+    unsigned options_ = 0;
     float holdSeconds_ = factoryHoldMilliseconds(0) * .001f;
     catlive::audio::RealtimeLatestValue<Settings> changes_;
     std::array<Event, 256> messages_{};
@@ -335,6 +356,14 @@ private:
         voice.active = true; voice.keyDown = true;
         voice.channel = channel; voice.key = key; voice.order = ++order_;
         voice.target = frequency;
+        // Auto: toda nota nasce 2 semitons abaixo e sobe até a nota tocada.
+        if (options_ & glideAuto) {
+            const float seconds = patch_[glide] > .001f ? patch_[glide] : autoGlideDefault;
+            voice.hz = frequency;
+            voice.scoopAge = 0;
+            voice.scoopHold = unsigned(seconds * autoGlideHoldShare * float(rate_));
+            voice.scoopRise = std::max(1u, unsigned(seconds * (1.f - autoGlideHoldShare) * float(rate_)));
+        } else voice.scoopHold = voice.scoopRise = voice.scoopAge = 0;
         voice.pan = monophonic ? 0 : (float((key * 17) % 19) / 9.f - 1.f) * .87f;
         lastNoteHz_ = frequency;
         held_[key].fetch_add(1, std::memory_order_relaxed);
@@ -413,9 +442,21 @@ private:
         const float shifted = phase < pulse ? phase + 1.f - pulse : phase - pulse;
         return (phase < pulse ? 1.f : -1.f) + blep(phase,step) - blep(shifted,step);
     }
-    static float saturate(float x) noexcept {
-        // Smooth bounded output without an expensive sample-rate tanh call.
-        return x / (1.f + std::abs(x));
+    // The clean stage sits where the old saturated one did in loudness (sine RMS .39 → .71 · .55).
+    static constexpr float oscillatorGain = .55f;
+    /** Drive: linear at 0, a growing odd-harmonic curve above it; ±1 stays ±1. */
+    static float shape(float x, float amount) noexcept {
+        if (amount <= 0.f) return x;
+        return (1.f + amount) * x / (1.f + amount * std::abs(x));
+    }
+    /** Output: untouched below the knee, a smooth bound above it, so chords do not intermodulate. */
+    static float limit(float x) noexcept {
+        constexpr float knee = .7f, room = 1.f - knee;
+        const float magnitude = std::abs(x);
+        if (magnitude <= knee) return x;
+        const float over = (magnitude - knee) / room;
+        const float bounded = knee + room * over / (1.f + over);
+        return x < 0.f ? -bounded : bounded;
     }
 };
 

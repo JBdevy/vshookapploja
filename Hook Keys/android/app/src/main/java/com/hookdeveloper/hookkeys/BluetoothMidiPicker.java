@@ -16,7 +16,6 @@ import android.media.midi.MidiManager;
 import android.os.Handler;
 import android.os.ParcelUuid;
 import android.widget.ArrayAdapter;
-import com.getcapacitor.PluginCall;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -27,6 +26,9 @@ import java.util.Map;
 /** Owns the BLE MIDI device while Android publishes its MIDI ports. All calls run on the main looper. */
 @SuppressLint("MissingPermission")
 final class BluetoothMidiPicker {
+    /** The search ended: error is null when it was connected or cancelled. */
+    interface Done { void finished(String error); }
+
     private static final ParcelUuid MIDI_SERVICE = ParcelUuid.fromString("03b80e5a-ede8-4b33-a751-6ce34ec4c700");
     private final Activity activity;
     private final MidiManager midi;
@@ -34,7 +36,7 @@ final class BluetoothMidiPicker {
     private final Runnable devicesChanged;
     private final Map<String, MidiDevice> connections = new HashMap<>();
     private final ArrayList<BluetoothDevice> devices = new ArrayList<>();
-    private PluginCall pending;
+    private Done pending;
     private AlertDialog dialog;
     private BluetoothLeScanner scanner;
     private ScanCallback callback;
@@ -47,12 +49,12 @@ final class BluetoothMidiPicker {
         this.devicesChanged = devicesChanged;
     }
 
-    void show(PluginCall call) {
-        if (pending != null) { call.reject("Já existe uma busca MIDI Bluetooth aberta."); return; }
+    void show(Done call) {
+        if (pending != null) { call.finished("Já existe uma busca MIDI Bluetooth aberta."); return; }
         BluetoothManager manager = activity.getSystemService(BluetoothManager.class);
         BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
         if (midi == null || adapter == null || !adapter.isEnabled() || (scanner = adapter.getBluetoothLeScanner()) == null) {
-            call.reject("Ative o Bluetooth para buscar controladores MIDI.");
+            call.finished("Ative o Bluetooth para buscar controladores MIDI.");
             return;
         }
         pending = call;
@@ -88,7 +90,7 @@ final class BluetoothMidiPicker {
         } catch (RuntimeException error) { finish(call, "Não foi possível iniciar a busca MIDI Bluetooth."); }
     }
 
-    private void connect(PluginCall call, BluetoothDevice device) {
+    private void connect(Done call, BluetoothDevice device) {
         stopScan();
         if (connections.containsKey(device.getAddress())) { finish(call, null); return; }
         setTimeout(() -> finish(call, "O controlador MIDI Bluetooth não respondeu."), 15000);
@@ -134,14 +136,13 @@ final class BluetoothMidiPicker {
         scanner = null;
     }
 
-    private void finish(PluginCall call, String error) {
+    private void finish(Done call, String error) {
         if (call != pending) return;
         pending = null;
         stopScan();
         if (dialog != null) dialog.dismiss();
         dialog = null;
-        if (error == null) call.resolve();
-        else call.reject(error);
+        call.finished(error);
     }
 
     private static void close(MidiDevice device) {

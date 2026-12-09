@@ -2,6 +2,7 @@ import Foundation
 import Combine
 import Security
 import CryptoKit
+import StoreKit
 
 enum BronzeAPIError: LocalizedError {
     case response(Int, String)
@@ -43,8 +44,18 @@ enum BronzeKeychain {
 final class BronzeNativeAccount: ObservableObject {
     private static let libraryUnlockKey = "bronze.libraryUnlocked"
     private static let libraryActivationURL = URL(string: "https://hookupdate7.up.railway.app/api/orangekey/library/activate")!
-    @Published private(set) var libraryUnlocked = UserDefaults.standard.bool(forKey: libraryUnlockKey)
+    private static let libraryProductID = "BronzeKeysCompra"
+    @Published private(set) var cpfLibraryUnlocked = UserDefaults.standard.bool(forKey: libraryUnlockKey)
+    @Published private(set) var appleLibraryUnlocked = false
+    @Published private(set) var storeOperationInProgress = false
     @Published private(set) var categories: [BronzeCatalogCategory] = []
+    private var soundsByID: [String: BronzeCatalogSound] = [:]
+    private var freeSoundIDs = Set<String>()
+    private var downloadableSounds: [BronzeCatalogSound] = []
+    private var freeDownloadableSounds: [BronzeCatalogSound] = []
+    private var downloadableBytes = 0.0
+    private var freeDownloadableBytes = 0.0
+    private var appleEntitlementRevision = 0
     @Published private(set) var catalogBusy = false
     @Published private(set) var downloading: String?
     @Published private(set) var message = ""
@@ -58,18 +69,99 @@ final class BronzeNativeAccount: ObservableObject {
         return configuration
     }()
 
-    var availableLibraryCategories: [BronzeCatalogCategory] {
-        guard !libraryUnlocked else { return categories }
-        return categories.map { category in
-            var demo = category
-            let sound = category.sounds.first { !$0.objectKey.isEmpty } ?? category.sounds.first
-            demo.sounds = sound.map { [$0] } ?? []
-            return demo
+    var libraryUnlocked: Bool { cpfLibraryUnlocked || appleLibraryUnlocked }
+
+    var availableLibraryDownloads: [BronzeCatalogSound] {
+        libraryUnlocked ? downloadableSounds : freeDownloadableSounds
+    }
+
+    var availableLibraryDownloadBytes: Double {
+        libraryUnlocked ? downloadableBytes : freeDownloadableBytes
+    }
+
+    func canAccess(_ sound: BronzeCatalogSound) -> Bool {
+        libraryUnlocked || freeSoundIDs.contains(sound.id)
+    }
+
+    private func installCatalog(_ categories: [BronzeCatalogCategory]) {
+        let sounds = categories.flatMap(\.sounds)
+        downloadableSounds = sounds.filter { !$0.objectKey.isEmpty }
+        soundsByID = Dictionary(sounds.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        freeSoundIDs = Set(categories.compactMap { category in
+            (category.sounds.first { !$0.objectKey.isEmpty } ?? category.sounds.first)?.id
+        })
+        freeDownloadableSounds = downloadableSounds.filter { freeSoundIDs.contains($0.id) }
+        downloadableBytes = downloadableSounds.reduce(0) { $0 + Double($1.byteSize ?? 0) }
+        freeDownloadableBytes = freeDownloadableSounds.reduce(0) { $0 + Double($1.byteSize ?? 0) }
+        self.categories = categories
+    }
+
+    func observeApplePurchases() async {
+        await refreshApplePurchase()
+        for await result in StoreKit.Transaction.updates {
+            guard case .verified(let transaction) = result,
+                  transaction.productID == Self.libraryProductID else { continue }
+            await refreshApplePurchase()
+            await transaction.finish()
+        }
+    }
+
+    private func refreshApplePurchase() async {
+        appleEntitlementRevision &+= 1
+        let revision = appleEntitlementRevision
+        var entitled = false
+        for await result in StoreKit.Transaction.currentEntitlements {
+            if case .verified(let transaction) = result,
+               transaction.productID == Self.libraryProductID, transaction.revocationDate == nil {
+                entitled = true
+                break
+            }
+        }
+        guard revision == appleEntitlementRevision, !Task.isCancelled else { return }
+        if appleLibraryUnlocked != entitled { appleLibraryUnlocked = entitled }
+    }
+
+    func buyLibraryThroughApple() async throws {
+        guard !libraryUnlocked, !storeOperationInProgress else { return }
+        storeOperationInProgress = true
+        defer { storeOperationInProgress = false }
+        await refreshApplePurchase()
+        guard !libraryUnlocked else { return }
+        guard let product = try await Product.products(for: [Self.libraryProductID]).first,
+              product.type == .nonConsumable else {
+            throw BronzeAPIError.response(0, "A compra da biblioteca está indisponível na App Store.")
+        }
+        switch try await product.purchase() {
+        case .success(let result):
+            guard case .verified(let transaction) = result,
+                  transaction.productID == Self.libraryProductID, transaction.revocationDate == nil else {
+                throw BronzeAPIError.response(0, "Não foi possível verificar a compra na App Store.")
+            }
+            appleEntitlementRevision &+= 1
+            appleLibraryUnlocked = true
+            await transaction.finish()
+        case .pending:
+            throw BronzeAPIError.response(0, "A compra aguarda aprovação. A biblioteca será liberada após a confirmação.")
+        case .userCancelled:
+            break
+        @unknown default:
+            throw BronzeAPIError.response(0, "Não foi possível concluir a compra na App Store.")
+        }
+    }
+
+    func restoreApplePurchase() async throws {
+        guard !storeOperationInProgress else { return }
+        storeOperationInProgress = true
+        defer { storeOperationInProgress = false }
+        try await AppStore.sync()
+        await refreshApplePurchase()
+        if !appleLibraryUnlocked {
+            throw BronzeAPIError.response(0, "Nenhuma compra da biblioteca foi encontrada nesta Conta Apple.")
         }
     }
 
     func unlockLibrary(email: String, cpf: String) async throws {
-        guard !libraryUnlocked else { return }
+        guard !cpfLibraryUnlocked else { return }
         var request = URLRequest(url: Self.libraryActivationURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -86,7 +178,7 @@ final class BronzeNativeAccount: ObservableObject {
             throw BronzeAPIError.response(status, result?.error ?? "Não foi possível validar o cadastro agora.")
         }
         UserDefaults.standard.set(true, forKey: Self.libraryUnlockKey)
-        libraryUnlocked = true
+        cpfLibraryUnlocked = true
     }
 
     private struct LibraryActivation: Decodable {
@@ -96,16 +188,16 @@ final class BronzeNativeAccount: ObservableObject {
     }
 
     func sound(withID id: String) -> BronzeCatalogSound? {
-        categories.lazy.compactMap { $0.sounds.first { $0.id == id } }.first
+        soundsByID[id]
     }
 
     func loadCatalog() async {
         guard categories.isEmpty, !catalogBusy else { return }
         #if DEBUG && (targetEnvironment(simulator) || targetEnvironment(macCatalyst))
         if ProcessInfo.processInfo.environment["BRONZE_LIBRARY_UI_TEST"] == "1" {
-            categories = [BronzeCatalogCategory(id: "fixture", name: "Pianos", visibleModule: nil,
+            installCatalog([BronzeCatalogCategory(id: "fixture", name: "Pianos", visibleModule: nil,
                 sounds: (0..<20).map { BronzeCatalogSound(id: "fixture-\($0)", name: "Piano \($0 + 1)", categoryID: "fixture",
-                    objectKey: "fixture.sf2", version: 1, byteSize: 50_000_000, sha256: nil) })]
+                    objectKey: "fixture.sf2", version: 1, byteSize: 50_000_000, sha256: nil) })])
             return
         }
         #endif
@@ -113,13 +205,16 @@ final class BronzeNativeAccount: ObservableObject {
         defer { catalogBusy = false }
         do {
             guard let file = Bundle.main.url(forResource: "InstrumentCatalog", withExtension: "json") else { throw BronzeNativeCatalog.Invalid.payload }
-            categories = try await Task.detached(priority: .userInitiated) { try BronzeNativeCatalog.parse(Data(contentsOf: file)) }.value
+            let catalog = try await Task.detached(priority: .userInitiated) {
+                try BronzeNativeCatalog.parse(Data(contentsOf: file))
+            }.value
+            installCatalog(catalog)
         } catch {
             message = "Não foi possível ler a biblioteca instalada. \(error.localizedDescription)"
         }
     }
     func download(_ sound: BronzeCatalogSound, progress: @escaping @MainActor @Sendable (Int64, Int64) -> Void) async throws -> URL {
-        guard libraryUnlocked || availableLibraryCategories.contains(where: { $0.sounds.contains { $0.id == sound.id } }) else {
+        guard canAccess(sound) else {
             throw BronzeAPIError.response(403, "Desbloqueie a biblioteca para baixar este timbre.")
         }
         guard downloading == nil else { throw BronzeAPIError.response(0, "Já existe um timbre sendo baixado. Aguarde ou cancele o download atual.") }

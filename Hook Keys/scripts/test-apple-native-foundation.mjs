@@ -149,7 +149,7 @@ assert.match(nativeModel, /measureBeats: Float\(pulse.measureBeats\(numerator: n
 assert.match(nativeRoot, /BronzeNativeSynthEditor\(model: model\)/);
 assert.match(nativeModel, /synth: index == 7 \? synth : nil/);
 assert.match(nativeModel, /Self.sendSynth\(modules\[7\].synth \?\? BronzeSynth\(\)/);
-assert.match(nativeModel, /engine\.configureCatSynth\(sound\.catPatch\.map \{ NSNumber\(value: \$0\) \}, holdMs: Float\(sound\.holdMs\)\)/);
+assert.match(nativeModel, /engine\.configureCatSynth\(sound\.catPatch\.map \{ NSNumber\(value: \$0\) \}, holdMs: Float\(sound\.holdMs\), options: sound\.engineOptions\)/);
 assert.match(nativeModel, /decay: Float\(module.reverb.decay\)/);
 assert.match(nativeRoot, /\$0\.setMix\(/);
 assert.doesNotMatch(nativeRoot, /\$0\.setDecay\(/);

@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import AVFAudio
+import Combine
 
 final class BronzeLiveValue<Value: Equatable>: ObservableObject {
     @Published private(set) var value: Value
@@ -38,9 +39,17 @@ final class BronzeNativeAppModel: ObservableObject {
 
     struct UserSoundFont: Identifiable, Hashable, Sendable {
         let url: URL
-        init(url: URL) { self.url = url.resolvingSymlinksInPath().standardizedFileURL }
-        var id: String { BronzeSessionStore.soundFontIdentity(url) }
-        var name: String { url.deletingPathExtension().lastPathComponent }
+        let id: String
+        let name: String
+        let byteSize: Int
+
+        init(url: URL, byteSize: Int? = nil) {
+            let canonical = url.resolvingSymlinksInPath().standardizedFileURL
+            self.url = canonical
+            id = BronzeSessionStore.soundFontIdentity(canonical)
+            name = canonical.deletingPathExtension().lastPathComponent
+            self.byteSize = byteSize ?? (try? canonical.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        }
     }
 
     struct BundledLoop: Identifiable, Sendable {
@@ -64,6 +73,11 @@ final class BronzeNativeAppModel: ObservableObject {
     @Published private(set) var loadingLoop = false
     @Published private(set) var loopPlaying = false
     let trackClock = BronzeLiveValue(0.0)
+    // Display de acordes do transporte: o último acorde tocado no MIDI 1.
+    let chordDisplay = BronzeLiveValue("")
+    private var chordNotes: [Int: Int] = [:]
+    private var chordSustained = Set<Int>()
+    private var chordPedal = false
     private(set) var loopPosition: Double {
         get { trackClock.value }
         set { trackClock.update(newValue) }
@@ -131,7 +145,11 @@ final class BronzeNativeAppModel: ObservableObject {
     @Published private(set) var moduleEnabled = [false, false, false, false, false, false, true, false] { didSet { scheduleSessionSave() } }
     @Published private(set) var soloModule: Int? { didSet { scheduleSessionSave() } }
     @Published var controlError: String?
-    @Published private(set) var userSoundFonts: [UserSoundFont] = []
+    @Published private(set) var userSoundFonts: [UserSoundFont] = [] { didSet { indexSoundFonts() } }
+    private var soundFontsByKey: [String: UserSoundFont] = [:]
+    private var catalogIDsByFontKey: [String: String] = [:]
+    private(set) var userOnlySoundFonts: [UserSoundFont] = []
+    private(set) var userOnlySoundFontBytes = 0
     @Published private(set) var downloadedSoundID: String?
     @Published private(set) var loadingSoundFontModule: Int?
     @Published private(set) var moduleSoundFonts: [UserSoundFont?] = Array(repeating: nil, count: 6) { didSet { scheduleSessionSave() } }
@@ -168,7 +186,12 @@ final class BronzeNativeAppModel: ObservableObject {
     var organRotaryFast: Bool { organRotary.speed == 2 }
     @Published private(set) var organCabinetEnabled = true { didSet { scheduleSessionSave() } }
     @Published private(set) var bundledEffectsReady = false
-    @Published private(set) var workspace = BronzeUserWorkspace() { didSet { scheduleSessionSave() } }
+    @Published private(set) var workspace = BronzeUserWorkspace() {
+        didSet {
+            if oldValue.catalogDownloads != workspace.catalogDownloads { indexSoundFonts() }
+            scheduleSessionSave()
+        }
+    }
     @Published private(set) var importingMedia = false
     @Published private(set) var loadingFXBank = false
     let effectLevels = (0..<12).map { _ in BronzeLiveValue(0.0) }
@@ -327,6 +350,32 @@ final class BronzeNativeAppModel: ObservableObject {
     func panic() {
         stopPerformanceNotes(); endEffectTouches(); engine.stopAllNotes(); activePad = nil
         midiKeyboard.clear(); publishMIDIKeyboard()
+        chordNotes.removeAll(); chordSustained.removeAll(); chordDisplay.update("")
+    }
+
+    // Só o dispositivo MIDI 1 (slot 0). Soltar as teclas mantém o último acorde.
+    private func receiveChordNote(slot: Int, note: Int, velocity: Int) {
+        guard slot == 0, (0...127).contains(note) else { return }
+        if velocity > 0 { chordNotes[note, default: 0] += 1; chordSustained.remove(note) }
+        else if let count = chordNotes[note] {
+            chordNotes[note] = count > 1 ? count - 1 : nil
+            // Com o sustain pisado a nota solta continua soando e no acorde.
+            if count == 1 && chordPedal { chordSustained.insert(note) }
+        }
+        updateChordDisplay()
+    }
+
+    private func receiveChordPedal(slot: Int, value: Int) {
+        guard slot == 0 else { return }
+        chordPedal = value >= 64
+        if !chordPedal { chordSustained.removeAll() }
+        updateChordDisplay()
+    }
+
+    // Sem nada tocando (nem preso pelo sustain) o display volta para "–".
+    private func updateChordDisplay() {
+        let sounding = Set(chordNotes.keys).union(chordSustained)
+        chordDisplay.update(sounding.isEmpty ? "" : BronzeChordName.name(Array(sounding)))
     }
 
     private func applyMixer() {
@@ -375,21 +424,31 @@ final class BronzeNativeAppModel: ObservableObject {
     )
 
     private let account: BronzeNativeAccount
+    private var catalogObserver: AnyCancellable?
 
     init(account: BronzeNativeAccount) {
         self.account = account
         engine.setLiteMode(liteMode)
+        // O catálogo pode chegar depois da sessão: só então se sabe quais
+        // módulos têm piano e podem tocar o Pedal Noise.
+        catalogObserver = account.$categories.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.resendPedalNoise()
+        }
         engine.onMidiControl = { [weak self] slot, device, channel, cc, value in
-            DispatchQueue.main.async { self?.receiveControl(slot: slot, device: device, channel: channel, cc: cc, value: value) }
+            DispatchQueue.main.async {
+                if cc == 64 { self?.receiveChordPedal(slot: slot, value: value) }
+                self?.receiveControl(slot: slot, device: device, channel: channel, cc: cc, value: value)
+            }
         }
         engine.onMidiProgram = { [weak self] _, device, channel, program in
             DispatchQueue.main.async { self?.receiveProgram(device: device, channel: channel, program: program) }
         }
-        engine.onMidiNote = { [weak self] _, device, channel, note, velocity in
+        engine.onMidiNote = { [weak self] slot, device, channel, note, velocity in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.midiKeyboard.receive(device: device, channel: channel, note: note, velocity: velocity)
                 self.publishMIDIKeyboard()
+                self.receiveChordNote(slot: slot, note: note, velocity: velocity)
                 self.receiveLearnNote(channel: channel, note: note, velocity: velocity)
             }
         }
@@ -640,7 +699,10 @@ final class BronzeNativeAppModel: ObservableObject {
         audioQueue.async { [weak self] in
             do {
                 let entries = try Self.readUserSoundFonts()
-                DispatchQueue.main.async { self?.userSoundFonts = entries }
+                DispatchQueue.main.async {
+                    guard let self, self.userSoundFonts != entries else { return }
+                    self.userSoundFonts = entries
+                }
             } catch {
                 DispatchQueue.main.async {
                     self?.controlError = "Não foi possível abrir a biblioteca local: \(error.localizedDescription)"
@@ -738,16 +800,49 @@ final class BronzeNativeAppModel: ObservableObject {
         try BronzeSessionStore.applicationStore().soundFontDirectory
     }
 
+    private func indexSoundFonts() {
+        soundFontsByKey = Dictionary(userSoundFonts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let downloads = workspace.catalogDownloads ?? [:]
+        catalogIDsByFontKey = Dictionary(downloads.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
+        userOnlySoundFonts = userSoundFonts.filter { catalogIDsByFontKey[$0.id] == nil }
+        userOnlySoundFontBytes = userOnlySoundFonts.reduce(0) { $0 + $1.byteSize }
+        refreshPedalNoiseFonts()
+    }
+
+    // Timbres do catálogo que aceitam Pedal Noise (Grand Piano e Upright).
+    func refreshPedalNoiseFonts() {
+        let names = Dictionary(account.categories.map { ($0.id, $0.name.lowercased()) }, uniquingKeysWith: { first, _ in first })
+        BronzePedalNoise.setFontKeys(Set(catalogIDsByFontKey.compactMap { key, soundID in
+            guard let sound = account.sound(withID: soundID) else { return nil }
+            let allowed = BronzePedalNoise.categoryIDs.contains(sound.categoryID)
+                || BronzePedalNoise.categoryNames.contains(names[sound.categoryID] ?? "")
+            return allowed ? key : nil
+        }))
+    }
+
+    func pedalNoiseAvailable(_ index: Int) -> Bool {
+        guard index < 6, let sound = catalogSound(forModule: index) else { return false }
+        if BronzePedalNoise.categoryIDs.contains(sound.categoryID) { return true }
+        let name = account.categories.first { $0.id == sound.categoryID }?.name.lowercased() ?? ""
+        return BronzePedalNoise.categoryNames.contains(name)
+    }
+
+    private func resendPedalNoise() {
+        refreshPedalNoiseFonts()
+        guard engineState == .ready, !isApplyingSnapshot else { return }
+        for index in 0..<6 where modulePerformance[index].pedalNoise == true {
+            _ = Self.sendPerformance(modulePerformance[index], moduleIndex: index,
+                pedalNoise: BronzePedalNoise.allows(fontKey: moduleSoundFonts[index]?.id), engine: engine)
+        }
+    }
+
     func catalogFont(_ id: String) -> UserSoundFont? {
-        guard let key = workspace.catalogDownloads?[id], (try? BronzeSessionStore.validateSoundFontKey(key)) != nil else { return nil }
-        // Sandbox URLs may use /var or /private/var and may change after install.
-        // The persisted UUID/file key is the identity, not URL representation.
-        return userSoundFonts.first(where: { $0.id == key })
+        guard let key = workspace.catalogDownloads?[id] else { return nil }
+        return soundFontsByKey[key]
     }
 
     func catalogSound(forModule index: Int) -> BronzeCatalogSound? {
-        guard let key = moduleSoundFonts[index]?.id,
-              let soundID = workspace.catalogDownloads?.first(where: { $0.value == key })?.key else { return nil }
+        guard let key = moduleSoundFonts[index]?.id, let soundID = catalogIDsByFontKey[key] else { return nil }
         return account.sound(withID: soundID)
     }
 
@@ -763,7 +858,7 @@ final class BronzeNativeAppModel: ObservableObject {
             return
         }
         var seen = Set<String>()
-        let remaining = sounds.filter { seen.insert($0.id).inserted && !catalogDownloadQueued($0.id) && (catalogFont($0.id) == nil || catalogNeedsUpdate($0)) }
+        let remaining = sounds.filter { account.canAccess($0) && seen.insert($0.id).inserted && !catalogDownloadQueued($0.id) && (catalogFont($0.id) == nil || catalogNeedsUpdate($0)) }
         guard !remaining.isEmpty else { return }
         catalogDownloadQueue.append(contentsOf: remaining)
         if catalogDownloadTask != nil { catalogDownloadTotal += remaining.count; return }
@@ -804,30 +899,40 @@ final class BronzeNativeAppModel: ObservableObject {
         }
         catalogDownloadError = nil
         do {
-            for sound in sounds {
-                guard let font = catalogFont(sound.id) else { continue }
-                try removeLibrarySoundFont(font)
-            }
+            try removeLibrarySoundFonts(Set(sounds.compactMap { catalogFont($0.id)?.id }))
         } catch { catalogDownloadError = "Não foi possível apagar o timbre: \(error.localizedDescription)" }
     }
 
     func removeUserSoundFont(_ font: UserSoundFont) {
         guard !backupBusy, !isApplyingSnapshot, loadingSoundFontModule == nil, !updatingEffects,
               catalogDownloadTask == nil, userOnlySoundFonts.contains(font) else { return }
-        do { try removeLibrarySoundFont(font) }
+        do { try removeLibrarySoundFonts([font.id]) }
         catch { controlError = "Não foi possível apagar o SF2: \(error.localizedDescription)" }
     }
 
-    private func removeLibrarySoundFont(_ font: UserSoundFont) throws {
-        // Resolve only validated relative keys inside the private SF2 store.
-        try BronzeSessionStore.validateSoundFontKey(font.id)
-        let file = try Self.soundFontDirectory().appendingPathComponent(font.id)
-        if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
-        for index in moduleSoundFonts.indices where moduleSoundFonts[index]?.id == font.id { clearSoundFont(index) }
+    private func removeLibrarySoundFonts(_ keys: Set<String>) throws {
+        guard !keys.isEmpty else { return }
+        for key in keys { try BronzeSessionStore.validateSoundFontKey(key) }
+        let directory = try Self.soundFontDirectory()
+        var removed = Set<String>()
+        defer { forgetRemovedSoundFonts(removed) }
+        for key in keys {
+            let file = directory.appendingPathComponent(key)
+            if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+            removed.insert(key)
+        }
+    }
+
+    private func forgetRemovedSoundFonts(_ keys: Set<String>) {
+        guard !keys.isEmpty else { return }
+        for index in moduleSoundFonts.indices {
+            if let key = moduleSoundFonts[index]?.id, keys.contains(key) { clearSoundFont(index) }
+        }
         var updatedPresets = presets
         for preset in updatedPresets.indices {
             guard var modules = updatedPresets[preset].modules else { continue }
-            for index in modules.indices where modules[index].soundFontKey == font.id {
+            for index in modules.indices {
+                guard let key = modules[index].soundFontKey, keys.contains(key) else { continue }
                 modules[index].envelope.selectSound(drum: false)
                 modules[index].soundFontKey = nil
                 modules[index].enabled = false
@@ -835,12 +940,14 @@ final class BronzeNativeAppModel: ObservableObject {
             updatedPresets[preset].modules = modules
         }
         presets = updatedPresets
-        for (id, key) in workspace.catalogDownloads ?? [:] where key == font.id {
-            workspace.catalogDownloads?[id] = nil
-            workspace.catalogInstalls?[id] = nil
+        var updatedWorkspace = workspace
+        for (id, key) in workspace.catalogDownloads ?? [:] where keys.contains(key) {
+            updatedWorkspace.catalogDownloads?[id] = nil
+            updatedWorkspace.catalogInstalls?[id] = nil
             if downloadedSoundID == id { downloadedSoundID = nil }
         }
-        userSoundFonts.removeAll { $0.id == font.id }
+        workspace = updatedWorkspace
+        userSoundFonts.removeAll { keys.contains($0.id) }
         saveSessionNow()
     }
 
@@ -874,11 +981,6 @@ final class BronzeNativeAppModel: ObservableObject {
 
     func clearDownloadHighlight() { downloadedSoundID = nil }
 
-    var userOnlySoundFonts: [UserSoundFont] {
-        let fixed = Set((workspace.catalogDownloads ?? [:]).values)
-        return userSoundFonts.filter { !fixed.contains($0.url.deletingLastPathComponent().lastPathComponent + "/" + $0.url.lastPathComponent) }
-    }
-
     nonisolated private static func readUserSoundFonts() throws -> [UserSoundFont] {
         let root = try soundFontDirectory()
         guard FileManager.default.fileExists(atPath: root.path) else { return [] }
@@ -887,11 +989,10 @@ final class BronzeNativeAppModel: ObservableObject {
         var entries: [UserSoundFont] = []
         for directory in directories where UUID(uuidString: directory.lastPathComponent) != nil {
             let files = try FileManager.default.contentsOfDirectory(at: directory,
-                includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
+                includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles])
             for file in files where file.pathExtension.lowercased() == "sf2" {
-                if try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
-                    entries.append(UserSoundFont(url: file))
-                }
+                let metadata = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                if metadata.isRegularFile == true { entries.append(UserSoundFont(url: file, byteSize: metadata.fileSize)) }
             }
         }
         return entries.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -1126,7 +1227,7 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     nonisolated private static func sendSynth(_ sound: BronzeSynth, engine: HookKeysNativeEngine) -> Bool {
-        engine.configureCatSynth(sound.catPatch.map { NSNumber(value: $0) }, holdMs: Float(sound.holdMs))
+        engine.configureCatSynth(sound.catPatch.map { NSNumber(value: $0) }, holdMs: Float(sound.holdMs), options: sound.engineOptions)
     }
 
     func selectMetronomeClick(_ sound: Int) {
@@ -1210,7 +1311,9 @@ final class BronzeNativeAppModel: ObservableObject {
             else if value.portamento != modulePerformance[moduleIndex].portamento { value.mode = value.portamento ? 1 : 0 }
         }
         do { try value.validate() } catch { return }
-        guard Self.sendPerformance(value, moduleIndex: moduleIndex, engine: engine),
+        refreshPedalNoiseFonts()
+        guard Self.sendPerformance(value, moduleIndex: moduleIndex,
+                pedalNoise: BronzePedalNoise.allows(fontKey: moduleSoundFonts[moduleIndex]?.id), engine: engine),
               Self.sendPerformanceGlide(value, envelope: moduleEnvelopes[moduleIndex], moduleIndex: moduleIndex,
                 tempo: tempo, engine: engine) else {
             controlError = "Não foi possível ajustar a configuração do módulo."
@@ -1224,9 +1327,9 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     nonisolated private static func sendPerformance(_ value: BronzeModulePerformance,
-        moduleIndex: Int, engine: HookKeysNativeEngine) -> Bool {
+        moduleIndex: Int, pedalNoise: Bool, engine: HookKeysNativeEngine) -> Bool {
         guard engine.configurePerformance(moduleIndex, routing: value.routingValues.map { NSNumber(value: $0) },
-            velocity: value.velocityValues.map { NSNumber(value: $0) }, sustain: value.sustain,
+            velocity: value.engineVelocityValues(pedalNoise: pedalNoise && moduleIndex < 6).map { NSNumber(value: $0) }, sustain: value.sustain,
             modulation: value.modulation, noSens: value.noSens, dualMono: value.dualMono) else { return false }
         if moduleIndex == 6 || moduleIndex == 7 { return true }
         return engine.configureModuleModulation(moduleIndex, mode: value.modulationMode,
@@ -1256,7 +1359,7 @@ final class BronzeNativeAppModel: ObservableObject {
 
     nonisolated private static func sendTone(_ value: BronzeTone, moduleIndex: Int, engine: HookKeysNativeEngine) -> Bool {
         engine.configureTone(moduleIndex, enabled: moduleIndex != 6 && (value.enabled || value[.cutoff] < 20000 || value.envelopeEnabled || value.velocityEnabled == true), type: value.type,
-            values: value.values.map { NSNumber(value: $0) }, velocity: value.engineVelocity.map { NSNumber(value: $0) },
+            values: value.values.map { NSNumber(value: $0) }, velocity: (value.engineVelocity + (value.velocityInputs ?? BronzeVelocityInputs.grid)).map { NSNumber(value: $0) },
             envelopeEnabled: value.envelopeEnabled)
     }
 
@@ -2228,7 +2331,7 @@ final class BronzeNativeAppModel: ObservableObject {
                 let missing = backup.soundIDs.filter { $0.hasPrefix("fixed:") && soundKeys[$0] == nil }
                 if !missing.isEmpty && account.categories.isEmpty { await account.loadCatalog() }
                 // Each instrument is fetched at most once. A smaller instrument can still fit after a larger one fails.
-                let sounds = account.availableLibraryCategories.flatMap(\.sounds).filter { missing.contains("fixed:" + $0.id) }
+                let sounds = account.availableLibraryDownloads.filter { missing.contains("fixed:" + $0.id) }
                     .sorted { ($0.byteSize ?? 0) < ($1.byteSize ?? 0) }
                 var attempted = Set<String>()
                 for sound in sounds where attempted.insert(sound.id).inserted {
@@ -2844,7 +2947,8 @@ final class BronzeNativeAppModel: ObservableObject {
                 } else { engine.unloadSoundFont(fromModule: index) }
             }
             let module = modules[index]
-            guard Self.sendPerformance(module.performance ?? BronzeModulePerformance.initial(index), moduleIndex: index, engine: engine)
+            guard Self.sendPerformance(module.performance ?? BronzeModulePerformance.initial(index), moduleIndex: index,
+                pedalNoise: BronzePedalNoise.allows(fontKey: module.soundFontKey), engine: engine)
             else { throw audioSetupError("configuração MIDI", module: index) }
             guard Self.sendPerformanceGlide(module.performance ?? BronzeModulePerformance.initial(index), envelope: module.envelope,
                 moduleIndex: index, tempo: tempo, engine: engine),

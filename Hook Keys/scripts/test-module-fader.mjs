@@ -1100,10 +1100,13 @@ test('Playlist 30% no app mantém os cinco knobs e meters com altura igual à la
 
 test('efeitos removem descontinuidade ao alterar Reverb, Compressor e outros parâmetros', () => {
   const effects = readFileSync(new URL('../native-engine/src/ModuleEffects.cpp', import.meta.url), 'utf8');
-  assert.match(effects, /soundChanged = config_\.inputGainDb[^;]*config_\.compressor\.enabled != config\.compressor\.enabled[^;]*reverbTopologyChanged/s);
+  // O ganho de entrada já é suavizado; só trocas de topologia passam pelo de-click.
+  assert.match(effects, /soundChanged = [^;]*config_\.compressor\.enabled != config\.compressor\.enabled[^;]*reverbTopologyChanged/s);
+  assert.doesNotMatch(effects, /soundChanged = [^;]*inputGainDb/s);
   assert.match(effects, /if \(soundChanged && hasProcessedOutput_\) effectTransitionPending_ = true;/);
   assert.match(effects, /currentInputGain_ \+= \(targetGain - currentInputGain_\) \* smoothing;/);
-  assert.match(effects, /transitionOffsetLeft_ = lastOutputLeft_ - left\[frame\];/);
+  // O de-click só corrige um salto anômalo, prevendo a amostra pela inclinação recente.
+  assert.match(effects, /transitionOffsetLeft_ = jumpOffset\(left\[frame\], lastOutputLeft_, previousOutputLeft_, recentStepLeft_\);/);
 });
 
 test('card do Glide: botões compactos no Synth e título acompanha Glide ou Portamento', () => {

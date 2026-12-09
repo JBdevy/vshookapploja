@@ -202,8 +202,8 @@ try {
     'o Bronze B3 nasce com Decay no máximo');
   assert.equal(factoryModules[6].settings.sustainDb, 0,
     'o Bronze B3 nasce com Sustain no máximo');
-  assert.equal(factoryModules[6].settings.releaseMs, 140,
-    'o Bronze B3 nasce com Release em 140 ms');
+  assert.equal(factoryModules[6].settings.releaseMs, 60,
+    'o Bronze B3 nasce com Release em 60 ms');
   assert.equal(factoryModules[6].settings.eqEnabled, false,
     'o Bronze B3 nasce com o EQ desligado');
   assert.equal(factoryModules[6].settings.compressor.enabled, false,
@@ -432,6 +432,16 @@ try {
   assert.match(root.querySelector('[data-module="1"] .player-module__sound-button').getAttribute('aria-label'), /Sem timbre/);
   player.openModal('app-settings', null, root.querySelector('[data-action="open-app-settings"]'));
   {
+    const unlockLibrary = root.querySelector('[data-settings-page="library"]');
+    assert.equal(unlockLibrary.querySelector('strong').textContent, 'Desbloquear biblioteca');
+    assert(!unlockLibrary.disabled, 'biblioteca bloqueada pode ser ativada por Settings');
+    unlockLibrary.click();
+    assert.equal(player.currentModalKind, 'library-unlock');
+    const unlockForm = root.querySelector('.library-unlock-form');
+    assert(unlockForm.querySelector('[name="email"]') && unlockForm.querySelector('[name="cpf"]'));
+    unlockForm.querySelector('[data-modal-action="cancel"]').click();
+    assert.equal(player.currentModalKind, 'app-settings', 'Voltar retorna para Settings');
+
     // O perfil leve só entra quando o usuário ativa o Modo Lite no App.
     assert(!root.classList.contains('hook-keys-lite'), 'desktop não recebe o perfil Lite automaticamente');
     assert(!window.document.querySelector('[data-setting="lite-mode"]'),

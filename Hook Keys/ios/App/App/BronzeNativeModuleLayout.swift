@@ -210,7 +210,7 @@ struct BronzeModuleRoutingHeader: View {
                     .frame(width: compact ? 76 : 110, height: compact ? 40 : 60)
             }
         }.padding(compact ? 3 : 8).modifier(BronzeDeckSurface())
-            .fullScreenCover(isPresented: $showPolyphony) {
+            .fullScreenCover(isPresented: $showPolyphony) { Group {
                 BronzeEditDialog(title: "Polifonia", height: 270) {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("Quantidade máxima de vozes").font(.bronzeUI(13))
@@ -222,7 +222,7 @@ struct BronzeModuleRoutingHeader: View {
                     Button("OK") { if let count = Int(polyphonyText), (1...128).contains(count) { edit { $0.polyphony = count }; showPolyphony = false } }
                         .buttonStyle(BronzeDeckButtonStyle(palette: .green)).disabled(!(1...128).contains(Int(polyphonyText) ?? 0))
                 }
-            }
+            }.bronzePhoneMargins() }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { _ in
                 channels = max(1, AVAudioSession.sharedInstance().outputNumberOfChannels)
             }
@@ -333,17 +333,52 @@ struct BronzeModulePerformanceCards: View {
     @ObservedObject var model: BronzeNativeAppModel
     let index: Int
     let advanced: (Int) -> Void
+    @State private var pedalFocus = false
     private var config: BronzeModulePerformance { model.modulePerformance[index] }
+    // Volume do Pedal Noise no knob do modal: -40...+12 dB.
+    private var pedalVolume: Binding<Double> {
+        let range = BronzeModulePerformance.pedalNoiseRange
+        return Binding(
+            get: { ((config.pedalNoiseDb ?? 0) - range.lowerBound) / (range.upperBound - range.lowerBound) },
+            set: { normalized in
+                let db = (range.lowerBound + min(1, max(0, normalized)) * (range.upperBound - range.lowerBound)).rounded()
+                edit { $0.pedalNoiseDb = db == 0 ? nil : db }
+            })
+    }
     var body: some View {
         HStack(spacing: 4) {
+            if index < 6 {
+                // Pedal Noise: ruído do pedal ao pisar no sustain, só com pianos.
+                let available = model.pedalNoiseAvailable(index)
+                let on = available && config.pedalNoise == true
+                // Toque liga/desliga; long press (clique direito no Mac) abre o volume.
+                Button {} label: {
+                    VStack(spacing: 1) {
+                        Text("Pedal").font(.bronzeUI(compact ? 9 : 12))
+                        Text("Noise").font(.bronzeUI(compact ? 9 : 12))
+                        Text(on ? "ON" : "OFF").font(.bronzeUI(compact ? 10 : 14))
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                    .buttonStyle(BronzeDeckButtonStyle(palette: on ? .green : .red))
+                    .bronzeTapHold(tap: { edit { $0.pedalNoise = $0.pedalNoise == true ? nil : true } }, hold: { pedalFocus = true })
+                    .background(BronzeKnobFocusPresenter(isPresented: $pedalFocus, value: pedalVolume, label: "Pedal Noise",
+                        displayValue: String(format: "%+.0f dB", config.pedalNoiseDb ?? 0), step: 1 / 52, tint: .green))
+                    .frame(width: compact ? 54 : 76)
+                    .disabled(!available).opacity(available ? 1 : 0.4)
+                    .accessibilityLabel("Pedal Noise \(on ? "ligado" : "desligado")")
+                    .accessibilityHint(available ? "Segure para ajustar o volume" : "Disponível só com Grand Piano ou Upright")
+                    .accessibilityAction(named: "Volume do Pedal Noise") { pedalFocus = true }
+                    .accessibilityIdentifier("bronze.module.pedalNoise")
+            }
             Button(action: { advanced(1) }) {
                 HStack(spacing: 3) {
                     Text("Velocity").foregroundStyle(.black).font(.bronzeUI(compact ? 11 : 15))
                     Text(["Soft", "Middle", "Hard", "Fixed", "User"][min(4, max(0, config.velocityMode ?? 4))]).font(.bronzeUI(9))
                     Canvas { context, size in
                         var curve = Path()
+                        let inputs = config.velocityInputs ?? BronzeVelocityInputs.grid
                         for i in 0..<5 {
-                            let point = CGPoint(x: CGFloat(i) / 4 * size.width, y: (1 - Double(config.velocityCurve[i]) / 127) * size.height)
+                            let point = CGPoint(x: CGFloat(inputs[i]) / 127 * size.width, y: (1 - Double(config.velocityCurve[i]) / 127) * size.height)
                             if i == 0 { curve.move(to: point) } else { curve.addLine(to: point) }
                         }
                         context.stroke(curve, with: .color(.white), lineWidth: 2)
@@ -440,6 +475,8 @@ struct BronzeParameterCard: View {
     var border: Color = .clear
     var topAction: String? = nil
     var action: (() -> Void)? = nil
+    // Liga/desliga no botão do topo (cinza desligado, roxo ligado).
+    var topSelected: Bool? = nil
     var definition: BronzeProcessorParameter? = nil
     var step = 0.01
     var expanded = false
@@ -451,7 +488,11 @@ struct BronzeParameterCard: View {
             let dial = max(1, min(expanded ? 180 : 70, g.size.height - reservedHeight, g.size.width - 16))
             VStack(spacing: 2) {
                 if let topAction, let action {
-                    Button(topAction, action: action).buttonStyle(BronzeDeckButtonStyle(palette: .cyan, size: 10)).frame(height: small ? 22 : 28)
+                    Button(topAction, action: action)
+                        .buttonStyle(BronzeDeckButtonStyle(palette: topSelected.map { $0 ? .purple : .grey } ?? .cyan,
+                                                           selected: topSelected ?? false, size: 10))
+                        .frame(height: small ? 22 : 28)
+                        .accessibilityAddTraits(topSelected == true ? .isSelected : [])
                 } else {
                     Text(title).font(.bronzeUI(labelSize)).foregroundStyle(.white.opacity(0.8)).lineLimit(1).minimumScaleFactor(0.6)
                 }

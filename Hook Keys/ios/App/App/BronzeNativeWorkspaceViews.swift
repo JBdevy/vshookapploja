@@ -397,7 +397,7 @@ struct BronzeNativeFXEditor: View {
                 dismiss()
             }.buttonStyle(BronzeDeckButtonStyle(palette: .green)).disabled(model.importingMedia)
         }
-        .fullScreenCover(isPresented: $showLearn) { BronzeMIDILearnDialog(model: model, target: target) }
+        .fullScreenCover(isPresented: $showLearn) { Group { BronzeMIDILearnDialog(model: model, target: target) }.bronzePhoneMargins() }
         .alert("Limpar mapeamento?", isPresented: $clean) {
             Button("Cancelar", role: .cancel) {}
             Button("Limpar", role: .destructive) { model.clearMIDIMapping(target) }
@@ -408,6 +408,8 @@ struct BronzeNativeFXEditor: View {
             Button("OK") { model.renameFXBank(bank, name: bankName) }
         }
         .interactiveDismissDisabled(model.importingMedia)
+        // An imported file renames the effect: OK must not write the old name back.
+        .onChange(of: pad.key) { _ in name = String(pad.name.prefix(12)) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio]) { result in
             switch result {
             case .success(let url): model.importFX(url, bank: bank, index: index)
@@ -709,7 +711,7 @@ struct BronzeLearnOnHold: ViewModifier {
             }
         }
             .accessibilityAction(named: "MIDI Learn") { open = true }
-            .fullScreenCover(isPresented: $open) { BronzeMIDILearnDialog(model: model, target: target) }
+            .fullScreenCover(isPresented: $open) { Group { BronzeMIDILearnDialog(model: model, target: target) }.bronzePhoneMargins() }
     }
 }
 
@@ -728,7 +730,7 @@ struct BronzeConfigLearn: ViewModifier {
     @State private var open = false
     func body(content: Content) -> some View {
         content.environment(\.bronzeLearnAction, { open = true })
-            .fullScreenCover(isPresented: $open) { BronzeMIDILearnDialog(model: model, target: target) }
+            .fullScreenCover(isPresented: $open) { Group { BronzeMIDILearnDialog(model: model, target: target) }.bronzePhoneMargins() }
     }
 }
 

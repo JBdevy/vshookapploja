@@ -76,6 +76,32 @@ void requestWiredChannels(AVAudioSession *session) {
 }
 #endif
 
+NSString *const kBronzeSpeakerOutputId = @"bronze-builtin-speaker";
+NSString *const kBronzeSpeakerDefaultsKey = @"bronze.audio.speakerOutput";
+
+// Playback segue a última saída conectada. Para tocar no alto-falante com uma
+// interface externa presente, a sessão precisa de PlayAndRecord e do override
+// para o alto-falante (a entrada nunca é aberta: o motor só usa a saída).
+BOOL applyBronzeSessionCategory(AVAudioSession *session, BOOL speaker, NSError **error) {
+  if (speaker) {
+    return [session setCategory:AVAudioSessionCategoryPlayAndRecord
+                           mode:AVAudioSessionModeDefault
+                        options:AVAudioSessionCategoryOptionMixWithOthers | AVAudioSessionCategoryOptionDefaultToSpeaker
+                          error:error];
+  }
+  return [session setCategory:AVAudioSessionCategoryPlayback
+                         mode:AVAudioSessionModeDefault
+                      options:AVAudioSessionCategoryOptionMixWithOthers
+                        error:error];
+}
+
+void applyBronzeSpeakerOverride(AVAudioSession *session, BOOL speaker) {
+#if !TARGET_OS_MACCATALYST
+  [session overrideOutputAudioPort:speaker ? AVAudioSessionPortOverrideSpeaker : AVAudioSessionPortOverrideNone error:nil];
+#endif
+}
+
+
 constexpr std::size_t kRenderChunkFrames = 512;
 constexpr NSInteger kMidiSlotCount = 3;
 
@@ -306,6 +332,8 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
   double _runningOutputRate;
   NSString *_wiredOutputUID;
 #endif
+  // Alto-falante do aparelho escolhido mesmo com interface externa conectada (só iOS).
+  BOOL _speakerOutput;
   NSString *_lastAudioErrorMessage;
   NSString *_startupStage;
 }
@@ -332,6 +360,9 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
     _compatibilityMode.store(false, std::memory_order_relaxed);
     _liteMode = NO;
     _requestedOutputChannels = 2;
+#if !TARGET_OS_MACCATALYST
+    _speakerOutput = [NSUserDefaults.standardUserDefaults boolForKey:kBronzeSpeakerDefaultsKey];
+#endif
     _lastAudioErrorMessage = @"";
     [self createMidiClient];
   }
@@ -409,10 +440,7 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
     // Interrupções e trocas de rota podem suspender o AVAudioEngine.
     // Reafirma a categoria antes de reabrir o stream,
     // preservando o runtime (SF2 e vozes que já estavam tocando).
-    [session setCategory:AVAudioSessionCategoryPlayback
-                    mode:AVAudioSessionModeDefault
-                 options:AVAudioSessionCategoryOptionMixWithOthers
-                   error:nil];
+    applyBronzeSessionCategory(session, _speakerOutput, nil);
     [session setPreferredSampleRate:requestedSampleRate error:nil];
     const double preferredRate = requestedSampleRate;
     // Tamanho de buffer é uma preferência, não uma condição para existir áudio.
@@ -426,6 +454,7 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
     }
 #if !TARGET_OS_MACCATALYST
     requestWiredChannels(session);
+    applyBronzeSpeakerOverride(session, _speakerOutput);
 #endif
     // A troca de rota (placa plugada depois do boot, por exemplo) muda a
     // quantidade de canais da saída. Um gerador de 2 canais passando pelo mixer
@@ -455,10 +484,7 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
   [self recordStartupStage:@"configurar sessão de áudio"];
   AVAudioSession *session = AVAudioSession.sharedInstance;
   NSError *sessionError = nil;
-  if (![session setCategory:AVAudioSessionCategoryPlayback
-                        mode:AVAudioSessionModeDefault
-                     options:AVAudioSessionCategoryOptionMixWithOthers
-                       error:&sessionError]) {
+  if (!applyBronzeSessionCategory(session, _speakerOutput, &sessionError)) {
     [self setAudioErrorStage:@"configurar sessão" error:sessionError];
     return NO;
   }
@@ -476,6 +502,7 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
   }
 #if !TARGET_OS_MACCATALYST
   requestWiredChannels(session);
+  applyBronzeSpeakerOverride(session, _speakerOutput);
 #endif
 
   // A taxa da sessão é uma preferência negociada. O callback precisa usar o
@@ -655,6 +682,8 @@ static NSString *describeFormat(AVAudioFormat *format) {
   const NSInteger channels = std::max<NSInteger>(1, session.outputNumberOfChannels);
   NSMutableArray *result = [NSMutableArray arrayWithObject:
       @{@"id": @"", @"name": @"Padrão do sistema", @"channels": @(channels)}];
+  // O alto-falante do aparelho fica sempre na lista, mesmo com interface externa.
+  [result addObject:@{@"id": kBronzeSpeakerOutputId, @"name": @"Alto-falante", @"channels": @2}];
   for (AVAudioSessionPortDescription *port in session.currentRoute.outputs) {
     if (isWiredOutput(port) && port.UID.length) {
       [result addObject:@{@"id": port.UID, @"name": port.portName,
@@ -676,6 +705,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
   return CFBridgingRelease(uid);
 #else
   std::scoped_lock lock(_controlMutex);
+  if (_speakerOutput) return kBronzeSpeakerOutputId;
   if (_wiredOutputUID) {
     for (AVAudioSessionPortDescription *port in AVAudioSession.sharedInstance.currentRoute.outputs) {
       if ([port.UID isEqualToString:_wiredOutputUID]) return _wiredOutputUID;
@@ -701,7 +731,21 @@ static NSString *describeFormat(AVAudioFormat *format) {
 #else
   std::scoped_lock lock(_controlMutex);
   _lastAudioErrorMessage = @"";
-  if (deviceId.length == 0) {
+  AVAudioSession *speakerSession = AVAudioSession.sharedInstance;
+  const BOOL speaker = [deviceId isEqualToString:kBronzeSpeakerOutputId];
+  if (speaker != _speakerOutput) {
+    NSError *error = nil;
+    if (!applyBronzeSessionCategory(speakerSession, speaker, &error)) {
+      applyBronzeSessionCategory(speakerSession, _speakerOutput, nil);
+      _lastAudioErrorMessage = [NSString stringWithFormat:@"Não foi possível trocar a saída de áudio: %@", error.localizedDescription ?: @"erro do iOS"];
+      return NO;
+    }
+    _speakerOutput = speaker;
+    [NSUserDefaults.standardUserDefaults setBool:speaker forKey:kBronzeSpeakerDefaultsKey];
+    [speakerSession setActive:YES error:nil];
+    applyBronzeSpeakerOverride(speakerSession, speaker);
+  }
+  if (speaker || deviceId.length == 0) {
     _wiredOutputUID = nil;
     return YES;
   }
@@ -725,10 +769,14 @@ static NSString *describeFormat(AVAudioFormat *format) {
                     sampleRate:(double)sampleRate
                 preserveEngine:(BOOL)preserveEngine {
   AVAudioSession *session = AVAudioSession.sharedInstance;
+#if !TARGET_OS_MACCATALYST
+  applyBronzeSessionCategory(session, _speakerOutput, nil);
+#else
   [session setCategory:AVAudioSessionCategoryPlayback
                   mode:AVAudioSessionModeDefault
                options:AVAudioSessionCategoryOptionMixWithOthers
                  error:nil];
+#endif
   if (deviceId.length > 0) {
     BOOL currentRouteContainsDevice = NO;
     for (AVAudioSessionPortDescription *output in session.currentRoute.outputs) {
@@ -756,6 +804,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
       [self setAudioErrorStage:@"reativar sessão após trocar buffer" error:error];
       return NO;
     }
+    applyBronzeSpeakerOverride(session, _speakerOutput);
     // The source retains the runtime's rate; AVAudioEngine resamples into the
     // negotiated hardware format without discarding voices or loaded SF2s.
     if (sampleRate == 44100.0 || sampleRate == 48000.0) {
@@ -1191,7 +1240,9 @@ static NSString *describeFormat(AVAudioFormat *format) {
                values:(NSArray<NSNumber *> *)values velocity:(NSArray<NSNumber *> *)velocity
       envelopeEnabled:(BOOL)envelopeEnabled {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  if (!runtime || moduleIndex < 0 || moduleIndex >= 8 || type < 0 || type > 3 || values.count != 7 || velocity.count != 5) return NO;
+  // velocity: 5 alturas, ou 5 alturas + 5 posições (pontos livres do modo User).
+  if (!runtime || moduleIndex < 0 || moduleIndex >= 8 || type < 0 || type > 3 || values.count != 7 ||
+      (velocity.count != 5 && velocity.count != 10)) return NO;
   for (NSNumber *value in values) if (!std::isfinite(value.doubleValue)) return NO;
   hook_keys::CutoffConfig filter;
   filter.enabled = enabled; filter.type = static_cast<hook_keys::FilterKind>(type);
@@ -1200,6 +1251,11 @@ static NSString *describeFormat(AVAudioFormat *format) {
     const auto value = velocity[index].doubleValue;
     if (!std::isfinite(value) || value < 0 || value > 127 || std::floor(value) != value) return NO;
     filter.velocityCurve[index] = velocity[index].unsignedCharValue;
+  }
+  for (std::size_t index = 5; index < velocity.count; ++index) {
+    const auto value = velocity[index].doubleValue;
+    if (!std::isfinite(value) || value < 0 || value > 127 || std::floor(value) != value) return NO;
+    filter.velocityInputs[index - 5] = velocity[index].unsignedCharValue;
   }
   filter.envelope = {envelopeEnabled != NO, values[2].floatValue, values[3].floatValue,
       values[4].floatValue, values[5].floatValue, values[6].floatValue};
@@ -1210,7 +1266,9 @@ static NSString *describeFormat(AVAudioFormat *format) {
                    velocity:(NSArray<NSNumber *> *)velocity sustain:(BOOL)sustain modulation:(BOOL)modulation
                      noSens:(BOOL)noSens dualMono:(BOOL)dualMono {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  if (!runtime || moduleIndex < 0 || moduleIndex >= 8 || routing.count != 8 || velocity.count != 7) return NO;
+  // velocity: 5 alturas, Limite, Teto; opcionais: 5 posições livres, Pedal Noise e o volume dele (dB + 60).
+  if (!runtime || moduleIndex < 0 || moduleIndex >= 8 || routing.count != 8 ||
+      (velocity.count != 7 && velocity.count != 12 && velocity.count != 13 && velocity.count != 14)) return NO;
   const std::array<int, 8> lower{-1, 0, 0, -3, 1, 0, 1, 0}, upper{2, 127, 127, 3, 128, 31, 2, 2};
   for (std::size_t index = 0; index < lower.size(); ++index) {
     const auto value = routing[index].doubleValue;
@@ -1232,6 +1290,9 @@ static NSString *describeFormat(AVAudioFormat *format) {
   config.noVelocitySensitivity = noSens; config.outputDualMono = dualMono;
   for (std::size_t index = 0; index < 5; ++index) config.velocityCurve[index] = velocity[index].unsignedCharValue;
   config.velocityIgnoreAbove = velocity[5].unsignedCharValue; config.velocityCeiling = velocity[6].unsignedCharValue;
+  if (velocity.count >= 12) for (std::size_t index = 0; index < 5; ++index) config.velocityCurveInputs[index] = velocity[7 + index].unsignedCharValue;
+  config.pedalNoise = velocity.count >= 13 && velocity[12].intValue > 0;
+  if (velocity.count == 14) config.pedalNoiseDb = static_cast<float>(std::min(72, velocity[13].intValue) - 60);
   return runtime->setModulePerformance(static_cast<std::size_t>(moduleIndex), config);
 }
 
@@ -1353,12 +1414,13 @@ static NSString *describeFormat(AVAudioFormat *format) {
   return runtime->setTranceGate(static_cast<std::size_t>(moduleIndex), config);
 }
 
-- (BOOL)configureCatSynth:(NSArray<NSNumber *> *)patch holdMs:(float)holdMs {
+- (BOOL)configureCatSynth:(NSArray<NSNumber *> *)patch holdMs:(float)holdMs options:(NSInteger)options {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
   hook_keys::CatSynthSettings config;
   if (!runtime || patch.count != config.patch.size()) return NO;
   for (NSUInteger i = 0; i < patch.count; ++i) config.patch[i] = patch[i].floatValue;
   config.holdMs = holdMs;
+  config.options = static_cast<unsigned>(options) & 15u;
   return runtime->setSynthConfig(config);
 }
 

@@ -71,9 +71,6 @@ final class VisualTests: XCTestCase {
         let lite = app.buttons["Modo Lite"]
         let seamless = app.buttons["Troca de preset sem corte"]
         let back = app.buttons["bronze.settings.back"]
-        let contact = app.staticTexts["Contato — reivsoficial7@gmail.com"]
-        XCTAssertTrue(contact.exists)
-        XCTAssertLessThan(contact.frame.maxY, back.frame.minY + 1)
         XCTAssertTrue(lite.isHittable)
         XCTAssertTrue(seamless.isHittable)
         if seamless.value as? String != "Ativado" { seamless.tap() }

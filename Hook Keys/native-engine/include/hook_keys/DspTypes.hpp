@@ -115,30 +115,65 @@ struct FilterEnvelopeConfig final {
   }
 };
 
+// Pontos livres da curva de velocity: posições crescentes de 0 a 127.
+inline void normalizeVelocityInputs(std::array<std::uint8_t, 5>& inputs) noexcept {
+  std::uint8_t floor = 0;
+  for (auto& input : inputs) {
+    input = std::clamp<std::uint8_t>(input, floor, 127);
+    floor = input;
+  }
+}
+
+inline bool defaultVelocityInputs(const std::array<std::uint8_t, 5>& inputs) noexcept {
+  return inputs == std::array<std::uint8_t, 5>{0, 32, 64, 96, 127};
+}
+
+// Curva de cinco pontos. Na grade padrão usa a mesma conta de sempre (quartos
+// exatos de 127); com pontos livres interpola entre as posições salvas.
+inline float mapVelocityCurve(float velocity, const std::array<std::uint8_t, 5>& outputs,
+                              const std::array<std::uint8_t, 5>& inputs) noexcept {
+  velocity = std::clamp(velocity, 0.0f, 127.0f);
+  if (defaultVelocityInputs(inputs)) {
+    const float position = velocity * 4.0f / 127.0f;
+    const auto lower = static_cast<std::size_t>(std::min(3.0f, std::floor(position)));
+    return outputs[lower] + (static_cast<float>(outputs[lower + 1]) - outputs[lower]) * (position - static_cast<float>(lower));
+  }
+  if (velocity <= inputs[0]) return outputs[0];
+  for (std::size_t index = 1; index < inputs.size(); ++index) {
+    if (velocity > inputs[index]) continue;
+    const float span = static_cast<float>(inputs[index]) - inputs[index - 1];
+    if (span <= 0.0f) return outputs[index];
+    const float fraction = (velocity - inputs[index - 1]) / span;
+    return outputs[index - 1] + (static_cast<float>(outputs[index]) - outputs[index - 1]) * fraction;
+  }
+  return outputs[4];
+}
+
 struct CutoffConfig final {
   bool enabled = true;
   float frequencyHz = 20000.0f;
   std::array<std::uint8_t, 5> velocityCurve{{127, 127, 127, 127, 127}};
   FilterKind type = FilterKind::lowpass2;
   FilterEnvelopeConfig envelope{};
+  // Por último: há inicializações posicionais dos campos acima.
+  std::array<std::uint8_t, 5> velocityInputs{{0, 32, 64, 96, 127}};
 
   void normalize() noexcept {
     frequencyHz = std::clamp(frequencyHz, 10.0f, 20000.0f);
+    normalizeVelocityInputs(velocityInputs);
     envelope.normalize();
   }
 
   float frequencyForVelocity(std::uint8_t velocity) const noexcept {
     if (!enabled) return 20000.0f;
-    const float position = std::min<int>(velocity, 127) * 4.0f / 127.0f;
-    const auto lower = static_cast<std::size_t>(std::min(3.0f, std::floor(position)));
-    const float mapped = velocityCurve[lower] +
-        (static_cast<float>(velocityCurve[lower + 1]) - velocityCurve[lower]) * (position - static_cast<float>(lower));
+    const float mapped = mapVelocityCurve(static_cast<float>(velocity), velocityCurve, velocityInputs);
     return 20.0f * std::pow(std::clamp(frequencyHz, 20.0f, 20000.0f) / 20.0f, mapped / 127.0f);
   }
 
   bool operator==(const CutoffConfig& other) const noexcept {
     return enabled == other.enabled && frequencyHz == other.frequencyHz
-        && velocityCurve == other.velocityCurve && type == other.type && envelope == other.envelope;
+        && velocityCurve == other.velocityCurve && velocityInputs == other.velocityInputs
+        && type == other.type && envelope == other.envelope;
   }
   bool operator!=(const CutoffConfig& other) const noexcept { return !(*this == other); }
 };

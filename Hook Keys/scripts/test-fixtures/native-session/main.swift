@@ -860,7 +860,7 @@ expect(try migrationStore.load() == updatedSession, "edits made after the update
 for index in [0, 1, 2, 3, 6] {
     let module = BronzeModuleSettings.factory(index)
     try module.validate(index: index)
-    expect(module.envelope.releaseMs == (index == 6 ? 140 : 270), "instrument and B3 use the configured factory envelope")
+    expect(module.envelope.releaseMs == (index == 6 ? 60 : 270), "instrument and B3 use the configured factory envelope")
     expect(module.tone?.velocityEnabled == false, "filter velocity is disabled on reset")
 }
 print("NATIVE_CONTROL_LAYOUT_DATA_OK")

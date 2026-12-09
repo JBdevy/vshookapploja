@@ -3,6 +3,7 @@
 #include "hook_keys/EngineTypes.hpp"
 #include "hook_keys/ModuleEffects.hpp"
 #include "hook_keys/ModuleSynth.hpp"
+#include "hook_keys/PedalNoise.hpp"
 #include "hook_keys/RealtimeCommandQueue.hpp"
 
 #include <array>
@@ -112,6 +113,7 @@ private:
   using HiHatTailNotes = std::array<bool, kMidiNoteCount>;
   std::array<HiHatTailNotes, kModuleCount> hiHatTailNotes_{};
   std::array<bool, kModuleCount> sustainDown_{};
+  std::array<PedalNoise, kModuleCount> pedalNoise_{};
   std::uint64_t activeNoteOrder_ = 0;
   RealtimeCommandQueue<EngineCommand, 2048> commands_{};
   std::atomic<std::uint64_t> droppedCommands_{0};

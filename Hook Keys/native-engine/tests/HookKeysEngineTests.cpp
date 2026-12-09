@@ -3016,8 +3016,10 @@ void testOrganCabinetImpulseSelection() {
     effects.prepare(48000.0, true);
     hook_keys::ModuleEffectsConfig config;
     config.rotary.cabinetEnabled = true;
-    config.rotary.enabled = rotaryOn;
-    config.rotary.speed = 0;
+    config.rotary.enabled = true;
+    config.rotary.dopplerEnabled = false;
+    // Off (freio) usa o IR do gabinete parado; Slow usa o IR girando.
+    config.rotary.speed = rotaryOn ? 1 : 0;
     config.rotary.depth = 0.0f;
     effects.setConfig(config, 120.0f);
     std::vector<float> left(2048, 0.0f), right(2048, 0.0f);
@@ -3030,6 +3032,246 @@ void testOrganCabinetImpulseSelection() {
   expect(rotaryOff != rotaryOn, "Organ selects the Rotary Off and Rotary On cabinet IRs");
   expect(std::any_of(rotaryOff.begin(), rotaryOff.end(), [](float value) { return std::abs(value) > 0.0001f; }),
       "Rotary Off cabinet produces audio");
+}
+
+// Off no Organ: os rotores freiam e o giro sai do som junto. Parado, o tom
+// fica firme e no mesmo nível da entrada, sem coloração do rotor.
+void testOrganRotaryOffIsTransparent() {
+  constexpr double rate = 48000.0;
+  constexpr std::size_t block = 240;
+  hook_keys::ModuleEffects effects;
+  effects.prepare(rate, true);
+  hook_keys::ModuleEffectsConfig config;
+  config.rotary = {true, 2, 0.67f, 6.2f, 1.2f, 1.0f, 1.0f};
+  config.rotary.dopplerEnabled = false;
+  effects.setConfig(config, 120);
+  std::array<float, block> left{}, right{};
+  std::size_t n = 0;
+  const auto run = [&](std::size_t blocks, double& lowest, double& highest) {
+    lowest = 1.0; highest = 0.0;
+    for (std::size_t b = 0; b < blocks; ++b, ++n) {
+      for (std::size_t i = 0; i < block; ++i) {
+        left[i] = right[i] = static_cast<float>(0.15 * std::sin((n * block + i) * 4000.0 * 6.283185307179586 / rate));
+      }
+      effects.process(left.data(), right.data(), block);
+      double power = 0.0;
+      for (float value : left) power += value * value;
+      power /= block;
+      lowest = std::min(lowest, power);
+      highest = std::max(highest, power);
+    }
+  };
+  double lowest = 0.0, highest = 0.0;
+  run(400, lowest, highest);
+  expect(10.0 * std::log10(highest / lowest) > 3.0, "organ Fast really moves the horn");
+  config.rotary.speed = 0;
+  effects.setConfig(config, 120);
+  run(1600, lowest, highest); // 8 s de frenagem
+  run(200, lowest, highest);
+  expect(10.0 * std::log10(highest / lowest) < 0.1, "organ rotary Off leaves a steady tone");
+  const double inputPower = 0.15 * 0.15 / 2.0;
+  expect(std::abs(10.0 * std::log10(highest / inputPower)) < 0.3, "organ rotary Off keeps the input level");
+}
+
+// O gabinete do Organ é um filtro fixo: metade do sinal sai com metade do
+// nível. Um ganho automático (que comprime e respira) quebraria isso.
+void testOrganCabinetHasFixedGain() {
+  const auto render = [](float amplitude) {
+    hook_keys::ModuleEffects effects;
+    effects.prepare(48000.0, true);
+    hook_keys::ModuleEffectsConfig config;
+    config.rotary.cabinetEnabled = true;
+    config.rotary.enabled = true;
+    config.rotary.dopplerEnabled = false;
+    config.rotary.speed = 0;
+    config.rotary.depth = 0.0f;
+    effects.setConfig(config, 120.0f);
+    std::vector<float> left(48000), right(48000);
+    for (std::size_t i = 0; i < left.size(); ++i) {
+      const auto envelope = i < 24000 ? 1.0f : 0.25f;
+      left[i] = right[i] = amplitude * envelope * static_cast<float>(std::sin(6.283185307179586 * 220.0 * i / 48000.0));
+    }
+    effects.process(left.data(), right.data(), left.size());
+    double early = 0.0, late = 0.0;
+    for (std::size_t i = 18000; i < 24000; ++i) early += left[i] * left[i];
+    for (std::size_t i = 42000; i < 48000; ++i) late += left[i] * left[i];
+    return std::sqrt(late / early);
+  };
+  expect(std::abs(render(0.4f) - 0.25) < 0.01, "organ cabinet keeps a quieter passage quieter");
+}
+
+// Bronze Synth: ON/OFF de cada OSC silencia só aquele oscilador (o Level e o
+// nível dos outros ficam iguais) e o Glide Auto só desliza em legato.
+void testCatSynthOscillatorSwitchAndAutoGlide() {
+  using hook_keys::CatSynth;
+  auto patch = CatSynth::factory(0);
+  patch[CatSynth::mono] = 1; patch[CatSynth::noise] = 0; patch[CatSynth::lfoPitch] = 0; patch[CatSynth::lfoFilter] = 0;
+  patch[CatSynth::attack] = 0; patch[CatSynth::sustain] = 1; patch[CatSynth::release] = 0.006f; patch[CatSynth::spread] = 0;
+  for (unsigned osc = 0; osc < 3; ++osc) { patch[osc * 4] = 0; patch[osc * 4 + 1] = 1; patch[osc * 4 + 2] = 0; patch[osc * 4 + 3] = 0; }
+  const auto render = [&](float glide, unsigned options, bool legato) {
+    auto p = patch;
+    p[CatSynth::glide] = glide;
+    CatSynth synth(48000.0);
+    synth.configure(p, 0.f, options);
+    std::vector<float> left(48000, 0.0f), right(48000, 0.0f);
+    synth.beginBlock();
+    synth.midi(0x90, 48, 100);
+    synth.render(left.data(), right.data(), 12000);
+    if (!legato) {
+      synth.midi(0x80, 48, 0);
+      synth.render(left.data() + 12000, right.data() + 12000, 12000);
+    }
+    synth.midi(0x90, 72, 100);
+    synth.render(left.data() + 24000, right.data() + 24000, 24000);
+    return std::vector<float>(left.begin() + 24000, left.begin() + 26400);
+  };
+  const auto rms = [](const std::vector<float>& values) {
+    double sum = 0.0;
+    for (float value : values) sum += static_cast<double>(value) * value;
+    return std::sqrt(sum / static_cast<double>(values.size()));
+  };
+  const auto all = rms(render(0.f, 0, true));
+  const auto two = rms(render(0.f, CatSynth::oscillatorOff << 2, true));
+  const auto none = rms(render(0.f, 7, true));
+  expect(std::abs(two / all - 2.0 / 3.0) < 0.02, "turning one OSC off removes only its share of the sound");
+  expect(none < 1.0e-6, "with every OSC off the synth is silent");
+  const auto snap = render(0.f, 0, false);
+  expect(render(0.3f, 0, false) != snap, "normal Glide slides from the last note even after release");
+  // Auto: a nota começa 2 semitons abaixo e chega na nota tocada, em Mono e Poly.
+  const auto scoop = [&](float mono) {
+    auto p = patch;
+    p[CatSynth::glide] = 0.f; p[CatSynth::mono] = mono;
+    CatSynth synth(48000.0);
+    synth.configure(p, 0.f, CatSynth::glideAuto);
+    std::vector<float> left(48000, 0.0f), right(48000, 0.0f);
+    synth.beginBlock();
+    synth.midi(0x90, 69, 100);
+    synth.render(left.data(), right.data(), 48000);
+    // Frequência pelo primeiro período completo a partir de start.
+    const auto pitch = [&](std::size_t start) {
+      std::vector<double> up;
+      for (std::size_t i = start + 1; i < left.size() && up.size() < 3; ++i)
+        if (left[i - 1] < 0 && left[i] >= 0) up.push_back(i - 1 + left[i - 1] / (left[i - 1] - left[i]));
+      return up.size() < 3 ? 0.0 : 48000.0 / (up[2] - up[1]);
+    };
+    return std::make_pair(pitch(0), pitch(40000));
+  };
+  for (float mono : {1.f, 0.f}) {
+    const auto [start, end] = scoop(mono);
+    expect(std::abs(start - 392.0) < 2.0, "Auto Glide holds 2 semitones below at the start");
+    expect(std::abs(end - 440.0) <= 1.0, "Auto Glide reaches the played note");
+  }
+}
+
+// O Leslie do Organ fica antes do fader: um sinal quente (todos os drawbars
+// passam de 1) não pode saturar ali, senão o volume baixo não limpa o som.
+void testOrganRotaryStaysLinearWhenHot() {
+  const auto gainAt = [](float amplitude) {
+    hook_keys::ModuleEffects effects;
+    effects.prepare(48000.0, true);
+    hook_keys::ModuleEffectsConfig config;
+    config.rotary = {true, 2, 0.67f, 6.2f, 1.2f, 0.0f, 1.0f};
+    config.rotary.dopplerEnabled = false;
+    config.rotary.cabinetEnabled = true;
+    effects.setConfig(config, 120);
+    std::vector<float> left(48000), right(48000);
+    for (std::size_t i = 0; i < left.size(); ++i)
+      left[i] = right[i] = amplitude * static_cast<float>(std::sin(6.283185307179586 * 220.0 * i / 48000.0));
+    effects.process(left.data(), right.data(), left.size());
+    double energy = 0.0;
+    for (std::size_t i = 24000; i < left.size(); ++i) energy += left[i] * left[i];
+    return std::sqrt(energy / 24000.0) / amplitude;
+  };
+  expect(std::abs(20.0 * std::log10(gainAt(2.5f) / gainAt(0.05f))) < 0.05,
+      "organ rotary and cabinet stay linear with a hot full-registration signal");
+}
+
+// O de-click da saída só pode agir num salto de verdade. Num agudo a diferença
+// entre amostras vizinhas é grande; tratá-la como salto fazia cada passo de um
+// knob estalar em qualquer timbre.
+void testEffectDeclickKeepsTrebleClean() {
+  const auto render = [](bool edit) {
+    hook_keys::ModuleEffects effects;
+    effects.prepare(48000.0, false);
+    hook_keys::ModuleEffectsConfig config;
+    effects.setConfig(config, 120.0f);
+    std::vector<float> output;
+    std::array<float, 256> left{}, right{};
+    for (int block = 0; block < 60; ++block) {
+      if (edit && block == 30) {
+        config.delay.enabled = true; // Mix 0: nada muda no som.
+        config.delay.mix = 0.0f;
+        effects.setConfig(config, 120.0f);
+      }
+      for (std::size_t i = 0; i < left.size(); ++i)
+        left[i] = right[i] = 0.5f * static_cast<float>(std::sin(6.283185307179586 * 4000.0 * (block * 256 + i) / 48000.0));
+      effects.process(left.data(), right.data(), left.size());
+      output.insert(output.end(), left.begin(), left.end());
+    }
+    return output;
+  };
+  const auto reference = render(false), edited = render(true);
+  float worst = 0.0f;
+  for (std::size_t i = 0; i < reference.size(); ++i) worst = std::max(worst, std::abs(reference[i] - edited[i]));
+  expect(worst < 0.002f, "a silent parameter edit leaves a playing treble tone untouched");
+}
+
+// Pontos livres da curva de velocity: a grade padrão continua idêntica e os
+// pontos movidos na horizontal mudam onde cada trecho da curva começa.
+void testVelocityCurveFreePoints() {
+  const std::array<std::uint8_t, 5> linear{0, 32, 64, 96, 127}, grid{0, 32, 64, 96, 127};
+  for (int velocity = 0; velocity <= 127; velocity += 9) {
+    const float position = velocity * 4.0f / 127.0f;
+    const auto lower = static_cast<std::size_t>(std::min(3.0f, std::floor(position)));
+    const float old = linear[lower] + (static_cast<float>(linear[lower + 1]) - linear[lower]) * (position - lower);
+    expect(std::abs(hook_keys::mapVelocityCurve(static_cast<float>(velocity), linear, grid) - old) < 1e-4f,
+        "the default grid keeps the old velocity mapping");
+  }
+  const std::array<std::uint8_t, 5> outputs{20, 60, 100, 120, 127}, inputs{0, 10, 40, 100, 127};
+  expect(std::abs(hook_keys::mapVelocityCurve(10.0f, outputs, inputs) - 60.0f) < 1e-4f, "a moved point is reached at its own input");
+  expect(std::abs(hook_keys::mapVelocityCurve(25.0f, outputs, inputs) - 80.0f) < 1e-4f, "between free points the curve is linear");
+  expect(std::abs(hook_keys::mapVelocityCurve(127.0f, outputs, inputs) - 127.0f) < 1e-4f, "the last point closes the curve");
+  std::array<std::uint8_t, 5> crossed{50, 20, 90, 60, 200};
+  hook_keys::normalizeVelocityInputs(crossed);
+  expect(crossed == std::array<std::uint8_t, 5>{50, 50, 90, 90, 127}, "free points never cross each other");
+}
+
+// Pedal Noise: pisar e soltar fazem um ruído curto, bem abaixo das notas, e
+// depois o gerador volta a ficar parado.
+void testPedalNoiseIsShortAndQuiet() {
+  // Gravações reais (pisar e soltar); volume em dB nas configurações do módulo.
+  const auto peakOf = [](float db, bool down, std::size_t frames) {
+    hook_keys::PedalNoise noise;
+    noise.prepare(48000.0);
+    noise.setGainDb(db);
+    std::vector<float> left(frames, 0.0f), right(frames, 0.0f);
+    noise.trigger(down);
+    noise.renderAdd(left.data(), right.data(), frames);
+    float peak = 0.0f;
+    for (float value : left) peak = std::max(peak, std::abs(value));
+    return std::make_pair(peak, noise.active());
+  };
+  hook_keys::PedalNoise idle;
+  idle.prepare(48000.0);
+  std::vector<float> left(4800, 0.0f), right(4800, 0.0f);
+  idle.renderAdd(left.data(), right.data(), left.size());
+  expect(std::all_of(left.begin(), left.end(), [](float v) { return v == 0.0f; }), "pedal noise is silent until the pedal moves");
+  const auto [press, pressActive] = peakOf(0.0f, true, 48000 * 4);
+  expect(press > 0.02f && press < 0.2f, "pressing the pedal plays the recording softly");
+  expect(!pressActive, "the pedal noise ends by itself");
+  const auto [release, releaseActive] = peakOf(0.0f, false, 48000);
+  expect(release > 0.02f && release < 0.3f && !releaseActive, "releasing the pedal plays its own short recording");
+  expect(std::abs(peakOf(6.0f, true, 48000 * 4).first / press - 1.995f) < 0.05f, "the pedal volume follows the dB setting");
+  expect(peakOf(-60.0f, true, 48000 * 4).first == 0.0f, "-60 dB silences the pedal noise");
+  // Soltar o pedal cala a ressonância do pisar em ~80 ms.
+  hook_keys::PedalNoise noise;
+  noise.prepare(48000.0);
+  std::vector<float> l(48000 * 4, 0.0f), r(48000 * 4, 0.0f);
+  noise.trigger(true);
+  noise.renderAdd(l.data(), r.data(), 4800);
+  noise.trigger(false);
+  noise.renderAdd(l.data() + 4800, r.data() + 4800, 48000);
+  expect(!noise.active(), "the press resonance stops after the release noise");
 }
 
 void testBypassedModuleEffectsAreBitTransparent() {
@@ -3065,7 +3307,7 @@ void testBypassedModuleEffectsAreBitTransparent() {
 
 void testOrganCabinetDoesNotBoostResonances() {
   for (const auto rotaryOn : {false, true}) {
-    for (const auto frequency : {440.0, 925.0, 1000.0, 1255.0}) {
+    for (const auto frequency : {60.0, 110.0, 440.0, 925.0, 1000.0, 1255.0, 2500.0}) {
       hook_keys::ModuleEffects effects;
       effects.prepare(48000.0, true);
       hook_keys::ModuleEffectsConfig config;
@@ -3088,8 +3330,10 @@ void testOrganCabinetDoesNotBoostResonances() {
       for (std::size_t index = 40000; index < left.size(); ++index) {
         peak = std::max(peak, std::max(std::abs(left[index]), std::abs(right[index])));
       }
-      expect(peak < 0.51f, "Organ cabinet IR does not boost steady notes above the input level");
-      expect(peak > 0.40f, "Organ cabinet compensates the IR attenuation without losing audible volume");
+      // Gabinete é um EQ fixo e suave: nenhuma ressonância anasalada passa
+      // de +5 dB e nenhuma nota some (-5 dB).
+      expect(peak < 0.89f, "Organ cabinet IR keeps its resonances below +5 dB");
+      expect(peak > 0.28f, "Organ cabinet keeps every steady note audible");
     }
   }
 }
@@ -3186,7 +3430,11 @@ void testOrganFullRegistrationThroughCabinet() {
     const auto peak = std::max(
         std::abs(*std::max_element(left.begin(), left.end(), [](float a, float b) { return std::abs(a) < std::abs(b); })),
         std::abs(*std::max_element(right.begin(), right.end(), [](float a, float b) { return std::abs(a) < std::abs(b); })));
-    expect(peak < 0.90f, "all nine Organ drawbars and a six-note chord keep headroom through the cabinet");
+    // O gabinete é um EQ fixo (o limitador do módulo cuida dos picos): ele
+    // não pode somar mais de 1 dB de pico ao acorde cheio.
+    float raw = 0.0f;
+    for (float value : rawLeft) raw = std::max(raw, std::abs(value));
+    expect(peak < raw * 1.122f, "all nine Organ drawbars and a six-note chord keep headroom through the cabinet");
   }
 }
 
@@ -3312,7 +3560,9 @@ void testEffectParametersDoNotClickOnChange() {
   config.inputGainDb = -20.0f;
   effects.setConfig(config, 120.0f);
   render();
-  expect(std::abs(left.front() - previous) < 0.0001f,
+  // A rampa de 30 ms do Gain começa já na primeira amostra: o passo é o da
+  // rampa (~0,00025 aqui), sem salto.
+  expect(std::abs(left.front() - previous) < 0.0005f,
       "input gain change starts continuously, without a click");
   previous = left.back();
   config.compressor = {true, -30.0f, 8.0f, 3.0f, 60.0f, 0.0f, 1.0f};
@@ -5045,6 +5295,13 @@ void testNativePerformanceAndTonePreserveEffects() {
 }
 
 int main() {
+  testVelocityCurveFreePoints();
+  testPedalNoiseIsShortAndQuiet();
+  testEffectDeclickKeepsTrebleClean();
+  testOrganRotaryStaysLinearWhenHot();
+  testCatSynthOscillatorSwitchAndAutoGlide();
+  testOrganRotaryOffIsTransparent();
+  testOrganCabinetHasFixedGain();
   testSoundFontReplacementKeepsWaveformContinuous();
   testPresetTransitionKeepsSharedOrganOutputContinuous();
   testPostEqSpectrum();

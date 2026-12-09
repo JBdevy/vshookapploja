@@ -203,11 +203,14 @@ private:
     std::array<ConvolutionPair, 2> convolvers{}; // Rotary Off, Rotary On
     std::array<std::array<float, 256>, 2> wetLeft{};
     std::array<std::array<float, 256>, 2> wetRight{};
-    // Os IRs têm forte atenuação média depois da normalização que protege as
-    // ressonâncias. Cada resposta mantém um ganho de loudness próprio.
+    // Ganho fixo de cada IR, medido uma vez no prepare com um acorde de órgão.
+    // Fixo de propósito: um ganho que segue o sinal comprime e "respira".
     std::array<float, 2> loudnessGain{{4.0f, 4.0f}};
     std::size_t activeImpulse = 0;
     bool wasEnabled = false;
+    // Troca de IR (rotor girando/parado) em crossfade, sem estalo.
+    std::size_t fadeFrames = 0;
+    std::size_t fadeRemaining = 0;
 
     void prepare(double nextSampleRate);
     void reset() noexcept;
@@ -256,6 +259,11 @@ private:
     float hornAccSmoothing = 0.0f;
     float hornDecSmoothing = 0.0f;
     float hornBrakeSmoothing = 0.0f;
+    // Organ: quanto do giro está no som. Off freia os rotores e, junto com a
+    // frenagem, o som volta a ser o sinal sem coloração nenhuma.
+    float presence = 1.0f;
+    float presenceRise = 0.0f;
+    float presenceFall = 0.0f;
     float drumAccSmoothing = 0.0f;
     float drumDecSmoothing = 0.0f;
     // Crossover Linkwitz-Riley de 4ª ordem em 800 Hz (dois Butterworth em série).
@@ -338,6 +346,11 @@ private:
   float currentInputGain_ = 1.0f;
   float lastOutputLeft_ = 0.0f;
   float lastOutputRight_ = 0.0f;
+  float previousOutputLeft_ = 0.0f;
+  float previousOutputRight_ = 0.0f;
+  // Maior passo entre amostras vizinhas nos últimos ~10 ms, por canal.
+  float recentStepLeft_ = 0.0f;
+  float recentStepRight_ = 0.0f;
   float transitionOffsetLeft_ = 0.0f;
   float transitionOffsetRight_ = 0.0f;
   bool hasProcessedOutput_ = false;
