@@ -78,6 +78,8 @@ public:
       std::uint8_t filterVelocity) noexcept override;
   void setCutoffConfig(CutoffConfig config) noexcept override;
   void setNoVelocitySensitivity(bool enabled) noexcept override;
+  void setVelocityDepth(float depth) noexcept override;
+  void setAmpVelocityCurve(const std::array<std::uint8_t, 5>& curve, const std::array<std::uint8_t, 5>& inputs) noexcept override;
   void setVoiceMode(bool mono, bool legato) noexcept override;
   void noteOff(std::uint8_t note) noexcept override;
   void stealNote(std::uint8_t note) noexcept override;
@@ -121,6 +123,9 @@ private:
   // Reaplicado a cada troca de tsf ativo (novo timbre carregado), já que a
   // instância nova nasce zerada e perderia o No Sens sem isso.
   bool noVelocitySensitivity_ = false;
+  float velocityDepth_ = 0.5f; // Amp 50%: resposta linear
+  std::array<std::uint8_t, 5> ampCurve_{{0, 32, 64, 96, 127}};
+  std::array<std::uint8_t, 5> ampInputs_{{0, 32, 64, 96, 127}};
   // Mono/Legato: mesmo desenho do AnalogSynthModule (held_/heldOrder_/
   // newestHeldNote), só que aqui uma nota devolvida ou um novo Note On em
   // Legato usam hook_keys_tsf_legato_retune em vez de reiniciar a voz.

@@ -335,6 +335,7 @@ struct BronzeModulePerformanceCards: View {
     let advanced: (Int) -> Void
     @State private var pedalFocus = false
     private var config: BronzeModulePerformance { model.modulePerformance[index] }
+
     // Volume do Pedal Noise no knob do modal: -40...+12 dB.
     private var pedalVolume: Binding<Double> {
         let range = BronzeModulePerformance.pedalNoiseRange
@@ -395,7 +396,12 @@ struct BronzeModulePerformanceCards: View {
                         }
                         HStack(spacing: 2) {
                             Button("Settings", action: { advanced(3) }).buttonStyle(BronzeDeckButtonStyle(palette: .grey))
-                            Button("No Sens") { edit { $0.noSens.toggle() } }.buttonStyle(BronzeDeckButtonStyle(palette: config.noSens ? .green : .red))
+                            // Amp (antigo No Sens): o toque abre a tela do amplificador, com a
+                            // curva (Soft/Middle/Hard/Fixed/User) e a % dele. 0% = o antigo No Sens.
+                            Button("Amp") { advanced(4) }.buttonStyle(BronzeDeckButtonStyle(palette: .yellow))
+                                .accessibilityValue("\(config.velocityDepth)%")
+                                .accessibilityHint("Abre a curva do amplificador")
+                                .accessibilityIdentifier("bronze.module.amp")
                         }
                     }
                     VStack(spacing: 2) {

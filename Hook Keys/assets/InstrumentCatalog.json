@@ -4636,7 +4636,7 @@
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
@@ -4687,7 +4687,7 @@
             "modulationEnabled": false
           },
           "glideVelocityThreshold": 64,
-          "cutoffHz": 20000,
+          "cutoffHz": 475,
           "reverbSpaces": {
             "room2": {
               "mix": 50
@@ -4768,7 +4768,7 @@
             "mode": "soft",
             "fixedValue": 127
           },
-          "noVelocitySensitivity": false,
+          "noVelocitySensitivity": true,
           "cutoffFilterType": "lowpass2",
           "reverb": {
             "mix": 50,
@@ -4797,7 +4797,7 @@
           "velocityLimit": 127,
           "holdMs": 15000,
           "attackMs": 0,
-          "releaseMs": 140,
+          "releaseMs": 3000,
           "glideMs": 0,
           "arpeggiator": {
             "autoFaderDepthDb": 5,

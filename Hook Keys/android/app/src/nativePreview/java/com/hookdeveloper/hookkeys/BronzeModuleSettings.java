@@ -350,6 +350,21 @@ final class BronzeModuleSettings {
         return BronzeEngine.nativeConfigureEqualizer(index, eq.optBoolean("enabled"), types, frequencies, gains, qualities, stages);
     }
 
+    static final int AMP_DEFAULT_DEPTH = 50;
+
+    /** Amp (antigo No Sens): % do amplificador. Sem valor salvo: 0% com No Sens ligado, 50% nos outros. */
+    static int ampDepth(JSONObject performance) {
+        int fallback = performance.optBoolean("noSens") ? 0 : AMP_DEFAULT_DEPTH;
+        return Math.max(0, Math.min(100, performance.optInt("noSensDepth", fallback)));
+    }
+
+    /** Guarda a % do Amp como o iOS: 0% vira o No Sens, 50% fica implícito. */
+    static void setAmpDepth(JSONObject performance, long percent) throws JSONException {
+        long value = Math.max(0, Math.min(100, percent));
+        performance.put("noSens", value == 0);
+        if (value == 0 || value == AMP_DEFAULT_DEPTH) performance.remove("noSensDepth"); else performance.put("noSensDepth", value);
+    }
+
     static double reverbMix(JSONObject reverb) {
         JSONArray mixes = reverb.optJSONArray("mixes");
         return mixes == null ? 0.2 : mixes.optDouble(reverb.optInt("impulse"), 0.2);
@@ -358,7 +373,15 @@ final class BronzeModuleSettings {
     static boolean sendReverb(int index, JSONObject reverb) {
         // Mobile uses the full decay of each impulse, as on iPhone and iPad.
         return BronzeEngine.nativeConfigureReverb(index, reverb.optBoolean("enabled"), reverb.optInt("impulse"),
-            (float) reverbMix(reverb), 1);
+            (float) reverbMix(reverb), 1, (float) reverbLowCut(reverb));
+    }
+
+    static final double REVERB_LOW_CUT_MIN = 20, REVERB_LOW_CUT_MAX = 1000;
+
+    /** Low Cut of the reverb signal in Hz; 20 Hz (or missing) is off. */
+    static double reverbLowCut(JSONObject reverb) {
+        double hz = reverb.optDouble("lowCutHz", REVERB_LOW_CUT_MIN);
+        return Double.isFinite(hz) ? Math.max(REVERB_LOW_CUT_MIN, Math.min(REVERB_LOW_CUT_MAX, hz)) : REVERB_LOW_CUT_MIN;
     }
 
     static boolean sendDelay(int index, JSONObject delay) {
@@ -462,9 +485,15 @@ final class BronzeModuleSettings {
         boolean pedal = index < 6 && p.optBoolean("pedalNoise") && pedalNoiseAllowed.test(index);
         float[] velocity = {curve[0], curve[1], curve[2], curve[3], curve[4], p.optInt("velocityIgnoreAbove", 127), p.optInt("velocityCeiling", 127),
             inputs[0], inputs[1], inputs[2], inputs[3], inputs[4], pedal ? 1 : 0,
-            (float) Math.max(0, Math.min(72, Math.round(p.optDouble("pedalNoiseDb", PEDAL_NOISE_DEFAULT_DB)) + 60))};
+            (float) Math.max(0, Math.min(72, Math.round(p.optDouble("pedalNoiseDb", PEDAL_NOISE_DEFAULT_DB)) + 60)),
+            (float) ampDepth(p),
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        // Curva do amplificador (tela do No Sens): 5 alturas e 5 posições.
+        int[] amp = p.has("ampCurve") ? intArray(p.optJSONArray("ampCurve"), 0) : VELOCITY_CURVES[1];
+        int[] ampInputs = velocityInputs(p, "ampInputs");
+        for (int i = 0; i < 5; i++) { velocity[15 + i] = Math.max(0, Math.min(127, amp[i])); velocity[20 + i] = ampInputs[i]; }
         if (!BronzeEngine.nativeConfigurePerformance(index, routing, velocity, p.optBoolean("sustain", true),
-            p.optBoolean("modulation", true), p.optBoolean("noSens"), p.optBoolean("dualMono"))) return false;
+            p.optBoolean("modulation", true), ampDepth(p) == 0, p.optBoolean("dualMono"))) return false;
         // The organ's modulation is sent on its own; the synth routes the wheel itself.
         if (index == 6 || index == 7) return true;
         return sendModulation(index, p);

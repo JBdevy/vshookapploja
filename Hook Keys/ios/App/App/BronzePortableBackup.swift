@@ -21,7 +21,7 @@ struct BronzePortableBackup {
             keys["on:\(module)"] = "power:\(n)"
             keys["solo:\(module)"] = "solo:\(n)"
             for (group, names) in [("env", ["attackMs","releaseMs","holdMs","decayMs"]),
-                                    ("reverb", ["reverb:mix","reverb:decay"]),
+                                    ("reverb", ["reverb:mix","reverb:decay","reverb:lowCutHz"]),
                                     ("delay", ["delay:milliseconds","delay:feedback","delay:mix"])] {
                 for (i, key) in names.enumerated() { keys["\(group):\(module):\(i)"] = prefix + key }
             }
@@ -451,18 +451,20 @@ extension BronzePortableBackup {
                 ["type": ["low-cut","low-shelf","band","high-shelf","high-cut"][band.type], "frequency": band.frequency,
                  "q": band.quality, "gain": band.gain, "cutStages": band.cutStages]
             },
-            "reverbSpace": spaces[reverb.impulse], "reverb": ["enabled": reverb.enabled, "mix": reverb.mixes[reverb.impulse] * 100],
+            "reverbSpace": spaces[reverb.impulse], "reverb": ["enabled": reverb.enabled, "mix": reverb.mixes[reverb.impulse] * 100, "lowCutHz": reverb.lowCut],
             "reverbSpaces": Dictionary(uniqueKeysWithValues: spaces.enumerated().map { ($1, ["mix": reverb.mixes[$0]*100, "decay": reverb.decays[$0]*100]) }),
             "delay": ["enabled": delay.enabled, "sync": delay.sync, "division": BronzeDelay.divisions[delay.division],
                       "milliseconds": delay.milliseconds, "feedback": delay.feedback * 100, "mix": delay.mix * 100],
             "polyphony": p.polyphony, "voiceMode": p.mode == 0 ? "poly" : "mono",
             "glideMs": p.glideMs, "glideSync": p.glideSync, "glideMode": p.portamento ? "portamento" : "auto",
             "glideVelocityEnabled": p.glideVelocityGate, "glideVelocityInverted": p.glideVelocityInverted,
-            "glideVelocityThreshold": p.glideVelocityThreshold, "noVelocitySensitivity": p.noSens,
+            "glideVelocityThreshold": p.glideVelocityThreshold, "noVelocitySensitivity": p.velocityDepth == 0,
+            "velocityAmpDepth": p.velocityDepth,
             "velocityCeiling": p.velocityCeiling, "velocityLimit": p.velocityIgnoreAbove, "modulationRateHz": p.modulationRate,
             "modulationMode": ["user","lfo","tremolo","pan","rotary"][p.modulationMode],
             "panIntensity": p.modulationIntensity*100, "tremoloIntensity": p.modulationIntensity*100,
-            "velocityCurve": ["points": p.velocityCurve, "mode": curves[p.velocityMode ?? 4], "userPoints": p.velocityUserCurve ?? p.velocityCurve, "fixedValue": p.velocityFixedValue ?? 100]]
+            "velocityCurve": ["points": p.velocityCurve, "mode": curves[p.velocityMode ?? 4], "userPoints": p.velocityUserCurve ?? p.velocityCurve, "fixedValue": p.velocityFixedValue ?? 100],
+            "ampVelocityCurve": ["points": p.ampCurveValues, "mode": curves[p.ampMode ?? 1], "userPoints": p.ampUserCurve ?? p.ampCurveValues, "fixedValue": p.ampFixedValue ?? 100]]
         if let previousRelease = env.releaseBeforeDrumMs { settings["releaseBeforeDrumMs"] = previousRelease }
         if let tone = module.tone {
             settings["gainDb"] = tone[.gain]; settings["cutoffHz"] = tone[.cutoff]
@@ -498,7 +500,7 @@ extension BronzePortableBackup {
         if index == 7 {
             let s = module.synth ?? BronzeSynth()
             settings["synthBankRevision"] = BronzeCatSynthCatalog.shared.bankRevision
-            settings["synth"] = ["catPatch": s.catPatch, "holdMs": s.holdMs, "noVelocitySensitivity": p.noSens] as Object
+            settings["synth"] = ["catPatch": s.catPatch, "holdMs": s.holdMs, "noVelocitySensitivity": p.velocityDepth == 0] as Object
         }
         var row: Object = ["enabled": module.enabled, "volumeDb": db(module.fader), "lowNote": p.lowNote,
             "highNote": p.highNote, "octaveShift": p.octave, "modulationInputEnabled": p.modulation,

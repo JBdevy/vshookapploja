@@ -182,11 +182,24 @@ extension BronzeModuleSettings {
         performance.glideVelocityInverted = values["glideVelocityInverted"] as? Bool ?? false
         performance.glideVelocityThreshold = Int(number(values, "glideVelocityThreshold", 64, 0...127))
         performance.noSens = values["noVelocitySensitivity"] as? Bool ?? performance.noSens
+        if values["velocityAmpDepth"] != nil {
+            performance.setVelocityDepth(Int(number(values, "velocityAmpDepth", 50, 0...100).rounded()))
+        }
         performance.modulationIntensity = number(values, values["modulationMode"] as? String == "pan" ? "panIntensity" : "tremoloIntensity", 100, 0...100) / 100
         performance.velocityCeiling = Int(number(values, "velocityCeiling", 127, 1...127))
         performance.velocityIgnoreAbove = Int(number(values, "velocityLimit", 127, 0...127))
         performance.modulationMode = ["user", "lfo", "tremolo", "pan", "rotary"].firstIndex(of: values["modulationMode"] as? String ?? "user") ?? 0
         performance.modulationRate = number(values, "modulationRateHz", performance.modulationRate, 0.1...20)
+        if let curve = values["ampVelocityCurve"] as? [String: Any] {
+            if let points = curve["points"] as? [Double], points.count == 5, points.allSatisfy({ $0.isFinite }) {
+                performance.ampCurveValues = points.map { Int(min(127, max(0, $0)).rounded()) }
+            }
+            performance.ampMode = ["soft", "middle", "hard", "fixed", "user"].firstIndex(of: curve["mode"] as? String ?? "")
+            if let points = curve["userPoints"] as? [Double], points.count == 5, points.allSatisfy({ $0.isFinite }) {
+                performance.ampUserCurve = points.map { Int(min(127, max(0, $0)).rounded()) }
+            }
+            if curve["fixedValue"] != nil { performance.ampFixedValue = Int(number(curve, "fixedValue", 100, 0...127)) }
+        }
         if let curve = values["velocityCurve"] as? [String: Any] {
             if let points = curve["points"] as? [Double], points.count == 5, points.allSatisfy({ $0.isFinite }) {
                 performance.velocityCurve = points.map { Int(min(127, max(0, $0)).rounded()) }
@@ -273,6 +286,7 @@ extension BronzeModuleSettings {
         }
         let reverb = values["reverb"] as? [String: Any] ?? [:]
         settings.reverb.enabled = reverb["enabled"] as? Bool ?? settings.reverb.enabled
+        settings.reverb.setLowCut(number(reverb, "lowCutHz", BronzeReverb.lowCutRange.lowerBound, BronzeReverb.lowCutRange))
         let spaces = ["room1", "room2", "hall1", "hall2"]
         settings.reverb.impulse = spaces.firstIndex(of: values["reverbSpace"] as? String ?? "room1") ?? 0
         let savedSpaces = values["reverbSpaces"] as? [String: [String: Any]] ?? [:]

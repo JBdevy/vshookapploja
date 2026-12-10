@@ -184,6 +184,13 @@ struct BronzeReverb: Codable, Equatable, Sendable {
     var impulse = 0
     var mixes = [0.2, 0.2, 0.2, 0.2]
     var decays = [1.0, 1.0, 1.0, 1.0]
+    // Low Cut do sinal do reverb em Hz; nil = 20 Hz (desligado). Opcional
+    // para sessões antigas continuarem sem corte.
+    var lowCutHz: Double?
+    static let lowCutRange = 20.0...1000.0
+    static let lowCutDefinition = BronzeProcessorParameter("Low Cut", lowCutRange.lowerBound, lowCutRange.upperBound, lowCutRange.lowerBound, .frequency)
+    static func lowCutText(_ hz: Double) -> String { hz <= lowCutRange.lowerBound + 0.5 ? "Off" : lowCutDefinition.text(hz) }
+    var lowCut: Double { lowCutHz ?? Self.lowCutRange.lowerBound }
     var mix: Double { mixes[impulse] }
     var decay: Double { BronzePlayerLayout.mobile ? 1 : decays[impulse] }
 
@@ -198,6 +205,12 @@ struct BronzeReverb: Codable, Equatable, Sendable {
         mixes[impulse] = min(1, max(0, value))
     }
 
+    mutating func setLowCut(_ value: Double) {
+        guard value.isFinite else { return }
+        let hz = min(Self.lowCutRange.upperBound, max(Self.lowCutRange.lowerBound, value))
+        lowCutHz = hz <= Self.lowCutRange.lowerBound + 0.5 ? nil : hz
+    }
+
     mutating func setDecay(_ value: Double) {
         guard value.isFinite, decays.indices.contains(impulse) else { return }
         decays[impulse] = min(1, max(0.1, value))
@@ -206,7 +219,8 @@ struct BronzeReverb: Codable, Equatable, Sendable {
     func validate() throws {
         guard (0..<4).contains(impulse), mixes.count == 4, decays.count == 4,
               mixes.allSatisfy({ $0.isFinite && (0...1).contains($0) }),
-              decays.allSatisfy({ $0.isFinite && (0.1...1).contains($0) }) else { throw BronzeSessionError.invalid }
+              decays.allSatisfy({ $0.isFinite && (0.1...1).contains($0) }),
+              lowCutHz.map({ $0.isFinite && Self.lowCutRange.contains($0) }) ?? true else { throw BronzeSessionError.invalid }
     }
 }
 
@@ -632,6 +646,29 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     static let pedalNoiseRange = -40.0...12.0
     /// Level used while the module keeps no volume of its own (nil).
     static let pedalNoiseDefaultDb = -22.0
+    // Amp: % do amplificador que segue o velocity. 0% = toda nota no mesmo
+    // volume (o antigo No Sens), 50% = linear (padrão), 100% = curva SF2.
+    // nil = padrão: 0% para quem tinha No Sens ligado, 50% para os outros.
+    var noSensDepth: Int?
+    static let ampDefaultDepth = 50
+    var velocityDepth: Int { noSensDepth ?? (noSens ? 0 : Self.ampDefaultDepth) }
+    mutating func setVelocityDepth(_ percent: Int) {
+        let value = min(100, max(0, percent))
+        noSens = value == 0
+        noSensDepth = value == 0 || value == Self.ampDefaultDepth ? nil : value
+    }
+    // Curva do amplificador (tela do No Sens), nos mesmos modos do Velocity:
+    // 0 Soft, 1 Middle, 2 Hard, 3 Fixed, 4 User. nil = Middle (linear).
+    var ampCurve: [Int]?
+    var ampMode: Int?
+    var ampUserCurve: [Int]?
+    var ampFixedValue: Int?
+    var ampInputs: [Int]?
+    var ampUserInputs: [Int]?
+    var ampCurveValues: [Int] {
+        get { ampCurve ?? BronzeVelocityInputs.grid }
+        set { ampCurve = newValue == BronzeVelocityInputs.grid ? nil : newValue }
+    }
     var velocityIgnoreAbove = 127
     var velocityCeiling = 127
     var modulationMode = 1
@@ -659,7 +696,8 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     // Contrato do motor: alturas, Limite, Teto, posições e Pedal Noise.
     func engineVelocityValues(pedalNoise allowed: Bool) -> [Int] {
         velocityValues + (velocityInputs ?? BronzeVelocityInputs.grid) + [allowed && pedalNoise == true ? 1 : 0,
-            Int((pedalNoiseDb ?? Self.pedalNoiseDefaultDb).rounded()) + 60]
+            Int((pedalNoiseDb ?? Self.pedalNoiseDefaultDb).rounded()) + 60, min(100, max(0, velocityDepth))]
+            + ampCurveValues + (ampInputs ?? BronzeVelocityInputs.grid)
     }
     func validate() throws {
         guard (-1...2).contains(input), (0...127).contains(lowNote), (lowNote...127).contains(highNote),
@@ -671,6 +709,11 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
               velocityFixedValue.map({ (0...127).contains($0) }) ?? true,
               BronzeVelocityInputs.valid(velocityInputs), BronzeVelocityInputs.valid(velocityUserInputs),
               pedalNoiseDb.map { $0.isFinite && Self.pedalNoiseRange.contains($0) } ?? true,
+              noSensDepth.map { (0...100).contains($0) } ?? true,
+              ampCurve.map({ $0.count == 5 && $0.allSatisfy { (0...127).contains($0) } }) ?? true,
+              ampUserCurve.map({ $0.count == 5 && $0.allSatisfy { (0...127).contains($0) } }) ?? true,
+              ampMode.map({ (0...4).contains($0) }) ?? true, ampFixedValue.map({ (0...127).contains($0) }) ?? true,
+              BronzeVelocityInputs.valid(ampInputs), BronzeVelocityInputs.valid(ampUserInputs),
               (0...127).contains(velocityIgnoreAbove), (1...127).contains(velocityCeiling),
               (0...4).contains(modulationMode), modulationRate.isFinite, (0.1...20).contains(modulationRate),
               modulationIntensity.isFinite, (0...1).contains(modulationIntensity),

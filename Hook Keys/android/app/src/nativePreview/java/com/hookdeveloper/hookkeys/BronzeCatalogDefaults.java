@@ -97,12 +97,23 @@ final class BronzeCatalogDefaults {
         p.put("glideVelocityInverted", bool(values, "glideVelocityInverted", false));
         p.put("glideVelocityThreshold", (int) number(values, "glideVelocityThreshold", 64, 0, 127));
         p.put("noSens", bool(values, "noVelocitySensitivity", p.optBoolean("noSens")));
+        if (values.has("velocityAmpDepth")) BronzeModuleSettings.setAmpDepth(p, Math.round(number(values, "velocityAmpDepth", 50, 0, 100)));
         String modulation = string(values, "modulationMode", "user");
         p.put("modulationIntensity", number(values, "pan".equals(modulation) ? "panIntensity" : "tremoloIntensity", 100, 0, 100) / 100);
         p.put("velocityCeiling", (int) number(values, "velocityCeiling", 127, 1, 127));
         p.put("velocityIgnoreAbove", (int) number(values, "velocityLimit", 127, 0, 127));
         p.put("modulationMode", index(MODULATION, modulation, 0));
         p.put("modulationRate", number(values, "modulationRateHz", p.optDouble("modulationRate", 6.85), 0.1, 20));
+        JSONObject ampCurve = values.optJSONObject("ampVelocityCurve");
+        if (ampCurve != null) {
+            JSONArray curve = points(ampCurve, "points");
+            if (curve != null) p.put("ampCurve", curve);
+            int mode = CURVE_MODES.indexOf(string(ampCurve, "mode", ""));
+            if (mode >= 0) p.put("ampMode", mode); else p.remove("ampMode");
+            JSONArray user = points(ampCurve, "userPoints");
+            if (user != null) p.put("ampUserCurve", user);
+            if (ampCurve.has("fixedValue")) p.put("ampFixedValue", (int) number(ampCurve, "fixedValue", 100, 0, 127));
+        }
         JSONObject velocity = values.optJSONObject("velocityCurve");
         if (velocity != null) {
             JSONArray curve = points(velocity, "points");
@@ -208,6 +219,8 @@ final class BronzeCatalogDefaults {
         if (reverbValues == null) reverbValues = new JSONObject();
         JSONObject reverb = settings.getJSONObject("reverb");
         reverb.put("enabled", bool(reverbValues, "enabled", reverb.optBoolean("enabled")));
+        double lowCut = number(reverbValues, "lowCutHz", 20, 20, 1000);
+        if (lowCut <= 20.5) reverb.remove("lowCutHz"); else reverb.put("lowCutHz", lowCut);
         reverb.put("impulse", index(SPACES, string(values, "reverbSpace", "room1"), 0));
         JSONObject spaces = values.optJSONObject("reverbSpaces");
         JSONArray decays = new JSONArray(), mixes = new JSONArray();

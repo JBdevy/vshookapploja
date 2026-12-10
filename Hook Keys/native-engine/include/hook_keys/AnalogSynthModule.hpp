@@ -140,6 +140,12 @@ public:
   void setNoVelocitySensitivity(bool enabled) noexcept override {
     noVelocitySensitivity_ = enabled;
   }
+  void setAmpVelocityCurve(const std::array<std::uint8_t, 5>& curve, const std::array<std::uint8_t, 5>& inputs) noexcept override {
+    ampCurve_ = curve; ampInputs_ = inputs;
+  }
+  void setVelocityDepth(float depth) noexcept override {
+    velocityDepth_ = std::isfinite(depth) ? std::clamp(depth, 0.0f, 1.0f) : 0.5f;
+  }
 
   void noteOnWithFilterVelocity(std::uint8_t note, std::uint8_t velocity,
       std::uint8_t filterVelocity) noexcept override {
@@ -300,7 +306,7 @@ public:
             + (config_.oscillator3Enabled && voice.oscillator3Gate ? waveform(config_.oscillator3, voice.phase3) * config_.oscillator3Volume : 0.0f);
         // No Sens: lido a cada bloco, então ligar/desligar já vale pras vozes
         // que estão soando agora, sem esperar a próxima tecla.
-        auto sample = threeOscillatorSignal * envelope * (noVelocitySensitivity_ ? 1.0f : voice.velocity);
+        auto sample = threeOscillatorSignal * envelope * (noVelocitySensitivity_ ? 1.0f : velocityGain(voice.ampVelocity));
         if (voice.filterUpdateCountdown == 0) {
           const auto envelopeOctaves = config_.filterEnvelope * envelope * 5.0f;
           const auto cutoff = config_.filterCutoffHz * std::pow(2.0f, envelopeOctaves + filterLfo);
@@ -338,6 +344,7 @@ private:
     double glideFrequencyStep = 0.0;
     std::size_t glideFramesRemaining = 0;
     float velocity = 0.0f;
+    float ampVelocity = 0.0f; // velocity depois da curva do amplificador
     float envelope = 0.0f;
     bool oscillator1Gate = true;
     bool oscillator2Gate = true;
@@ -412,6 +419,10 @@ private:
     }
     voice.note = note;
     voice.velocity = static_cast<float>(velocity) / 127.0f;
+    // A grade linear é a curva neutra: o velocity passa igual.
+    static constexpr std::array<std::uint8_t, 5> kLinearGrid{{0, 32, 64, 96, 127}};
+    voice.ampVelocity = ampCurve_ == kLinearGrid && ampInputs_ == kLinearGrid ? voice.velocity
+        : mapVelocityCurve(static_cast<float>(velocity), ampCurve_, ampInputs_) / 127.0f;
     const auto limits = oscillatorVelocityLimits_.load(std::memory_order_relaxed);
     voice.oscillator1Gate = heldFilterVelocity_[note] <= (limits & 0xff);
     voice.oscillator2Gate = heldFilterVelocity_[note] <= ((limits >> 8) & 0xff);
@@ -536,6 +547,15 @@ private:
   std::array<std::uint8_t, 128> heldFilterVelocity_{};
   CutoffConfig cutoffConfig_{};
   bool noVelocitySensitivity_ = false;
+  float velocityDepth_ = 0.5f; // Amp 50%: resposta linear
+  std::array<std::uint8_t, 5> ampCurve_{{0, 32, 64, 96, 127}};
+  std::array<std::uint8_t, 5> ampInputs_{{0, 32, 64, 96, 127}};
+  // Mesma escala do SF2: 100% = velocity², 64 soa a -12 dB; 50% = linear.
+  float velocityGain(float velocity) const noexcept {
+    if (velocityDepth_ <= 0.0f) return 1.0f;
+    if (velocity <= 0.0f) return 0.0f;
+    return std::pow(velocity, 2.0f * velocityDepth_);
+  }
   std::array<std::uint64_t, 128> heldOrder_{};
   std::uint64_t noteOrder_ = 0;
   std::uint64_t voiceAge_ = 0;

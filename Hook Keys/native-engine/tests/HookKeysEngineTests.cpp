@@ -3658,8 +3658,11 @@ void testEffectParametersDoNotClickOnChange() {
 }
 
 void testSynthPreservesLinearVelocityAndGain() {
-  const auto render = [](std::uint8_t velocity, float gain = 1.0f) {
+  const auto render = [](std::uint8_t velocity, float gain = 1.0f, float depth = 0.5f,
+                          std::array<std::uint8_t, 5> ampCurve = {0, 32, 64, 96, 127}) {
     hook_keys::AnalogSynthModule synth(48000.0);
+    synth.setVelocityDepth(depth);
+    synth.setAmpVelocityCurve(ampCurve, {0, 32, 64, 96, 127});
     hook_keys::AnalogSynthConfig config;
     config.oscillator1 = config.oscillator2 = 0;
     config.oscillator1DetuneCents = config.oscillator2DetuneCents = config.oscillator3DetuneCents = 0.0f;
@@ -3683,8 +3686,19 @@ void testSynthPreservesLinearVelocityAndGain() {
   };
   const auto softPeak = peak(soft);
   const auto hardPeak = peak(hard);
+  // Amp no padrão (50%): resposta linear.
   expect(std::abs(hardPeak / softPeak - 127.0f / 64.0f) < 0.0001f,
       "Synth preserves velocity dynamics without automatic compression");
+  expect(std::abs(peak(render(127, 1.0f, 1.0f)) / peak(render(64, 1.0f, 1.0f)) - (127.0f / 64.0f) * (127.0f / 64.0f)) < 0.001f,
+      "amplifier at 100% follows the SF2 curve, velocity squared");
+  expect(std::abs(peak(render(127, 1.0f, 0.0f)) / peak(render(20, 1.0f, 0.0f)) - 1.0f) < 0.001f,
+      "amplifier at 0% plays every velocity at the same level");
+  const std::array<std::uint8_t, 5> fixedAmp{100, 100, 100, 100, 100};
+  expect(std::abs(peak(render(127, 1.0f, 1.0f, fixedAmp)) / peak(render(20, 1.0f, 1.0f, fixedAmp)) - 1.0f) < 0.001f,
+      "a Fixed amplifier curve plays soft and hard keys at the same level");
+  const std::array<std::uint8_t, 5> softAmp{0, 16, 44, 84, 127};
+  expect(peak(render(64, 1.0f, 0.5f, softAmp)) < peak(render(64)) * 0.75f,
+      "a Soft amplifier curve makes a middle key quieter than the linear grid");
   expect(hardPeak > 1.5f, "two full-level oscillators are not secretly attenuated at unity gain");
   for (std::size_t frame = 0; frame < hard.size(); ++frame) {
     expect(std::abs(halfGain[frame] - hard[frame] * 0.5f) < 0.0001f,

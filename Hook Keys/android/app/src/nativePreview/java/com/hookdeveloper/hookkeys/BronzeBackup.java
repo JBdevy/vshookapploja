@@ -370,7 +370,7 @@ final class BronzeBackup {
             settings.put("synthBankRevision", synthRevision);
             JSONObject synth = module.optJSONObject("synth");
             if (synth != null) settings.put("synth", new JSONObject().put("catPatch", synth.opt("catPatch"))
-                .put("holdMs", synth.optDouble("holdMs", 0)).put("noVelocitySensitivity", p.optBoolean("noSens", false)));
+                .put("holdMs", synth.optDouble("holdMs", 0)).put("noVelocitySensitivity", BronzeModuleSettings.ampDepth(p) == 0));
         }
         JSONObject exact = new JSONObject(module.toString());
         exact.remove("soundFontKey");

@@ -505,6 +505,8 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
         }
         if (modules_[index]) modules_[index]->setCutoffConfig(configs_[index].effects.cutoff);
         if (modules_[index]) modules_[index]->setNoVelocitySensitivity(configs_[index].noVelocitySensitivity);
+        if (modules_[index]) modules_[index]->setVelocityDepth(configs_[index].velocityAmpDepth);
+        if (modules_[index]) modules_[index]->setAmpVelocityCurve(configs_[index].ampVelocityCurve, configs_[index].ampVelocityInputs);
         if (modules_[index]) modules_[index]->setVoiceMode(configs_[index].mono, configs_[index].legato);
         auto sharedEffects = configs_[index].effects;
         // Cutoff belongs to each voice, never to the sum of a polyphonic chord.

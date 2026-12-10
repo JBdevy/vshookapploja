@@ -42,8 +42,13 @@ expect(!factorySynth.reverb.enabled && factorySynth.pulse?.enabled != true
        && !BronzeModuleSnapshot.defaults[7].reverb.enabled && BronzeModuleSnapshot.defaults[7].pulse?.enabled != true,
        "the Bronze Synth factory settings and new presets start with Reverb and Pulse off")
 expect(BronzeModulePerformance.initial(0).pedalNoiseDb == nil && BronzeModulePerformance.pedalNoiseDefaultDb == -22
-       && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true).last == -22 + 60,
+       && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[13] == -22 + 60,
        "Pedal Noise starts at -22 dB")
+expect(BronzeModulePerformance.initial(0).noSensDepth == nil && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true).count == 25
+       && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[14] == 50
+       && BronzeModulePerformance.initial(6).velocityDepth == 0
+       && Array(BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[15...]) == BronzeVelocityInputs.grid + BronzeVelocityInputs.grid,
+       "Amp starts at 50% with the Middle curve; the Organ (old No Sens) at 0%")
 var customVoices = BronzeModulePerformance.initial(0)
 customVoices.polyphony = 91
 expect(try JSONDecoder().decode(BronzeModulePerformance.self, from: JSONEncoder().encode(customVoices)).polyphony == 91,
@@ -694,9 +699,16 @@ keyboardDefaults.envelope.releaseMs = 140
 try expectLibraryDefaults("Keyboard", keyboardDefaults)
 var stringsDefaults = keyboardDefaults
 stringsDefaults.tone?.velocityEnabled = false
-for category in ["Strings", "Guitar", "Bass", "Synth", "Synth Pad"] {
+for category in ["Strings", "Guitar", "Bass", "Synth"] {
     try expectLibraryDefaults(category, stringsDefaults)
 }
+// Synth Pad: Release 3 s, Cutoff 475 Hz, Gain 0 dB e No Sens ligado.
+var synthPadDefaults = stringsDefaults
+synthPadDefaults.envelope.releaseMs = 3000
+synthPadDefaults.tone?[.cutoff] = 475
+synthPadDefaults.tone?[.gain] = 0
+synthPadDefaults.performance?.noSens = true
+try expectLibraryDefaults("Synth Pad", synthPadDefaults)
 let organDefaults = librarySounds("Organ").first!.moduleDefaults(moduleIndex: 0)!
 expect(organDefaults.envelope.releaseMs == 140 && organDefaults.performance?.noSens == true,
        "organ SoundFonts use 140 ms and No Sens")

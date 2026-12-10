@@ -102,7 +102,8 @@ typedef void (^HKHostTempoHandler)(double bpm);
     NS_SWIFT_NAME(configureTone(_:enabled:type:values:velocity:envelopeEnabled:));
 // routing: input (-1=all), lowNote, highNote, octave, polyphony, outputStart,
 // outputCount, mode (0 poly/1 mono/2 legato). velocity: five curve points,
-// ignoreAbove, ceiling. Does not change ON/OFF, Solo, fader or effects.
+// ignoreAbove, ceiling; optional: five inputs, Pedal Noise, its dB + 60 and
+// the amplifier velocity depth in % (used while No Sens is off). Does not change ON/OFF, Solo, fader or effects.
 - (BOOL)configurePerformance:(NSInteger)moduleIndex routing:(NSArray<NSNumber *> *)routing
                    velocity:(NSArray<NSNumber *> *)velocity sustain:(BOOL)sustain modulation:(BOOL)modulation
                      noSens:(BOOL)noSens dualMono:(BOOL)dualMono
@@ -178,8 +179,10 @@ typedef void (^HKHostTempoHandler)(double bpm);
                     gains:(NSArray<NSNumber *> *)gains qualities:(NSArray<NSNumber *> *)qualities
                 cutStages:(NSArray<NSNumber *> *)cutStages
     NS_SWIFT_NAME(configureEqualizer(_:enabled:types:frequencies:gains:qualities:cutStages:));
+// lowCut: passa-altas do sinal do reverb em Hz (20 = desligado).
 - (BOOL)configureReverb:(NSInteger)moduleIndex enabled:(BOOL)enabled impulse:(NSInteger)impulse mix:(float)mix decay:(float)decay
-    NS_SWIFT_NAME(configureReverb(_:enabled:impulse:mix:decay:));
+                 lowCut:(float)lowCut
+    NS_SWIFT_NAME(configureReverb(_:enabled:impulse:mix:decay:lowCut:));
 - (BOOL)configureDelay:(NSInteger)moduleIndex enabled:(BOOL)enabled sync:(BOOL)sync
           milliseconds:(float)milliseconds beatMultiplier:(float)beatMultiplier
               feedback:(float)feedback mix:(float)mix

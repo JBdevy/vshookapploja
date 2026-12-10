@@ -162,6 +162,15 @@ TSFDEF void tsf_set_volume(tsf* f, float global_gain);
 // das vozes ja soando, entao o efeito e imediato mesmo com um acorde preso.
 TSFDEF void tsf_set_no_velocity_sensitivity(tsf* f, int enabled);
 
+// Hook Keys: quanto do velocity chega ao amplificador com o No Sens desligado,
+// 0..1 (1 = curva padrao do SF2, velocity 64 = -12 dB; 0.5 = linear). Escala a atenuacao em dB e, como o No
+// Sens, vale na hora para as vozes ja soando.
+TSFDEF void tsf_set_velocity_depth(tsf* f, float depth);
+
+// Hook Keys: curva do amplificador (5 alturas e 5 posicoes, 0..127). O velocity
+// da tecla continua escolhendo a camada do SF2; so o volume segue a curva.
+TSFDEF void tsf_set_amp_velocity_curve(tsf* f, const unsigned char* heights, const unsigned char* inputs);
+
 // Set the maximum number of voices to play simultaneously
 // Depending on the soundfond, one note can cause many new voices to be started,
 // so don't keep this number too low or otherwise sounds may not play.
@@ -388,6 +397,11 @@ struct tsf
 	// notas ja soando), entao tsf_set_no_velocity_sensitivity reaplica o
 	// ganho de cada voz ativa na hora, em vez de só valer pra proxima nota.
 	TSF_BOOL hookNoVelocitySensitivity;
+	// Amp em 0..1 menos 0,5: zerado (padrao) = 50%, a resposta linear.
+	float hookVelocityDepthOffset;
+	// Curva do amplificador; hookAmpCurveSet = 0 deixa o velocity como veio.
+	int hookAmpCurveSet;
+	unsigned char hookAmpCurve[5], hookAmpInputs[5];
 };
 
 #ifndef TSF_NO_STDIO
@@ -1745,16 +1759,81 @@ TSFDEF void tsf_set_volume(tsf* f, float global_volume)
 	f->globalGainDB = (global_volume == 1.0f ? 0 : -tsf_gainToDecibels(1.0f / global_volume));
 }
 
-TSFDEF void tsf_set_no_velocity_sensitivity(tsf* f, int enabled)
+// 100% segue a curva padrao do SF2 (40*log10(127/vel): velocity 64 = -12 dB),
+// o dobro da atenuacao linear; 50% e a atenuacao linear (64 = -6 dB).
+#define TSF_HOOK_VELOCITY_FULL_SCALE 2.0f
+static float tsf_hook_velocity_amount(const tsf* f)
+{
+	return f->hookNoVelocitySensitivity ? 0.0f : TSF_HOOK_VELOCITY_FULL_SCALE * (0.5f + f->hookVelocityDepthOffset);
+}
+
+static void tsf_hook_reapply_velocity(tsf* f, float before)
 {
 	struct tsf_voice *v, *vEnd;
-	TSF_BOOL wasEnabled = f->hookNoVelocitySensitivity;
-	if ((TSF_BOOL)(enabled != 0) == wasEnabled) return;
-	f->hookNoVelocitySensitivity = (TSF_BOOL)(enabled != 0);
+	float delta = tsf_hook_velocity_amount(f) - before;
+	if (delta == 0.0f) return;
 	// Tira ou devolve a parcela de velocity de cada voz ja soando, na hora.
 	for (v = f->voices, vEnd = v + f->voiceNum; v != vEnd; v++)
 		if (v->playingPreset != -1)
-			v->noteGainDB += (f->hookNoVelocitySensitivity ? -v->hookVelocityGainDB : v->hookVelocityGainDB);
+			v->noteGainDB += delta * v->hookVelocityGainDB;
+}
+
+TSFDEF void tsf_set_no_velocity_sensitivity(tsf* f, int enabled)
+{
+	float before = tsf_hook_velocity_amount(f);
+	if ((TSF_BOOL)(enabled != 0) == f->hookNoVelocitySensitivity) return;
+	f->hookNoVelocitySensitivity = (TSF_BOOL)(enabled != 0);
+	tsf_hook_reapply_velocity(f, before);
+}
+
+TSFDEF void tsf_set_amp_velocity_curve(tsf* f, const unsigned char* heights, const unsigned char* inputs)
+{
+	static const unsigned char grid[5] = {0, 32, 64, 96, 127};
+	int i, identity = 1;
+	for (i = 0; i < 5; i++) {
+		f->hookAmpCurve[i] = heights[i] > 127 ? 127 : heights[i];
+		f->hookAmpInputs[i] = inputs[i] > 127 ? 127 : inputs[i];
+		if (f->hookAmpCurve[i] != grid[i] || f->hookAmpInputs[i] != grid[i]) identity = 0;
+	}
+	f->hookAmpCurveSet = !identity;
+}
+
+// Mesmo mapeamento de mapVelocityCurve (DspTypes.hpp), velocity 0..1.
+static float tsf_hook_amp_velocity(const tsf* f, float vel)
+{
+	static const unsigned char grid[5] = {0, 32, 64, 96, 127};
+	const unsigned char *out = f->hookAmpCurve, *in = f->hookAmpInputs;
+	float v = vel * 127.0f, mapped;
+	int i, isGrid = 1;
+	if (!f->hookAmpCurveSet) return vel;
+	if (v < 0.0f) v = 0.0f;
+	if (v > 127.0f) v = 127.0f;
+	for (i = 0; i < 5; i++) if (in[i] != grid[i]) isGrid = 0;
+	if (isGrid) {
+		float position = v * 4.0f / 127.0f;
+		int lower = (int)position; if (lower > 3) lower = 3;
+		mapped = out[lower] + ((float)out[lower + 1] - out[lower]) * (position - (float)lower);
+	} else if (v <= in[0]) mapped = out[0];
+	else {
+		mapped = out[4];
+		for (i = 1; i < 5; i++) {
+			float span;
+			if (v > in[i]) continue;
+			span = (float)in[i] - in[i - 1];
+			mapped = span <= 0.0f ? out[i] : out[i - 1] + ((float)out[i] - out[i - 1]) * ((v - in[i - 1]) / span);
+			break;
+		}
+	}
+	return mapped / 127.0f;
+}
+
+TSFDEF void tsf_set_velocity_depth(tsf* f, float depth)
+{
+	float before = tsf_hook_velocity_amount(f);
+	if (!(depth >= 0.0f)) depth = 0.0f;
+	if (depth > 1.0f) depth = 1.0f;
+	f->hookVelocityDepthOffset = depth - 0.5f;
+	tsf_hook_reapply_velocity(f, before);
 }
 
 TSFDEF int tsf_set_max_voices(tsf* f, int max_voices)
@@ -1850,9 +1929,13 @@ TSFDEF int tsf_note_on(tsf* f, int preset_index, int key, float vel)
 		voice->playingKey = key;
 		voice->playIndex = voicePlayIndex;
 		voice->heldSustain = 0;
-		voice->hookVelocityGainDB = -tsf_gainToDecibels(1.0f / vel);
+		{
+			float ampVel = tsf_hook_amp_velocity(f, vel);
+			if (ampVel < 0.0001f) ampVel = 0.0001f; // -80 dB, nunca infinito
+			voice->hookVelocityGainDB = -tsf_gainToDecibels(1.0f / ampVel);
+		}
 		voice->noteGainDB = f->globalGainDB - region->attenuation
-			+ (f->hookNoVelocitySensitivity ? 0.0f : voice->hookVelocityGainDB);
+			+ tsf_hook_velocity_amount(f) * voice->hookVelocityGainDB;
 
 		if (f->channels)
 		{

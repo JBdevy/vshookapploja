@@ -321,7 +321,7 @@ bool sameDelay(const DelayConfig& left, const DelayConfig& right) noexcept {
 
 bool sameReverb(const ReverbConfig& left, const ReverbConfig& right) noexcept {
   return left.enabled == right.enabled && left.impulse == right.impulse &&
-         left.mix == right.mix && left.tail == right.tail;
+         left.mix == right.mix && left.tail == right.tail && left.lowCutHz == right.lowCutHz;
 }
 
 bool sameRotary(const RotaryConfig& left, const RotaryConfig& right) noexcept {
@@ -1464,6 +1464,9 @@ void ModuleEffects::Reverb::prepare(double nextSampleRate) {
   }
   sampleRate = nextSampleRate;
   currentMix = config.mix;
+  currentLowCutHz = config.lowCutHz;
+  lowCutState = {};
+  updateLowCut(0);
   activeImpulse = kNoImpulse;
   // Decodifica os IRs embutidos (uma vez por processo e taxa) já aqui, fora do
   // caminho de ligar o Reverb durante a apresentação.
@@ -1548,6 +1551,27 @@ void ModuleEffects::Reverb::reset() noexcept {
   activePair = nullptr;
   playing.store(nullptr);
   currentMix = config.mix;
+  currentLowCutHz = config.lowCutHz;
+  lowCutState = {};
+  updateLowCut(0);
+}
+
+void ModuleEffects::Reverb::updateLowCut(std::size_t frames) noexcept {
+  const auto target = config.lowCutHz;
+  if (frames == 0) currentLowCutHz = target;
+  else {
+    // Rampa de ~30 ms em escala logarítmica, aplicada a cada bloco.
+    const auto smoothing = 1.0f - std::exp(-static_cast<float>(frames) / (0.030f * static_cast<float>(sampleRate)));
+    currentLowCutHz = std::exp(std::log(currentLowCutHz) + (std::log(target) - std::log(currentLowCutHz)) * smoothing);
+    if (std::abs(currentLowCutHz - target) < 0.01f) currentLowCutHz = target;
+  }
+  const auto nyquistSafe = static_cast<float>(sampleRate) * 0.45f;
+  const auto hz = std::clamp(currentLowCutHz, ReverbConfig::kLowCutMinHz, nyquistSafe);
+  const auto omega = 2.0f * static_cast<float>(kPi) * hz / static_cast<float>(sampleRate);
+  const auto cosine = std::cos(omega), alpha = std::sin(omega) / (2.0f * 0.70710678f);
+  const auto a0 = 1.0f + alpha;
+  lowCutCoefficients = {{(1.0f + cosine) * 0.5f / a0, -(1.0f + cosine) / a0, (1.0f + cosine) * 0.5f / a0,
+                         -2.0f * cosine / a0, (1.0f - alpha) / a0}};
 }
 
 void ModuleEffects::Reverb::process(float* left, float* right, std::size_t frames) noexcept {
@@ -1568,6 +1592,8 @@ void ModuleEffects::Reverb::process(float* left, float* right, std::size_t frame
   acquiring.store(nullptr);
   auto* pair = activePair;
   if (pair == nullptr) return;
+  const bool lowCut = config.lowCutHz > ReverbConfig::kLowCutMinHz + 0.5f ||
+      currentLowCutHz > ReverbConfig::kLowCutMinHz + 0.5f;
   // Mix como send: até 50% o som original fica inteiro e só entra reverb; de
   // 50% para cima o original é que vai embora, até sobrar só o processado.
   // A rampa é calculada por amostra: movimentos contínuos do knob não trocam
@@ -1578,6 +1604,23 @@ void ModuleEffects::Reverb::process(float* left, float* right, std::size_t frame
     const auto count = std::min<std::size_t>(wetLeft.size(), frames - offset);
     pair->left.process(left + offset, wetLeft.data(), count);
     pair->right.process(right + offset, wetRight.data(), count);
+    if (lowCut) {
+      updateLowCut(count);
+      const auto& c = lowCutCoefficients;
+      for (std::size_t channel = 0; channel < 2; ++channel) {
+        auto* wet = channel == 0 ? wetLeft.data() : wetRight.data();
+        auto& s = lowCutState[channel]; // x1, x2, y1, y2
+        for (std::size_t frame = 0; frame < count; ++frame) {
+          const auto x = wet[frame];
+          auto y = c[0] * x + c[1] * s[0] + c[2] * s[1] - c[3] * s[2] - c[4] * s[3];
+          if (!std::isfinite(y) || std::abs(y) < 1.0e-20f) y = 0.0f;
+          s[1] = s[0]; s[0] = x; s[3] = s[2]; s[2] = y;
+          wet[frame] = y;
+        }
+      }
+    } else if (lowCutState[0][2] != 0.0f || lowCutState[1][2] != 0.0f) {
+      lowCutState = {};
+    }
     for (std::size_t frame = 0; frame < count; ++frame) {
       currentMix += (config.mix - currentMix) * mixSmoothing;
       const auto dryGain = currentMix <= 0.5f ? 1.0f : 1.0f - (currentMix - 0.5f) * 2.0f;

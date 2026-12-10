@@ -227,6 +227,10 @@ struct ReverbConfig final {
   float mod = 0.0f;
   // Fraction of the original convolution IR retained. 1 keeps it unchanged.
   float tail = 1.0f;
+  // Low Cut: passa-altas de 12 dB/oitava só no sinal do reverb. 20 Hz = desligado.
+  float lowCutHz = 20.0f;
+  static constexpr float kLowCutMinHz = 20.0f;
+  static constexpr float kLowCutMaxHz = 1000.0f;
 
   void normalize() noexcept {
     impulse = std::min<std::uint8_t>(impulse, 3);
@@ -236,6 +240,7 @@ struct ReverbConfig final {
     mix = std::clamp(mix, 0.0f, 1.0f);
     mod = std::clamp(mod, 0.0f, 1.0f);
     tail = std::clamp(tail, 0.1f, 1.0f);
+    lowCutHz = std::isfinite(lowCutHz) ? std::clamp(lowCutHz, kLowCutMinHz, kLowCutMaxHz) : kLowCutMinHz;
   }
 };
 

@@ -184,6 +184,12 @@ private:
     std::uint8_t activeImpulse = kNoImpulse;
     std::array<float, 256> wetLeft{};
     std::array<float, 256> wetRight{};
+    // Low Cut do sinal molhado (biquad passa-altas, Butterworth). A frequência
+    // segue o knob por bloco, sem degrau; o estado zera junto com o histórico.
+    float currentLowCutHz = ReverbConfig::kLowCutMinHz;
+    std::array<float, 5> lowCutCoefficients{{1.0f, 0.0f, 0.0f, 0.0f, 0.0f}};
+    std::array<std::array<float, 4>, 2> lowCutState{};
+    void updateLowCut(std::size_t frames) noexcept;
 
     void prepare(double nextSampleRate);
     bool prepareImpulse(std::uint8_t impulse, float tail = 1.0f) noexcept;

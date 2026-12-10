@@ -1427,11 +1427,12 @@ static NSString *describeFormat(AVAudioFormat *format) {
              static_cast<std::size_t>(moduleIndex), attackMs, holdMs, decayMs, releaseMs, glideMs, sustainDb);
 }
 
-- (BOOL)configureReverb:(NSInteger)moduleIndex enabled:(BOOL)enabled impulse:(NSInteger)impulse mix:(float)mix decay:(float)decay {
+- (BOOL)configureReverb:(NSInteger)moduleIndex enabled:(BOOL)enabled impulse:(NSInteger)impulse mix:(float)mix decay:(float)decay
+                 lowCut:(float)lowCut {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  return runtime && moduleIndex >= 0 && moduleIndex < 8 && impulse >= 0 && impulse < 4 &&
+  return runtime && moduleIndex >= 0 && moduleIndex < 8 && impulse >= 0 && impulse < 4 && std::isfinite(lowCut) &&
       runtime->setModuleReverb(static_cast<std::size_t>(moduleIndex), enabled,
-          static_cast<std::uint8_t>(impulse), mix, decay);
+          static_cast<std::uint8_t>(impulse), mix, decay, std::max(20.0f, lowCut));
 }
 
 - (BOOL)configureTone:(NSInteger)moduleIndex enabled:(BOOL)enabled type:(NSInteger)type
@@ -1464,9 +1465,12 @@ static NSString *describeFormat(AVAudioFormat *format) {
                    velocity:(NSArray<NSNumber *> *)velocity sustain:(BOOL)sustain modulation:(BOOL)modulation
                      noSens:(BOOL)noSens dualMono:(BOOL)dualMono {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  // velocity: 5 alturas, Limite, Teto; opcionais: 5 posições livres, Pedal Noise e o volume dele (dB + 60).
+  // velocity: 5 alturas, Limite, Teto; opcionais: 5 posições livres, Pedal Noise, o volume dele (dB + 60)
+  // e a % do amplificador que segue o velocity com o No Sens desligado; por fim a
+  // curva do amplificador (5 alturas e 5 posições).
   if (!runtime || moduleIndex < 0 || moduleIndex >= 8 || routing.count != 8 ||
-      (velocity.count != 7 && velocity.count != 12 && velocity.count != 13 && velocity.count != 14)) return NO;
+      (velocity.count != 7 && velocity.count != 12 && velocity.count != 13 && velocity.count != 14 &&
+       velocity.count != 15 && velocity.count != 25)) return NO;
   const std::array<int, 8> lower{-1, 0, 0, -3, 1, 0, 1, 0}, upper{2, 127, 127, 3, 128, 31, 2, 2};
   for (std::size_t index = 0; index < lower.size(); ++index) {
     const auto value = routing[index].doubleValue;
@@ -1495,7 +1499,12 @@ static NSString *describeFormat(AVAudioFormat *format) {
   config.velocityIgnoreAbove = velocity[5].unsignedCharValue; config.velocityCeiling = velocity[6].unsignedCharValue;
   if (velocity.count >= 12) for (std::size_t index = 0; index < 5; ++index) config.velocityCurveInputs[index] = velocity[7 + index].unsignedCharValue;
   config.pedalNoise = velocity.count >= 13 && velocity[12].intValue > 0;
-  if (velocity.count == 14) config.pedalNoiseDb = static_cast<float>(std::min(72, velocity[13].intValue) - 60);
+  if (velocity.count >= 14) config.pedalNoiseDb = static_cast<float>(std::min(72, velocity[13].intValue) - 60);
+  if (velocity.count >= 15) config.velocityAmpDepth = static_cast<float>(std::min(100, velocity[14].intValue)) / 100.0f;
+  if (velocity.count == 25) for (std::size_t index = 0; index < 5; ++index) {
+    config.ampVelocityCurve[index] = velocity[15 + index].unsignedCharValue;
+    config.ampVelocityInputs[index] = velocity[20 + index].unsignedCharValue;
+  }
   return runtime->setModulePerformance(static_cast<std::size_t>(moduleIndex), config);
 }
 

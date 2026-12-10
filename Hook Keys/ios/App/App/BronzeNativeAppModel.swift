@@ -1218,7 +1218,7 @@ final class BronzeNativeAppModel: ObservableObject {
         let engine = self.engine
         audioQueue.async { [weak self] in
             let success = engine.configureReverb(index, enabled: next.enabled, impulse: next.impulse,
-                mix: Float(next.mix), decay: Float(next.decay))
+                mix: Float(next.mix), decay: Float(next.decay), lowCut: Float(next.lowCut))
             DispatchQueue.main.async {
                 guard let self else { return }
                 if success {
@@ -1429,7 +1429,7 @@ final class BronzeNativeAppModel: ObservableObject {
         moduleIndex: Int, pedalNoise: Bool, engine: HookKeysNativeEngine) -> Bool {
         guard engine.configurePerformance(moduleIndex, routing: value.routingValues.map { NSNumber(value: $0) },
             velocity: value.engineVelocityValues(pedalNoise: pedalNoise && moduleIndex < 6).map { NSNumber(value: $0) }, sustain: value.sustain,
-            modulation: value.modulation, noSens: value.noSens, dualMono: value.dualMono) else { return false }
+            modulation: value.modulation, noSens: value.velocityDepth == 0, dualMono: value.dualMono) else { return false }
         if moduleIndex == 6 || moduleIndex == 7 { return true }
         return engine.configureModuleModulation(moduleIndex, mode: value.modulationMode,
             rateHz: Float(value.modulationRate), intensity: Float(value.modulationIntensity))
@@ -2820,7 +2820,9 @@ final class BronzeNativeAppModel: ObservableObject {
             let p = BronzeEQParameter.allCases[Int(parts[3]) ?? 0]
             editEQBand(parameter, moduleIndex: module) { $0.setNormalized(p, n) }
         case "reverb":
-            var r = moduleReverbs[module]; if parameter == 0 { r.setMix(n) } else { r.setDecay(0.1 + n * 0.9) }; setReverb(r, moduleIndex: module)
+            var r = moduleReverbs[module]
+            if parameter == 0 { r.setMix(n) } else if parameter == 2 { r.setLowCut(BronzeReverb.lowCutDefinition.value(n)) } else { r.setDecay(0.1 + n * 0.9) }
+            setReverb(r, moduleIndex: module)
         case "delay":
             var d = moduleDelays[module]; d.setNormalized(BronzeDelayParameter.allCases[parameter], n); setDelay(d, moduleIndex: module)
         case "tone":
@@ -3057,7 +3059,7 @@ final class BronzeNativeAppModel: ObservableObject {
             guard Self.sendEqualizer(module.equalizer, moduleIndex: index, engine: engine) else { throw audioSetupError("equalizador", module: index) }
             guard engine.configureReverb(index, enabled: module.reverb.enabled,
                 impulse: module.reverb.impulse, mix: Float(module.reverb.mix),
-                decay: Float(module.reverb.decay)) else { throw audioSetupError("reverb", module: index) }
+                decay: Float(module.reverb.decay), lowCut: Float(module.reverb.lowCut)) else { throw audioSetupError("reverb", module: index) }
             guard Self.sendDelay(module.delay, moduleIndex: index, engine: engine) else { throw audioSetupError("delay", module: index) }
             guard Self.sendSoundEffects(module.soundEffects ?? BronzeSoundEffects(), moduleIndex: index, engine: engine)
             else { throw audioSetupError("efeitos", module: index) }

@@ -68,7 +68,7 @@ public:
   [[nodiscard]] bool setModuleEqualizer(std::size_t moduleIndex, EqConfig equalizer) noexcept;
   [[nodiscard]] bool setModuleTone(std::size_t moduleIndex, CutoffConfig cutoff, float inputGainDb) noexcept;
   [[nodiscard]] bool setModuleReverb(std::size_t moduleIndex, bool enabled,
-      std::uint8_t impulse, float mix, float tail = 1.0f) noexcept;
+      std::uint8_t impulse, float mix, float tail = 1.0f, float lowCutHz = -1.0f) noexcept;
   [[nodiscard]] bool setModuleDelay(std::size_t moduleIndex, DelayConfig delay) noexcept;
   [[nodiscard]] bool setModuleSoundEffects(std::size_t moduleIndex, CompressorConfig compressor,
       ChorusConfig chorus, LoFiConfig vibes) noexcept;

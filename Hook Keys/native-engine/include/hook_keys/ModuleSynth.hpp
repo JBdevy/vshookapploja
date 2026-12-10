@@ -23,6 +23,10 @@ public:
   // No Sens: toda nota soa no ganho pleno da wave, ignorando o velocity da
   // tecla. Precisa ser retroativo, afetando as vozes ja soando na hora.
   virtual void setNoVelocitySensitivity(bool) noexcept {}
+  // Quanto do velocity chega ao amplificador com o No Sens desligado (0..1).
+  virtual void setVelocityDepth(float) noexcept {}
+  // Curva do amplificador: velocity recebido -> velocity do volume.
+  virtual void setAmpVelocityCurve(const std::array<std::uint8_t, 5>&, const std::array<std::uint8_t, 5>&) noexcept {}
   // Mono: uma nota nova substitui a que estiver soando; soltar essa nota
   // volta pra tecla anterior ainda pressionada, se houver. Legato: só a
   // primeira nota depois do silêncio reinicia o envelope — as demais so

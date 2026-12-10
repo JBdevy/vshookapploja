@@ -205,6 +205,8 @@ void TinySoundFontModule::beginBlock() noexcept {
     appliedEnvelopeGeneration_ = 0;
     if (active_ != nullptr) {
       tsf_set_no_velocity_sensitivity(active_, noVelocitySensitivity_ ? 1 : 0);
+      tsf_set_velocity_depth(active_, velocityDepth_);
+      tsf_set_amp_velocity_curve(active_, ampCurve_.data(), ampInputs_.data());
     }
   }
 
@@ -250,6 +252,20 @@ void TinySoundFontModule::setNoVelocitySensitivity(bool enabled) noexcept {
   if (enabled == noVelocitySensitivity_) return;
   noVelocitySensitivity_ = enabled;
   if (active_ != nullptr) tsf_set_no_velocity_sensitivity(active_, enabled ? 1 : 0);
+}
+
+void TinySoundFontModule::setAmpVelocityCurve(const std::array<std::uint8_t, 5>& curve,
+                                              const std::array<std::uint8_t, 5>& inputs) noexcept {
+  if (curve == ampCurve_ && inputs == ampInputs_) return;
+  ampCurve_ = curve; ampInputs_ = inputs;
+  if (active_ != nullptr) tsf_set_amp_velocity_curve(active_, curve.data(), inputs.data());
+}
+
+void TinySoundFontModule::setVelocityDepth(float depth) noexcept {
+  depth = std::isfinite(depth) ? std::clamp(depth, 0.0f, 1.0f) : 0.5f;
+  if (depth == velocityDepth_) return;
+  velocityDepth_ = depth;
+  if (active_ != nullptr) tsf_set_velocity_depth(active_, depth);
 }
 
 void TinySoundFontModule::setVoiceMode(bool mono, bool legato) noexcept {

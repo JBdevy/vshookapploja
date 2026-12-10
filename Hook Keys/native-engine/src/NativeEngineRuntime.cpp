@@ -672,7 +672,7 @@ bool NativeEngineRuntime::setModuleEnabledMask(std::uint8_t mask) noexcept {
 }
 
 bool NativeEngineRuntime::setModuleReverb(std::size_t moduleIndex, bool enabled,
-    std::uint8_t impulse, float mix, float tail) noexcept {
+    std::uint8_t impulse, float mix, float tail, float lowCutHz) noexcept {
   if (moduleIndex >= kModuleCount || impulse > 3 || !std::isfinite(mix) || !std::isfinite(tail)) return false;
   tail = std::clamp(tail, 0.1f, 1.0f);
   // Pin the layer on the control thread, but release configMutex_ while the
@@ -690,6 +690,9 @@ bool NativeEngineRuntime::setModuleReverb(std::size_t moduleIndex, bool enabled,
     next.effects.reverb.impulse = impulse;
     next.effects.reverb.mix = std::clamp(mix, 0.0f, 1.0f);
     next.effects.reverb.tail = tail;
+    // lowCutHz < 0 mantém o Low Cut atual (chamadas antigas não o enviam).
+    if (lowCutHz >= 0.0f) next.effects.reverb.lowCutHz = lowCutHz;
+    next.effects.reverb.normalize();
     if (layer->engine->setPreparedModuleConfig(moduleIndex, next)) {
       layer->configs[moduleIndex] = next;
       return true;

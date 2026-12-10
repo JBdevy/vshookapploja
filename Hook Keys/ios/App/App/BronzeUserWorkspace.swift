@@ -434,6 +434,7 @@ struct BronzeMIDITarget: Identifiable, Equatable {
             for parameter in 0..<(mobile ? 1 : 2) {
                 result.append(Self(id: "reverb:\(module):\(parameter)", name: prefix + "Reverb · \(parameter == 0 ? "Mix" : "Decay")", continuous: true))
             }
+            result.append(Self(id: "reverb:\(module):2", name: prefix + "Reverb · Low Cut", continuous: true))
             for parameter in 0..<3 {
                 result.append(Self(id: "delay:\(module):\(parameter)", name: prefix + "Delay · \(["Tempo", "Feedback", "Mix"][parameter])", continuous: true))
             }

@@ -114,7 +114,7 @@ assert.match(nativeModel, /equalizer: moduleEqualizers\[index\]/);
 assert.match(nativeModel, /sendEqualizer\(module.equalizer, moduleIndex: index, engine: engine\)/);
 assert.match(engine, /runtime->setModuleEqualizer/);
 assert.match(engine, /runtime->setModuleReverb/);
-assert.match(engineHeader, /NS_SWIFT_NAME\(configureReverb\(_:enabled:impulse:mix:decay:\)\)/);
+assert.match(engineHeader, /NS_SWIFT_NAME\(configureReverb\(_:enabled:impulse:mix:decay:lowCut:\)\)/);
 assert.match(nativeRoot, /BronzeNativeReverbEditor\(model: model, moduleIndex: model.selectedModule\)/);
 assert.match(nativeRoot, /Text\("Convolution"\)/);
 assert.match(nativeModel, /reverb: moduleReverbs\[index\]/);

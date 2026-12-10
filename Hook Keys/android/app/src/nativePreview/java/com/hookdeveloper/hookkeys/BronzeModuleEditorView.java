@@ -400,8 +400,12 @@ final class BronzeModuleEditorView extends View {
                         v.put("modulationMode", initial.getInt("modulationMode"));
                         v.put("modulationRate", initial.getDouble("modulationRate"));
                         v.put("modulationIntensity", initial.getDouble("modulationIntensity"));
+                    } else if (performanceSection == 4) {
+                        for (String key : new String[]{"noSens", "noSensDepth", "ampCurve", "ampMode", "ampInputs"}) {
+                            if (initial.has(key)) v.put(key, initial.get(key)); else v.remove(key);
+                        }
                     } else {
-                        for (String key : new String[]{"glideMs", "glideSync", "portamento", "glideVelocityGate", "noSens"}) v.put(key, initial.get(key));
+                        for (String key : new String[]{"glideMs", "glideSync", "portamento", "glideVelocityGate"}) v.put(key, initial.get(key));
                     }
                 });
                 break;
@@ -832,7 +836,7 @@ final class BronzeModuleEditorView extends View {
             float inset = (compact ? 3 : 8) * d, dialColumn = (compact ? 52 : 88) * d, gap = 2 * d;
             float bl = x + inset, br = x + width - inset - dialColumn - 3 * d, bt = t + inset, bb = b - inset;
             float half = (bb - bt - gap) / 2, colWidth = (br - bl - gap) / 2;
-            boolean sync = p.optBoolean("glideSync"), portamento = p.optBoolean("portamento"), noSens = p.optBoolean("noSens");
+            boolean sync = p.optBoolean("glideSync"), portamento = p.optBoolean("portamento");
             float fontSize = compact ? 9 : 11;
             button("Sync", sync ? BronzePlayerView.GREEN : BronzePlayerView.RED, false, fontSize, bl, bt, bl + colWidth, bt + half,
                 () -> edit("performance", v -> v.put("glideSync", !v.optBoolean("glideSync"))));
@@ -842,8 +846,8 @@ final class BronzeModuleEditorView extends View {
                     v.put("portamento", next).put("mode", next ? 1 : 0);
                 }));
             button("Settings", BronzePlayerView.GREY, false, fontSize, bl, bt + half + gap, bl + colWidth, bb, () -> openPerformance(3));
-            button("No Sens", noSens ? BronzePlayerView.GREEN : BronzePlayerView.RED, false, fontSize, bl + colWidth + gap, bt + half + gap, br, bb,
-                () -> edit("performance", v -> v.put("noSens", !v.optBoolean("noSens"))));
+            // Amp (antigo No Sens): o toque abre a tela do amplificador (curva e %). 0% = o antigo No Sens.
+            button("Amp", BronzePlayerView.YELLOW, false, fontSize, bl + colWidth + gap, bt + half + gap, br, bb, () -> openPerformance(4));
             double time = BronzeModuleSettings.glideTime(p, deck.tempo);
             float dl = br + 3 * d;
             Control dial = card(portamento ? "Portamento" : "Glide", BronzeModuleSettings.format("%.0f ms", time), time / 5000, CYAN, 0,
@@ -958,6 +962,7 @@ final class BronzeModuleEditorView extends View {
     private void buildPerformance(float l, float t, float r, float b) {
         JSONObject p = deck.page(module, "performance");
         if (performanceSection == 1) { buildVelocity(p, l, t, r, b); return; }
+        if (performanceSection == 4) { buildAmpCurve(p, l, t, r, b); return; }
         if (performanceSection == 3) {
             RectF area = effectSurface(CYAN, 0x12343d, l, t, r, b);
             boolean gate = p.optBoolean("glideVelocityGate"), inverted = p.optBoolean("glideVelocityInverted");
@@ -1047,6 +1052,64 @@ final class BronzeModuleEditorView extends View {
         if (mode == 3) {
             fixedSlider(curve.points[0], l, b - 30 * d, r, b,
                 n -> edit("performance", v -> { int value = (int) Math.round(clamp01(n) * 127); v.put("velocityFixedValue", value); v.put("velocityCurve", BronzeModuleSettings.ints(value, value, value, value, value)); }));
+        }
+    }
+
+    /**
+     * Tela do No Sens: curva do amplificador (Soft/Middle/Hard/Fixed/User, campos amp* como no iOS)
+     * e a % dele, que vale com o No Sens desligado.
+     */
+    private void buildAmpCurve(JSONObject p, float l, float t, float r, float b) {
+        int[] points = p.has("ampCurve") ? BronzeModuleSettings.intArray(p.optJSONArray("ampCurve"), 0) : BronzeModuleSettings.VELOCITY_CURVES[1].clone();
+        int mode = p.has("ampMode") ? p.optInt("ampMode", 1) : -1;
+        if (mode < 0) {
+            mode = 4;
+            for (int i = 0; i < 3; i++) if (java.util.Arrays.equals(points, BronzeModuleSettings.VELOCITY_CURVES[i])) mode = i;
+            boolean flat = true; for (int point : points) if (point != points[0]) flat = false;
+            if (mode == 4 && flat) mode = 3;
+        }
+        float width = (r - l - 4 * 5 * d) / 5;
+        for (int i = 0; i < 5; i++) {
+            int index = i;
+            float x = l + i * (width + 5 * d);
+            button(BronzeModuleSettings.VELOCITY_MODES[i], BronzePlayerView.YELLOW, mode == i, 11, x, t, x + width, t + 30 * d,
+                () -> edit("performance", v -> {
+                    v.put("ampMode", index);
+                    int fixed = v.optInt("ampFixedValue", 100);
+                    int[] curve = index < 3 ? BronzeModuleSettings.VELOCITY_CURVES[index]
+                        : index == 3 ? new int[]{fixed, fixed, fixed, fixed, fixed}
+                        : v.has("ampUserCurve") ? BronzeModuleSettings.intArray(v.getJSONArray("ampUserCurve"), 0) : BronzeModuleSettings.VELOCITY_CURVES[1];
+                    if (java.util.Arrays.equals(curve, BronzeModuleSettings.VELOCITY_CURVES[1])) v.remove("ampCurve");
+                    else v.put("ampCurve", BronzeModuleSettings.ints(curve));
+                    if (index == 4 && v.has("ampUserInputs")) v.put("ampInputs", new JSONArray(v.getJSONArray("ampUserInputs").toString()));
+                    else v.remove("ampInputs");
+                }));
+        }
+        float y = t + 35 * d;
+        float graphBottom = mode == 3 ? b - 35 * d : b;
+        float column = (r - l) * 0.18f;
+        Control curve = add(Kind.CURVE, l, y, r - column - 8 * d, graphBottom);
+        curve.points = points;
+        curve.inputs = BronzeModuleSettings.velocityInputs(p, "ampInputs");
+        curve.set = packed -> edit("performance", v -> {
+            int point = (int) packed >> 16, input = ((int) packed >> 8) & 0xff, value = (int) packed & 0xff;
+            int[] next = v.has("ampCurve") ? BronzeModuleSettings.intArray(v.getJSONArray("ampCurve"), 0) : BronzeModuleSettings.VELOCITY_CURVES[1].clone();
+            next[point] = value;
+            v.put("ampCurve", BronzeModuleSettings.ints(next)).put("ampMode", 4).put("ampUserCurve", BronzeModuleSettings.ints(next));
+            int[] inputs = BronzeModuleSettings.movingInput(BronzeModuleSettings.velocityInputs(v, "ampInputs"), point, input);
+            v.put("ampInputs", BronzeModuleSettings.ints(inputs)).put("ampUserInputs", BronzeModuleSettings.ints(inputs));
+        });
+        float cl = r - column, middle = (y + graphBottom) / 2;
+        int depth = BronzeModuleSettings.ampDepth(p);
+        label("Amplificador", 12, 0xffffffff, false, cl, middle - 46 * d, r, middle - 20 * d);
+        slider(depth / 100.0, YELLOW, cl, middle - 16 * d, r, middle + 16 * d,
+            n -> edit("performance", v -> BronzeModuleSettings.setAmpDepth(v, Math.round(clamp01(n) * 100))));
+        label(depth + "%", 16, 0xffffffff, false, cl, middle + 20 * d, r, middle + 46 * d);
+        label(depth == 0 ? "Volume igual em qualquer toque" : "Volume segue o velocity", 9, 0xffffffff, false,
+            cl, middle + 48 * d, r, middle + 64 * d);
+        if (mode == 3) {
+            fixedSlider(points[0], l, b - 30 * d, r, b,
+                n -> edit("performance", v -> { int value = (int) Math.round(clamp01(n) * 127); v.put("ampFixedValue", value); v.put("ampCurve", BronzeModuleSettings.ints(value, value, value, value, value)); }));
         }
     }
 
@@ -1162,8 +1225,19 @@ final class BronzeModuleEditorView extends View {
         RectF area = effectSurface(BLUE, 0x1b3769, l, t + rowHeight + spacing, r, b);
         label("Convolution", 10, MINT, false, area.right - 90 * d, area.top, area.right, area.top + 14 * d);
         double mix = BronzeModuleSettings.reverbMix(reverb);
-        card("Mix", BronzeModuleSettings.format("%.0f%%", mix * 100), mix, GREEN, 0, area.left, area.top + 18 * d, area.right, area.bottom,
+        float half = (area.right - area.left - 2 * d) / 2;
+        card("Mix", BronzeModuleSettings.format("%.0f%%", mix * 100), mix, GREEN, 0, area.left, area.top + 18 * d, area.left + half, area.bottom,
             n -> edit("reverb", v -> v.getJSONArray("mixes").put(v.getInt("impulse"), clamp01(n))));
+        // Low Cut: passa-altas do reverb, 20 Hz (Off) a 1 kHz em escala logarítmica.
+        double lowCut = BronzeModuleSettings.reverbLowCut(reverb);
+        double span = Math.log(BronzeModuleSettings.REVERB_LOW_CUT_MAX / BronzeModuleSettings.REVERB_LOW_CUT_MIN);
+        String lowCutText = lowCut <= 20.5 ? "Off" : lowCut >= 1000 ? "1.0 kHz" : BronzeModuleSettings.format("%.0f Hz", lowCut);
+        card("Low Cut", lowCutText, Math.log(lowCut / BronzeModuleSettings.REVERB_LOW_CUT_MIN) / span, GREEN, 0,
+            area.left + half + 2 * d, area.top + 18 * d, area.right, area.bottom,
+            n -> edit("reverb", v -> {
+                double hz = BronzeModuleSettings.REVERB_LOW_CUT_MIN * Math.exp(clamp01(n) * span);
+                if (hz <= 20.5) v.remove("lowCutHz"); else v.put("lowCutHz", Math.round(hz));
+            }));
     }
 
     private void buildDelay(float l, float t, float r, float b) {

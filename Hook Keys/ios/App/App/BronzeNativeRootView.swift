@@ -309,12 +309,15 @@ struct BronzeNativeRootView: View {
             var v = model.modulePerformance[i]; let initial = factory.performance ?? BronzeModulePerformance.initial(i)
             if performanceSection == 1 { v.velocityCurve = initial.velocityCurve; v.velocityMode = initial.velocityMode; v.velocityCeiling = initial.velocityCeiling }
             else if performanceSection == 2 { v.modulationMode = initial.modulationMode; v.modulationRate = initial.modulationRate; v.modulationIntensity = initial.modulationIntensity }
+            else if performanceSection == 4 {
+                v.noSens = initial.noSens; v.noSensDepth = initial.noSensDepth; v.ampCurve = initial.ampCurve; v.ampMode = initial.ampMode
+                v.ampInputs = initial.ampInputs
+            }
             else {
                 v.glideMs = initial.glideMs
                 v.glideSync = initial.glideSync
                 v.portamento = initial.portamento
                 v.glideVelocityGate = initial.glideVelocityGate
-                v.noSens = initial.noSens
             }
             model.setPerformance(v, moduleIndex: i)
         case .synth: model.resetSynthPreset(synthResetIndex)
@@ -602,6 +605,11 @@ struct BronzeNativeReverbEditor: View {
                     BronzeParameterCard(title: "Mix", text: String(format: "%.0f%%", reverb.mix * 100),
                         value: Binding(get: { reverb.mix }, set: { n in change { $0.setMix(n) } }), tint: .green)
                         .modifier(BronzeConfigLearn(model: model, target: "reverb:\(moduleIndex):0"))
+                    BronzeParameterCard(title: "Low Cut", text: BronzeReverb.lowCutText(reverb.lowCut),
+                        value: Binding(get: { BronzeReverb.lowCutDefinition.normalized(reverb.lowCut) },
+                                       set: { n in change { $0.setLowCut(BronzeReverb.lowCutDefinition.value(n)) } }),
+                        tint: .green, definition: BronzeReverb.lowCutDefinition)
+                        .modifier(BronzeConfigLearn(model: model, target: "reverb:\(moduleIndex):2"))
                 }
             }.modifier(BronzeEffectSurface(tint: .blue, fill: 0x1b3769))
         }
@@ -751,6 +759,8 @@ struct BronzeNativePerformanceEditor: View {
     var body: some View {
         if section == 1 {
             BronzeNativeVelocityEditor(model: model, moduleIndex: moduleIndex)
+        } else if section == 4 {
+            BronzeNativeVelocityEditor(model: model, moduleIndex: moduleIndex, amp: true)
         } else {
             HStack(spacing: 14) {
             if section == 3 {
@@ -803,22 +813,38 @@ struct BronzeNativeVelocityEditor: View {
     @Environment(\.bronzeContentSize) private var size
     @ObservedObject var model: BronzeNativeAppModel
     let moduleIndex: Int
+    // amp: a tela do Amp, a curva do amplificador e a % dele.
+    var amp = false
     private var config: BronzeModulePerformance { model.modulePerformance[moduleIndex] }
     private let curves = [[0,16,44,84,127], [0,32,64,96,127], [0,52,84,108,127]]
-    private var mode: Int { config.velocityMode ?? curves.firstIndex(of: config.velocityCurve) ?? (Set(config.velocityCurve).count == 1 ? 3 : 4) }
+    private struct Fields {
+        let curve: WritableKeyPath<BronzeModulePerformance, [Int]>
+        let mode: WritableKeyPath<BronzeModulePerformance, Int?>
+        let userCurve: WritableKeyPath<BronzeModulePerformance, [Int]?>
+        let fixed: WritableKeyPath<BronzeModulePerformance, Int?>
+        let inputs: WritableKeyPath<BronzeModulePerformance, [Int]?>
+        let userInputs: WritableKeyPath<BronzeModulePerformance, [Int]?>
+    }
+    private var fields: Fields {
+        amp ? Fields(curve: \.ampCurveValues, mode: \.ampMode, userCurve: \.ampUserCurve, fixed: \.ampFixedValue, inputs: \.ampInputs, userInputs: \.ampUserInputs)
+            : Fields(curve: \.velocityCurve, mode: \.velocityMode, userCurve: \.velocityUserCurve, fixed: \.velocityFixedValue, inputs: \.velocityInputs, userInputs: \.velocityUserInputs)
+    }
+    private var points: [Int] { config[keyPath: fields.curve] }
+    private var tint: Color { amp ? .yellow : .purple }
+    private var mode: Int { config[keyPath: fields.mode] ?? curves.firstIndex(of: points) ?? (Set(points).count == 1 ? 3 : 4) }
     var body: some View {
         VStack(spacing: 5) {
             HStack(spacing: 5) {
                 ForEach(0..<5, id: \.self) { index in
                     Button(["Soft", "Middle", "Hard", "Fixed", "User"][index]) { select(index) }
-                        .buttonStyle(BronzeDeckButtonStyle(palette: .purple, selected: mode == index))
+                        .buttonStyle(BronzeDeckButtonStyle(palette: amp ? .yellow : .purple, selected: mode == index))
                 }
             }.frame(height: 30)
             HStack(spacing: 8) {
                 GeometryReader { geometry in
                     let width = max(1, geometry.size.width - 28)
                     let height = max(1, geometry.size.height - 28)
-                    let inputs = config.velocityInputs ?? BronzeVelocityInputs.grid
+                    let inputs = config[keyPath: fields.inputs] ?? BronzeVelocityInputs.grid
                     ZStack(alignment: .topLeading) {
                         Canvas { context, _ in
                             var grid = Path()
@@ -831,55 +857,82 @@ struct BronzeNativeVelocityEditor: View {
                             context.stroke(grid, with: .color(.white.opacity(0.15)), lineWidth: 1)
                             var curve = Path()
                             for i in 0..<5 {
-                                let point = CGPoint(x: 14 + width * CGFloat(inputs[i]) / 127, y: 14 + height * (1 - Double(config.velocityCurve[i]) / 127))
+                                let point = CGPoint(x: 14 + width * CGFloat(inputs[i]) / 127, y: 14 + height * (1 - Double(points[i]) / 127))
                                 if i == 0 { curve.move(to: point) } else { curve.addLine(to: point) }
                             }
-                            context.stroke(curve, with: .color(.purple), lineWidth: 3)
-                            let ceiling = 14 + height * (1 - Double(config.velocityCeiling) / 127)
-                            var limit = Path(); limit.move(to: CGPoint(x: 14, y: ceiling)); limit.addLine(to: CGPoint(x: width + 14, y: ceiling))
-                            context.stroke(limit, with: .color(.orange), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                            context.stroke(curve, with: .color(tint), lineWidth: 3)
+                            if !amp {
+                                let ceiling = 14 + height * (1 - Double(config.velocityCeiling) / 127)
+                                var limit = Path(); limit.move(to: CGPoint(x: 14, y: ceiling)); limit.addLine(to: CGPoint(x: width + 14, y: ceiling))
+                                context.stroke(limit, with: .color(.orange), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                            }
                         }.allowsHitTesting(false)
                         ForEach(0..<5, id: \.self) { index in
-                            Circle().fill(Color.purple).overlay(Circle().stroke(.white, lineWidth: 2)).frame(width: 20, height: 20)
-                                .position(x: 14 + width * CGFloat(inputs[index]) / 127, y: 14 + height * (1 - Double(config.velocityCurve[index]) / 127))
+                            Circle().fill(tint).overlay(Circle().stroke(.white, lineWidth: 2)).frame(width: 20, height: 20)
+                                .position(x: 14 + width * CGFloat(inputs[index]) / 127, y: 14 + height * (1 - Double(points[index]) / 127))
                                 // Modo User: o ponto anda livre (vertical e horizontal), sem cruzar os vizinhos.
                                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("velocityGraph")).onChanged { gesture in
                                     let value = Int((127 * (1 - (gesture.location.y - 14) / height)).rounded())
                                     let input = Int((127 * (gesture.location.x - 14) / width).rounded())
+                                    let f = fields
                                     edit {
-                                        $0.velocityCurve[index] = min(127, max(0, value)); $0.velocityMode = 4; $0.velocityUserCurve = $0.velocityCurve
-                                        $0.velocityInputs = BronzeVelocityInputs.moving($0.velocityInputs, point: index, to: input)
-                                        $0.velocityUserInputs = $0.velocityInputs
+                                        $0[keyPath: f.curve][index] = min(127, max(0, value)); $0[keyPath: f.mode] = 4
+                                        $0[keyPath: f.userCurve] = $0[keyPath: f.curve]
+                                        $0[keyPath: f.inputs] = BronzeVelocityInputs.moving($0[keyPath: f.inputs], point: index, to: input)
+                                        $0[keyPath: f.userInputs] = $0[keyPath: f.inputs]
                                     }
                                 })
-                                .accessibilityLabel("Velocity ponto \(index + 1)")
-                                .accessibilityValue("\(config.velocityCurve[index])")
-                                .accessibilityAdjustableAction { direction in edit {
-                                    $0.velocityCurve[index] = min(127, max(0, $0.velocityCurve[index] + (direction == .increment ? 1 : -1)))
-                                    $0.velocityMode = 4; $0.velocityUserCurve = $0.velocityCurve
-                                } }
+                                .accessibilityLabel("\(amp ? "Amplificador" : "Velocity") ponto \(index + 1)")
+                                .accessibilityValue("\(points[index])")
+                                .accessibilityAdjustableAction { direction in
+                                    let f = fields
+                                    edit {
+                                        $0[keyPath: f.curve][index] = min(127, max(0, $0[keyPath: f.curve][index] + (direction == .increment ? 1 : -1)))
+                                        $0[keyPath: f.mode] = 4; $0[keyPath: f.userCurve] = $0[keyPath: f.curve]
+                                    }
+                                }
                         }
                     }.coordinateSpace(name: "velocityGraph").background(Color.black.opacity(0.4)).cornerRadius(6)
-                }.accessibilityIdentifier("bronze.velocity.graph")
-                VStack(spacing: 6) {
-                    Text("Limitador").font(.bronzeUI(12))
-                    Slider(value: Binding(get: { Double(config.velocityCeiling) }, set: { value in edit { $0.velocityCeiling = Int(value) } }), in: 1...127, step: 1)
-                    Text("\(config.velocityCeiling)").font(.bronzeUI(16))
-                }.frame(width: size.width * 0.18)
+                }.accessibilityIdentifier(amp ? "bronze.amp.graph" : "bronze.velocity.graph")
+                if amp {
+                    // % do amplificador: quanto o velocity muda o volume com o No Sens desligado.
+                    VStack(spacing: 6) {
+                        Text("Amplificador").font(.bronzeUI(12))
+                        Slider(value: Binding(get: { Double(config.velocityDepth) },
+                                              set: { value in edit { $0.setVelocityDepth(Int(value.rounded())) } }),
+                               in: 0...100, step: 1).tint(.yellow)
+                        Text("\(config.velocityDepth)%").font(.bronzeUI(16))
+                        Text(config.velocityDepth == 0 ? "Volume igual em qualquer toque" : "Volume segue o velocity").font(.bronzeUI(9))
+                            .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }.frame(width: size.width * 0.18).accessibilityIdentifier("bronze.amp.depth")
+                } else {
+                    VStack(spacing: 6) {
+                        Text("Limitador").font(.bronzeUI(12))
+                        Slider(value: Binding(get: { Double(config.velocityCeiling) }, set: { value in edit { $0.velocityCeiling = Int(value) } }), in: 1...127, step: 1)
+                        Text("\(config.velocityCeiling)").font(.bronzeUI(16))
+                    }.frame(width: size.width * 0.18)
+                }
             }.frame(height: max(90, size.height - (mode == 3 ? 75 : 40)))
             if mode == 3 {
-                HStack { Text("Fixed: \(config.velocityCurve[0])"); Slider(value: Binding(get: { Double(config.velocityCurve[0]) }, set: { value in edit { $0.velocityFixedValue = Int(value); $0.velocityCurve = Array(repeating: Int(value), count: 5) } }), in: 0...127, step: 1) }.frame(height: 30)
+                HStack {
+                    Text("Fixed: \(points[0])")
+                    Slider(value: Binding(get: { Double(points[0]) }, set: { value in
+                        let f = fields
+                        edit { $0[keyPath: f.fixed] = Int(value); $0[keyPath: f.curve] = Array(repeating: Int(value), count: 5) }
+                    }), in: 0...127, step: 1)
+                }.frame(height: 30)
             }
         }
     }
     private func select(_ index: Int) {
+        let f = fields
         edit {
-            $0.velocityMode = index
-            if index < 3 { $0.velocityCurve = curves[index] }
-            else if index == 3 { $0.velocityCurve = Array(repeating: $0.velocityFixedValue ?? 100, count: 5) }
-            else { $0.velocityCurve = $0.velocityUserCurve ?? [0,32,64,96,127] }
+            $0[keyPath: f.mode] = index
+            if index < 3 { $0[keyPath: f.curve] = curves[index] }
+            else if index == 3 { $0[keyPath: f.curve] = Array(repeating: $0[keyPath: f.fixed] ?? 100, count: 5) }
+            else { $0[keyPath: f.curve] = $0[keyPath: f.userCurve] ?? [0,32,64,96,127] }
             // Os pontos livres valem só no User; os outros modos usam a grade.
-            $0.velocityInputs = index == 4 ? $0.velocityUserInputs : nil
+            $0[keyPath: f.inputs] = index == 4 ? $0[keyPath: f.userInputs] : nil
         }
     }
     private func edit(_ change: (inout BronzeModulePerformance) -> Void) {

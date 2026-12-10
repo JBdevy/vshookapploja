@@ -116,7 +116,9 @@ const mallets = { ...brass, noSens: false };
 for (const [name, expected] of [
   ['Grand Piano', piano], ['Upright', piano], ['Eletric', { ...piano, releaseMs: 190, cutoffHz: 1_100 }], ['GM', piano], ['Lite', piano], ['Keyboard', keyboard],
   ['Organ', { ...strings, cutoffHz: 100, noSens: true }],
-  ...['Strings', 'Guitar', 'Bass', 'Synth', 'Synth Pad'].map(name => [name, strings]),
+  ...['Strings', 'Guitar', 'Bass', 'Synth'].map(name => [name, strings]),
+  // Synth Pad: Release 3 s, Cutoff 475 Hz, Gain 0 dB e No Sens ligado.
+  ['Synth Pad', { ...strings, releaseMs: 3000, noSens: true }],
   ['Lead', lead], ['Acordeon', accordeon], ['Arpeggiator', mallets], ['Mallets', mallets], ['Brass', brass],
 ]) {
   module.timbreId = null;
@@ -127,6 +129,10 @@ for (const [name, expected] of [
   assert.deepEqual(settingsOf(), expected, `primeiro timbre da categoria ${name}`);
   assert.equal(module.volumeDb, -9);
   assert.equal(module.settings.outputRoute, 'mono:1');
+  if (name === 'Synth Pad') {
+    assert.equal(module.settings.cutoffHz, 475);
+    assert.equal(module.settings.gainDb, 0);
+  }
   if (name === 'Eletric') {
     const verify = () => {
       assert.equal(module.settings.releaseMs, 190);

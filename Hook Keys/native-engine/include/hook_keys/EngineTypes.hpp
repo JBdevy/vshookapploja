@@ -85,6 +85,14 @@ struct ModuleConfig final {
   // No Sens: toda nota soa no ganho pleno da wave, ignorando o velocity da
   // tecla. É retroativo — muda o ganho de notas já soando na hora.
   bool noVelocitySensitivity = false;
+  // Amp: quanto do velocity chega ao amplificador, 0..1. 0 = toda nota no
+  // mesmo volume (o antigo No Sens), 0,5 = linear (padrão), 1 = curva SF2
+  // (velocity 64 a -12 dB).
+  float velocityAmpDepth = 0.5f;
+  // Curva do amplificador (tela do No Sens): leva o velocity que chega ao
+  // módulo ao velocity que decide o volume. A grade linear não muda nada.
+  std::array<std::uint8_t, 5> ampVelocityCurve{0, 32, 64, 96, 127};
+  std::array<std::uint8_t, 5> ampVelocityInputs{0, 32, 64, 96, 127};
   // Mono: uma nota nova substitui a que estiver soando; soltar volta pra
   // tecla anterior ainda presa. Legato: só a primeira nota depois do
   // silêncio reinicia o envelope. O Synth (módulo 8) tem seu próprio
@@ -114,6 +122,9 @@ struct ModuleConfig final {
     velocityCeiling = std::clamp<std::uint8_t>(velocityCeiling, 1, 127);
     polyphony = std::clamp<std::uint16_t>(polyphony, 1, 128);
     gainLinear = std::clamp(gainLinear, 0.0f, 2.0f);
+    velocityAmpDepth = std::isfinite(velocityAmpDepth) ? std::clamp(velocityAmpDepth, 0.0f, 1.0f) : 0.5f;
+    for (auto& point : ampVelocityCurve) point = std::min<std::uint8_t>(point, 127);
+    normalizeVelocityInputs(ampVelocityInputs);
     effects.normalize();
   }
 };
