@@ -119,8 +119,8 @@ export function verifyNativeProject() {
   }
   assert(!forbidden.test(project), 'O target iOS não pode vincular bibliotecas web.');
   // Keep Skia flags inherited, and resolve SwiftUI through the public facade.
-  assert.equal([...project.matchAll(/OTHER_LDFLAGS\s*=\s*\(\s*"\$\(inherited\)",\s*"-framework",\s*SwiftUI\s*,?\s*\);/g)].length, 2,
-    'Debug e Release precisam vincular SwiftUI sem perder as flags Skia.');
+  assert.equal([...project.matchAll(/OTHER_LDFLAGS\s*=\s*\(\s*"\$\(inherited\)",\s*"-framework",\s*SwiftUI\s*,?\s*\);/g)].length, 4,
+    'Debug e Release do app e do Audio Unit (Mac) precisam vincular SwiftUI sem perder as flags Skia.');
   assert(!/\bSwiftUICore\b/.test(project), 'Não vincule SwiftUICore diretamente, nem como framework opcional.');
   assert.match(read('ios/common.xcconfig'), /^OTHER_SWIFT_FLAGS\s*=\s*\$\(inherited\).*?-Xfrontend -disable-autolink-framework -Xfrontend SwiftUICore\s*$/m,
     'A compilação deve impedir autolink direto de SwiftUICore no iOS 15/16.');
@@ -128,7 +128,9 @@ export function verifyNativeProject() {
     'O target iOS não pode empacotar a interface web.');
   const sources = [...project.matchAll(/path = ([\w.-]+\.(?:swift|mm|h));/g)].map(match => match[1]);
   for (const source of sources) {
-    assert(!forbidden.test(read(`ios/App/App/${source}`)), `Dependência web em ${source}`);
+    // O Audio Unit do Mac (BronzeKeysAU) tem seus próprios arquivos.
+    const folder = fs.existsSync(path.join(root, 'ios/App/App', source)) ? 'App' : 'BronzeKeysAU';
+    assert(!forbidden.test(read(`ios/App/${folder}/${source}`)), `Dependência web em ${source}`);
   }
   assert.match(read('ios/App/App/AppDelegate.swift'), /rootViewController = BronzeNativeHostingController\(\)/);
   const audioFolders = { 'hook-b3': 'native-engine/assets/hook-b3', pads: 'native-engine/assets/pads',

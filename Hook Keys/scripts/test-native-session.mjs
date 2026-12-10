@@ -26,7 +26,8 @@ export function runNativeSessionTests({ platform = process.platform, runCommand 
     const binary = path.join(temp, platform === 'win32' ? 'session-test.exe' : 'session-test');
     // Ubuntu runners can have swiftc, but not the Apple CryptoKit SDK.
     // Keep Foundation/session coverage there; require the real backup on macOS.
-    const sources = [source, path.join(root, 'ios/App/App/BronzeUserWorkspace.swift'),
+    const sources = [source, path.join(root, 'ios/App/App/BronzeSharedStorage.swift'),
+      path.join(root, 'ios/App/App/BronzeUserWorkspace.swift'),
       path.join(root, 'ios/App/App/BronzeNativeCatalog.swift')];
     if (apple) sources.push(path.join(root, 'ios/App/App/BronzeNativeBackup.swift'));
     sources.push(path.join(root, 'scripts/test-fixtures/native-session/main.swift'));

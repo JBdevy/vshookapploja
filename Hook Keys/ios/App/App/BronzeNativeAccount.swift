@@ -42,11 +42,13 @@ enum BronzeKeychain {
 
 @MainActor
 final class BronzeNativeAccount: ObservableObject {
-    private static let libraryUnlockKey = "bronze.libraryUnlocked"
+    private static let libraryUnlockKey = BronzeSharedKeys.cpfLibraryUnlocked
     private static let libraryActivationURL = URL(string: "https://hookupdate7.up.railway.app/api/orangekey/library/activate")!
     private static let libraryProductID = "BronzeKeysCompra"
-    @Published private(set) var cpfLibraryUnlocked = UserDefaults.standard.bool(forKey: libraryUnlockKey)
-    @Published private(set) var appleLibraryUnlocked = false
+    @Published private(set) var cpfLibraryUnlocked = BronzeSharedStorage.defaults.bool(forKey: libraryUnlockKey)
+        || UserDefaults.standard.bool(forKey: libraryUnlockKey)
+    @Published private(set) var appleLibraryUnlocked = BronzeHost.isAudioUnit
+        && BronzeSharedStorage.defaults.bool(forKey: BronzeSharedKeys.appleLibraryUnlocked)
     @Published private(set) var storeOperationInProgress = false
     @Published private(set) var categories: [BronzeCatalogCategory] = []
     private var soundsByID: [String: BronzeCatalogSound] = [:]
@@ -118,11 +120,29 @@ final class BronzeNativeAccount: ObservableObject {
             }
         }
         guard revision == appleEntitlementRevision, !Task.isCancelled else { return }
+        if BronzeHost.isAudioUnit {
+            // A compra é feita e conferida pelo app; o Audio Unit segue o que ele registrou.
+            entitled = entitled || BronzeSharedStorage.defaults.bool(forKey: BronzeSharedKeys.appleLibraryUnlocked)
+        } else {
+            BronzeSharedStorage.defaults.set(entitled, forKey: BronzeSharedKeys.appleLibraryUnlocked)
+        }
         if appleLibraryUnlocked != entitled { appleLibraryUnlocked = entitled }
+    }
+
+    /// Relê a liberação feita pelo app (compra ou cadastro) enquanto o Audio Unit está aberto.
+    func refreshSharedUnlock() {
+        let defaults = BronzeSharedStorage.defaults
+        if defaults.bool(forKey: Self.libraryUnlockKey), !cpfLibraryUnlocked { cpfLibraryUnlocked = true }
+        if BronzeHost.isAudioUnit, defaults.bool(forKey: BronzeSharedKeys.appleLibraryUnlocked), !appleLibraryUnlocked {
+            appleLibraryUnlocked = true
+        }
     }
 
     func buyLibraryThroughApple() async throws {
         guard !libraryUnlocked, !storeOperationInProgress else { return }
+        if BronzeHost.isAudioUnit {
+            throw BronzeAPIError.response(0, "Para comprar a biblioteca, abra o app Bronze Keys. Depois da compra ela fica liberada aqui também.")
+        }
         storeOperationInProgress = true
         defer { storeOperationInProgress = false }
         await refreshApplePurchase()
@@ -139,6 +159,7 @@ final class BronzeNativeAccount: ObservableObject {
             }
             appleEntitlementRevision &+= 1
             appleLibraryUnlocked = true
+            BronzeSharedStorage.defaults.set(true, forKey: BronzeSharedKeys.appleLibraryUnlocked)
             await transaction.finish()
         case .pending:
             throw BronzeAPIError.response(0, "A compra aguarda aprovação. A biblioteca será liberada após a confirmação.")
@@ -151,6 +172,11 @@ final class BronzeNativeAccount: ObservableObject {
 
     func restoreApplePurchase() async throws {
         guard !storeOperationInProgress else { return }
+        if BronzeHost.isAudioUnit {
+            refreshSharedUnlock()
+            if libraryUnlocked { return }
+            throw BronzeAPIError.response(0, "Para restaurar a compra, abra o app Bronze Keys. A biblioteca liberada no app vale aqui também.")
+        }
         storeOperationInProgress = true
         defer { storeOperationInProgress = false }
         try await AppStore.sync()
@@ -177,6 +203,7 @@ final class BronzeNativeAccount: ObservableObject {
         guard (200..<300).contains(status), result?.ok == true, result?.libraryUnlocked == true else {
             throw BronzeAPIError.response(status, result?.error ?? "Não foi possível validar o cadastro agora.")
         }
+        BronzeSharedStorage.defaults.set(true, forKey: Self.libraryUnlockKey)
         UserDefaults.standard.set(true, forKey: Self.libraryUnlockKey)
         cpfLibraryUnlocked = true
     }
@@ -204,7 +231,7 @@ final class BronzeNativeAccount: ObservableObject {
         catalogBusy = true
         defer { catalogBusy = false }
         do {
-            guard let file = Bundle.main.url(forResource: "InstrumentCatalog", withExtension: "json") else { throw BronzeNativeCatalog.Invalid.payload }
+            guard let file = Bundle.bronzeResources.url(forResource: "InstrumentCatalog", withExtension: "json") else { throw BronzeNativeCatalog.Invalid.payload }
             let catalog = try await Task.detached(priority: .userInitiated) {
                 try BronzeNativeCatalog.parse(Data(contentsOf: file))
             }.value

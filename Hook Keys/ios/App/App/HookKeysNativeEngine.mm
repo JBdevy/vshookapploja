@@ -1,4 +1,5 @@
 #import "HookKeysNativeEngine.h"
+#include "HookKeysHostedRender.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -17,6 +18,8 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <thread>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -117,6 +120,58 @@ struct AudioState final {
   double sampleRate = 48000.0;
   std::array<float, kRenderChunkFrames * 32> interleaved{};
 };
+
+struct HostedMidiEvent final {
+  std::uint8_t status = 0;
+  std::uint8_t data1 = 0;
+  std::uint8_t data2 = 0;
+};
+
+// Estado do Audio Unit que a thread de render da DAW enxerga. Vive enquanto o
+// motor existir; o runtime entra e sai por um ponteiro atômico.
+struct HostedBridge final {
+  static constexpr std::size_t kMidiRingSize = 1024;
+  std::atomic<hook_keys::NativeEngineRuntime*> runtime{nullptr};
+  std::atomic<bool> rendering{false};
+  std::atomic<double> hostTempo{0.0};
+  double appliedTempo = 0.0;
+  // Cópia do MIDI para a interface (teclado, MIDI Learn, troca de preset):
+  // escrita pela thread de render, lida pela thread principal.
+  std::array<HostedMidiEvent, kMidiRingSize> midiRing{};
+  std::atomic<std::size_t> midiWrite{0};
+  std::atomic<std::size_t> midiRead{0};
+
+  void pushMidi(const HostedMidiEvent &event) noexcept {
+    const auto write = midiWrite.load(std::memory_order_relaxed);
+    const auto next = (write + 1) % kMidiRingSize;
+    if (next == midiRead.load(std::memory_order_acquire)) return;
+    midiRing[write] = event;
+    midiWrite.store(next, std::memory_order_release);
+  }
+
+  bool popMidi(HostedMidiEvent &event) noexcept {
+    const auto read = midiRead.load(std::memory_order_relaxed);
+    if (read == midiWrite.load(std::memory_order_acquire)) return false;
+    event = midiRing[read];
+    midiRead.store((read + 1) % kMidiRingSize, std::memory_order_release);
+    return true;
+  }
+
+  // Desliga o runtime da thread de render e espera o bloco em andamento
+  // terminar. Ordem sequencial: ou o render vê nullptr, ou aqui se vê rendering.
+  void detachRuntime() noexcept {
+    runtime.store(nullptr);
+    while (rendering.load()) std::this_thread::yield();
+  }
+};
+
+inline std::uint8_t outputStart(bool hosted, NSInteger channelStart) {
+  return hosted ? 0 : static_cast<std::uint8_t>(std::clamp<NSInteger>(channelStart, 0, 31));
+}
+
+inline std::uint8_t outputCount(bool hosted, NSInteger channelCount) {
+  return hosted || channelCount != 1 ? 2 : 1;
+}
 
 // Formatos possíveis do gerador para uma saída de `channels` canais, do melhor
 // para o de reserva. Acima de estéreo o primeiro é o próprio formato da placa:
@@ -336,6 +391,9 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
   BOOL _speakerOutput;
   NSString *_lastAudioErrorMessage;
   NSString *_startupStage;
+  // Audio Unit: nulo no app.
+  std::unique_ptr<HostedBridge> _hostedBridge;
+  NSTimer *_hostedPump;
 }
 - (BOOL)startAudioWithBufferFrames:(NSInteger)bufferFrames sampleRate:(double)requestedSampleRate;
 - (void)recordStartupStage:(NSString *)stage;
@@ -347,7 +405,57 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
 - (void)parseMidiByte:(uint8_t)value slot:(NSInteger)slot timestamp:(uint64_t)timestamp;
 - (void)dispatchMidiStatus:(uint8_t)status data1:(uint8_t)data1 data2:(uint8_t)data2
                       slot:(NSInteger)slot timestamp:(uint64_t)timestamp;
+- (void)notifyMidiStatus:(uint8_t)status data1:(uint8_t)data1 data2:(uint8_t)data2 slot:(NSInteger)slot;
+- (BOOL)loadFactoryBanksInto:(hook_keys::NativeEngineRuntime &)runtime;
+- (void)pumpHostedEvents;
 @end
+
+namespace hook_keys_hosted {
+
+void render(void *context, float *left, float *right, std::uint32_t frames) noexcept {
+  auto *bridge = static_cast<HostedBridge *>(context);
+  if (bridge == nullptr || left == nullptr || right == nullptr) return;
+  bridge->rendering.store(true);
+  if (auto *runtime = bridge->runtime.load()) {
+    runtime->render(left, right, frames);
+  } else {
+    std::fill_n(left, frames, 0.0f);
+    std::fill_n(right, frames, 0.0f);
+  }
+  bridge->rendering.store(false);
+}
+
+void midi(void *context, std::uint8_t status, std::uint8_t data1, std::uint8_t data2) noexcept {
+  auto *bridge = static_cast<HostedBridge *>(context);
+  if (bridge == nullptr || status < 0x80 || status >= 0xf0) return;
+  bridge->rendering.store(true);
+  // Notas, pedal, modulação e pitch tocam aqui mesmo; os outros CCs servem
+  // ao MIDI Learn e chegam à interface pela cópia abaixo.
+  if (auto *runtime = bridge->runtime.load()) (void)runtime->sendMidi(0, status, data1 & 0x7f, data2 & 0x7f, 0);
+  bridge->rendering.store(false);
+  bridge->pushMidi({status, static_cast<std::uint8_t>(data1 & 0x7f), static_cast<std::uint8_t>(data2 & 0x7f)});
+}
+
+void hostTempo(void *context, double bpm) noexcept {
+  auto *bridge = static_cast<HostedBridge *>(context);
+  if (bridge == nullptr || !std::isfinite(bpm) || bpm < 20.0 || bpm > 400.0) return;
+  bridge->hostTempo.store(bpm, std::memory_order_relaxed);
+}
+
+void allNotesOff(void *context) noexcept {
+  auto *bridge = static_cast<HostedBridge *>(context);
+  if (bridge == nullptr) return;
+  bridge->rendering.store(true);
+  if (auto *runtime = bridge->runtime.load()) {
+    for (std::uint8_t channel = 0; channel < 16; ++channel) {
+      (void)runtime->sendMidi(0, 0xb0 | channel, 64, 0, 0);
+      (void)runtime->sendMidi(0, 0xb0 | channel, 123, 0, 0);
+    }
+  }
+  bridge->rendering.store(false);
+}
+
+} // namespace hook_keys_hosted
 
 @implementation HookKeysNativeEngine
 
@@ -369,7 +477,121 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
   return self;
 }
 
+- (instancetype)initHosted {
+  self = [super init];
+  if (self) {
+    _midiClient = 0;
+    _midiInputPort = 0;
+    _selectedDeviceIds = @[[NSNull null], [NSNull null], [NSNull null]];
+    _compatibilityMode.store(false, std::memory_order_relaxed);
+    _liteMode = NO;
+    _requestedOutputChannels = 2;
+    _speakerOutput = NO;
+    _lastAudioErrorMessage = @"";
+    _hostSampleRate = 48000.0;
+    _hostedBridge = std::make_unique<HostedBridge>();
+    __weak HookKeysNativeEngine *weakSelf = self;
+    void (^startPump)(void) = ^{
+      HookKeysNativeEngine *strongSelf = weakSelf;
+      if (!strongSelf) return;
+      strongSelf->_hostedPump = [NSTimer timerWithTimeInterval:1.0 / 60.0 repeats:YES block:^(NSTimer *timer) {
+        HookKeysNativeEngine *engine = weakSelf;
+        if (engine) [engine pumpHostedEvents];
+        else [timer invalidate];
+      }];
+      [NSRunLoop.mainRunLoop addTimer:strongSelf->_hostedPump forMode:NSRunLoopCommonModes];
+    };
+    if (NSThread.isMainThread) startPump();
+    else dispatch_async(dispatch_get_main_queue(), startPump);
+  }
+  return self;
+}
+
++ (NSBundle *)resourceBundle {
+  static NSBundle *cached;
+  static std::mutex lock;
+  std::scoped_lock guard(lock);
+  if (cached != nil) return cached;
+  NSBundle *main = NSBundle.mainBundle;
+  if (![main.bundleURL.pathExtension isEqualToString:@"appex"]) return cached = main;
+  // iOS: App.app/PlugIns/X.appex — Mac: Bronze Keys.app/Contents/PlugIns/X.appex
+  NSURL *appURL = main.bundleURL.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent;
+  if (![appURL.pathExtension isEqualToString:@"app"]) appURL = appURL.URLByDeletingLastPathComponent;
+  NSBundle *app = [NSBundle bundleWithURL:appURL];
+  NSString *probe = [app pathForResource:@"drawbar-0" ofType:@"sf2" inDirectory:@"hook-b3"];
+  if (probe.length > 0 && access(probe.fileSystemRepresentation, R_OK) == 0) return cached = app;
+  // No Mac o sandbox da extensão não lê o app: os sons vêm da cópia que o
+  // app publica no App Group (clone APFS, sem ocupar espaço).
+  NSString *group = [main objectForInfoDictionaryKey:@"BronzeAppGroup"];
+  NSURL *container = group.length > 0
+      ? [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:group] : nil;
+  NSURL *factory = [container URLByAppendingPathComponent:@"Library/Application Support/BronzeFactory" isDirectory:YES];
+  NSString *shared = [factory URLByAppendingPathComponent:@"hook-b3/drawbar-0.sf2"].path;
+  if (shared.length > 0 && access(shared.fileSystemRepresentation, R_OK) == 0) {
+    NSBundle *bundle = [NSBundle bundleWithURL:factory];
+    if (bundle != nil) return cached = bundle;
+  }
+  // Ainda não publicado: tenta de novo na próxima chamada.
+  return main;
+}
+
++ (BOOL)factorySoundsAvailable {
+  NSString *probe = [HookKeysNativeEngine.resourceBundle pathForResource:@"drawbar-0" ofType:@"sf2" inDirectory:@"hook-b3"];
+  return probe.length > 0 && access(probe.fileSystemRepresentation, R_OK) == 0;
+}
+
+- (BOOL)isHosted {
+  return _hostedBridge != nullptr;
+}
+
+- (void *)hostedRenderContext {
+  return _hostedBridge.get();
+}
+
+- (void)pumpHostedEvents {
+  if (!_hostedBridge) return;
+  HostedMidiEvent event;
+  for (int count = 0; count < 512 && _hostedBridge->popMidi(event); ++count) {
+    [self notifyMidiStatus:event.status data1:event.data1 data2:event.data2 slot:0];
+  }
+  const double tempo = _hostedBridge->hostTempo.load(std::memory_order_relaxed);
+  if (tempo > 0 && std::abs(tempo - _hostedBridge->appliedTempo) > 0.005) {
+    _hostedBridge->appliedTempo = tempo;
+    if (self.onHostTempo) self.onHostTempo(tempo);
+  }
+}
+
+- (BOOL)loadFactoryBanksInto:(hook_keys::NativeEngineRuntime &)runtime {
+  if (_hostedBridge && !HookKeysNativeEngine.factorySoundsAvailable) {
+    _lastAudioErrorMessage = @"Abra o app Bronze Keys uma vez para preparar os sons do plugin e tente novamente.";
+    return NO;
+  }
+  NSBundle *resources = HookKeysNativeEngine.resourceBundle;
+  for (NSInteger index = 0; index < 9; ++index) {
+    [self recordStartupStage:[NSString stringWithFormat:@"registrar Bronze B3 %ld/9", static_cast<long>(index + 1)]];
+    NSString *name = [NSString stringWithFormat:@"drawbar-%ld", static_cast<long>(index)];
+    NSString *path = [resources pathForResource:name ofType:@"sf2" inDirectory:@"hook-b3"];
+    if (path.length == 0 || !runtime.registerOrganVoice(static_cast<std::size_t>(index), path.UTF8String)) {
+      _lastAudioErrorMessage = [NSString stringWithFormat:
+          @"banco SF2 do drawbar %ld do Organ ausente ou inválido", static_cast<long>(index + 1)];
+      return NO;
+    }
+  }
+  for (NSInteger index = 0; index < 2; ++index) {
+    [self recordStartupStage:[NSString stringWithFormat:@"carregar Pad %ld/2", static_cast<long>(index + 1)]];
+    NSString *resourceName = [NSString stringWithFormat:@"pads-%ld", static_cast<long>(index + 1)];
+    NSString *padPath = [resources pathForResource:resourceName ofType:@"sf2" inDirectory:@"pads"];
+    if (padPath.length == 0 || !runtime.loadPadBank(static_cast<std::size_t>(index), padPath.UTF8String)) {
+      _lastAudioErrorMessage = [NSString stringWithFormat:
+          @"banco SF2 do Pad %ld ausente ou inválido", static_cast<long>(index + 1)];
+      return NO;
+    }
+  }
+  return YES;
+}
+
 - (void)dealloc {
+  [_hostedPump invalidate];
   [self stop];
   if (_midiInputPort != 0) MIDIPortDispose(_midiInputPort);
   if (_midiClient != 0) MIDIClientDispose(_midiClient);
@@ -395,6 +617,10 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
   try {
     @try {
       const BOOL started = [self startAudioWithBufferFrames:bufferFrames sampleRate:requestedSampleRate];
+      if (started && _hostedBridge) {
+        [self recordStartupStage:@"motor do Audio Unit iniciado"];
+        return YES;
+      }
       if (started) {
 #if !TARGET_OS_MACCATALYST
         AVAudioSession *session = AVAudioSession.sharedInstance;
@@ -431,6 +657,26 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
 
 // Called exclusively by startWithBufferFrames, while holding _controlMutex.
 - (BOOL)startAudioWithBufferFrames:(NSInteger)bufferFrames sampleRate:(double)requestedSampleRate {
+  if (_hostedBridge) {
+    // A DAW é a dona do áudio: o runtime só renderiza quando ela pede.
+    if (_audioState && _audioState->runtime) {
+      _hostedBridge->runtime.store(_audioState->runtime.get());
+      return YES;
+    }
+    [self recordStartupStage:@"preparar motor C++"];
+    auto state = std::make_shared<AudioState>();
+    state->sampleRate = _hostSampleRate > 0 ? _hostSampleRate : 48000.0;
+    state->runtime = std::make_shared<hook_keys::NativeEngineRuntime>(state->sampleRate, kRenderChunkFrames);
+    state->runtime->setLiteMode(_liteMode);
+    state->runtime->setMidiInputEnabled(false);
+    if (![self loadFactoryBanksInto:*state->runtime]) return NO;
+    state->activeRuntime.store(state->runtime.get(), std::memory_order_release);
+    state->callbackSeen.store(true, std::memory_order_release);
+    _audioState = std::move(state);
+    _hostedBridge->appliedTempo = 0.0;
+    _hostedBridge->runtime.store(_audioState->runtime.get());
+    return YES;
+  }
   requestedSampleRate = std::abs(requestedSampleRate - 44100.0) < 1.0 ? 44100.0 : 48000.0;
   if (_audioEngine != nil && _audioState && _audioState->runtime) {
     if (_audioEngine.isRunning) return YES;
@@ -524,30 +770,10 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
   state->runtime = std::make_shared<hook_keys::NativeEngineRuntime>(sampleRate, kRenderChunkFrames);
   state->runtime->setLiteMode(_liteMode);
   state->runtime->setMidiInputEnabled(false);
-  for (NSInteger index = 0; index < 9; ++index) {
-    [self recordStartupStage:[NSString stringWithFormat:@"registrar Bronze B3 %ld/9", static_cast<long>(index + 1)]];
-    NSString *name = [NSString stringWithFormat:@"drawbar-%ld", static_cast<long>(index)];
-    NSString *path = [NSBundle.mainBundle pathForResource:name ofType:@"sf2" inDirectory:@"hook-b3"];
-    if (path.length == 0 || !state->runtime->registerOrganVoice(
-            static_cast<std::size_t>(index), path.UTF8String)) {
-      state->runtime.reset();
-      _audioEngine = nil;
-      _lastAudioErrorMessage = [NSString stringWithFormat:
-          @"banco SF2 do drawbar %ld do Organ ausente ou inválido", static_cast<long>(index + 1)];
-      return NO;
-    }
-  }
-  for (NSInteger index = 0; index < 2; ++index) {
-    [self recordStartupStage:[NSString stringWithFormat:@"carregar Pad %ld/2", static_cast<long>(index + 1)]];
-    NSString *resourceName = [NSString stringWithFormat:@"pads-%ld", static_cast<long>(index + 1)];
-    NSString *padPath = [NSBundle.mainBundle pathForResource:resourceName ofType:@"sf2" inDirectory:@"pads"];
-    if (padPath.length == 0 || !state->runtime->loadPadBank(static_cast<std::size_t>(index), padPath.UTF8String)) {
-      state->runtime.reset();
-      _audioEngine = nil;
-      _lastAudioErrorMessage = [NSString stringWithFormat:
-          @"banco SF2 do Pad %ld ausente ou inválido", static_cast<long>(index + 1)];
-      return NO;
-    }
+  if (![self loadFactoryBanksInto:*state->runtime]) {
+    state->runtime.reset();
+    _audioEngine = nil;
+    return NO;
   }
   state->activeRuntime.store(state->runtime.get(), std::memory_order_release);
 
@@ -631,6 +857,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
 }
 
 - (BOOL)refreshAudioRouteWithBufferFrames:(NSInteger)bufferFrames sampleRate:(double)sampleRate {
+  if (_hostedBridge) return YES;
   {
     std::scoped_lock lock(_controlMutex);
 #if !TARGET_OS_MACCATALYST
@@ -647,6 +874,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
 }
 
 - (NSArray<NSDictionary<NSString *, id> *> *)listAudioOutputDevices {
+  if (_hostedBridge) return @[];
 #if TARGET_OS_MACCATALYST
   AudioObjectPropertyAddress address{kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
   UInt32 bytes = 0;
@@ -695,6 +923,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
 }
 
 - (NSString *)selectedAudioOutputDeviceId {
+  if (_hostedBridge) return @"";
 #if TARGET_OS_MACCATALYST
   std::scoped_lock lock(_controlMutex);
   const auto device = outputDevice(_audioEngine);
@@ -717,6 +946,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
 }
 
 - (BOOL)selectSystemAudioOutputDeviceId:(NSString *)deviceId {
+  if (_hostedBridge) return NO;
 #if TARGET_OS_MACCATALYST
   for (NSDictionary *device in [self listAudioOutputDevices]) {
     if (![device[@"id"] isEqualToString:deviceId]) continue;
@@ -768,6 +998,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
                   bufferFrames:(NSInteger)bufferFrames
                     sampleRate:(double)sampleRate
                 preserveEngine:(BOOL)preserveEngine {
+  if (_hostedBridge) return NO;
   AVAudioSession *session = AVAudioSession.sharedInstance;
 #if !TARGET_OS_MACCATALYST
   applyBronzeSessionCategory(session, _speakerOutput, nil);
@@ -844,6 +1075,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
 }
 
 - (NSInteger)effectiveBufferFrames {
+  if (_hostedBridge) return 0;
   std::scoped_lock lock(_controlMutex);
 #if TARGET_OS_MACCATALYST
   if (_audioEngine != nil) return deviceBufferFrames(_audioEngine);
@@ -855,12 +1087,14 @@ static NSString *describeFormat(AVAudioFormat *format) {
 }
 
 - (double)effectiveSampleRate {
+  if (_hostedBridge) return _audioState ? _audioState->sampleRate : _hostSampleRate;
   std::scoped_lock lock(_controlMutex);
   return _audioEngine != nil ? [_audioEngine.outputNode outputFormatForBus:0].sampleRate : 0;
 }
 
 - (BOOL)audioOutputReady {
   std::scoped_lock lock(_controlMutex);
+  if (_hostedBridge) return _audioState && _audioState->runtime;
   const BOOL ready = _audioEngine != nil && _audioEngine.isRunning && _audioState &&
       _audioState->callbackSeen.load(std::memory_order_acquire) &&
       _audioState->activeRuntime.load(std::memory_order_acquire) != nullptr;
@@ -936,6 +1170,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
 
 - (void)stop {
   std::scoped_lock lock(_controlMutex);
+  if (_hostedBridge) _hostedBridge->detachRuntime();
   if (_audioState) _audioState->activeRuntime.store(nullptr, std::memory_order_release);
   [_audioEngine stop];
   if (_sourceNode && _audioEngine) [_audioEngine detachNode:_sourceNode];
@@ -946,6 +1181,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
 }
 
 - (NSArray<NSDictionary<NSString *,NSString *> *> *)listMidiDevices {
+  if (_hostedBridge) return @[];
   NSMutableArray *result = [NSMutableArray array];
   const ItemCount count = MIDIGetNumberOfSources();
   for (ItemCount index = 0; index < count; ++index) {
@@ -1075,7 +1311,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
   if (runtime == nullptr || moduleIndex < 0 || moduleIndex >= 8) return NO;
   hook_keys::ModuleConfig config;
   config.enabled = enabled;
-  config.midiInputSlot = inputSlot >= 0 &&
+  config.midiInputSlot = !_hostedBridge && inputSlot >= 0 &&
       inputSlot < static_cast<NSInteger>(hook_keys::kRoutableMidiInputCount)
           ? static_cast<std::uint8_t>(inputSlot) : hook_keys::kAllMidiInputs;
   config.lowNote = static_cast<std::uint8_t>(std::clamp<NSInteger>(lowNote, 0, 127));
@@ -1100,8 +1336,8 @@ static NSString *describeFormat(AVAudioFormat *format) {
   config.noVelocitySensitivity = noVelocitySensitivity;
   config.mono = mono;
   config.legato = legato;
-  config.outputChannelStart = static_cast<std::uint8_t>(std::clamp<NSInteger>(outputChannelStart, 0, 31));
-  config.outputChannelCount = outputChannelCount == 1 ? 1 : 2;
+  config.outputChannelStart = outputStart(_hostedBridge != nullptr, outputChannelStart);
+  config.outputChannelCount = outputCount(_hostedBridge != nullptr, outputChannelCount);
   config.outputDualMono = outputDualMono;
   return runtime->setModuleConfig(static_cast<std::size_t>(moduleIndex), config);
 }
@@ -1285,6 +1521,11 @@ static NSString *describeFormat(AVAudioFormat *format) {
   config.lowNote = routing[1].unsignedCharValue; config.highNote = routing[2].unsignedCharValue;
   config.octaveShift = static_cast<std::int8_t>(routing[3].intValue); config.polyphony = routing[4].unsignedShortValue;
   config.outputChannelStart = routing[5].unsignedCharValue; config.outputChannelCount = routing[6].unsignedCharValue;
+  if (_hostedBridge) {
+    // No Audio Unit há uma entrada (a trilha da DAW) e uma saída estéreo.
+    config.midiInputSlot = hook_keys::kAllMidiInputs;
+    config.outputChannelStart = 0; config.outputChannelCount = 2;
+  }
   config.mono = routing[7].intValue > 0; config.legato = routing[7].intValue == 2;
   config.sustainInputEnabled = sustain; config.modulationInputEnabled = modulation;
   config.noVelocitySensitivity = noSens; config.outputDualMono = dualMono;
@@ -1449,8 +1690,8 @@ static NSString *describeFormat(AVAudioFormat *format) {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
   if (runtime == nullptr) return NO;
   runtime->setPadOutput(db, enabled,
-      static_cast<std::uint8_t>(std::clamp<NSInteger>(channelStart, 0, 31)),
-      channelCount == 1 ? 1 : 2, lowCutHz, highCutHz);
+      outputStart(_hostedBridge != nullptr, channelStart),
+      outputCount(_hostedBridge != nullptr, channelCount), lowCutHz, highCutHz);
   return YES;
 }
 
@@ -1527,8 +1768,8 @@ static NSString *describeFormat(AVAudioFormat *format) {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
   if (!runtime) return NO;
   runtime->setEffectOutput(db, enabled,
-      static_cast<std::uint8_t>(std::clamp<NSInteger>(channelStart, 0, 31)),
-      channelCount == 1 ? 1 : 2);
+      outputStart(_hostedBridge != nullptr, channelStart),
+      outputCount(_hostedBridge != nullptr, channelCount));
   return YES;
 }
 
@@ -1560,7 +1801,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
   if (runtime == nullptr) return NO;
   runtime->setMetronomeOutput(
-      static_cast<std::uint8_t>(std::clamp<NSInteger>(channelStart, 0, 31)), channelCount == 1 ? 1 : 2);
+      outputStart(_hostedBridge != nullptr, channelStart), outputCount(_hostedBridge != nullptr, channelCount));
   return YES;
 }
 
@@ -1586,8 +1827,8 @@ static NSString *describeFormat(AVAudioFormat *format) {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
   if (runtime == nullptr) return NO;
   runtime->setOutputGainDb(db, enabled,
-      static_cast<std::uint8_t>(std::clamp<NSInteger>(channelStart, 0, 31)),
-      channelCount == 1 ? 1 : 2);
+      outputStart(_hostedBridge != nullptr, channelStart),
+      outputCount(_hostedBridge != nullptr, channelCount));
   return YES;
 }
 
@@ -1651,7 +1892,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
   std::scoped_lock lock(_controlMutex);
   if (!_audioState || !_audioState->runtime) return NO;
   auto &player = _audioState->runtime->tracks();
-  player.setOutput(static_cast<std::uint8_t>(std::clamp<NSInteger>(channelStart, 0, 31)), channelCount == 1 ? 1 : 2);
+  player.setOutput(outputStart(_hostedBridge != nullptr, channelStart), outputCount(_hostedBridge != nullptr, channelCount));
   player.setGainDb(gainDb, enabled);
   return YES;
 }
@@ -1761,8 +2002,14 @@ static NSString *describeFormat(AVAudioFormat *format) {
   if (!blockedProgramChange) {
     [self sendMidiFromSlot:slot status:status data1:data1 data2:data2 timestamp:timestamp];
   }
-  NSString *deviceId = slot < _selectedDeviceIds.count && [_selectedDeviceIds[slot] isKindOfClass:NSString.class]
-                           ? _selectedDeviceIds[slot] : @"";
+  [self notifyMidiStatus:status data1:data1 data2:data2 slot:slot];
+}
+
+- (void)notifyMidiStatus:(uint8_t)status data1:(uint8_t)data1 data2:(uint8_t)data2 slot:(NSInteger)slot {
+  const NSInteger type = status & 0xf0;
+  NSString *deviceId = _hostedBridge ? @"daw" :
+      (slot < _selectedDeviceIds.count && [_selectedDeviceIds[slot] isKindOfClass:NSString.class]
+           ? _selectedDeviceIds[slot] : @"");
   const NSInteger channel = (status & 0x0f) + 1;
   if ((type == 0x80 || type == 0x90) && self.onMidiNote) {
     const NSInteger velocity = type == 0x90 ? data2 : 0;

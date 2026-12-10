@@ -50,9 +50,12 @@ struct BronzeNativeSettingsView: View {
                 Spacer(minLength: 0)
                 if page == 0 {
                     VStack(spacing: 8) {
-                        HStack(spacing: 8) {
-                            navigationCard("Dispositivos MIDI", detail: "Teclados e controladores MIDI conectados", height: cardHeight) { page = 1 }
-                            navigationCard("Dispositivo de áudio", detail: "Placa de áudio, buffer e canais de saída", height: cardHeight) { page = 2 }
+                        // No Audio Unit a DAW cuida do áudio e do MIDI.
+                        if !BronzeHost.isAudioUnit {
+                            HStack(spacing: 8) {
+                                navigationCard("Dispositivos MIDI", detail: "Teclados e controladores MIDI conectados", height: cardHeight) { page = 1 }
+                                navigationCard("Dispositivo de áudio", detail: "Placa de áudio, buffer e canais de saída", height: cardHeight) { page = 2 }
+                            }
                         }
                         HStack(spacing: 8) {
                             settingsCard(height: cardHeight) {
@@ -165,7 +168,7 @@ struct BronzeNativeSettingsView: View {
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             if page == 2 && !bufferBusy { refreshAudioStatus() }
         }
-        .onAppear { refreshAudioStatus(); model.refreshMidiDevices(); deviceSelections = UserDefaults.standard.stringArray(forKey: "bronze.midiDevices") ?? Array(model.midiDevices.prefix(3).map(\.id)) }
+        .onAppear { guard !BronzeHost.isAudioUnit else { return }; refreshAudioStatus(); model.refreshMidiDevices(); deviceSelections = UserDefaults.standard.stringArray(forKey: "bronze.midiDevices") ?? Array(model.midiDevices.prefix(3).map(\.id)) }
         .onChange(of: seamless) { enabled in
             model.engine.setSeamlessPresetSwitching(enabled)
             model.preparePresetSounds()

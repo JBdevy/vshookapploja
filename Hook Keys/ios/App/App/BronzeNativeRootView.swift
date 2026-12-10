@@ -32,10 +32,15 @@ struct BronzeNativeRootView: View {
     @State private var performanceSection = 1
     @State private var modulePage: ModulePage = .envelope
 
-    init(account: BronzeNativeAccount, phoneLandscapeLayout: BronzePhoneLandscapeLayout) {
+    init(account: BronzeNativeAccount, phoneLandscapeLayout: BronzePhoneLandscapeLayout,
+         model: BronzeNativeAppModel? = nil) {
         self.account = account
         self.phoneLandscapeLayout = phoneLandscapeLayout
-        _model = StateObject(wrappedValue: BronzeNativeAppModel(account: account))
+        // O Audio Unit cria o modelo junto com o plugin: ele toca com a janela fechada.
+        _model = StateObject(wrappedValue: model ?? BronzeNativeAppModel(account: account))
+        _welcomePending = State(initialValue: !BronzePlayerLayout.mobile && !BronzeHost.isAudioUnit)
+        // Reabrir a janela do Audio Unit com o motor já tocando não repete a abertura.
+        _loadingFinished = State(initialValue: model?.engineState == .ready)
     }
 
     var body: some View {
@@ -67,6 +72,7 @@ struct BronzeNativeRootView: View {
             await account.loadCatalog()
         }
         .task { await account.observeApplePurchases() }
+        .onAppear { account.refreshSharedUnlock() }
         .onChange(of: model.engineState) { state in if state == .idle { model.start() } }
         .onDisappear { model.stopPerformanceNotes() }
         #if DEBUG && targetEnvironment(macCatalyst)
@@ -1446,7 +1452,7 @@ private struct BronzeEQSpectrum: View {
         .task(id: moduleIndex) {
             levels = []
             while !Task.isCancelled {
-                if UIApplication.shared.applicationState == .background {
+                if BronzeHost.inBackground {
                     do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
                     continue
                 }

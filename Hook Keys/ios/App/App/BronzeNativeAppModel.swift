@@ -86,7 +86,9 @@ final class BronzeNativeAppModel: ObservableObject {
     private var loopDurations: [Int: Double] = [:]
     private var trackStatusPending = false
 
-    let engine = HookKeysNativeEngine()
+    let engine: HookKeysNativeEngine
+    /// Tempo da DAW quando o Bronze Keys roda como Audio Unit.
+    private var hostTempo: Double?
     @Published private(set) var engineState: EngineState = .idle
     @Published private(set) var midiDevices: [MidiDevice] = []
     @Published var selectedModule = 0 { didSet { scheduleSessionSave() } }
@@ -418,6 +420,10 @@ final class BronzeNativeAppModel: ObservableObject {
     private var audioInterrupted = false
     private var routeRefresh: Task<Void, Never>?
     #endif
+    #if targetEnvironment(macCatalyst)
+    private var audioWatchdog: Timer?
+    private var audioWatchdogBusy = false
+    #endif
     private let audioQueue = DispatchQueue(
         label: "app.bronzekeys.native.audio-start",
         qos: .userInitiated
@@ -426,9 +432,15 @@ final class BronzeNativeAppModel: ObservableObject {
     private let account: BronzeNativeAccount
     private var catalogObserver: AnyCancellable?
 
-    init(account: BronzeNativeAccount) {
+    init(account: BronzeNativeAccount, engine: HookKeysNativeEngine = HookKeysNativeEngine()) {
         self.account = account
+        self.engine = engine
         engine.setLiteMode(liteMode)
+        engine.onHostTempo = { [weak self] bpm in
+            guard let self else { return }
+            self.hostTempo = bpm
+            if self.engineState == .ready { self.setTempo(bpm) }
+        }
         // O catálogo pode chegar depois da sessão: só então se sabe quais
         // módulos têm piano e podem tocar o Pedal Noise.
         catalogObserver = account.$categories.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
@@ -466,6 +478,7 @@ final class BronzeNativeAppModel: ObservableObject {
             Task { @MainActor in self?.panic() }
         }
         #if !targetEnvironment(macCatalyst)
+        guard !engine.isHosted else { return }
         routeObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification,
             object: AVAudioSession.sharedInstance(), queue: .main) { [weak self] notification in
             guard let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
@@ -507,6 +520,9 @@ final class BronzeNativeAppModel: ObservableObject {
 
     deinit {
         meterTimer?.invalidate()
+        #if targetEnvironment(macCatalyst)
+        audioWatchdog?.invalidate()
+        #endif
         if let disconnectObserver { NotificationCenter.default.removeObserver(disconnectObserver) }
         if let lifecycleObserver { NotificationCenter.default.removeObserver(lifecycleObserver) }
         #if !targetEnvironment(macCatalyst)
@@ -540,6 +556,38 @@ final class BronzeNativeAppModel: ObservableObject {
     }
     #endif
 
+    #if targetEnvironment(macCatalyst)
+    /// No Mac o AVAudioEngine para sozinho quando a saída muda (fone, placa,
+    /// AirPlay, outro app ou o Mac dormindo). Parado, ele deixa de consumir os
+    /// comandos e os presets falham na ativação final. Reabre a saída sozinho.
+    private func startMacAudioWatchdog() {
+        guard !engine.isHosted else { return }
+        audioWatchdog?.invalidate()
+        audioWatchdog = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkMacAudioOutput() }
+        }
+    }
+
+    private func checkMacAudioOutput() {
+        guard engineState == .ready, !audioWatchdogBusy else { return }
+        audioWatchdogBusy = true
+        let engine = self.engine
+        audioQueue.async { [weak self] in
+            if !engine.audioOutputReady() {
+                let defaults = UserDefaults.standard
+                let frames = defaults.integer(forKey: "bronze.audioBuffer")
+                let rate = defaults.integer(forKey: "bronze.sampleRate")
+                NSLog("[BronzeAudio] saída parada (%@): reabrindo", engine.lastAudioErrorMessage)
+                if !engine.refreshAudioRoute(withBufferFrames: [64, 128, 256, 512].contains(frames) ? frames : 256,
+                                             sampleRate: rate == 44100 ? 44100 : 48000) {
+                    NSLog("[BronzeAudio] %@", engine.lastAudioErrorMessage)
+                }
+            }
+            DispatchQueue.main.async { self?.audioWatchdogBusy = false }
+        }
+    }
+    #endif
+
     func start() {
         guard engineState == .idle else { return }
         engineState = .starting
@@ -551,12 +599,23 @@ final class BronzeNativeAppModel: ObservableObject {
             let message = engine.lastAudioErrorMessage
             DispatchQueue.main.async {
                 guard let self else { return }
+                if started && self.hostRestartPending {
+                    self.hostRestartPending = false
+                    if abs(engine.effectiveSampleRate - engine.hostSampleRate) >= 0.5 {
+                        self.engineState = .ready
+                        self.restartHostedEngine()
+                        return
+                    }
+                }
                 if started {
                     self.engineState = .ready
                     _ = engine.applyOrganFactoryDefaults()
                     engine.setMidiInputEnabled(true)
                     self.refreshMidiDevices()
                     self.startMeters()
+                    #if targetEnvironment(macCatalyst)
+                    self.startMacAudioWatchdog()
+                    #endif
                     self.restoreSession()
                     self.refreshUserSoundFonts()
                     self.loadBundledEffects()
@@ -565,6 +624,36 @@ final class BronzeNativeAppModel: ObservableObject {
                         ? "Não foi possível iniciar o áudio nativo."
                         : message)
                 }
+            }
+        }
+    }
+
+    private var hostRestartPending = false
+
+    /// A DAW definiu (ou trocou) a taxa de amostragem do Audio Unit.
+    func hostRenderFormatChanged() {
+        guard engine.isHosted else { return }
+        switch engineState {
+        case .idle: start()
+        case .starting: hostRestartPending = true
+        case .ready, .failed:
+            if case .ready = engineState, abs(engine.effectiveSampleRate - engine.hostSampleRate) < 0.5 { return }
+            restartHostedEngine()
+        }
+    }
+
+    private func restartHostedEngine() {
+        saveSessionNow(); stopSelectedTrack(); stopPerformanceNotes()
+        meterTimer?.invalidate(); meterTimer = nil
+        engineState = .starting
+        let engine = self.engine
+        audioQueue.async { [weak self] in
+            engine.stop()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.readyFX.removeAll(); self.loopDurations.removeAll(); self.bundledEffectsReady = false
+                self.engineState = .idle
+                self.start()
             }
         }
     }
@@ -580,6 +669,9 @@ final class BronzeNativeAppModel: ObservableObject {
         saveSessionNow(); stopSelectedTrack(); stopPerformanceNotes(); engine.stopAllNotes()
         midiKeyboard.clear(); publishMIDIKeyboard()
         meterTimer?.invalidate(); meterTimer = nil
+        #if targetEnvironment(macCatalyst)
+        audioWatchdog?.invalidate(); audioWatchdog = nil
+        #endif
         engine.setMidiInputEnabled(false)
         // Keep the allocated runtime until its queued control work finishes.
         let engine = self.engine
@@ -1385,7 +1477,7 @@ final class BronzeNativeAppModel: ObservableObject {
         guard selectedLoop?.id != loop.id || selectedLoop?.mediaKey != loop.mediaKey ||
               selectedLoop?.playlistID != loop.playlistID || selectedLoop?.isLoop != loop.isLoop else { return }
         let mediaURL = loop.mediaKey.flatMap { try? BronzeUserMediaStore(session: BronzeSessionStore.applicationStore()).url($0) }
-        guard let url = mediaURL ?? Bundle.main.url(forResource: loop.fileName, withExtension: "mp3",
+        guard let url = mediaURL ?? Bundle.bronzeResources.url(forResource: loop.fileName, withExtension: "mp3",
                                         subdirectory: "loops") else {
             controlError = "O arquivo de \(loop.name) não foi encontrado no app."
             return
@@ -2067,7 +2159,7 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     private func loadBundledEffects() {
-        let urls = Bundle.main.urls(
+        let urls = Bundle.bronzeResources.urls(
             forResourcesWithExtension: "mp3",
             subdirectory: "fx-1"
         )?.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending } ?? []
@@ -2208,7 +2300,7 @@ final class BronzeNativeAppModel: ObservableObject {
                     self.organCabinetEnabled = session.organCabinetEnabled
                     self.setOrganRotary(session.organRotary ?? BronzeOrganRotary(speed: session.organRotaryFast ? 2 : 1))
                     _ = engine.setOrganCabinetEnabled(session.organCabinetEnabled)
-                    self.setTempo(session.tempo)
+                    self.setTempo(self.hostTempo ?? session.tempo)
                     self.selectMetronomeClick(session.clickSound)
                     self.setMetronomeOptions(accent: session.metronomeAccent ?? false, doubleTime: session.metronomeDoubleTime ?? false)
                     self.setLoopClickEnabled(session.loopClickEnabled ?? true)

@@ -57,6 +57,17 @@ extension View {
     func bronzePhoneMargins() -> some View { modifier(BronzePhoneMargins()) }
 }
 
+extension BronzeHost {
+    /// No Audio Unit a DAW é dona do ciclo de vida: a tela nunca está "em segundo plano".
+    @MainActor static var inBackground: Bool {
+        #if BRONZE_AUDIO_UNIT
+        return false
+        #else
+        return UIApplication.shared.applicationState == .background
+        #endif
+    }
+}
+
 /// Shared native host for iPad/iPhone and macOS via Mac Catalyst.
 final class BronzeNativeHostingController: UIHostingController<BronzeNativeRootView> {
     private let phoneLandscapeLayout: BronzePhoneLandscapeLayout
