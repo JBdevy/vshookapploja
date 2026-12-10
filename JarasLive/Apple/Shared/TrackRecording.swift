@@ -711,7 +711,6 @@ private final class CaptureWriter: @unchecked Sendable {
         target.postFX = track.recordsOutput && track.recordingPostFX != false
         target.gain = Float(track.volume)
         target.effects = track.fx
-        #if os(macOS)
         if target.postFX, var fx = target.effects {
             let chain = (projectAudio ?? StemAudioPlayback.shared).effects(for: track.id)
             for index in (fx.externalPlugins ?? []).indices {
@@ -723,7 +722,6 @@ private final class CaptureWriter: @unchecked Sendable {
             }
             target.effects = fx
         }
-        #endif
         let clip = AudioClip(id: target.id, name: target.name, startTime: position, duration: 0.01, recordingLane: lane)
         RecordingLaneLayout.shared.reserve(track: track, clip: clip)
         LiveRecordingPreview.shared.takes[target.id] = RecordingPreviewTake(start: position, duration: 0.01, channels: Array(repeating: [0], count: target.channelCount))

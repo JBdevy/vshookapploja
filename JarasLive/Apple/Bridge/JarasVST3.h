@@ -1,8 +1,15 @@
 #import <Foundation/Foundation.h>
 #import <AVFoundation/AVFoundation.h>
 #import <TargetConditionals.h>
+#if TARGET_OS_OSX || TARGET_OS_IOS
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
+typedef NSView JarasPluginEditorView;
+#else
+#import <UIKit/UIKit.h>
+// iPadOS hosts Audio Unit v3 extensions only; VST3 modules cannot load there.
+typedef UIView JarasPluginEditorView;
+#endif
 NS_ASSUME_NONNULL_BEGIN
 @interface JarasVST3 : NSObject
 + (NSArray<NSDictionary *> *)installedAudioUnits;
@@ -28,7 +35,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (float)gainReduction:(AVAudioUnitEffect *)node identifier:(NSString *)identifier;
 + (NSArray<NSDictionary *> *)parameters:(AVAudioUnitEffect *)node identifier:(NSString *)identifier;
 + (void)setParameter:(AVAudioUnitEffect *)node identifier:(NSString *)identifier parameter:(unsigned int)parameter value:(double)value;
-+ (NSView * _Nullable)editor:(AVAudioUnitEffect *)node identifier:(NSString *)identifier;
++ (JarasPluginEditorView * _Nullable)editor:(AVAudioUnitEffect *)node identifier:(NSString *)identifier;
 @end
 NS_ASSUME_NONNULL_END
 #endif

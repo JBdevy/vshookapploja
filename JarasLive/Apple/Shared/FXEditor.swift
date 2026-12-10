@@ -159,6 +159,14 @@ struct FXEditor: View {
         return show.fxSettings(track).settings(for: effectKey)
     }
     private let enabledTitle = "Enabled"
+    /// An inserted plugin is named by its descriptor, not by its effect key.
+    private var headerTitle: String {
+        if page.hasPrefix("External:") {
+            let chain = clip.map { show.clipFXSettings($0) } ?? show.fxSettings(track)
+            return chain.externalPlugins?.first { $0.effectKey == effectKey }?.name ?? EffectPresentation.title(page)
+        }
+        return EffectPresentation.title(page)
+    }
     private var drumAudio: StemAudioPlayback {
         #if os(macOS)
         DesktopProjectTabs.shared.audio(for: show)
@@ -219,7 +227,7 @@ struct FXEditor: View {
                         #else
                         trackCaption
                         #endif
-                        Text(verbatim: EffectPresentation.title(page)).font(.jarasSystem(size: 23, weight: .semibold))
+                        Text(verbatim: headerTitle).font(.jarasSystem(size: 23, weight: .semibold)).lineLimit(1)
                     }
                     Spacer()
                     Button("Remove effect", action: remove).controlSize(.small)
@@ -314,6 +322,10 @@ struct FXEditor: View {
                 }
             case NativeFXSettings.reverbConvolution:
                 convolutionEditor
+            #if os(iOS)
+            case _ where page.hasPrefix("External:"):
+                IpadExternalPluginEditor(show: show, track: track, clip: clip, effect: effectKey)
+            #endif
             default:
                 HStack {
                     Toggle(enabledTitle, isOn: $settings.reverbEnabled).toggleStyle(.switch).tint(JarasTheme.green).mapFXMIDI(.enabled, name: "Enabled", range: 0...1)
@@ -403,6 +415,7 @@ struct FXEditor: View {
     }
 
     static func ipadPreferredSize(for effect: String) -> CGSize {
+        if effect.hasPrefix("External:") { return CGSize(width: 980, height: 680) }
         switch effect {
         case "EQ": return CGSize(width: 650, height: 410)
         case "CatSynth": return CGSize(width: 980, height: 640)
@@ -426,7 +439,8 @@ struct FXEditor: View {
         let presets = presetLibrary.entries(for: identity)
         let chosen = presets.first { $0.id == selectedPresetID }
         let defaultID = presetLibrary.defaults[identity] ?? ""
-        let canUsePresets = chain.inserted.contains(effectKey) && DrummerPadKind(rawValue: page) == nil
+        // An AUv3 keeps its own presets in its interface.
+        let canUsePresets = chain.inserted.contains(effectKey) && DrummerPadKind(rawValue: page) == nil && !page.hasPrefix("External:")
         return HStack(spacing: 4) {
             if clip == nil, let selectPluginTrack {
                 IpadPluginTrackMenu(show: show, target: .init(track: track, effect: effectKey),

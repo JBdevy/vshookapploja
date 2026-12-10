@@ -20,7 +20,7 @@ struct SettingsView: View {
     }
     private var availableSections: [Section] {
         #if os(iOS)
-        [.general, .audio, .midi, .actions, .remote, .tp1, .tp2, .notices]
+        [.general, .audio, .midi, .actions, .plugins, .remote, .tp1, .tp2, .notices]
         #else
         Section.allCases.filter { ![.remote, .tp1, .tp2, .notices].contains($0) }
         #endif
@@ -195,11 +195,7 @@ struct SettingsView: View {
                     case .mappings:
                         ControlMappingsList()
                     case .plugins:
-                        #if os(macOS)
                         PluginSettings()
-                        #else
-                        Text("VST3 plugins are available on desktop.").foregroundStyle(JarasTheme.secondary)
-                        #endif
                     case .account:
                         Text(auth.licenseTitle ?? "Entre na sua conta").font(.jarasHeadline)
                         if let result = auth.loginResult, result.entitlement.planId != "trial" {

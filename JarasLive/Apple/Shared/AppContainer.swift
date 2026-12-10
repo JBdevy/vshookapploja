@@ -302,7 +302,6 @@ enum AppStartupPresentation {
             }
             show.audioMasterSolo = { audio.previewMasterSolo($0) }
             show.audioClipMute = { audio.previewClipMute($0, muted: $1) }
-            #if os(macOS)
             show.prepareForSave = { [weak show] in if let show { try ExternalPluginState.captureAllForSaving(show: show) } }
             show.prepareForFXChange = { [weak show] track, clip, effects in
                 guard let show else { return }
@@ -311,7 +310,6 @@ enum AppStartupPresentation {
                     try ExternalPluginState.captureForSaving(show: show, track: track, clip: clip, identifier: plugin.id)
                 }
             }
-            #endif
             show.audioRouting = { audio.previewRouting($0) }
             show.audioSendGain = { audio.previewTrackSendGain($0, gain: $1) }
             show.audioMatrixPatch = { audio.previewMatrixPatch(routes: $0, outputs: $1, master: $2) }
@@ -333,6 +331,10 @@ enum AppStartupPresentation {
                 FXWindows.shared.suspendAudioEditors()
             }
             audio.afterAudioGraphReset = { FXWindows.shared.restoreAudioEditors() }
+            #else
+            audio.beforeAudioGraphReset = { [weak show] in
+                if let show { ExternalPluginState.captureAll(show: show) }
+            }
             #endif
             audio.onError = { [weak show] error in show?.message = error.localizedDescription }
             #if os(macOS)

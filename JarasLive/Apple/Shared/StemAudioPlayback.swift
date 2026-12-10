@@ -2070,9 +2070,7 @@ struct TimecodePlaybackSpan {
         if !armed.isEmpty { instrumentRenderPending = true }
         setGraphRenderEnabled(transportWasRunning || instrumentRenderPending)
         if deviceSessionActive { startMeterClock() }
-        #if os(macOS)
         for id in changed { trackBuses[id]?.effects.enableInstrumentMIDI(armed.contains(id)) }
-        #endif
     }
     private func setGraphRenderEnabled(_ requested: Bool, keepStandbyForStart: Bool = false) {
         #if os(macOS)
@@ -2186,7 +2184,6 @@ struct TimecodePlaybackSpan {
                     case .mute: mix.mute = value >= 0.5
                     case .nativeFX: _ = envelope.target.native?.apply(normalized: value, to: &fx)
                     case .externalFX:
-                        #if os(macOS)
                         guard let plugin = envelope.target.plugin, let parameter = envelope.target.parameter,
                               baseFX.externalPlugins?.contains(where: { $0.id == plugin && baseFX.inserted.contains($0.effectKey) }) == true,
                               let node = effects(for: target)?.externalNode(plugin) else { continue }
@@ -2200,7 +2197,6 @@ struct TimecodePlaybackSpan {
                             JarasVST3.setParameter(node, identifier: plugin, parameter: parameter, value: value)
                             externalAutomationValues[key] = value
                         }
-                        #endif
                     }
                 }
             }
@@ -2222,7 +2218,6 @@ struct TimecodePlaybackSpan {
                 applyTrackGain(id); JarasEqualizer.setInputPan(bus.controls, pan: track.pan); bus.effects.apply(track.fx ?? NativeFXSettings())
             }
         }
-        #if os(macOS)
         for key in Set(externalAutomationBase.keys).subtracting(externalActive) {
             if let (id, plugin, parameter, value) = externalAutomationBase.removeValue(forKey: key),
                let node = effects(for: id == masterID ? nil : id)?.externalNode(plugin) {
@@ -2230,7 +2225,6 @@ struct TimecodePlaybackSpan {
             }
             externalAutomationValues[key] = nil
         }
-        #endif
     }
     /// Take automation is evaluated on its own voice and transport head. A
     /// neighbouring/overlapping item on the same track must never inherit it.
@@ -2245,7 +2239,6 @@ struct TimecodePlaybackSpan {
             } else { position = key.head == 0 ? transport.position : key.head == 1 ? transport.subPlay.position : voice.clip.startTime }
             let clip = voice.clip, values = clip.automatedValues(at: min(voice.clip.startTime + voice.clip.duration, position))
             var externalActive = Set<String>()
-            #if os(macOS)
             for entry in values.external {
                 guard let plugin = entry.target.plugin, let parameter = entry.target.parameter,
                       values.fx.externalPlugins?.contains(where: { $0.id == plugin && values.fx.inserted.contains($0.effectKey) }) == true,
@@ -2261,14 +2254,11 @@ struct TimecodePlaybackSpan {
                     voice.automationExternalValues[id] = value
                 }
             }
-            #endif
-            #if os(macOS)
             for id in Set(voice.automationExternalBase.keys).subtracting(externalActive) {
                 if let (plugin, parameter, value) = voice.automationExternalBase.removeValue(forKey: id),
                    let node = voice.effects?.externalNode(plugin) { JarasVST3.setParameter(node, identifier: plugin, parameter: parameter, value: value) }
                 voice.automationExternalValues[id] = nil
             }
-            #endif
             if values.nativeActive || voice.automationNativeApplied { applyClipFX(values.fx, to: &voice) }
             voice.automationNativeApplied = values.nativeActive
             voice.automationApplied = clip.automation?.enabled == true
@@ -2284,11 +2274,9 @@ struct TimecodePlaybackSpan {
         } else if itemAutomationVoiceKeys.contains(key) { itemAutomationVoiceKeys.remove(key) }
     }
     private func restoreItemAutomation(_ voice: inout Voice) {
-        #if os(macOS)
         for (_, (plugin, parameter, value)) in voice.automationExternalBase {
             if let node = voice.effects?.externalNode(plugin) { JarasVST3.setParameter(node, identifier: plugin, parameter: parameter, value: value) }
         }
-        #endif
         voice.automationExternalBase.removeAll(); voice.automationExternalValues.removeAll()
         if voice.automationNativeApplied { applyClipFX(voice.clip.fx ?? emptyFX, to: &voice) }
         voice.automationApplied = false; voice.automationNativeApplied = false
@@ -3049,9 +3037,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         #endif
         bus.effects.apply(effects)
         configureTransportFade(bus, id: id)
-        #if os(macOS)
         bus.effects.enableInstrumentMIDI(armedInstrumentTracks.contains(id))
-        #endif
         bus.effects.observe(analysisEffects[id.uuidString] ?? [])
         bus.masterSend.outputVolume = 0; bus.groupSend.outputVolume = 0
         JarasEqualizer.setOutputMeteringEnabled(bus.controls, enabled: trackPeaks[id] != nil)
@@ -5214,11 +5200,8 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
         // An FX edit changes this chain only. Reapplying the complete mixer on
         // every knob event reconfigured unrelated plugins/instruments and reset
         // their automated pan to the manual value between transport updates.
-        #if os(macOS)
         if let error = effects(for: track)?.externalError { onError(error) }
-        #endif
     }
-    #if os(macOS)
     /// Save captured the live node; mirror its serialized state in the playback
     /// descriptions without touching processors, connections, clocks or jumps.
     func rememberCapturedPluginState(track: UUID?, clip: UUID?, plugin: ExternalPlugin, source: AVAudioUnitEffect) {
@@ -5285,7 +5268,6 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
             voice.effects.rememberCapturedPluginState(plugin, source: source)
         }
     }
-    #endif
     func previewItemGain(_ id: UUID, gain: Double) {
         guard gain.isFinite, gain >= 0 else { return }
         previewMIDITake(id) { $0.gain = gain }
@@ -5444,9 +5426,7 @@ for (key, sampler) in samplers where key.track == id {
                     sampler.sendStatus(status, data1: controller, data2: 0)
                 }
 
-                #if os(macOS)
                 trackBuses[id]?.effects.sendExternalMIDI(status: status, number: controller, value: 0)
-                #endif
             }
         }
         InstrumentKeyboardState.shared.reset(track: id)
@@ -5858,11 +5838,9 @@ for (key, sampler) in samplers where key.track == id {
         if let index = retiredMIDITakeVoices.firstIndex(where: { $0.track == track && analysisEffects[$0.clipID.uuidString]?.isEmpty != false }) {
             voice = retiredMIDITakeVoices.remove(at: index)
             voice.planRevision = nil; voice.planSong = nil
-            #if os(macOS)
             for (plugin, parameter, value) in voice.externalBase.values {
                 if let node = voice.effects.externalNode(plugin) { JarasVST3.setParameter(node, identifier: plugin, parameter: parameter, value: value) }
             }
-            #endif
             voice.externalBase.removeAll(keepingCapacity: true)
             voice.externalValues.removeAll(keepingCapacity: true)
             voice.reportedError = nil
@@ -5926,10 +5904,8 @@ for (key, sampler) in samplers where key.track == source.track { sampler.setSequ
             JarasEqualizer.setPolarity(voice.controls, inverted: clip.phaseInverted == true)
             JarasVoiceGain.setDecibels(voice.gain, decibels: values.muted || values.gain <= 0 ? -96 : min(24, max(-96, 20*log10(values.gain))))
             if !source.clip.hasTakeInstrument {
-                #if os(macOS)
                 voice.effects.setMIDISequenceClock(head: 0, position: 0, clock: 0, running: false, loopStart: 0, loopEnd: 0)
                 voice.effects.silenceExternal()
-                #endif
                 JarasVoiceGain.setRenderEnabled(voice.gain, enabled: false); voice.running = false
             }
         }
@@ -6096,11 +6072,9 @@ for (key, sampler) in samplers where key.track == source.track { sampler.setSequ
             for head: Int32 in [0,1] { route.sender.setHead(head, position: 0, clock: 0, running: false, loopStart: 0, loopEnd: 0) }
         }
         for voice in midiTakeVoices.values {
-            #if os(macOS)
             voice.effects.setMIDISequenceClock(head: 0, position: 0, clock: 0, running: false, loopStart: 0, loopEnd: 0)
             voice.effects.silenceExternal()
             voice.effects.externalTransport(position: 0, tempo: tempo ?? 120, beats: 4, unit: 4, playing: false)
-            #endif
             voice.effects.resetTails(); voice.running = false
             JarasVoiceGain.setRenderEnabled(voice.gain, enabled: false)
         }
@@ -6188,9 +6162,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         }
         if status & 0xf0 == 0x90, value > 0, soloRoutingOnlyTracks.contains(track) { return }
         trackBuses[track]?.effects.drumMIDI(status, number, value)
-        #if os(macOS)
         trackBuses[track]?.effects.sendExternalMIDI(status: status, number: number, value: value)
-        #endif
         for (key, sampler) in samplers where key.track == track && tracks[track]?.fx?.isEnabled(key.effect) == true {
             sampler.sendStatus(status, data1: number, data2: value)
         }
@@ -6270,9 +6242,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         for id in Array(liveArpeggiators.keys) { stopLiveArpeggiator(id) }
         virtualNoteTargets.removeAll(); InstrumentKeyboardState.shared.reset()
         auditionHeld.removeAll()
-        #if os(macOS)
         for bus in trackBuses.values { bus.effects.silenceExternal() }
-        #endif
 
         for bus in trackBuses.values { bus.effects.drumMIDI(0xb0, 123, 0) }
         for sampler in samplers.values { sampler.silence() }
@@ -6296,9 +6266,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
             if row.fx?.arpeggiatesMIDI == true {
                 if armedInstrumentTracks.contains(id) { arpeggiatorMIDI(id, status: status, number: number, value: value) }
             } else {
-                #if os(macOS)
                 trackBuses[id]?.effects.sendExternalMIDI(status: status, number: number, value: value)
-                #endif
                 if armedInstrumentTracks.contains(id) {
                     trackBuses[id]?.effects.drumMIDI(status, number, value)
                     if let route = hardwareMIDIRoutes[id], route.allowed { route.sender.sendStatus(status, data1: number, data2: value) }
@@ -6361,8 +6329,8 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         releaseAuditionNote(track, note: note)
         auditionTail?.cancel(); auditionTail = nil
         if auditionTracks.insert(track).inserted {
-            #if os(macOS)
             if !armedInstrumentTracks.contains(track) { trackBuses[track]?.effects.enableInstrumentMIDI(true) }
+            #if os(macOS)
             bufferedOutput?.setLiveInstrumentMonitoring(true)
             #endif
         }
@@ -6387,8 +6355,8 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
     private func finishAudition() {
         let ended = auditionTracks
         auditionTracks.removeAll(); auditionTail = nil
-        #if os(macOS)
         for id in ended where !armedInstrumentTracks.contains(id) { trackBuses[id]?.effects.enableInstrumentMIDI(false) }
+        #if os(macOS)
         bufferedOutput?.setLiveInstrumentMonitoring(!armedInstrumentTracks.isEmpty || !synthPreviews.isEmpty)
         #endif
         refreshGraphRendering()
@@ -7179,11 +7147,9 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
                 if let old = midiTakeVoices.removeValue(forKey: main) {
                     // No graph mutation on a live handoff. Retire the old
                     // head and reuse its already connected chain later.
-                    #if os(macOS)
                     old.effects.setMIDISequenceClock(head: 0, position: 0, clock: 0, running: false, loopStart: 0, loopEnd: 0)
                     old.effects.silenceExternal()
                     old.effects.externalTransport(position: 0, tempo: song.bpm, beats: Int32(song.meterBeats), unit: Int32(song.meterUnit), playing: false)
-                    #endif
                     old.effects.resetTails(); old.running = false
                     JarasVoiceGain.setRenderEnabled(old.gain, enabled: false)
                     retiredMIDITakeVoices.append(old)

@@ -1279,9 +1279,7 @@ struct WorkspaceLibrary: View {
     var visibilityChanges: PassthroughSubject<Bool, Never>? = nil
     var pluginsOnly = false
     @ObservedObject private var instruments = InstrumentLibrary.shared
-    #if os(macOS)
     @ObservedObject private var plugins = PluginCatalog.shared
-    #endif
     @WorkspacePreference(LibraryNote.storageKey, store: WorkspaceLayoutPreferences.storage) private var storedNotes = Data()
     @WorkspacePreference("jaras.library.samplerCategories", store: WorkspaceLayoutPreferences.storage) private var storedSamplerCategories = Data()
     @WorkspacePreference("jaras.library.midiCategories", store: WorkspaceLayoutPreferences.storage) private var storedMIDICategories = Data()
@@ -1333,11 +1331,7 @@ struct WorkspaceLibrary: View {
         return categories.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
     private var pluginTypes: [String] {
-        #if os(macOS)
         Self.pluginTypes(externalTypes: plugins.plugins.filter { !$0.isARA }.flatMap(\.types))
-        #else
-        Self.pluginTypes(externalTypes: [])
-        #endif
     }
     struct PluginGroup {
         var title: String
@@ -1345,7 +1339,6 @@ struct WorkspaceLibrary: View {
     }
     static func mixerPluginGroups() -> [PluginGroup] {
         let favorites = Self.favoriteKeys(from: WorkspaceLayoutPreferences.storage.data(forKey: "jaras.library.favorites") ?? Data())
-        #if os(macOS)
         let catalog = PluginCatalog.shared
         let plugins = catalog.matchingPlugins(query: "", type: "", vendor: "", allowsInstruments: true)
         typealias Entry = (identity: String, name: String)
@@ -1357,9 +1350,6 @@ struct WorkspaceLibrary: View {
             for type in Set(plugin.types) { externalByType[type, default: []].append(entry) }
         }
         let externalTypes = Array(externalByType.keys)
-        #else
-        let externalTypes: [String] = []
-        #endif
         return (["All", "Native", "Favorites"] + pluginTypes(externalTypes: externalTypes)).map { title in
             var entries = (NativeFXSettings.order + [NativeFXSettings.waveLFOName]).compactMap { name -> (identity: String, name: String)? in
                 let identity = "native:" + name
@@ -1368,13 +1358,11 @@ struct WorkspaceLibrary: View {
                         (title == "Favorites" && favorites.contains(identity)) else { return nil }
                 return (identity, name == "Limiter" ? "CatLive Limiter" : name)
             }
-            #if os(macOS)
             if title == "All" { entries += allExternal }
             else if title == "Favorites" {
                 entries += plugins.filter(catalog.isFavorite)
                     .map { ("vst3:" + $0.classID, $0.name) }
             } else if title != "Native" { entries += externalByType[title] ?? [] }
-            #endif
             entries.sort {
                 let order = $0.name.localizedStandardCompare($1.name)
                 return order == .orderedSame ? $0.identity < $1.identity : order == .orderedAscending
@@ -1969,10 +1957,8 @@ struct WorkspaceLibrary: View {
     }
 
     private func pluginList(type: String? = nil, favoritesOnly: Bool = false) -> some View {
-        #if os(macOS)
         let external = type == "Native" ? [] : plugins.matchingPlugins(query: "", type: favoritesOnly ? PluginCatalog.favoritesType : type ?? "",
                                                vendor: "", allowsInstruments: true).filter { matchesSearch($0.name) }
-        #endif
         let native = (NativeFXSettings.order + [NativeFXSettings.waveLFOName]).filter {
             guard let category = Self.nativeTypes[$0], matchesSearch(pluginName("native:" + $0)) else { return false }
             if favoritesOnly { return favoriteKeys.contains("native:" + $0) }
@@ -1983,12 +1969,10 @@ struct WorkspaceLibrary: View {
             return (id: key, identity: key, name: pluginName(key), format: "Native", favorite: favoriteKeys.contains(key),
                     toggle: { toggleFavorite(key) })
         }
-        #if os(macOS)
         entries += external.map { plugin in
             (id: plugin.id, identity: "vst3:" + plugin.classID, name: plugin.name, format: plugin.formatBadge,
              favorite: plugins.isFavorite(plugin), toggle: { plugins.toggleFavorite(plugin) })
         }
-        #endif
         entries.sort {
             let order = $0.name.localizedStandardCompare($1.name)
             return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
@@ -2053,12 +2037,10 @@ struct WorkspaceLibrary: View {
             return InstrumentLibrary.displayName(String(identity.dropFirst("native:Instruments:".count)))
         }
         if identity.hasPrefix("native:") { return String(identity.dropFirst("native:".count)) }
-        #if os(macOS)
         if identity.hasPrefix("vst3:") {
             let id = String(identity.dropFirst("vst3:".count))
             return plugins.plugins.first { $0.classID.caseInsensitiveCompare(id) == .orderedSame }?.name ?? id
         }
-        #endif
         return identity
     }
 
@@ -2644,7 +2626,6 @@ struct WorkspaceLibrary: View {
                     key = settings.appendNative(kind, asInstance: clip != nil && !original.effectKeys.isEmpty)
                 }
             } else {
-                #if os(macOS)
                 let classID = String(identity.dropFirst(5))
                 guard identity.hasPrefix("vst3:"),
                       let descriptor = PluginCatalog.shared.plugins.first(where: { $0.classID.caseInsensitiveCompare(classID) == .orderedSame }),
@@ -2654,9 +2635,6 @@ struct WorkspaceLibrary: View {
                 settings.externalPlugins = (settings.externalPlugins ?? []) + [instance]
                 key = instance.effectKey
                 settings.inserted.append(key)
-                #else
-                return nil
-                #endif
             }
             guard !original.inserted.contains(key) || key == NativeFXSettings.waveLFOName else { return nil }
             let library = try FXPresetStore.shared.read()
@@ -2671,7 +2649,6 @@ struct WorkspaceLibrary: View {
                 settings.inserted.insert(key, at: index)
             }
             try settings.validate()
-            #if os(macOS)
             if let plugin = settings.externalPlugins?.first(where: { $0.effectKey == key }) {
                 if let chain = ExternalPluginState.editingChain(show: show, target: clip ?? track) {
                     do { _ = try chain.prepareExternal(plugin) }
@@ -2682,7 +2659,6 @@ struct WorkspaceLibrary: View {
                     _ = try chain.prepareExternal(plugin)
                 }
             }
-            #endif
             if let clip { show.previewClipFX(clip, settings: settings) }
             else { show.previewFX(track, settings: settings) }
             show.commitFX()

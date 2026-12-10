@@ -324,14 +324,12 @@ final class OfflineAudioExport {
                 if item { fx.inserted = fx.clipEffectKeys }
                 effects.apply(fx)
             }
-            #if os(macOS)
             for entry in values.external {
                 guard let plugin = entry.target.plugin, let parameter = entry.target.parameter,
                       values.fx.externalPlugins?.contains(where: { $0.id == plugin && values.fx.inserted.contains($0.effectKey) }) == true,
                       let node = effects.externalNode(plugin) else { continue }
                 JarasVST3.setParameter(node, identifier: plugin, parameter: parameter, value: entry.value)
             }
-            #endif
         }
         let preroll = 4096
         let tempoSections = song.tempoSections(until: max(song.duration, writers.map { $0.job.end }.max() ?? 0))
@@ -354,10 +352,8 @@ final class OfflineAudioExport {
                 effects.attach(to: engine,input: bus.mix,format: format,destinations: [AVAudioConnectionPoint(node: bus.processedMix,bus: 0)])
                 effects.apply(fx)
                 transportClocks.append((effects, origin ?? writers[0].job.start))
-                #if os(macOS)
                 effects.externalTransport(position: writers[0].job.start - Double(preroll) / format.sampleRate, tempo: song.bpm, beats: Int32(song.meterBeats), unit: Int32(song.meterUnit), playing: true)
                 if let error = effects.externalError { throw error }
-                #endif
             } else { engine.connect(bus.mix,to: bus.processedMix,format: format) }
             bus.gain.globalGain = Float(max(-96,min(24,20*log10(max(0.00000001,volume)))))
             bus.pan.outputVolume = forceMuted || muted || volume <= 0 ? 0 : 1; bus.pan.pan = Float(pan)
@@ -461,9 +457,7 @@ final class OfflineAudioExport {
                 effects.mediaDirectory = mediaDirectory
                 effects.attach(to: engine,input: gain,format: sourceFormat,destinations: [AVAudioConnectionPoint(node: destination,bus: destinationBus)])
                 effects.apply(fx)
-                #if os(macOS)
                 if let error = effects.externalError { throw error }
-                #endif
                 effects.setSourcePolarity(clip.phaseInverted == true); effects.setSourceGain(clip.normalizationGain ?? 1); effects.setSourceChannelMode(clip.channelMode ?? 0)
                 transportClocks.append((effects, start))
                 effects.trackWaveLFO = trackWaveLFO
@@ -780,7 +774,6 @@ final class OfflineAudioExport {
                     effects.offlineCreativeTransport(position: gateStart + Double(frame) / format.sampleRate, tempo: section.bpm, playing: true)
                 }))
             }
-            #if os(macOS)
             for node in effects.externalNodes.values {
                 let delay = max(0, maximumLatency - node.latency - node.outputPresentationLatency)
                 let initialPosition = origin - Double(preroll) / format.sampleRate - delay
@@ -795,7 +788,6 @@ final class OfflineAudioExport {
                     }))
                 }
             }
-            #endif
         }
         tempoEvents.sort { $0.0 < $1.0 }
         var tempoEventIndex = 0

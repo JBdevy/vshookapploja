@@ -2798,3 +2798,6 @@
 
 "Hide" = "Hide";
 "Show" = "Show";
+"Audio Units" = "Audio Units";
+"Plugins installed as Audio Unit (AUv3) apps appear here and in the mixer insert menus." = "Plugins installed as Audio Unit (AUv3) apps appear here and in the mixer insert menus.";
+"Instrument" = "Instrument";

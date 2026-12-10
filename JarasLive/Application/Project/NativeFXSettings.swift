@@ -109,6 +109,8 @@ public struct ExternalPlugin: Codable, Equatable, Identifiable, Sendable {
         supportsARA == true || araState != nil || name.localizedCaseInsensitiveContains("Melodyne")
     }
     public var effectKey: String { "External:" + id }
+    /// Apple Audio Units are identified as AU-type-subtype-manufacturer.
+    public var isAudioUnit: Bool { classID.hasPrefix("AU-") }
     fileprivate var hasValidClassID: Bool {
         if classID.count == 32 && classID.allSatisfy(\.isHexDigit) { return true }
         let fields = classID.split(separator: "-", omittingEmptySubsequences: false)

@@ -1,20 +1,33 @@
-#if os(macOS)
 import SwiftUI
-import AppKit
 import AVFoundation
+#if os(macOS)
+import AppKit
+typealias JarasPluginEditorView = NSView
+#else
+import UIKit
+typealias JarasPluginEditorView = UIView
+#endif
 @MainActor enum ExternalPluginState {
+    /// The playback graph that owns this project's live plugin instances.
+    static func audio(for show: ShowController) -> StemAudioPlayback {
+        #if os(macOS)
+        DesktopProjectTabs.shared.audio(for: show)
+        #else
+        StemAudioPlayback.shared
+        #endif
+    }
     static func settings(show: ShowController, track: UUID?, clip: UUID? = nil) -> NativeFXSettings {
         clip.map { show.clipFXSettings($0) } ?? show.fxSettings(track)
     }
     static func editingChain(show: ShowController, target: UUID?) -> NativeEffectsChain? {
-        let audio = DesktopProjectTabs.shared.audio(for: show)
-        if let chain = audio.effects(for: target) { return chain }
-        guard audio.mediaDirectory != nil, !show.isPlaying else { return nil }
+        let playback = audio(for: show)
+        if let chain = playback.effects(for: target) { return chain }
+        guard playback.mediaDirectory != nil, !show.isPlaying else { return nil }
         // A stopped project can receive an insert before its routing is built.
         // Prepare that project's normal playback graph so the editor and Play
         // use the same processor.
         show.preparePlayback()
-        return audio.effects(for: target)
+        return playback.effects(for: target)
     }
     static func capture(show: ShowController, track: UUID?, clip: UUID? = nil, identifier: String,
                         node suppliedNode: AVAudioUnitEffect? = nil, project: UUID? = nil) {
@@ -31,7 +44,7 @@ import AVFoundation
         if let clip, FXModelLookup.clip(clip, in: show.snapshot.project) == nil { return }
         var settings = settings(show: show, track: track, clip: clip)
         guard let index = settings.externalPlugins?.firstIndex(where: { $0.id == identifier }) else { return }
-        let node = suppliedNode ?? DesktopProjectTabs.shared.audio(for: show).effects(for: clip ?? track)?.externalNode(identifier)
+        let node = suppliedNode ?? audio(for: show).effects(for: clip ?? track)?.externalNode(identifier)
         // A wrapper may exist even when its module failed to load. It has no
         // live edits to capture; keep the document's blobs for Save and Undo.
         guard let node, JarasVST3.isPluginLoaded(node, identifier: identifier) else { return }
@@ -55,7 +68,7 @@ import AVFoundation
             controllerState: settings.externalPlugins?[index].controllerState,
             araState: settings.externalPlugins?[index].araState),
             let plugin = settings.externalPlugins?[index] else { return }
-        DesktopProjectTabs.shared.audio(for: show).rememberCapturedPluginState(track: track, clip: clip, plugin: plugin, source: node)
+        audio(for: show).rememberCapturedPluginState(track: track, clip: clip, plugin: plugin, source: node)
     }
     static func captureAll(show: ShowController) {
         do { try captureAllForSaving(show: show) }
@@ -75,7 +88,9 @@ import AVFoundation
         }
         // Only open take editors can have uncaptured UI edits. Do not instantiate
         // every project's item chain merely because the user saved the project.
+        #if os(macOS)
         try ClipExternalPluginHostView.captureAllForSaving(show: show)
+        #endif
     }
     static func bindEdits(show: ShowController, track: UUID?, clip: UUID?, plugin: ExternalPlugin, node: AVAudioUnitEffect) {
         let project = show.snapshot.project.id
@@ -115,7 +130,7 @@ struct ExternalPluginEditor: View {
         if let clip, FXModelLookup.clip(clip, in: show.snapshot.project) == nil { return nil }
         return ExternalPluginState.settings(show: show, track: track, clip: clip).externalPlugins?.first { $0.effectKey == effect }
     }
-    static func nativeEditor(show: ShowController, track: UUID?, clip: UUID? = nil, effect: String) -> NSView? {
+    static func nativeEditor(show: ShowController, track: UUID?, clip: UUID? = nil, effect: String) -> JarasPluginEditorView? {
         guard let plugin = ExternalPluginState.settings(show: show, track: track, clip: clip).externalPlugins?.first(where: { $0.effectKey == effect }),
               let chain = ExternalPluginState.editingChain(show: show, target: clip ?? track), let node = chain.externalNode(plugin.id),
               let view = JarasVST3.editor(node, identifier: plugin.id) else { return nil }
@@ -169,6 +184,7 @@ struct ExternalPluginEditor: View {
             }
     }
 }
+#if os(macOS)
 /// Keeps a take's native editor attached to its own audio instance. Audio graph
 /// rebuilds detach the view first; they must not leave a native editor on an old
 /// voice, or edits would no longer reach the instance producing sound.
@@ -703,6 +719,85 @@ private final class FXChainEffectNameView: NSTextField {
             refresh(settings, preferred: selection == effect ? moved : selection)
         } else { show.reorderFX(track, effect: effect, before: target) }
         return true
+    }
+}
+#endif
+
+#if os(iOS)
+/// Hosts the Audio Unit extension's own interface in the iPad FX editor.
+private struct IpadAudioUnitView: UIViewRepresentable {
+    let editor: UIView
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
+        container.backgroundColor = .clear
+        container.clipsToBounds = true
+        editor.frame = container.bounds
+        editor.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.addSubview(editor)
+        return container
+    }
+    func updateUIView(_ container: UIView, context: Context) {
+        if editor.superview !== container {
+            editor.frame = container.bounds
+            container.addSubview(editor)
+        }
+    }
+}
+
+/// iPadOS editor for an inserted AUv3: its native view when the extension
+/// provides one, otherwise the generic parameter sliders.
+struct IpadExternalPluginEditor: View {
+    let show: ShowController
+    let track: UUID?
+    let clip: UUID?
+    let effect: String
+    @State private var native: UIView?
+    @State private var resolved = false
+    @State private var nativeSize = CGSize(width: 720, height: 480)
+    @State private var project: UUID?
+    private var plugin: ExternalPlugin? {
+        ExternalPluginState.settings(show: show, track: track, clip: clip).externalPlugins?.first { $0.effectKey == effect }
+    }
+    var body: some View {
+        Group {
+            if let native {
+                IpadAudioUnitView(editor: native)
+                    .frame(minWidth: 320, idealWidth: nativeSize.width, maxWidth: .infinity,
+                           minHeight: 220, idealHeight: nativeSize.height, maxHeight: .infinity)
+                    .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            } else if resolved {
+                if let plugin, !plugin.isAudioUnit {
+                    Text("VST3 plugins are available on desktop.")
+                        .foregroundStyle(JarasTheme.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ExternalPluginEditor(show: show, track: track, clip: clip, effect: effect)
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .onAppear {
+            guard !resolved else { return }
+            project = show.snapshot.project.id
+            if let plugin, plugin.isAudioUnit {
+                native = ExternalPluginEditor.nativeEditor(show: show, track: track, clip: clip, effect: effect)
+            }
+            if let native, native.intrinsicContentSize.width > 0 { nativeSize = native.intrinsicContentSize }
+            resolved = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("CatLivePluginEditorSizeChanged"))) { notice in
+            guard let view = notice.object as? UIView, view === native else { return }
+            let size = view.intrinsicContentSize
+            if size.width > 0, size.height > 0 { nativeSize = size }
+        }
+        .onDisappear {
+            defer { native = nil; resolved = false }
+            guard native != nil, let plugin, show.snapshot.project.id == project,
+                  let node = ExternalPluginState.editingChain(show: show, target: clip ?? track)?.externalNode(plugin.id) else { return }
+            ExternalPluginState.capture(show: show, track: track, clip: clip, identifier: plugin.id, node: node, project: project)
+            ExternalPluginState.clearEdits(node: node, identifier: plugin.id)
+        }
     }
 }
 #endif

@@ -1,5 +1,5 @@
 #import "JarasVST3.h"
-#if TARGET_OS_OSX
+#if TARGET_OS_OSX || TARGET_OS_IOS
 #import <CoreAudioKit/AUViewController.h>
 #import <AudioToolbox/AudioToolbox.h>
 #include "CatMIDISequenceBridge.h"
@@ -293,6 +293,53 @@ struct MIDIPerformance {
     MIDIPerformance(){for(auto &channel:controllers)for(auto &value:channel)value=-1;}
 };
 #include "JarasHostedAudioUnit.inc"
+
+// AUv2 units load synchronously in process. AUv3 units (app extensions such as
+// Bronze Keys) require asynchronous, out-of-process instantiation: wait for it
+// here, keeping the main run loop alive so the extension can finish launching.
+static AVAudioUnit *instantiateHostedAudioUnit(AudioComponentDescription description, bool instrument) {
+    const auto component = AudioComponentFindNext(nullptr, &description);
+    if (!component) throw std::runtime_error("This Audio Unit is not installed.");
+    AudioComponentDescription installed{};
+    AudioComponentGetDescription(component, &installed);
+    AudioComponentFlags asynchronous = kAudioComponentFlag_RequiresAsyncInstantiation;
+#if TARGET_OS_IOS
+    // iPadOS always runs third-party v3 units in their extension process.
+    asynchronous |= kAudioComponentFlag_IsV3AudioUnit;
+#endif
+    if (!(installed.componentFlags & asynchronous)) {
+        @try {
+            return instrument ? [[AVAudioUnitMIDIInstrument alloc] initWithAudioComponentDescription:description]
+                              : [[AVAudioUnitEffect alloc] initWithAudioComponentDescription:description];
+        } @catch (NSException *error) {
+            throw std::runtime_error(error.reason.UTF8String ?: "Audio Unit is unavailable.");
+        }
+    }
+    struct Result { AVAudioUnit *unit = nil; NSString *message = nil; std::atomic<bool> done{false}; };
+    auto result = std::make_shared<Result>();
+    dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+    [AVAudioUnit instantiateWithComponentDescription:description
+                                             options:kAudioComponentInstantiation_LoadOutOfProcess
+                                   completionHandler:^(AVAudioUnit *unit, NSError *error) {
+        result->unit = unit;
+        result->message = error.localizedDescription;
+        result->done.store(true, std::memory_order_release);
+        dispatch_semaphore_signal(finished);
+    }];
+    constexpr double timeoutSeconds = 20;
+    if (NSThread.isMainThread) {
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeoutSeconds];
+        while (!result->done.load(std::memory_order_acquire) && deadline.timeIntervalSinceNow > 0)
+            [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    } else {
+        dispatch_semaphore_wait(finished, dispatch_time(DISPATCH_TIME_NOW, int64_t(timeoutSeconds * NSEC_PER_SEC)));
+    }
+    if (!result->done.load(std::memory_order_acquire))
+        throw std::runtime_error("The Audio Unit took too long to open.");
+    if (!result->unit)
+        throw std::runtime_error(result->message.UTF8String ?: "Audio Unit is unavailable.");
+    return result->unit;
+}
 #include "JarasARAHost.inc"
 class Instance final: public IComponentHandler, public IComponentHandler2 {
 public:
@@ -357,15 +404,7 @@ public:
         retainedARAState = appliedARAState = spec[@"araState"];
         if ([spec[@"classID"] hasPrefix:@"AU-"]) {
             const auto description = hostedAudioUnitDescription(spec[@"classID"]);
-            const auto component = AudioComponentFindNext(nullptr, &description);
-            if (!component) throw std::runtime_error("This Audio Unit is not installed.");
-            AVAudioUnit *node = nil;
-            @try {
-                node = instrument ? [[AVAudioUnitMIDIInstrument alloc] initWithAudioComponentDescription:description]
-                                  : [[AVAudioUnitEffect alloc] initWithAudioComponentDescription:description];
-            } @catch (NSException *error) {
-                throw std::runtime_error(error.reason.UTF8String ?: "Audio Unit is unavailable.");
-            }
+            AVAudioUnit *node = instantiateHostedAudioUnit(description, instrument);
             ara = araHost::bind(node.audioUnit, araTimeline, appliedARAState);
             if (!ara && [araTimeline[@"itemScoped"] boolValue])
                 throw std::runtime_error("This Audio Unit does not provide an ARA2 item editor.");
@@ -642,6 +681,7 @@ struct Kernel {
     }
     std::shared_ptr<Instance> find(NSString *id){if(current)for(auto &i:current->instances)if([i->identifier isEqualToString:id])return i;return nullptr;}
 };
+#if TARGET_OS_OSX
 class Frame final: public IPlugFrame {
     __weak NSView *owner;
     bool resizing = false;
@@ -666,6 +706,7 @@ public:
         return kResultOk;
     }
 };
+#endif
 NSError *failure(const std::exception &e){return [NSError errorWithDomain:@"JarasVST3" code:1 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithUTF8String:e.what()]}];}
 }
 @interface JarasVSTAudioUnit: AUAudioUnit {
@@ -679,6 +720,7 @@ NSError *failure(const std::exception &e){return [NSError errorWithDomain:@"Jara
 - (NSTimeInterval)latency {return kernel.latency();}
 - (AUInternalRenderBlock)internalRenderBlock {Kernel *state=&kernel;return ^AUAudioUnitStatus(AudioUnitRenderActionFlags *flags,const AudioTimeStamp *t,AVAudioFrameCount n,NSInteger bus,AudioBufferList *out,const AURenderEvent *events,AURenderPullInputBlock pull){if(!pull)return kAudioUnitErr_NoConnection;auto result=pull(flags,t,n,0,out);if(result==noErr)state->process(out,n,t);if(state->published.load())*flags&=~kAudioUnitRenderAction_OutputIsSilence;return result;};}
 @end
+#if TARGET_OS_OSX
 @interface JarasVSTEditorView: NSView {
 @public
     std::shared_ptr<Instance> instance;
@@ -846,6 +888,96 @@ static NSHashTable<JarasAudioUnitEditorView *> *audioUnitEditors() {
 }
 - (void)dealloc { [self stopObserving]; }
 @end
+#else
+// iPadOS: an Audio Unit v3 extension supplies a UIViewController. The view
+// keeps that controller alive and reports its preferred size to SwiftUI.
+@interface JarasAudioUnitEditorView : UIView {
+@public
+    std::shared_ptr<Instance> instance;
+}
+- (void)bindInstance:(std::shared_ptr<Instance>)replacement;
+@end
+static NSHashTable<JarasAudioUnitEditorView *> *audioUnitEditors() {
+    static NSHashTable<JarasAudioUnitEditorView *> *views = [NSHashTable weakObjectsHashTable];
+    return views;
+}
+@implementation JarasAudioUnitEditorView {
+    UIViewController *_editor;
+    CGSize _preferredSize;
+    AUParameterObserverToken _observer;
+    NSTimer *_editTimer;
+}
+- (CGSize)intrinsicContentSize { return _preferredSize; }
+- (void)resizeEditor:(CGSize)size {
+    if (!std::isfinite(size.width) || !std::isfinite(size.height)
+        || size.width <= 0 || size.height <= 0 || CGSizeEqualToSize(size, _preferredSize)) return;
+    _preferredSize = size;
+    [self invalidateIntrinsicContentSize];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"CatLivePluginEditorSizeChanged" object:self];
+}
+- (UIViewController *)owningController {
+    for (UIResponder *responder = self.nextResponder; responder; responder = responder.nextResponder)
+        if ([responder isKindOfClass:UIViewController.class]) return (UIViewController *)responder;
+    return nil;
+}
+- (void)adoptEditor {
+    if (!_editor) return;
+    UIViewController *owner = self.window ? [self owningController] : nil;
+    if (_editor.parentViewController != owner) {
+        if (_editor.parentViewController) { [_editor willMoveToParentViewController:nil]; [_editor removeFromParentViewController]; }
+        if (owner) { [owner addChildViewController:_editor]; [_editor didMoveToParentViewController:owner]; }
+    }
+}
+- (void)didMoveToWindow { [super didMoveToWindow]; [self adoptEditor]; }
+- (void)layoutSubviews { [super layoutSubviews]; _editor.view.frame = self.bounds; }
+- (void)stopObserving {
+    [_editTimer invalidate];
+    _editTimer = nil;
+    if (_observer) {
+        [instance->audioUnit->tree removeParameterObserver:_observer];
+        _observer = nullptr;
+    }
+}
+- (void)removeEditor {
+    if (!_editor) return;
+    [_editor willMoveToParentViewController:nil];
+    [_editor.view removeFromSuperview];
+    [_editor removeFromParentViewController];
+    _editor = nil;
+}
+- (void)bindInstance:(std::shared_ptr<Instance>)replacement {
+    [self stopObserving];
+    [self removeEditor];
+    instance = replacement;
+    __weak JarasAudioUnitEditorView *weakView = self;
+    [replacement->audioUnit->unit requestViewControllerWithCompletionHandler:^(UIViewController *editor) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            JarasAudioUnitEditorView *view = weakView;
+            if (!view || view->instance != replacement || !editor) return;
+            CGSize size = editor.preferredContentSize;
+            if (size.width <= 0 || size.height <= 0) size = editor.view.frame.size;
+            if (size.width <= 0 || size.height <= 0) size = CGSizeMake(720, 480);
+            view->_editor = editor;
+            editor.view.frame = view.bounds;
+            editor.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            [view addSubview:editor.view];
+            [view adoptEditor];
+            [view resizeEditor:size];
+        });
+    }];
+    auto edited = std::make_shared<std::atomic<bool>>(false);
+    _observer = [replacement->audioUnit->tree tokenByAddingParameterObserver:^(AUParameterAddress address, AUValue value) {
+        edited->store(true, std::memory_order_relaxed);
+    }];
+    _editTimer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
+        auto view = weakView;
+        if (view && edited->exchange(false)) view->instance->notifyEdit();
+        if (!view) [timer invalidate];
+    }];
+}
+- (void)dealloc { [self stopObserving]; [self removeEditor]; }
+@end
+#endif
 
 static void replaceNativeEditors(std::shared_ptr<Instance> previous,std::shared_ptr<Instance> replacement){
     if(!previous->hasNativeEditor.load())return;
@@ -857,9 +989,11 @@ static void replaceNativeEditors(std::shared_ptr<Instance> previous,std::shared_
             }
             return;
         }
+#if TARGET_OS_OSX
         for(JarasVSTEditorView *view in nativeEditors().allObjects)if(view->instance==previous){
             replacement->hasNativeEditor=true;[view replaceInstance:replacement];
         }
+#endif
     };
     if(NSThread.isMainThread)rebind();else dispatch_async(dispatch_get_main_queue(),rebind);
 }
@@ -873,8 +1007,8 @@ static void replaceNativeEditors(std::shared_ptr<Instance> previous,std::shared_
         for (AVAudioUnitComponent *unit in [manager componentsMatchingDescription:query]) {
             const auto d = unit.audioComponentDescription;
             if (d.componentManufacturer == 'Jara') continue;
-            // The synchronous graph builder can prepare ordinary AUv2 units.
-            if (d.componentFlags & kAudioComponentFlag_RequiresAsyncInstantiation) continue;
+            // AUv3 units (async instantiation) are created out of process by
+            // instantiateHostedAudioUnit; the graph builder waits for them.
             NSString *identity = [NSString stringWithFormat:@"AU-%08X-%08X-%08X",
                                   d.componentType, d.componentSubType, d.componentManufacturer];
             NSString *category = type == kAudioUnitType_MusicDevice ? @"Instrument|Audio Units" : @"Fx|Audio Units";
@@ -1056,16 +1190,19 @@ static void replaceNativeEditors(std::shared_ptr<Instance> previous,std::shared_
         return;
     }
     auto i=((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel.find(id);if(i&&i->controller){value=std::clamp(value,0.,1.);i->controller->setParamNormalized(param,value);i->queueParameter(param,value);}}
-+ (NSView *)editor:(AVAudioUnitEffect *)node identifier:(NSString *)identifier {
++ (JarasPluginEditorView *)editor:(AVAudioUnitEffect *)node identifier:(NSString *)identifier {
     auto instance = ((JarasVSTAudioUnit *)node.AUAudioUnit)->kernel.find(identifier);
     if (instance && instance->audioUnit) {
         if (!instance->audioUnit->unit.providesUserInterface) return nil;
-        auto view = [[JarasAudioUnitEditorView alloc] initWithFrame:NSMakeRect(0, 0, 720, 520)];
+        auto view = [[JarasAudioUnitEditorView alloc] initWithFrame:CGRectMake(0, 0, 720, 520)];
         [view bindInstance:instance];
         instance->hasNativeEditor = true;
         [audioUnitEditors() addObject:view];
         return view;
     }
+#if TARGET_OS_IOS
+    return nil;
+#else
     if (!instance || !instance->controller) return nil;
     auto plugin = instance->controller->createView(ViewType::kEditor);
     if (!plugin) return nil;
@@ -1078,8 +1215,10 @@ static void replaceNativeEditors(std::shared_ptr<Instance> previous,std::shared_
     plugin->setFrame(view->frame.get());
     instance->hasNativeEditor=true;[nativeEditors() addObject:view];
     return view;
+#endif
 }
 @end
+#if TARGET_OS_OSX
 // Scan in an isolated process before SwiftUI, login or an audio device exists.
 static void scanEntry(){@autoreleasepool{
     auto args=NSProcessInfo.processInfo.arguments;
@@ -1110,4 +1249,5 @@ static void scanEntry(){@autoreleasepool{
 // opening any audio device.
 struct IsolatedVST3Entry { IsolatedVST3Entry() { scanEntry(); } };
 static IsolatedVST3Entry isolatedVST3Entry;
+#endif
 #endif

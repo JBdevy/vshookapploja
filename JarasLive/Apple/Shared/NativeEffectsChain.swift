@@ -211,9 +211,7 @@ final class NativeEffectsChain {
                                    mix: Float(parameters.mix / 100), response: response)
     }
     var hasClockedEffects: Bool {
-        #if os(macOS)
         if !externalNodes.isEmpty { return true }
-        #endif
         return creativeNodes.keys.contains { settings?.kind(of: $0) == NativeCreativeEffect.divisionGate.rawValue }
     }
     private var gateNodes: [AVAudioUnitEffect] {
@@ -366,8 +364,16 @@ final class NativeEffectsChain {
         guard let node = stemSeparatorNode else { return false }
         return JarasStemSeparator.status(node)["workerRunning"] as? Bool == true
     }
-    #if os(macOS)
     private(set) var externalNodes: [String: AVAudioUnitEffect] = [:]
+    /// iPadOS hosts Audio Unit v3 extensions only. A VST3 saved by CatLive for
+    /// Mac stays in the document and passes audio through on iPad.
+    static func hostable(_ plugin: ExternalPlugin) -> Bool {
+        #if os(iOS)
+        return plugin.isAudioUnit
+        #else
+        return true
+        #endif
+    }
     var externalError: Error?
     private var failedExternalPlugins: [String: (ExternalPlugin, Error)] = [:]
     private var instrumentMIDIInput = false
@@ -390,7 +396,6 @@ final class NativeEffectsChain {
         araPlaybackAllowed = allowed
         for node in externalNodes.values { JarasVST3.araPlayback(node, allowed: allowed) }
     }
-    #endif
     private var externalTempoSections: [TimelineTempoSection]?
     private var externalTempoPoints: [[String: NSNumber]] = []
     func externalTimeline(_ sections: [TimelineTempoSection]) {
@@ -399,19 +404,15 @@ final class NativeEffectsChain {
         externalTempoPoints = sections.map { ["seconds": NSNumber(value: $0.start), "bpm": NSNumber(value: $0.bpm),
             "beats": NSNumber(value: $0.beats), "unit": NSNumber(value: $0.unit), "bpmSlope": NSNumber(value: $0.bpmSlope)] }
         for node in gateNodes { JarasCreativeEffects.setTempoMap(node, points: externalTempoPoints) }
-        #if os(macOS)
         for node in externalNodes.values { JarasVST3.setTempoMap(node, points: externalTempoPoints) }
-        #endif
     }
     func externalTimelineTransport(position: Double, clock: Double, playing: Bool, loopStart: Double, loopEnd: Double) {
         for node in gateNodes {
             JarasCreativeEffects.transport(node, position: position, clock: clock, playing: playing, loopStart: loopStart, loopEnd: loopEnd, tempo: 120)
         }
-        #if os(macOS)
         for node in externalNodes.values {
             JarasVST3.transportClock(node, position: position, clock: clock, playing: playing, loopStart: loopStart, loopEnd: loopEnd)
         }
-        #endif
     }
 
     func offlineCreativeTransport(position: Double, tempo: Double, playing: Bool) {
@@ -420,7 +421,6 @@ final class NativeEffectsChain {
         }
     }
 
-    #if os(macOS)
     func enableInstrumentMIDI(_ enabled: Bool) {
         instrumentMIDIInput = enabled
         for node in externalNodes.values { JarasVST3.instrumentMIDIInput(node, enabled: enabled) }
@@ -490,7 +490,6 @@ final class NativeEffectsChain {
     func externalTransport(position: Double, tempo: Double, beats: Int32, unit: Int32, playing: Bool) {
         for node in externalNodes.values { JarasVST3.transport(node, position: position, tempo: tempo, beats: beats, unit: unit, playing: playing) }
     }
-    #endif
     private var nodes: [AVAudioUnit] {
         var result: [AVAudioUnit] = [equalizer]
         if equalizer !== compressor { result.append(compressor) }
@@ -503,9 +502,7 @@ final class NativeEffectsChain {
         for node in creativeNodes.values { result.append(node) }
         for node in channelDelays.values { result.append(node) }
         if let stemSeparatorNode { result.append(stemSeparatorNode) }
-        #if os(macOS)
         for node in externalNodes.values { result.append(node) }
-        #endif
         return result
     }
     var output: AVAudioNode { outputDestination ?? outputMix }
@@ -559,11 +556,7 @@ final class NativeEffectsChain {
                 switch settings.kind(of: key) {
                 case "Compressor", "Limiter", "Soft Clipper": return true
                 default:
-                    #if os(macOS)
                     return settings.externalPlugins?.contains(where: { $0.effectKey == key }) == true
-                    #else
-                    return false
-                    #endif
                 }
             }
         }
@@ -670,11 +663,7 @@ final class NativeEffectsChain {
             case "Arpeggiator", NativeFXSettings.stemSeparator:
                 return nil
             default:
-                #if os(macOS)
                 return next.externalPlugins?.first(where: { $0.effectKey == key }).flatMap { externalNodes[$0.id] }
-                #else
-                return nil
-                #endif
             }
         }
         var ordered: [AVAudioNode] = []
@@ -737,9 +726,7 @@ final class NativeEffectsChain {
         preparedEffects = ["EQ"]
         creativeNodes.removeAll(); channelDelays.removeAll(); externalTempoSections = nil; externalTempoPoints = []
         instrumentMix = nil
-        #if os(macOS)
         externalNodes.removeAll(); failedExternalPlugins.removeAll()
-        #endif
         stemSeparatorNode = nil; stemSeparatorStarted = false; stemSeparatorError = nil
         trigger = nil; gate = nil; triggerSamplePaths.removeAll(); sampleErrors.removeAll()
     }
@@ -774,28 +761,19 @@ final class NativeEffectsChain {
         var next = incoming
         next.pinARAEffects()
         let rate = max(8000, format?.sampleRate ?? equalizer.outputFormat(forBus: 0).sampleRate)
-        #if os(macOS)
-        let retained = Set((next.externalPlugins ?? []).filter { next.inserted.contains($0.effectKey) }.map(\.id))
+        let retained = Set((next.externalPlugins ?? []).filter { next.inserted.contains($0.effectKey) && Self.hostable($0) }.map(\.id))
         let araTimelineChanged = araTimeline !== appliedARATimeline
         guard next != self.settings || rate != sampleRate || araTimelineChanged ||
                 Set(externalNodes.keys).union(failedExternalPlugins.keys) != retained else { return }
-        #else
-        guard next != self.settings || rate != sampleRate else { return }
-        #endif
         if let previous = settings, rate == sampleRate {
-            #if os(macOS)
             if !araTimelineChanged && Set(externalNodes.keys).union(failedExternalPlugins.keys) == retained,
                applyEQBandChanges(next, from: previous, rate: rate) { return }
-            #else
-            if applyEQBandChanges(next, from: previous, rate: rate) { return }
-            #endif
         }
         configureDrums(next, rate: rate)
         configureCatSynths(next, rate: rate)
         configureStemSeparator(next)
-        #if os(macOS)
         failedExternalPlugins = failedExternalPlugins.filter { retained.contains($0.key) }
-        for plugin in next.externalPlugins ?? [] where next.inserted.contains(plugin.effectKey) {
+        for plugin in next.externalPlugins ?? [] where next.inserted.contains(plugin.effectKey) && Self.hostable(plugin) {
             let failed = failedExternalPlugins[plugin.id]
             let itemScoped = araTimeline?["itemScoped"] as? Bool == true
             let first = itemScoped ? plugin.usesARA : next.inserted.first == plugin.effectKey
@@ -816,7 +794,6 @@ final class NativeEffectsChain {
         }
         appliedARATimeline = araTimeline
         externalError = (next.externalPlugins ?? []).compactMap { failedExternalPlugins[$0.id]?.1 }.first
-        #endif
         if next.inserted.contains("Pitch"), pitch == nil {
             let node = JarasPitchFormant.makeNode()
             pitch = node; engine?.attach(node)
@@ -870,11 +847,9 @@ final class NativeEffectsChain {
             if let alternate = channelDelays.removeValue(forKey: key) { engine?.detach(alternate) }
             triggerSamplePaths[key] = nil; sampleErrors[key] = nil
         }
-        #if os(macOS)
         for identifier in Set(externalNodes.keys).subtracting(retained) {
             if let node = externalNodes.removeValue(forKey: identifier) { engine?.detach(node) }
         }
-        #endif
         let previous = self.settings
         let rateChanged = rate != sampleRate
         self.settings = next; sampleRate = rate
@@ -1054,13 +1029,11 @@ final class NativeEffectsChain {
                 result = max(result, enabled ? creativeNodes[key].map { Double(JarasCreativeEffects.gainReduction($0)) } ?? 0 : 0)
             default: break
             }
-            #if os(macOS)
             if let plugin = settings.externalPlugins?.first(where: { $0.effectKey == key }),
                     let node = externalNodes[plugin.id] {
                 let db = Double(JarasVST3.gainReduction(node, identifier: plugin.id))
                 if db >= 0 { result = max(result, silent ? 0 : db) }
             }
-            #endif
         }
         return result >= 0 ? result : nil
     }
@@ -1107,9 +1080,7 @@ final class RecordingInputProcessor {
         chain.attach(to: engine, input: source, format: stereo,
                      destinations: [AVAudioConnectionPoint(node: engine.mainMixerNode, bus: 0)])
         chain.apply(settings)
-        #if os(macOS)
         if let error = chain.externalError { throw error }
-        #endif
         engine.prepare(); try engine.start()
         latency = max(0, Int(((source.latency + source.outputPresentationLatency) * format.sampleRate).rounded()))
     }
@@ -1118,9 +1089,7 @@ final class RecordingInputProcessor {
     func update(_ settings: NativeFXSettings) throws {
         guard self.settings != settings else { return }
         chain.apply(settings); self.settings = settings
-        #if os(macOS)
         if let error = chain.externalError { throw error }
-        #endif
         latency = max(0, Int(((source.latency + source.outputPresentationLatency) * output.format.sampleRate).rounded()))
     }
     func process(_ buffer: AVAudioPCMBuffer) throws {
@@ -1129,9 +1098,7 @@ final class RecordingInputProcessor {
         for channel in 0..<2 {
             feed.buffer.floatChannelData![channel].update(from: buffer.floatChannelData![min(channel, Int(buffer.format.channelCount) - 1)], count: count)
         }
-        #if os(macOS)
         chain.externalTransport(position: position, tempo: 120, beats: 4, unit: 4, playing: true)
-        #endif
         chain.offlineCreativeTransport(position: position, tempo: 120, playing: true)
         let status = try engine.renderOffline(buffer.frameLength, to: output)
         guard status == .success, output.frameLength == buffer.frameLength else {

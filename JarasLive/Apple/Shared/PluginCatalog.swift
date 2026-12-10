@@ -1,9 +1,11 @@
 #if os(macOS)
 import AppKit
+#endif
 import CryptoKit
 import Combine
 import Darwin
 import SwiftUI
+import AVFoundation
 struct RecognizedPlugin: Codable, Identifiable, Sendable {
     let classID: String, name: String, path: String, vendor: String, category: String
     var supportsARA: Bool? = nil
@@ -78,7 +80,17 @@ struct PluginScanRecord: Codable, Sendable {
         scanCache = defaults.data(forKey: "jaras.plugins.scanCache").flatMap { try? JSONDecoder().decode([String: PluginScanRecord].self, from: $0) } ?? [:]
         paths = defaults.stringArray(forKey: "jaras.plugins.paths") ?? ["/Library/Audio/Plug-Ins/VST3", NSHomeDirectory() + "/Library/Audio/Plug-Ins/VST3"]
         plugins = defaults.data(forKey: "jaras.plugins.catalog").flatMap { try? JSONDecoder().decode([RecognizedPlugin].self, from: $0) } ?? []
+        #if os(iOS)
+        // Listing Audio Unit extensions is a quick system query. Refresh it at
+        // launch and whenever an app installs or removes an extension.
+        registrations = NotificationCenter.default.publisher(for: AVAudioUnitComponentManager.registrationsChangedNotification)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.scan() }
+        DispatchQueue.main.async { [weak self] in self?.scan() }
+        #endif
     }
+    #if os(iOS)
+    private var registrations: AnyCancellable?
+    #endif
     func isFavorite(_ plugin: RecognizedPlugin) -> Bool { favorites.contains(plugin.id) }
     func toggleFavorite(_ plugin: RecognizedPlugin) {
         if !favorites.insert(plugin.id).inserted { favorites.remove(plugin.id) }
@@ -95,12 +107,14 @@ struct PluginScanRecord: Codable, Sendable {
     }
     private func saveScanCache() { defaults.set(try? JSONEncoder().encode(scanCache), forKey: "jaras.plugins.scanCache") }
     func cancelScan() { scanTask?.cancel() }
+    #if os(macOS)
     func addPath() {
         guard !scanning else { return }
         let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true
         guard panel.runModal() == .OK, let path = panel.url?.standardizedFileURL.path, !paths.contains(path) else { return }
         paths.append(path); savePaths(); scan()
     }
+    #endif
     func removePath(_ path: String) { paths.removeAll { $0 == path }; savePaths(); plugins.removeAll { $0.path.hasPrefix(path + "/") }; saveCatalog() }
     private func savePaths() { defaults.set(paths, forKey: "jaras.plugins.paths") }
     private func saveCatalog() { defaults.set(try? JSONEncoder().encode(plugins), forKey: "jaras.plugins.catalog") }
@@ -124,6 +138,7 @@ struct PluginScanRecord: Codable, Sendable {
                           let category = item["category"] as? String else { return nil }
                     return RecognizedPlugin(classID: id, name: name, path: path, vendor: vendor, category: category)
                 }
+                #if os(macOS)
                 let fm = FileManager.default
                 for path in paths where !Task.isCancelled {
                     let root = URL(fileURLWithPath: path).standardizedFileURL
@@ -209,6 +224,12 @@ struct PluginScanRecord: Codable, Sendable {
                         self.scanProgress = Double(index + 1) / Double(candidates.count)
                     }
                 }
+                #else
+                // iPadOS lists the Audio Unit extensions registered by installed apps.
+                _ = (paths, cache, previousPlugins, timeout, executable, retryFailed)
+                let listed = found.count
+                await MainActor.run { self.totalPlugins = listed; self.completedPlugins = listed; self.scanProgress = 1 }
+                #endif
                 return (found.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }, errors, Task.isCancelled)
         }
         scanTask = worker
@@ -222,6 +243,7 @@ struct PluginScanRecord: Codable, Sendable {
 }
 /// One import owns this session on its detached worker. Third-party code is
 /// opened in a disposable process, never on the UI or live audio thread.
+#if os(macOS)
 final class ReaperVST3ImportSession: @unchecked Sendable {
     private let executable: URL
     private var catalog: [RecognizedPlugin]
@@ -328,6 +350,8 @@ final class ReaperVST3ImportSession: @unchecked Sendable {
     }
 }
 
+#endif
+
 struct ExternalPluginBrowser: View {
     @Binding var selected: String?
     let allowsInstruments: Bool
@@ -426,6 +450,7 @@ struct PluginScanProgress: View {
     }
 }
 
+#if os(macOS)
 struct PluginSettings: View {
     @ObservedObject private var catalog = PluginCatalog.shared
     var body: some View {
@@ -507,5 +532,31 @@ struct ExternalPluginBrowserPresenter: NSViewRepresentable {
     }
 }
 private extension CGRect { var center: CGPoint { CGPoint(x: midX, y: midY) } }
-
+#else
+/// iPadOS loads Audio Unit v3 extensions installed from the App Store.
+struct PluginSettings: View {
+    @ObservedObject private var catalog = PluginCatalog.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Audio Units").font(.jarasHeadline)
+            Text("Plugins installed as Audio Unit (AUv3) apps appear here and in the mixer insert menus.")
+                .font(.jarasCaption).foregroundStyle(JarasTheme.secondary)
+            HStack {
+                Button(catalog.scanning ? "Scanning plugins…" : "Scan plugins") { catalog.scan() }.disabled(catalog.scanning)
+                if catalog.scanning { ProgressView().controlSize(.small) }
+            }
+            ForEach(catalog.plugins) { plugin in
+                HStack {
+                    Text(verbatim: plugin.name).lineLimit(1)
+                    Spacer()
+                    Text(verbatim: plugin.vendor).font(.jarasCaption).foregroundStyle(JarasTheme.secondary).lineLimit(1)
+                    Text(verbatim: plugin.isInstrument ? "Instrument" : "FX").font(.jarasCaption).foregroundStyle(JarasTheme.secondary)
+                }.padding(.vertical, 2)
+            }
+            if catalog.plugins.isEmpty && !catalog.scanning {
+                Text("No plugins found").foregroundStyle(JarasTheme.secondary)
+            }
+        }.onAppear { if catalog.plugins.isEmpty && !catalog.scanning { catalog.scan() } }
+    }
+}
 #endif
