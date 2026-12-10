@@ -513,8 +513,9 @@ jobs:
       run:
         working-directory: Hook Keys
     env:
-      ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-      ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      # Creating Mac profiles and the installer certificate requires an Admin key.
+      ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_ADMIN_KEY_ID || secrets.APP_STORE_CONNECT_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ADMIN_ISSUER_ID || secrets.APP_STORE_CONNECT_ISSUER_ID }}
       IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
     steps:
       - uses: actions/checkout@v4
@@ -567,7 +568,7 @@ jobs:
         env:
           IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
           IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
-          ASC_API_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_ADMIN_API_KEY_P8_BASE64 || secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
         run: |
           set -euo pipefail
           umask 077
