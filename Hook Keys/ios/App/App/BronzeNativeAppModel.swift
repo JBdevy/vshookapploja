@@ -1477,7 +1477,7 @@ final class BronzeNativeAppModel: ObservableObject {
         guard selectedLoop?.id != loop.id || selectedLoop?.mediaKey != loop.mediaKey ||
               selectedLoop?.playlistID != loop.playlistID || selectedLoop?.isLoop != loop.isLoop else { return }
         let mediaURL = loop.mediaKey.flatMap { try? BronzeUserMediaStore(session: BronzeSessionStore.applicationStore()).url($0) }
-        guard let url = mediaURL ?? Bundle.bronzeResources.url(forResource: loop.fileName, withExtension: "mp3",
+        guard let url = mediaURL ?? Bundle.main.url(forResource: loop.fileName, withExtension: "mp3",
                                         subdirectory: "loops") else {
             controlError = "O arquivo de \(loop.name) não foi encontrado no app."
             return
@@ -2159,7 +2159,7 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     private func loadBundledEffects() {
-        let urls = Bundle.bronzeResources.urls(
+        let urls = Bundle.main.urls(
             forResourcesWithExtension: "mp3",
             subdirectory: "fx-1"
         )?.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending } ?? []

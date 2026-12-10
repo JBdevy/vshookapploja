@@ -231,7 +231,7 @@ final class BronzeNativeAccount: ObservableObject {
         catalogBusy = true
         defer { catalogBusy = false }
         do {
-            guard let file = Bundle.bronzeResources.url(forResource: "InstrumentCatalog", withExtension: "json") else { throw BronzeNativeCatalog.Invalid.payload }
+            guard let file = Bundle.main.url(forResource: "InstrumentCatalog", withExtension: "json") else { throw BronzeNativeCatalog.Invalid.payload }
             let catalog = try await Task.detached(priority: .userInitiated) {
                 try BronzeNativeCatalog.parse(Data(contentsOf: file))
             }.value

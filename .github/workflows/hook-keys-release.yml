@@ -1,4 +1,4 @@
-name: Bronze Keys - APK, AAB e IPA
+name: Bronze Keys - APK, AAB, IPA e Mac
 
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ on:
       platform:
         description: "Plataforma a compilar"
         type: choice
-        options: [all, ios, android]
+        options: [all, ios, android, mac]
         default: all
       publish_release:
         description: "Publicar APK, AAB e IPA na Release do GitHub"
@@ -90,7 +90,7 @@ jobs:
           echo "release_name=$RELEASE_NAME" >> "$GITHUB_OUTPUT"
 
   android:
-    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'ios'
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'android'
     name: Gerar APK e AAB do Bronze Keys
     needs: metadata
     runs-on: ubuntu-latest
@@ -245,7 +245,7 @@ jobs:
             Hook Keys/build/release/Bronze Keys.aab
 
   ios:
-    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'android'
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'ios'
     name: Gerar IPA do Bronze Keys
     needs: metadata
     runs-on: xcode-27
@@ -503,6 +503,222 @@ jobs:
           name: Bronze-Keys-iOS
           if-no-files-found: error
           path: Hook Keys/build/release/Bronze Keys.ipa
+
+  mac:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'mac'
+    name: Enviar versao Mac para a App Store
+    needs: metadata
+    runs-on: xcode-27
+    defaults:
+      run:
+        working-directory: Hook Keys
+    env:
+      ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Hook Keys/package-lock.json
+
+      - name: Preparar projeto nativo e versao
+        id: mac-sdk
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          echo "version=$(xcrun --sdk macosx --show-sdk-version)" >> "$GITHUB_OUTPUT"
+          npm ci
+          npm run native:sync:ios
+          node scripts/set-native-version.mjs \
+            --platform ios \
+            --version-name '${{ needs.metadata.outputs.version_name }}' \
+            --build-number '${{ needs.metadata.outputs.build_number }}'
+
+      - name: Restaurar Skia Apple com Mac Catalyst
+        id: skia-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            Hook Keys/ios/App/Vendor/Skia.xcframework
+            Hook Keys/ios/Skia.generated.xcconfig
+          key: skia-catalyst-${{ runner.os }}-${{ runner.arch }}-${{ steps.mac-sdk.outputs.version }}-${{ hashFiles('Hook Keys/scripts/skia-apple.revision', 'Hook Keys/scripts/build-skia-apple.sh', 'Hook Keys/scripts/skia-apple-arm64.patch') }}
+
+      - name: Compilar Skia com Mac Catalyst
+        if: steps.skia-cache.outputs.cache-hit != 'true'
+        run: bash scripts/build-skia-apple.sh
+
+      - name: Conferir Skia do Mac Catalyst
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s ios/Skia.generated.xcconfig
+          grep -q 'BRONZE_KEYS_REQUIRE_SKIA=1' ios/Skia.generated.xcconfig
+          test -s ios/App/Vendor/Skia.xcframework/ios-arm64_x86_64-maccatalyst/libskia-catalyst.a
+
+      - name: Preparar assinatura da Mac App Store
+        shell: bash
+        env:
+          IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
+          IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in IOS_TEAM_ID IOS_CERT_P12_BASE64 IOS_CERT_PASSWORD ASC_KEY_ID ASC_ISSUER_ID ASC_API_KEY_P8_BASE64; do
+            [[ -n "${!name:-}" ]] || { echo "Secret ausente: $name"; exit 1; }
+          done
+          [[ "$ASC_KEY_ID" =~ ^[A-Z0-9]+$ ]]
+          KEY_DIR="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$KEY_DIR"
+          export ASC_KEY_PATH="$KEY_DIR/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s' "$ASC_API_KEY_P8_BASE64" | tr -d '\r\n\t ' | base64 --decode > "$ASC_KEY_PATH"
+          echo "ASC_KEY_PATH=$ASC_KEY_PATH" >> "$GITHUB_ENV"
+
+          KEYCHAIN="$RUNNER_TEMP/bronze-mac-signing.keychain-db"
+          PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$PASSWORD"
+          echo "MAC_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          printf '%s' "$IOS_CERT_P12_BASE64" | tr -d '\r\n\t ' | base64 --decode > "$RUNNER_TEMP/bronze-distribution.p12"
+          security create-keychain -p "$PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/bronze-distribution.p12" -k "$KEYCHAIN" -P "$IOS_CERT_PASSWORD" -A -t cert -f pkcs12
+          rm -f "$RUNNER_TEMP/bronze-distribution.p12"
+          CERT_SHA="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/"Apple Distribution:/ && !found { print $2; found=1 }')"
+          [[ "$CERT_SHA" =~ ^[0-9A-F]{40}$ ]] || { echo 'O secret IOS_CERT_P12_BASE64 precisa ser um certificado Apple Distribution.'; exit 1; }
+
+          # Perfil Mac Catalyst da App Store, ligado ao mesmo Apple Distribution.
+          node scripts/mac-app-store-signing.mjs profile "$HOOK_KEYS_IOS_ID" "$CERT_SHA" "$RUNNER_TEMP/bronze-mac.provisionprofile"
+          security cms -D -i "$RUNNER_TEMP/bronze-mac.provisionprofile" > "$RUNNER_TEMP/bronze-mac-profile.plist"
+          PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/bronze-mac-profile.plist")"
+          PROFILE_NAME="$(/usr/libexec/PlistBuddy -c 'Print :Name' "$RUNNER_TEMP/bronze-mac-profile.plist")"
+          for directory in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$directory"
+            cp "$RUNNER_TEMP/bronze-mac.provisionprofile" "$directory/$PROFILE_UUID.provisionprofile"
+          done
+          echo "MAC_PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
+          echo "MAC_PROFILE_NAME=$PROFILE_NAME" >> "$GITHUB_ENV"
+
+          # Certificado Mac Installer Distribution só deste job: a chave nasce
+          # aqui e o certificado é revogado no passo de limpeza.
+          openssl genrsa -out "$RUNNER_TEMP/bronze-installer.key" 2048
+          openssl req -new -key "$RUNNER_TEMP/bronze-installer.key" -subj '/CN=Bronze Keys Mac App Store CI' \
+            -out "$RUNNER_TEMP/bronze-installer.csr"
+          INSTALLER_CERT_ID="$(node scripts/mac-app-store-signing.mjs installer "$RUNNER_TEMP/bronze-installer.csr" "$RUNNER_TEMP/bronze-installer.cer")"
+          echo "MAC_INSTALLER_CERT_ID=$INSTALLER_CERT_ID" >> "$GITHUB_ENV"
+          openssl x509 -inform der -in "$RUNNER_TEMP/bronze-installer.cer" -out "$RUNNER_TEMP/bronze-installer.pem"
+          INSTALLER_PASSWORD="$(openssl rand -hex 16)"
+          echo "::add-mask::$INSTALLER_PASSWORD"
+          openssl pkcs12 -export -inkey "$RUNNER_TEMP/bronze-installer.key" -in "$RUNNER_TEMP/bronze-installer.pem" \
+            -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 \
+            -passout "pass:$INSTALLER_PASSWORD" -out "$RUNNER_TEMP/bronze-installer.p12"
+          security import "$RUNNER_TEMP/bronze-installer.p12" -k "$KEYCHAIN" -P "$INSTALLER_PASSWORD" -A -t cert -f pkcs12
+          rm -f "$RUNNER_TEMP/bronze-installer.key" "$RUNNER_TEMP/bronze-installer.p12" "$RUNNER_TEMP/bronze-installer.csr"
+          security set-key-partition-list -S apple-tool:,apple:,codesign:,productbuild: -s -k "$PASSWORD" "$KEYCHAIN" > /dev/null
+          EXISTING_KEYCHAINS="$(security list-keychains -d user | tr -d '"')"
+          security list-keychains -d user -s "$KEYCHAIN" $EXISTING_KEYCHAINS
+          INSTALLER_SHA="$(security find-identity -v "$KEYCHAIN" | awk '/"(3rd Party Mac Developer Installer|Mac Installer Distribution):/ && !found { print $2; found=1 }')"
+          [[ "$INSTALLER_SHA" =~ ^[0-9A-F]{40}$ ]] || { security find-identity -v "$KEYCHAIN"; echo 'Certificado Installer não ficou disponível.'; exit 1; }
+
+          cat > "$RUNNER_TEMP/BronzeMacExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>destination</key>
+            <string>export</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>teamID</key>
+            <string>$IOS_TEAM_ID</string>
+            <key>signingCertificate</key>
+            <string>$CERT_SHA</string>
+            <key>installerSigningCertificate</key>
+            <string>$INSTALLER_SHA</string>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>$HOOK_KEYS_IOS_ID</key>
+              <string>$PROFILE_NAME</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+      - name: Arquivar Bronze Keys para Mac
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            -archivePath "$PWD/build/Bronze-Keys-Mac.xcarchive" \
+            DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
+            BRONZE_MAC_CODE_SIGN_STYLE=Manual \
+            BRONZE_MAC_CODE_SIGN_IDENTITY='Apple Distribution' \
+            BRONZE_MAC_PROVISIONING_PROFILE="$MAC_PROFILE_NAME" \
+            archive
+          APP="$PWD/build/Bronze-Keys-Mac.xcarchive/Products/Applications/Bronze Keys.app"
+          test -d "$APP"
+          # O Audio Unit fica no app separado "Bronze Keys AU", fora da loja.
+          test ! -e "$APP/Contents/PlugIns"
+          lipo "$APP/Contents/MacOS/Bronze Keys" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict "$APP"
+          ENTITLEMENTS="$(codesign -d --entitlements - --xml "$APP" 2>/dev/null)"
+          printf '%s' "$ENTITLEMENTS" | plutil -p - | grep '"com.apple.security.app-sandbox" => true'
+
+      - name: Exportar PKG da Mac App Store
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -exportArchive \
+            -archivePath "$PWD/build/Bronze-Keys-Mac.xcarchive" \
+            -exportPath "$PWD/build/export-mac" \
+            -exportOptionsPlist "$RUNNER_TEMP/BronzeMacExportOptions.plist"
+          PKG_PATH="$(find build/export-mac -maxdepth 1 -type f -name '*.pkg' -print -quit)"
+          test -n "$PKG_PATH"
+          pkgutil --check-signature "$PKG_PATH"
+          mkdir -p build/release
+          cp "$PKG_PATH" 'build/release/Bronze Keys Mac App Store.pkg'
+
+      - name: Enviar versao Mac para a App Store Connect
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG_PATH='build/release/Bronze Keys Mac App Store.pkg'
+          xcrun altool --validate-app --file "$PKG_PATH" --type macos \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+          xcrun altool --upload-app --file "$PKG_PATH" --type macos \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+          echo 'Versao Mac do Bronze Keys enviada. Aguarde o processamento na App Store Connect.'
+
+      - name: Revogar certificado Installer e limpar assinatura
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          if [[ -n "${MAC_INSTALLER_CERT_ID:-}" && -n "${ASC_KEY_PATH:-}" ]]; then
+            node scripts/mac-app-store-signing.mjs revoke "$MAC_INSTALLER_CERT_ID" && echo 'Certificado Installer temporario revogado.'
+          fi
+          [[ -n "${MAC_KEYCHAIN:-}" ]] && security delete-keychain "$MAC_KEYCHAIN"
+          if [[ "${MAC_PROFILE_UUID:-}" =~ ^[A-Fa-f0-9-]+$ ]]; then
+            rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/$MAC_PROFILE_UUID.provisionprofile" \
+              "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$MAC_PROFILE_UUID.provisionprofile"
+          fi
+          rm -f "$RUNNER_TEMP"/bronze-installer.* "$RUNNER_TEMP/bronze-mac.provisionprofile" "$RUNNER_TEMP/bronze-mac-profile.plist"
+          exit 0
 
   release:
     name: Publicar somente APK, AAB e IPA

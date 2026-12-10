@@ -128,8 +128,9 @@ export function verifyNativeProject() {
     'O target iOS não pode empacotar a interface web.');
   const sources = [...project.matchAll(/path = ([\w.-]+\.(?:swift|mm|h));/g)].map(match => match[1]);
   for (const source of sources) {
-    // O Audio Unit do Mac (BronzeKeysAU) tem seus próprios arquivos.
-    const folder = fs.existsSync(path.join(root, 'ios/App/App', source)) ? 'App' : 'BronzeKeysAU';
+    // O Audio Unit do Mac (BronzeKeysAU) e o app que o instala (BronzeKeysAUHost) têm seus próprios arquivos.
+    const folder = ['App', 'BronzeKeysAU', 'BronzeKeysAUHost'].find(name => fs.existsSync(path.join(root, 'ios/App', name, source)));
+    assert(folder, `Arquivo do projeto ausente: ${source}`);
     assert(!forbidden.test(read(`ios/App/${folder}/${source}`)), `Dependência web em ${source}`);
   }
   assert.match(read('ios/App/App/AppDelegate.swift'), /rootViewController = BronzeNativeHostingController\(\)/);

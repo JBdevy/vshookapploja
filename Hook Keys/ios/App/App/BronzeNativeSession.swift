@@ -431,7 +431,7 @@ struct BronzeCatSynthCatalog: Decodable, Sendable {
     let controls: [Control]
     let sections: [Section]
     static let shared: Self = {
-        let url = Bundle.bronzeResources.url(forResource: "CatSynth", withExtension: "json")
+        let url = Bundle.main.url(forResource: "CatSynth", withExtension: "json")
         if let url, let data = try? Data(contentsOf: url), let catalog = try? JSONDecoder().decode(Self.self, from: data),
            catalog.controls.count == 34, catalog.presets.count == 8, catalog.presetColors.count == 8,
            catalog.presets.allSatisfy({ $0.values.count == 34 && catalog.presetColors.indices.contains($0.color) && (0...15000).contains($0.holdMs) }) { return catalog }
@@ -801,7 +801,7 @@ struct BronzeModuleSettings: Codable, Equatable, Sendable {
         factoryBank["organ"]?.organ ?? FactoryOrgan(drawbars: [8, 8, 8, 0, 0, 0, 0, 0, 0], rotary: .init(), cabinet: true)
     }
     private static let factoryBank: [String: FactoryEntry] = {
-        guard let url = Bundle.bronzeResources.url(forResource: "ModuleFactory", withExtension: "json"),
+        guard let url = Bundle.main.url(forResource: "ModuleFactory", withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let bank = try? JSONDecoder().decode([String: FactoryEntry].self, from: data) else { return [:] }
         return bank

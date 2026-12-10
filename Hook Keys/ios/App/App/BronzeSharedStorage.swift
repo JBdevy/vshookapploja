@@ -33,40 +33,6 @@ enum BronzeSharedStorage {
         return shared
     }
 
-    /// Sons de fábrica para o Audio Unit. O sandbox do Mac não deixa a extensão
-    /// ler o app; ele publica uma cópia no App Group. No APFS a cópia é um clone
-    /// e não ocupa espaço. Refaz a cada nova versão do app.
-    static func publishFactorySounds() {
-        #if targetEnvironment(macCatalyst)
-        guard !BronzeHost.isAudioUnit, let containerURL, let resources = Bundle.main.resourceURL else { return }
-        let manager = FileManager.default
-        let support = containerURL.appendingPathComponent("Library/Application Support", isDirectory: true)
-        let target = support.appendingPathComponent("BronzeFactory", isDirectory: true)
-        let stampURL = target.appendingPathComponent(".version")
-        let info = Bundle.main.infoDictionary ?? [:]
-        let stamp = "\(info["CFBundleShortVersionString"] ?? "")-\(info["CFBundleVersion"] ?? "")"
-        if (try? String(contentsOf: stampURL, encoding: .utf8)) == stamp { return }
-        let staging = support.appendingPathComponent("BronzeFactory-\(UUID().uuidString)", isDirectory: true)
-        do {
-            try manager.createDirectory(at: staging, withIntermediateDirectories: true)
-            for name in ["hook-b3", "pads", "fx-1", "loops", "InstrumentCatalog.json", "CatSynth.json", "ModuleFactory.json"] {
-                let source = resources.appendingPathComponent(name)
-                guard manager.fileExists(atPath: source.path) else { continue }
-                try manager.copyItem(at: source, to: staging.appendingPathComponent(name))
-            }
-            try stamp.write(to: staging.appendingPathComponent(".version"), atomically: true, encoding: .utf8)
-            if manager.fileExists(atPath: target.path) {
-                _ = try manager.replaceItemAt(target, withItemAt: staging)
-            } else {
-                try manager.moveItem(at: staging, to: target)
-            }
-        } catch {
-            NSLog("[BronzeStorage] publicar sons de fábrica: %@", error.localizedDescription)
-            try? manager.removeItem(at: staging)
-        }
-        #endif
-    }
-
     private static let migrationLock = NSLock()
     private static var migrated = false
 
@@ -118,36 +84,7 @@ enum BronzeSharedKeys {
     static let appleLibraryUnlocked = "bronze.appleLibraryUnlocked"
 }
 
-/// Diferenças entre o app e o Audio Unit (extensão dentro do app, só no Mac).
+/// Diferenças entre o app e o Audio Unit (app "Bronze Keys AU", só no Mac).
 enum BronzeHost {
     static let isAudioUnit = Bundle.main.bundleURL.pathExtension == "appex"
-}
-
-extension Bundle {
-    /// Sons de fábrica e catálogos. No Audio Unit vêm do app que o contém ou,
-    /// quando o sandbox não deixa ler o app, da cópia publicada no App Group.
-    /// Mesma regra de HookKeysNativeEngine.resourceBundle.
-    static var bronzeResources: Bundle {
-        bronzeResourcesLock.lock(); defer { bronzeResourcesLock.unlock() }
-        if let cached = bronzeResourcesCache { return cached }
-        guard BronzeHost.isAudioUnit else { bronzeResourcesCache = .main; return .main }
-        var appURL = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-        if appURL.pathExtension != "app" { appURL = appURL.deletingLastPathComponent() }
-        if let app = Bundle(url: appURL), readable(app) { bronzeResourcesCache = app; return app }
-        if let factory = BronzeSharedStorage.containerURL?
-            .appendingPathComponent("Library/Application Support/BronzeFactory", isDirectory: true),
-           let bundle = Bundle(url: factory), readable(bundle) {
-            bronzeResourcesCache = bundle
-            return bundle
-        }
-        return .main
-    }
-
-    private static let bronzeResourcesLock = NSLock()
-    private static var bronzeResourcesCache: Bundle?
-
-    private static func readable(_ bundle: Bundle) -> Bool {
-        guard let url = bundle.url(forResource: "ModuleFactory", withExtension: "json") else { return false }
-        return FileManager.default.isReadableFile(atPath: url.path)
-    }
 }

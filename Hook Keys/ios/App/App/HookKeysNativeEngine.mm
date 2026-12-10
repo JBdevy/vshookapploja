@@ -19,7 +19,6 @@
 #include <memory>
 #include <mutex>
 #include <thread>
-#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -507,39 +506,6 @@ void allNotesOff(void *context) noexcept {
   return self;
 }
 
-+ (NSBundle *)resourceBundle {
-  static NSBundle *cached;
-  static std::mutex lock;
-  std::scoped_lock guard(lock);
-  if (cached != nil) return cached;
-  NSBundle *main = NSBundle.mainBundle;
-  if (![main.bundleURL.pathExtension isEqualToString:@"appex"]) return cached = main;
-  // iOS: App.app/PlugIns/X.appex — Mac: Bronze Keys.app/Contents/PlugIns/X.appex
-  NSURL *appURL = main.bundleURL.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent;
-  if (![appURL.pathExtension isEqualToString:@"app"]) appURL = appURL.URLByDeletingLastPathComponent;
-  NSBundle *app = [NSBundle bundleWithURL:appURL];
-  NSString *probe = [app pathForResource:@"drawbar-0" ofType:@"sf2" inDirectory:@"hook-b3"];
-  if (probe.length > 0 && access(probe.fileSystemRepresentation, R_OK) == 0) return cached = app;
-  // No Mac o sandbox da extensão não lê o app: os sons vêm da cópia que o
-  // app publica no App Group (clone APFS, sem ocupar espaço).
-  NSString *group = [main objectForInfoDictionaryKey:@"BronzeAppGroup"];
-  NSURL *container = group.length > 0
-      ? [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:group] : nil;
-  NSURL *factory = [container URLByAppendingPathComponent:@"Library/Application Support/BronzeFactory" isDirectory:YES];
-  NSString *shared = [factory URLByAppendingPathComponent:@"hook-b3/drawbar-0.sf2"].path;
-  if (shared.length > 0 && access(shared.fileSystemRepresentation, R_OK) == 0) {
-    NSBundle *bundle = [NSBundle bundleWithURL:factory];
-    if (bundle != nil) return cached = bundle;
-  }
-  // Ainda não publicado: tenta de novo na próxima chamada.
-  return main;
-}
-
-+ (BOOL)factorySoundsAvailable {
-  NSString *probe = [HookKeysNativeEngine.resourceBundle pathForResource:@"drawbar-0" ofType:@"sf2" inDirectory:@"hook-b3"];
-  return probe.length > 0 && access(probe.fileSystemRepresentation, R_OK) == 0;
-}
-
 - (BOOL)isHosted {
   return _hostedBridge != nullptr;
 }
@@ -562,11 +528,7 @@ void allNotesOff(void *context) noexcept {
 }
 
 - (BOOL)loadFactoryBanksInto:(hook_keys::NativeEngineRuntime &)runtime {
-  if (_hostedBridge && !HookKeysNativeEngine.factorySoundsAvailable) {
-    _lastAudioErrorMessage = @"Abra o app Bronze Keys uma vez para preparar os sons do plugin e tente novamente.";
-    return NO;
-  }
-  NSBundle *resources = HookKeysNativeEngine.resourceBundle;
+  NSBundle *resources = NSBundle.mainBundle;
   for (NSInteger index = 0; index < 9; ++index) {
     [self recordStartupStage:[NSString stringWithFormat:@"registrar Bronze B3 %ld/9", static_cast<long>(index + 1)]];
     NSString *name = [NSString stringWithFormat:@"drawbar-%ld", static_cast<long>(index)];

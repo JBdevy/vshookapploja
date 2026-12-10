@@ -13,10 +13,6 @@ typedef void (^HKMidiPitchHandler)(NSInteger slot, NSString *deviceId, NSInteger
 typedef void (^HKHostTempoHandler)(double bpm);
 
 @interface HookKeysNativeEngine : NSObject
-/// Bundle with the factory sounds (hook-b3, pads, fx-1, catalogs). Inside the
-/// Audio Unit extension this is the containing Bronze Keys app.
-@property(class, nonatomic, readonly) NSBundle *resourceBundle;
-@property(class, nonatomic, readonly) BOOL factorySoundsAvailable;
 /// Motor dentro do Audio Unit: a DAW entrega o áudio, o MIDI e o tempo.
 /// Não abre sessão de áudio nem CoreMIDI e toda saída vai para o par estéreo.
 - (instancetype)initHosted;
