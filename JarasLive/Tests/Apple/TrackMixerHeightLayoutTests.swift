@@ -87,6 +87,45 @@ for height in 18...240 {
         precondition(rect.minX == MixerTrackIdentityLayout.iconLeft && rect.minY >= 2 && rect.maxY <= CGFloat(height - 23))
     }
 }
+// The iPad scales its buttons: Envelope, FX and REC end near 67 points, not 51,
+// and its controls appear only at a taller row. Measured, they keep the icon on
+// the desktop's course: above the name until the controls appear, then beside
+// the fader, then below every control, growing with the row up to the peak.
+let ipadCompactHeight = CGFloat(TrackHeightGeometry.compactControlHeight) + 0.275 * 28
+for width: CGFloat in [433, 350] {
+    let shift = width - 433
+    let fader = CGRect(x: 271 + shift, y: 5, width: 125, height: 22)
+    let controls = [CGRect(x: 185 + shift, y: 2, width: 45.9, height: 28), fader,
+                    CGRect(x: 178 + shift, y: 31.05, width: 164.6, height: 35.7),
+                    CGRect(x: 357.7 + shift, y: 31.05, width: 69.3, height: 35.7)]
+    let peak = CGRect(x: width - 38, y: 65.75, width: 34, height: 14)
+    // Below the compact height only Mute and Solo remain, at the top.
+    let switches = [CGRect(x: 357.7 + shift, y: 1, width: 69.3, height: 35.7)]
+    var previous: CGFloat = 0, largest: CGFloat = 0, phases: [Int] = []
+    for height in stride(from: CGFloat(41), through: 660, by: 1) {
+        let shown = height < ipadCompactHeight ? switches : controls
+        let controlsBottom = shown.map(\.maxY).max()!, obstacles = height < ipadCompactHeight ? shown : shown + [peak]
+        let rect = MixerTrackIdentityLayout.iconFrame(in: CGSize(width: width, height: height), controlsBottom: controlsBottom,
+            canEnlarge: true, compactHeight: ipadCompactHeight, obstacles: obstacles) { height < ipadCompactHeight ? .null : fader }
+        precondition(obstacles.allSatisfy { !rect.intersects($0) }, "The icon covered a control at height \(height)")
+        precondition(rect.minX == MixerTrackIdentityLayout.iconLeft && rect.minY >= 2 && rect.maxY <= height - 23)
+        let phase: Int
+        if height < ipadCompactHeight {
+            precondition(rect.minY == 2 && rect.width == height - 25, "Above the name while the controls are hidden")
+            phase = 0
+        } else if rect.minY < controlsBottom {
+            precondition(abs(rect.midY - fader.midY) < 1e-9 && rect.width == 28, "Beside the fader once the controls appear")
+            phase = 1
+        } else {
+            precondition(rect.minY == controlsBottom + 2 && rect.width >= previous, "Below the controls, growing with the row")
+            phase = 2
+        }
+        if phases.last != phase { phases.append(phase) }
+        previous = rect.width; largest = max(largest, rect.width)
+    }
+    precondition(phases == [0, 1, 2], "The icon passes through the desktop's three stages once, in order")
+    precondition(largest == peak.minX - 3 - MixerTrackIdentityLayout.iconLeft, "A tall row's icon grows until the peak readout")
+}
 
 // The sidebar may be dragged narrower than its controls. At normal editing widths all controls remain accessible.
 precondition(SidebarWidthLimits.trackMixer <= SidebarWidthLimits.trackMixerDefault)

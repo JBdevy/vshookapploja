@@ -39,6 +39,20 @@ struct TrackRouting {
     std::map<ID, TrackSendTap> sendTaps;
     std::optional<int> mainSendOrder;
     std::map<ID, double> sendGains;
+    /// Destination input pair of each send: "1+2" (default), "1", "2",
+    /// "3+4" (sidechain), "3" or "4".
+    std::map<ID, std::string> sendChannels;
+    static bool validSendChannel(const std::string &channel) {
+        return channel == "1" || channel == "2" || channel == "3+4" || channel == "3" || channel == "4";
+    }
+    std::string sendChannel(const ID &target) const {
+        const auto found = sendChannels.find(target);
+        return found == sendChannels.end() ? "1+2" : found->second;
+    }
+    void setSendChannel(const ID &target, const std::string &channel) {
+        if (validSendChannel(channel)) sendChannels[target] = channel;
+        else sendChannels.erase(target);
+    }
     TrackSendTap sendTap(const ID &target) const {
         const auto found = sendTaps.find(target);
         return found == sendTaps.end() ? TrackSendTap::postFader : found->second;
@@ -58,12 +72,20 @@ struct TrackRouting {
                 it = sendGains.erase(it);
             else ++it;
         }
+        for (auto it = sendChannels.begin(); it != sendChannels.end();) {
+            if (std::find(transmitters.begin(), transmitters.end(), std::optional<ID>(it->first)) == transmitters.end())
+                it = sendChannels.erase(it);
+            else ++it;
+        }
     }
 };
 struct TrackMIDIDevice { std::string identifier, name; };
 struct TrackRole { std::string id = "other"; };
 struct TimecodeSettings { std::string mode = "mtc"; double frameRate = 30, offset = 0; bool regionRelative = true; int midiDestination = 0; };
 inline bool isTeleprompterRole(const TrackRole& role) { return role.id == "teleprompt" || role.id == "teleprompt2"; }
+inline bool showsTrackInstrumentIcon(const TrackRole& role) {
+    return !isTeleprompterRole(role) && role.id != "chords" && role.id != "programChange";
+}
 inline std::string fixedTrackName(const TrackRole& role) { return role.id == "programChange" ? "Program Change" : role.id == "generatedClick" ? "Click" : role.id == "timecode" ? "Timecode" : role.id == "video" ? "Video" : role.id == "teleprompt" ? "Teleprompter 1" : role.id == "teleprompt2" ? "Teleprompter 2" : role.id == "chords" ? "Chords" : ""; }
 struct AudioFile { std::string path; std::optional<std::string> sha256; };
 struct MIDINote { ID id; double start=0, length=1; int pitch=60, velocity=100, channel=1; };

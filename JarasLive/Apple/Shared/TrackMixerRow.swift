@@ -2210,23 +2210,38 @@ enum MixerTrackIdentityLayout {
     }
     static let height: CGFloat = 20
 
-    static func iconFrame(in size: CGSize, controlsBottom: CGFloat, canEnlarge: Bool, columnWidth: CGFloat = dividerX, adjacentFader: () -> CGRect = { .null }) -> CGRect {
+    /// `compactHeight` is where the row's controls appear: below it the icon
+    /// grows above the name. `obstacles` are the row's measured controls and
+    /// readouts; a larger icon never covers one. The desktop passes none, as
+    /// its layout keeps them clear.
+    static func iconFrame(in size: CGSize, controlsBottom: CGFloat, canEnlarge: Bool, columnWidth: CGFloat = dividerX,
+                          compactHeight: CGFloat = CGFloat(TrackHeightGeometry.compactControlHeight),
+                          obstacles: [CGRect] = [], adjacentFader: () -> CGRect = { .null }) -> CGRect {
         let iconLeft = columnWidth + (Self.iconLeft - dividerX)
         let side = min(iconSide, max(0, size.height - 2))
         let bottom = max(0, size.height - 1 - min(height, size.height))
         let inline = CGRect(x: iconLeft, y: bottom + (min(height, size.height) - side) / 2, width: side, height: side)
         guard !iconIsInline(rowHeight: size.height, canEnlarge: canEnlarge) else { return inline }
-        if size.height < TrackHeightGeometry.compactControlHeight {
-            let side = max(0, min(bottom - 2 * iconPadding, size.width / 2 - iconLeft))
+        // The largest side, up to `side`, whose square starting at `top` clears every obstacle.
+        func clearing(_ side: CGFloat, top: (CGFloat) -> CGFloat) -> CGFloat {
+            var side = max(0, side)
+            for obstacle in obstacles where obstacle.maxX > iconLeft &&
+                CGRect(x: iconLeft, y: top(side), width: side + 3, height: side).intersects(obstacle) {
+                side = max(0, min(side, obstacle.minX - 3 - iconLeft))
+            }
+            return side
+        }
+        if size.height < compactHeight {
+            let side = clearing(min(bottom - 2 * iconPadding, size.width / 2 - iconLeft)) { bottom - iconPadding - $0 }
             return CGRect(x: iconLeft, y: bottom - iconPadding - side, width: side, height: side)
         }
         let top = controlsBottom + 2
-        let belowSide = max(0, min(bottom - top - iconPadding, size.width - iconLeft - iconPadding))
+        let belowSide = clearing(min(bottom - top - iconPadding, size.width - iconLeft - iconPadding)) { _ in top }
         let fader = adjacentFader()
         let middle = fader.isNull ? controlsBottom - 13 : fader.midY
         let leading = fader.isNull ? 49 : fader.minX
-        let besideSide = max(0, min(2 * min(middle - iconPadding, bottom - iconPadding - middle),
-                                    leading - 3 - iconLeft))
+        let besideSide = clearing(min(2 * min(middle - iconPadding, bottom - iconPadding - middle),
+                                      leading - 3 - iconLeft)) { middle - $0 / 2 }
         if besideSide >= belowSide {
             return CGRect(x: iconLeft, y: middle - besideSide / 2, width: besideSide, height: besideSide)
         }
@@ -2242,20 +2257,24 @@ struct MixerTrackIdentityMarks: View {
     var numberForeground: Color? = nil
     var controlsBottom: CGFloat = 51
     var canEnlarge = true
+    var compactHeight = CGFloat(TrackHeightGeometry.compactControlHeight)
     var faderAnchor: Anchor<CGRect>? = nil
-    var buttonsAnchor: Anchor<CGRect>? = nil
+    /// The row's own controls, measured. A larger icon starts below the lowest
+    /// of them, instead of assuming their size, and never covers one.
+    var controlAnchors: [Anchor<CGRect>] = []
+    /// Readouts under the controls that a larger icon must also leave clear.
+    var obstacleAnchors: [Anchor<CGRect>] = []
     var adjacentFader: ((CGSize) -> CGRect)? = nil
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
             let h = min(MixerTrackIdentityLayout.height, max(0, size.height - 1))
             let midY = max(0, size.height - h / 2 - 1)
-            let frame = MixerTrackIdentityLayout.iconFrame(in: size, controlsBottom: controlsBottom, canEnlarge: canEnlarge, columnWidth: columnWidth) {
-                if let faderAnchor {
-                    let fader = geometry[faderAnchor]
-                    let left = buttonsAnchor.map { min(fader.minX, geometry[$0].minX) } ?? fader.minX
-                    return CGRect(x: left, y: fader.minY, width: 0, height: fader.height)
-                }
+            let controls = controlAnchors.map { geometry[$0] }.filter { !$0.isEmpty }
+            let obstacles = controls + obstacleAnchors.map { geometry[$0] }.filter { !$0.isEmpty }
+            let frame = MixerTrackIdentityLayout.iconFrame(in: size, controlsBottom: controls.map(\.maxY).max() ?? controlsBottom,
+                canEnlarge: canEnlarge, columnWidth: columnWidth, compactHeight: compactHeight, obstacles: obstacles) {
+                if let faderAnchor { return geometry[faderAnchor] }
                 return adjacentFader?(size) ?? .null
             }
             MixerTrackIdentityFace(number: number, numberWidth: columnWidth - 3, numberColor: numberForeground ?? foreground,
@@ -2601,6 +2620,34 @@ struct PatchEditor: View {
             offset == routing.mainReceiveSlot ? MultiLoopTrack.masterID : source
         }
     }
+    /// The input pair this bus feeds: 1+2 is the track's input, 3+4 the
+    /// sidechain of its plugins. A single number uses one side of the pair.
+    @ViewBuilder private func receiveChannelControl(slot: Int) -> some View {
+        let route = routes(true).indices.contains(slot) ? routes(true)[slot] : nil
+        if let track, let other = route, other != MultiLoopTrack.masterID,
+           let source = show.current?.tracks.first(where: { $0.id == other }) {
+            let channel = source.routing?.sendChannel(to: track) ?? .main
+            Menu {
+                ForEach(TrackSendChannel.allCases, id: \.self) { option in
+                    Button {
+                        show.setTrackSendChannel(source.id, destination: track, channel: option)
+                    } label: {
+                        if option == channel { Label(option.title, systemImage: "checkmark") } else { Text(verbatim: option.title) }
+                    }
+                }
+            } label: {
+                Text(verbatim: channel.title).font(.jarasSystem(size: 11, weight: .semibold))
+            }
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .frame(minWidth: 36)
+            .jarasHelp(channel.isSidechain ? "Sidechain" : "Input")
+            .accessibilityLabel("Bus channels")
+            .accessibilityIdentifier("patch-receive-channel-\(slot)")
+        } else {
+            Color.clear.frame(width: 36, height: 1).accessibilityHidden(true)
+        }
+    }
     @ViewBuilder private func routeControls(receive: Bool, slot: Int) -> some View {
         if let track, let other = routes(receive)[slot], other != MultiLoopTrack.masterID,
            let song = show.current,
@@ -2699,6 +2746,7 @@ struct PatchEditor: View {
                                 }
                                 ForEach(routes(receive).indices, id: \.self) { slot in
                                     HStack {
+                                        if receive { receiveChannelControl(slot: slot) }
                                         Picker(receive ? "Bus" : "Sends", selection: Binding<UUID?>(
                                             get: { routes(receive).indices.contains(slot) ? routes(receive)[slot] : nil },
                                             set: { show.setTrackRouting(Set(targets.compactMap { $0 }), receive: receive, slot: slot, other: $0) })) {

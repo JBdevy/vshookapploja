@@ -1572,6 +1572,10 @@ private struct IpadSongProgress: UIViewRepresentable {
     @State private var nativeMIDIPreviewOpen = false
     @AppStorage("jaras.ipad.sheetMusic.open") private var nativeSheetMusicOpen = false
     @State private var nativeMIDIPreviewDetached = false
+    @State private var nativeQuantizeOpen = false
+    @State private var nativeQuantizeDetached = false
+    @AppStorage("jaras.ipad.audioQuantize.height") private var nativeQuantizeHeight = 300.0
+    @StateObject private var nativeQuantizeVisibility = MIDIPreviewVisibility()
     @State private var nativeMIDIPreviewViewport = MIDIPianoViewport()
     @AppStorage("jaras.ipad.midiPreview.height") private var nativeMIDIPreviewHeight = 273.0
     @GestureState private var nativeMIDIPreviewResize: CGFloat = 0
@@ -3051,9 +3055,11 @@ private struct IpadSongProgress: UIViewRepresentable {
             let mixerDocked = local && hozMixerOpen && !nativeHozMixerDetached && !prompterFullscreen
             let mixerMinimum = Self.nativeHozMixerMinimum
             let previewMaximum = min(724, max(0, previewDockBudget - (mixerDocked ? mixerMinimum : 0)))
-            let previewMinimum = min(170, previewMaximum)
-            let previewInitial = min(previewMaximum, max(previewMinimum, nativeMIDIPreviewHeight))
-            let previewHeight = local && nativeMIDIPreviewOpen && !nativeMIDIPreviewDetached && !prompterFullscreen && prompterPanel == nil
+            // Quantize opens in the MIDI Preview's place, one at a time.
+            let quantizeDocked = local && nativeQuantizeOpen && !nativeQuantizeDetached
+            let previewMinimum = min(quantizeDocked ? 200 : 170, previewMaximum)
+            let previewInitial = min(previewMaximum, max(previewMinimum, quantizeDocked ? nativeQuantizeHeight : nativeMIDIPreviewHeight))
+            let previewHeight = local && ((nativeMIDIPreviewOpen && !nativeMIDIPreviewDetached) || quantizeDocked) && !prompterFullscreen && prompterPanel == nil
                 ? min(previewMaximum, max(previewMinimum, previewInitial - nativeMIDIPreviewResize)) : 0
             let maximumDockHeight = max(0, mixerDockBudget - previewHeight)
             let minimumDockHeight = min(mixerMinimum, maximumDockHeight)
@@ -3232,13 +3238,17 @@ private struct IpadSongProgress: UIViewRepresentable {
                                         .gesture(DragGesture(minimumDistance: 0, coordinateSpace: dragCoordinateSpace)
                                             .updating($nativeMIDIPreviewResize) { drag, value, _ in value = drag.translation.height }
                                             .onEnded { drag in
-                                                nativeMIDIPreviewHeight = min(previewMaximum, max(previewMinimum, previewInitial - drag.translation.height))
+                                                let height = min(previewMaximum, max(previewMinimum, previewInitial - drag.translation.height))
+                                                if quantizeDocked { nativeQuantizeHeight = height } else { nativeMIDIPreviewHeight = height }
                                             })
-                                        .accessibilityLabel("Resize MIDI Preview")
+                                        .accessibilityLabel(quantizeDocked ? "Resize Quantize" : "Resize MIDI Preview")
                                         .accessibilityAdjustableAction { direction in
-                                            nativeMIDIPreviewHeight = min(previewMaximum, max(previewMinimum, previewInitial + (direction == .increment ? 24 : -24)))
+                                            let height = min(previewMaximum, max(previewMinimum, previewInitial + (direction == .increment ? 24 : -24)))
+                                            if quantizeDocked { nativeQuantizeHeight = height } else { nativeMIDIPreviewHeight = height }
                                         }
-                                    nativeMIDIPreview(show: localShow)
+                                    Group {
+                                        if quantizeDocked { nativeQuantize(show: localShow) } else { nativeMIDIPreview(show: localShow) }
+                                    }
                                         .frame(height: previewHeight - gripHeight)
                                         .clipped()
                                 }.frame(height: previewHeight, alignment: .top).clipped()
@@ -3317,6 +3327,13 @@ private struct IpadSongProgress: UIViewRepresentable {
                 if local, nativeMIDIPreviewOpen, nativeMIDIPreviewDetached, !prompterFullscreen, let localShow {
                     IpadWorkspaceFloatingPanel(title: "MIDI Preview", close: toggleNativeMIDIPreview) {
                         nativeMIDIPreview(show: localShow)
+                    }
+                }
+                if local, nativeQuantizeOpen, nativeQuantizeDetached, !prompterFullscreen, let localShow {
+                    // activate keeps the panel's touches out of the grid behind it.
+                    IpadWorkspaceFloatingPanel(title: "Quantize", dock: { nativeQuantizeDetached = false }, close: toggleNativeQuantize,
+                                              preferredSize: CGSize(width: 760, height: 320), activate: {}, resizesWidth: true) {
+                        nativeQuantize(show: localShow)
                     }
                 }
                 if local, nativeSheetMusicOpen, !prompterFullscreen, let localShow {
@@ -4145,7 +4162,7 @@ private struct IpadSongProgress: UIViewRepresentable {
     }
 
     private enum NativePerformancePanel {
-        case parts, hozMixer, pads, midiPreview, keyboard
+        case parts, hozMixer, pads, midiPreview, quantize, keyboard
     }
 
     private func activateNativePerformancePanel(_ panel: NativePerformancePanel) {
@@ -4156,8 +4173,29 @@ private struct IpadSongProgress: UIViewRepresentable {
         }
         if panel != .hozMixer && hozMixerOpen { toggleHozMixer?() }
         if panel != .pads { nativeVinhetasOpen = false }
+        // MIDI Preview and Quantize share the dock above the keyboard: either
+        // one stays open with the keyboard, never with each other.
         if panel != .midiPreview && panel != .keyboard { nativeMIDIPreviewOpen = false }
-        if panel != .midiPreview && panel != .keyboard { nativePianoOpen = false }
+        if panel != .quantize && panel != .keyboard && nativeQuantizeOpen { setNativeQuantize(false) }
+        if panel != .midiPreview && panel != .quantize && panel != .keyboard { nativePianoOpen = false }
+    }
+
+    private func setNativeQuantize(_ open: Bool) {
+        nativeQuantizeOpen = open
+        nativeQuantizeVisibility.setActive(open)
+    }
+
+    private func toggleNativeQuantize() {
+        if nativeQuantizeOpen { setNativeQuantize(false) }
+        else {
+            activateNativePerformancePanel(.quantize)
+            setNativeQuantize(true)
+        }
+    }
+
+    private func nativeQuantize(show: ShowController) -> some View {
+        AudioQuantizePanel(show: show, documents: DAWRemoteHostBridge.documents, visibility: nativeQuantizeVisibility,
+                           detached: nativeQuantizeDetached, toggleDock: { nativeQuantizeDetached.toggle() })
     }
 
     private func toggleNativeMIDIPreview() {
@@ -4203,11 +4241,12 @@ private struct IpadSongProgress: UIViewRepresentable {
                 nativePanelToggle("Matrix Control", active: nativeMatrixOpen, action: openMatrixPatch)
             }
             nativePanelToggle("MIDI Preview", active: nativeMIDIPreviewOpen, action: toggleNativeMIDIPreview)
+            nativePanelToggle("Quantize", active: nativeQuantizeOpen, action: toggleNativeQuantize)
             nativePanelToggle("Sheet Music", active: nativeSheetMusicOpen) { nativeSheetMusicOpen.toggle() }
         } label: {
             nativeSelectorLabel("Panel", height: height,
                 active: verticalParts || horizontalPartsOpen || nativeVinhetasOpen || nativePianoOpen || nativeMatrixOpen || nativeMIDIPreviewOpen
-                    || nativeSheetMusicOpen)
+                    || nativeQuantizeOpen || nativeSheetMusicOpen)
         }.buttonStyle(RemoteFullAreaButtonStyle(surface: true))
             .accessibilityIdentifier("native-panel-selector")
     }
@@ -9877,13 +9916,18 @@ private struct NativeTrackMixerPane: View {
 private struct NativeTrackIconAnchors: PreferenceKey {
     struct Value {
         var fader: Anchor<CGRect>?
-        var buttons: Anchor<CGRect>?
+        /// Every control at the top of the row. The scaled iPad buttons end
+        /// lower than the desktop layout, so the icon measures them.
+        var controls: [Anchor<CGRect>] = []
+        /// Readouts below the controls, such as the peak, kept clear as well.
+        var obstacles: [Anchor<CGRect>] = []
     }
     static var defaultValue: Value { Value() }
     static func reduce(value: inout Value, nextValue: () -> Value) {
         let next = nextValue()
         value.fader = next.fader ?? value.fader
-        value.buttons = next.buttons ?? value.buttons
+        value.controls += next.controls
+        value.obstacles += next.obstacles
     }
 }
 
@@ -9948,8 +9992,10 @@ private struct RemoteNativeMixerRow: View, Equatable {
         let usesStripe = local ? trackStyle == .stripeOnly : remoteStripeOnly
         let nameColor = usesStripe ? MixerTrackStyle.surfaceTextHex : track.nameColor ?? 0xffffff
         let compactControls = local && nativeTrack?.compactMixerControls == true
+        // The scaled buttons need more height before the full controls fit.
+        let compactHeight = CGFloat(TrackHeightGeometry.compactControlHeight) + (buttonScale - 1) * 28
         let heightCompact = local && (kind == .standard || kind == .click || teleprompter) &&
-            geometry.size.height < TrackHeightGeometry.compactControlHeight + (buttonScale - 1) * 28
+            geometry.size.height < compactHeight
         let mask = local ? (nativeTrack?.mixerComponentMask ?? 0) & ~TrackMixerComponent.vuMeter.rawValue : 0
         let visible: (TrackMixerComponent) -> Bool = { mask & $0.rawValue == 0 }
         let compactWidth = local && geometry.size.width < SidebarWidthLimits.nativeTrackMixerPatchThreshold
@@ -10068,7 +10114,7 @@ private struct RemoteNativeMixerRow: View, Equatable {
                         }
                         }
                             .anchorPreference(key: IpadTrackControlsBoundsKey.self, value: .bounds) { [$0] }
-                            .anchorPreference(key: NativeTrackIconAnchors.self, value: .bounds) { .init(buttons: iconCanEnlarge ? $0 : nil) }
+                            .anchorPreference(key: NativeTrackIconAnchors.self, value: .bounds) { .init(controls: [$0]) }
                         }
                     }.padding(.trailing, permanentButtonsWidth)
                 let faderRow = VStack(alignment: .leading, spacing: 0) {
@@ -10101,10 +10147,12 @@ private struct RemoteNativeMixerRow: View, Equatable {
                                                 touchPadding: 0, height: buttonHeight, usesTrackFace: true))
                                             .nativeMixerButtonSize(buttonScale)
                                             .anchorPreference(key: IpadTrackControlsBoundsKey.self, value: .bounds) { [$0] }
+                                            .anchorPreference(key: NativeTrackIconAnchors.self, value: .bounds) { .init(controls: [$0]) }
                                     }
                                     if showsPhase, let localShow {
                                         RemoteNativePhaseButton(inverted: nativePhaseInverted) { localShow.send(.phase, target: track.id) }
                                             .anchorPreference(key: IpadTrackControlsBoundsKey.self, value: .bounds) { [$0] }
+                                            .anchorPreference(key: NativeTrackIconAnchors.self, value: .bounds) { .init(controls: [$0]) }
                                     }
                                     RemoteNativeSlider(value: DAWRemoteFaderScale.decibels(track.volume), range: -60...12, height: 22,
                                         linked: track.linkedTrack != nil, locksScrolling: local, trackID: track.id,
@@ -10114,7 +10162,7 @@ private struct RemoteNativeMixerRow: View, Equatable {
                                             { show.sendMixerControl(.volume, target: track.id, value: DAWRemoteFaderScale.gain($0), preview: true) }
                                         }) { adjustVolume(DAWRemoteFaderScale.gain($0)) }
                                         .frame(minWidth: min(faderWidth, 80, max(0, geometry.size.width - hierarchyWidth - 130)), maxWidth: faderWidth)
-                                        .anchorPreference(key: NativeTrackIconAnchors.self, value: .bounds) { .init(fader: iconCanEnlarge ? $0 : nil) }
+                                        .anchorPreference(key: NativeTrackIconAnchors.self, value: .bounds) { .init(fader: $0, controls: [$0]) }
                                         .accessibilityLabel("Volume " + track.name)
                                         .anchorPreference(key: IpadTrackControlsBoundsKey.self, value: .bounds) { [$0] }
                                     if fullNativeRow && hasPan {
@@ -10123,6 +10171,7 @@ private struct RemoteNativeMixerRow: View, Equatable {
                                             .frame(width: 22, height: 22).nativeMixerButtonSize()
                                             .accessibilityLabel("Pan " + track.name)
                                             .anchorPreference(key: IpadTrackControlsBoundsKey.self, value: .bounds) { [$0] }
+                                            .anchorPreference(key: NativeTrackIconAnchors.self, value: .bounds) { .init(controls: [$0]) }
                                     } else if !local { volume }
                                 }.frame(height: local ? nativeRailHeight : 23)
                             }
@@ -10147,10 +10196,12 @@ private struct RemoteNativeMixerRow: View, Equatable {
                             TrackSignalLight(meter: StemAudioPlayback.shared.meter(for: track.id))
                                 .frame(width: 12, height: 10).allowsHitTesting(false).accessibilityHidden(true)
                         }
-                    }.padding(.top, fullNativeRow ? nativeRailHeight : 0)
+                    }.anchorPreference(key: NativeTrackIconAnchors.self, value: .bounds) { .init(controls: [$0]) }
+                        .padding(.top, fullNativeRow ? nativeRailHeight : 0)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     if fullNativeRow && showsPhasePeak && geometry.size.height >= nativeRailHeight + 28 * buttonScale + MixerTrackIdentityLayout.height {
                         TrackPeakReadout(peak: StemAudioPlayback.shared.meter(for: track.id).peakHold, foreground: remoteColor(nameColor))
+                            .anchorPreference(key: NativeTrackIconAnchors.self, value: .bounds) { .init(obstacles: [$0]) }
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                             .padding(.top, nativeRailHeight + 28 * buttonScale).allowsHitTesting(false)
                     }
@@ -10182,7 +10233,8 @@ private struct RemoteNativeMixerRow: View, Equatable {
                 if local {
                     MixerTrackIdentityMarks(number: number, columnWidth: columnWidth, icon: trackIcon,
                         foreground: remoteColor(nameColor), numberForeground: usesStripe ? MixerTrackStyle.numberInk(track.color) : nil, controlsBottom: compactControls ? 30 : 51,
-                        canEnlarge: iconCanEnlarge, faderAnchor: anchors.fader, buttonsAnchor: anchors.buttons)
+                        canEnlarge: iconCanEnlarge, compactHeight: compactHeight, faderAnchor: anchors.fader,
+                        controlAnchors: anchors.controls, obstacleAnchors: anchors.obstacles)
                 }
             }
             .background {
