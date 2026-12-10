@@ -675,7 +675,9 @@ jobs:
           test -d "$APP"
           # O Audio Unit fica no app separado "Bronze Keys AU", fora da loja.
           test ! -e "$APP/Contents/PlugIns"
-          lipo "$APP/Contents/MacOS/Bronze Keys" -verify_arch arm64 x86_64
+          ARCHS="$(lipo -archs "$APP/Contents/MacOS/Bronze Keys")"
+          echo "Arquiteturas: $ARCHS"
+          for arch in arm64 x86_64; do [[ " $ARCHS " == *" $arch "* ]] || { echo "Falta $arch"; exit 1; }; done
           codesign --verify --deep --strict "$APP"
           ENTITLEMENTS="$(codesign -d --entitlements - --xml "$APP" 2>/dev/null)"
           printf '%s' "$ENTITLEMENTS" | plutil -p - | grep '"com.apple.security.app-sandbox" => true'
