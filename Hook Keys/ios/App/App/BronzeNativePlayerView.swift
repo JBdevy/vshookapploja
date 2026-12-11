@@ -121,6 +121,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
     let openSettings: () -> Void
     @ViewBuilder let pads: () -> Pads
     @State private var showingPads = false
+    @State private var favoriteModule: Int?
     @AppStorage("bronze.showKeyboard") private var showingKeyboard = false
     @State private var splitPlaylist = false
     // Long press (clique direito no Mac) na logo troca a própria logo pelo
@@ -302,6 +303,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
                         Button("Colar banco") { confirmBankPaste = true }
                             .disabled(copiedBank == nil || copiedBank?.source == bankToRename)
                     }.buttonStyle(BronzeDeckButtonStyle(palette: .grey)).frame(height: 38)
+                    BronzePresetTransferControls(model: model, target: .bank(bankToRename))
                     Button("Salvar") {
                         model.renamePresetBank(bankToRename, name: bankName)
                         renameBank = false
@@ -309,6 +311,8 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 }.padding(12)
             }
         }
+        // Importar banco: the field shows the imported name, so Salvar keeps it.
+        .onChange(of: model.presetBankName(bankToRename)) { bankName = $0 }
         .alert("Substituir os presets do banco \(model.presetBankName(bankToRename))?", isPresented: $confirmBankPaste) {
             Button("Cancelar", role: .cancel) {}
             Button("Colar banco", role: .destructive) {
@@ -648,7 +652,14 @@ struct BronzeNativePlayerView<Pads: View>: View {
             Text("\(BronzePlayerLayout.moduleNumber(index))").font(.bronzeUI(compact ? 10 : 14)).foregroundStyle(Color(bronzeHex: 0xd7dce5))
             Button("Settings") { openModule(index) }
                 .buttonStyle(BronzeDeckButtonStyle(palette: .bronze, size: headerFont))
+                // Toque longo (clique direito no Mac) salva o módulo em Favorites.
+                .bronzeTapHold(tap: { openModule(index) }, hold: {
+                    if index < BronzePlayerLayout.normalModules { favoriteModule = index }
+                })
                 .frame(height: compact ? 25 : 37)
+                .fullScreenCover(isPresented: Binding(get: { favoriteModule == index }, set: { if !$0 { favoriteModule = nil } })) {
+                    Group { BronzeModuleFavoriteDialog(model: model, moduleIndex: index) }.bronzePhoneMargins()
+                }
             Text(sound).font(.bronzeUI(sound == "+" ? 24 : BronzePlayerLayout.performanceButtonFontSize(compact ? 10 : 12)))
                 .lineLimit(BronzePlayerLayout.runsOnMac ? 2 : 1).multilineTextAlignment(.center)
                 .minimumScaleFactor(BronzePlayerLayout.runsOnMac ? 0.8 : 0.6)
@@ -715,11 +726,11 @@ struct BronzeNativePlayerView<Pads: View>: View {
     private func rangeButton(_ index: Int, low: Bool, note: Int, compact: Bool) -> some View {
         let learning = model.rangeLearnModule == index && model.rangeLearnLow == low
         let name = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][note % 12] + "\(note / 12 - 2)"
+        // Clique direito (Mac) ou toque longo (iPad): a faixa volta para A-1..C7.
         return moduleAction(learning ? "…" : name, active: learning, compact: compact) { model.learnRange(module: index, low: low) }
+            .bronzeTapHold(tap: { model.learnRange(module: index, low: low) }, hold: { model.resetRange(module: index) })
             .accessibilityLabel("\(low ? "Nota inicial" : "Nota final") do módulo \(BronzePlayerLayout.moduleNumber(index)): \(name). Toque uma nota para definir.")
-            .contextMenu { ForEach([0, 24, 36, 48, 60, 72, 84, 96, 127], id: \.self) { value in
-                Button("Nota \(value)") { edit(index) { if low { $0.lowNote = min(value, $0.highNote) } else { $0.highNote = max(value, $0.lowNote) } } }
-            } }
+            .accessibilityAction(named: "Voltar para A-1 a C7") { model.resetRange(module: index) }
     }
 
     private func edit(_ index: Int, change: (inout BronzeModulePerformance) -> Void) {

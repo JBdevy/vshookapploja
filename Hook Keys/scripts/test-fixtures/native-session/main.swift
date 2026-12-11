@@ -78,15 +78,19 @@ do {
     let shared = Array(repeating: 0.32, count: local.count)
     for mode in BronzeBankFaderMode.allCases {
         let settings = BronzeBankFaders(mode: mode, volumes: shared)
-        let expectsShared = mode == .master || mode == .remap2
+        let expectsShared = mode == .master
         expect(settings.playbackModules(local).map(\.fader) == (expectsShared ? shared : local.map(\.fader)),
                "independent volume policy for \(mode)")
-        expect(mode.usesPresetMappings == (mode == .remap1 || mode == .remap2), "Learn scope for \(mode)")
+        expect(mode.usesPresetMappings == (mode == .remap), "Learn scope for \(mode)")
     }
-    expect(BronzeBankFaderMode(rawValue: "bank2")?.label == "Remap 1", "existing Bank sessions")
+    expect(BronzeBankFaderMode.allCases.map(\.label) == ["Default", "Master", "Remap"], "one Remap mode")
+    expect(BronzeBankFaderMode(rawValue: "bank2")?.label == "Remap", "existing Bank sessions")
+    expect(BronzeBankFaderMode(stored: "remap2") == .remap, "retired Remap 2 opens as Remap")
+    expect(try JSONDecoder().decode(BronzeBankFaders.self, from: Data(#"{"mode":"remap2","volumes":[1,1,1,1,1,1,1,1]}"#.utf8)).mode == .remap,
+           "saved Remap 2 banks still open")
     var state = BronzeNativeSession()
     var workspace = BronzeUserWorkspace()
-    workspace.bankFaders = [0: BronzeBankFaders(mode: .remap2, volumes: shared)]
+    workspace.bankFaders = [0: BronzeBankFaders(mode: .master, volumes: shared)]
     state.workspace = workspace
     for slot in 0...1 {
         state.presets[slot].modules = local
@@ -96,10 +100,25 @@ do {
     let loaded = try store.load()!
     let restored = loaded.workspace!.bankFaders![0]!
     for slot in 0...1 {
-        expect(restored.mode == .remap2 && restored.playbackModules(loaded.presets[slot].modules!).map(\.fader) == shared,
+        expect(restored.mode == .master && restored.playbackModules(loaded.presets[slot].modules!).map(\.fader) == shared,
                "bank levels survive reopening")
         expect(loaded.presets[slot].faderMappings?["fader:0"]?.controller == 80 + slot, "preset MIDI survives reopening")
     }
+}
+do {
+    var workspace = BronzeUserWorkspace()
+    var module = BronzeModuleSnapshot.defaults[0]
+    module.soundFontKey = "\(UUID().uuidString)/Piano.sf2"
+    module.envelope.releaseMs = 1900
+    workspace.moduleFavorites = [BronzeModuleFavorite(name: "Piano do culto", module: module)]
+    try workspace.validate()
+    let reopened = try JSONDecoder().decode(BronzeUserWorkspace.self, from: JSONEncoder().encode(workspace))
+    expect(reopened.moduleFavorites == workspace.moduleFavorites, "favorites keep timbre and settings after reopening")
+    var empty = workspace
+    empty.moduleFavorites?[0].module.soundFontKey = nil
+    expect((try? empty.validate()) == nil, "a favorite needs a timbre")
+    let legacy = try JSONEncoder().encode(BronzeUserWorkspace())
+    expect(try JSONDecoder().decode(BronzeUserWorkspace.self, from: legacy).moduleFavorites == nil, "old sessions open without favorites")
 }
 var metronomeSession = BronzeNativeSession()
 metronomeSession.metronomeAccent = true
@@ -685,8 +704,16 @@ func expectLibraryDefaults(_ category: String, _ expected: BronzeModuleSettings)
 let grandPianoDefaults = librarySounds("Grand Piano").first!.moduleDefaults(moduleIndex: 0)!
 expect(grandPianoDefaults.envelope.releaseMs == 300 && grandPianoDefaults.tone?[.gain] == 6
        && grandPianoDefaults.tone?.velocityEnabled == true, "Grand Piano retains its captured settings")
-for category in ["Grand Piano", "Upright", "GM", "Lite"] {
+// Grand Piano, Upright, Eletric e Keyboard: Amp em 65%; as outras ficam no padrão (50%).
+expect(grandPianoDefaults.performance?.velocityDepth == 65 && grandPianoDefaults.performance?.noSens == false,
+       "Grand Piano comes with Amp at 65%")
+for category in ["Grand Piano", "Upright"] {
     try expectLibraryDefaults(category, grandPianoDefaults)
+}
+var plainAmpDefaults = grandPianoDefaults
+plainAmpDefaults.performance?.setVelocityDepth(BronzeModulePerformance.ampDefaultDepth)
+for category in ["GM", "Lite"] {
+    try expectLibraryDefaults(category, plainAmpDefaults)
 }
 var electricDefaults = grandPianoDefaults
 electricDefaults.envelope.releaseMs = 190
@@ -699,9 +726,14 @@ keyboardDefaults.envelope.releaseMs = 140
 try expectLibraryDefaults("Keyboard", keyboardDefaults)
 var stringsDefaults = keyboardDefaults
 stringsDefaults.tone?.velocityEnabled = false
-for category in ["Strings", "Guitar", "Bass", "Synth"] {
+stringsDefaults.performance?.setVelocityDepth(BronzeModulePerformance.ampDefaultDepth)
+for category in ["Strings", "Guitar", "Bass"] {
     try expectLibraryDefaults(category, stringsDefaults)
 }
+// Synth: Release 1,9 s.
+var synthDefaults = stringsDefaults
+synthDefaults.envelope.releaseMs = 1900
+try expectLibraryDefaults("Synth", synthDefaults)
 // Synth Pad: Release 3 s, Cutoff 475 Hz, Gain 0 dB e No Sens ligado.
 var synthPadDefaults = stringsDefaults
 synthPadDefaults.envelope.releaseMs = 3000
@@ -1054,8 +1086,8 @@ do {
     source.padBank = 1
     source.padLow = 0.25
     source.padHigh = 0.85
-    workspace.bankFaders = [0: BronzeBankFaders(mode: .remap2, volumes: Array(repeating: 0.77, count: 8)),
-                            1: BronzeBankFaders(mode: .remap1)]
+    workspace.bankFaders = [0: BronzeBankFaders(mode: .master, volumes: Array(repeating: 0.77, count: 8)),
+                            1: BronzeBankFaders(mode: .remap)]
     workspace.portableAndroidSettings = try JSONSerialization.data(withJSONObject: [
         "keyboardStyle": "black", "ccMappings": ["octave:1:up": 90],
         "ccMappingSources": ["octave:1:up": ["device": "Keys", "channel": 3]]
@@ -1096,8 +1128,8 @@ do {
     let extras = try JSONSerialization.jsonObject(with: ws.portableAndroidSettings!) as! [String: Any]
     expect(extras["keyboardStyle"] as? String == "black" && (extras["ccMappings"] as? [String: Int])?["octave:1:up"] == 90,
            "Android-only mappings and settings survive a restore on Apple")
-    expect(skipped.isEmpty && loaded.activePreset == 1 && ws.bankFaders?[1]?.mode == .remap1, "bank and active preset restored")
-    expect(ws.bankFaders?[0]?.mode == .remap2 && abs(loaded.modules[0].fader - 0.77) < 0.000001, "Remap 2 uses shared playback level after ZIP import")
+    expect(skipped.isEmpty && loaded.activePreset == 1 && ws.bankFaders?[1]?.mode == .remap, "bank and active preset restored")
+    expect(ws.bankFaders?[0]?.mode == .master && abs(loaded.modules[0].fader - 0.77) < 0.000001, "Master uses shared playback level after ZIP import")
     for i in 0..<2 {
         expect(loaded.presets[i].faderMappings == source.presets[i].faderMappings, "MIDI source, channel and CC belong to each preset")
         expect(abs(loaded.presets[i].modules![0].fader - source.presets[i].modules![0].fader) < 0.000001, "individual preset level remains available")
@@ -1112,4 +1144,45 @@ do {
     expect(loaded.padBank == 1 && abs(loaded.padLow - 0.25) < 0.000001 && abs(loaded.padHigh - 0.85) < 0.000001, "pad bank and filters restored")
 }
 print("NATIVE_PORTABLE_REMAP_PLAYLIST_OK")
+
+// Export preset / Exportar banco: user SF2 inside, no MIDI mappings, no MIDI input.
+do {
+    let fontKey = UUID().uuidString + "/Meu Piano.sf2"
+    let fontURL = try store.soundFontURL(for: fontKey)
+    try FileManager.default.createDirectory(at: fontURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let fontBytes = Data("RIFFsf2preset".utf8)
+    try fontBytes.write(to: fontURL)
+    var modules = BronzeModuleSnapshot.defaults
+    modules[0].soundFontKey = fontKey
+    modules[0].envelope.releaseMs = 777
+    modules[0].performance?.input = 2
+    let slot = BronzePresetSlot(name: "Culto", color: 5, modules: modules,
+        faderMappings: ["fader:0": BronzeCCMapping(device: "Keys", channel: 1, controller: 20)])
+    let presetFile = directory.appendingPathComponent(BronzePortableBackup.transferFileName(kind: "preset", name: "Culto/1"))
+    expect(presetFile.lastPathComponent == "Preset Culto 1.zip", "preset file name is clean")
+    try BronzePortableBackup.exportTransfer(kind: "preset", slots: [slot], bankName: nil, faders: nil,
+        catalogDownloads: [:], store: store, to: presetFile)
+    let read = try BronzePortableBackup(url: presetFile)
+    expect(read.transferKind == "preset" && read.transferRows.count == 1, "a preset file holds one preset")
+    let ref = "user:" + fontURL.deletingLastPathComponent().lastPathComponent
+    expect(Array(read.assets.keys) == [ref], "the user SF2 travels inside the preset file")
+    let other = BronzeSessionStore(directory: directory.appendingPathComponent("TransferTarget"))
+    let extracted = try read.extractAsset(ref, store: other)
+    expect(try Data(contentsOf: other.soundFontURL(for: extracted)) == fontBytes, "SF2 bytes are the same")
+    let imported = try read.transferSlot(read.transferRows[0], soundKeys: [ref: extracted])
+    expect(imported.name == "Culto" && imported.color == 5 && imported.faderMappings == nil, "name and color come, mappings do not")
+    expect(imported.modules?[0].soundFontKey == extracted && imported.modules?[0].envelope.releaseMs == 777, "timbre and settings come")
+    expect(imported.modules?[0].performance?.input == -1, "the MIDI input does not travel")
+    let bankFile = directory.appendingPathComponent("Banco.zip")
+    try BronzePortableBackup.exportTransfer(kind: "bank", slots: Array(repeating: slot, count: 16), bankName: "Domingo",
+        faders: BronzeBankFaders(mode: .remap), catalogDownloads: [:], store: store, to: bankFile)
+    let bank = try BronzePortableBackup(url: bankFile)
+    expect(bank.transferKind == "bank" && bank.transferRows.count == 16 && bank.assets.count == 1, "a bank file holds 16 presets and one copy of the SF2")
+    expect(bank.transferBank?["name"] as? String == "Domingo" && bank.transferBank?["faderMode"] as? String == "bank2", "bank name and fader mode travel")
+    rejects { try BronzePortableBackup.exportTransfer(kind: "bank", slots: [slot], bankName: nil, faders: nil,
+        catalogDownloads: [:], store: store, to: directory.appendingPathComponent("Errado.zip")) }
+    expect(try BronzePortableBackup(url: directory.appendingPathComponent(BronzePortableBackup.filename)).transferKind == nil,
+           "a full backup is not taken as a preset file")
+}
+print("NATIVE_PRESET_TRANSFER_OK")
 #endif

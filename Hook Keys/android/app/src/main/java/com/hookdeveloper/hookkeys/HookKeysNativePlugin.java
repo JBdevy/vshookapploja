@@ -702,7 +702,8 @@ public class HookKeysNativePlugin extends Plugin {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("application/zip");
-        intent.putExtra(Intent.EXTRA_TITLE, "Bronze Keys.zip");
+        // Backup completo, ou "Preset …"/"Banco …" do Export preset/banco.
+        intent.putExtra(Intent.EXTRA_TITLE, safeZipFileName(call.getString("fileName", "Bronze Keys.zip")));
         startActivityForResult(call, intent, "beginBackupZipResult");
     }
 
@@ -790,6 +791,13 @@ public class HookKeysNativePlugin extends Plugin {
         } catch (IOException error) {
             call.reject("Não foi possível salvar o backup.", error);
         }
+    }
+
+    private static String safeZipFileName(String value) {
+        String name = value == null ? "" : value.trim().replaceAll("(?i)\\.zip$", "");
+        name = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", " ").replaceAll("\\s+", " ").trim();
+        if (name.length() > 80) name = name.substring(0, 80).trim();
+        return (name.isEmpty() ? "Bronze Keys" : name) + ".zip";
     }
 
     private static String safeBackupFileName(String value) {

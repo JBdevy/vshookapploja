@@ -480,6 +480,15 @@ struct tsf_riffchunk { tsf_fourcc id; tsf_u32 size; };
 struct tsf_envelope { float delay, attack, hold, decay, sustain, release, keynumToHold, keynumToDecay; };
 struct tsf_voice_envelope { unsigned char segment, segmentIsExponential : 1, isAmpEnv : 1; short midiVelocity; float level, slope; int samplesUntilNextSegment; struct tsf_envelope parameters; };
 struct tsf_voice_lowpass { double QInv, a0, a1, b1, b2, z1, z2; TSF_BOOL active; };
+// Hook Keys Cutoff: a TPT state-variable filter (Butterworth, k = sqrt 2) whose
+// frequency glides to its target. A direct-form biquad with coefficients that
+// jump clicks when the knob turns; this one stays smooth while it moves.
+// Frequencies are normalized (Hz / sample rate); target 0 means not configured.
+struct hook_voice_cutoff {
+	float target, current, bypassAt;
+	unsigned char highpass, stages, wantBypass, active, primed, snap;
+	double a1, a2, a3, ic1[2], ic2[2];
+};
 struct tsf_voice_lfo { int samplesUntil; float level, delta; };
 
 struct tsf_region
@@ -518,9 +527,8 @@ struct tsf_voice
 	struct tsf_voice_envelope ampenv, modenv;
 	struct tsf_voice_lowpass lowpass;
 	// Hook Keys user Cutoff is per voice, separate from the SF2's own filter.
-	struct tsf_voice_lowpass hookCutoff;
 	// LP4/HP4 rodam o mesmo estagio duas vezes em serie (24 dB/oitava).
-	struct tsf_voice_lowpass hookCutoffStage2;
+	struct hook_voice_cutoff hookCutoff;
 	unsigned char hookFilterVelocity;
 	// Envelope do Cutoff (Attack/Decay/Sustain/Release), avancado fora do
 	// tsf_voice_render por hook_keys_tsf_advance_filter_envelope: level vai de
@@ -1255,6 +1263,57 @@ static void tsf_voice_highpass_setup(struct tsf_voice_lowpass* e, float Fc)
 	e->b2 = (1 - K * e->QInv + KK) * norm;
 }
 
+// Moves the Cutoff toward its target for one render block (6 ms time constant,
+// in octaves) and returns whether the filter runs in this block.
+static TSF_BOOL hook_voice_cutoff_block(struct hook_voice_cutoff* c, int blockSamples, float sampleRate)
+{
+	double g, k = 1.4142135623730951;
+	if (c->target <= 0) return TSF_FALSE;
+	if (c->snap) { c->current = c->target; c->snap = 0; c->primed = 1; }
+	if (!c->active)
+	{
+		if (c->wantBypass) return TSF_FALSE;
+		// Leave bypass from the open end, so the sound does not jump.
+		c->active = 1; c->primed = 0; c->current = c->bypassAt;
+		c->ic1[0] = c->ic1[1] = c->ic2[0] = c->ic2[1] = 0;
+	}
+	if (c->current != c->target)
+	{
+		double alpha = exp(-(double)blockSamples / (sampleRate * 0.006));
+		double logCurrent = TSF_LOG(c->current), logTarget = TSF_LOG(c->target);
+		double next = exp(logTarget + (logCurrent - logTarget) * alpha);
+		if (fabs(next / c->target - 1.0) < 0.0005) next = c->target;
+		c->current = (float)next;
+	}
+	if (c->wantBypass && c->current == c->target) { c->active = 0; return TSF_FALSE; }
+	g = TSF_TAN(TSF_PI * c->current);
+	c->a1 = 1.0 / (1.0 + g * (g + k));
+	c->a2 = g * c->a1;
+	c->a3 = g * c->a2;
+	return TSF_TRUE;
+}
+
+static float hook_voice_cutoff_process(struct hook_voice_cutoff* c, double in)
+{
+	int stage;
+	if (!c->primed)
+	{
+		// Coming out of bypass: start where the unfiltered sound already is.
+		if (!c->highpass) c->ic2[0] = c->ic2[1] = in;
+		c->primed = 1;
+	}
+	for (stage = 0; stage < c->stages; ++stage)
+	{
+		double v3 = in - c->ic2[stage];
+		double v1 = c->a1 * c->ic1[stage] + c->a2 * v3;
+		double v2 = c->ic2[stage] + c->a2 * c->ic1[stage] + c->a3 * v3;
+		c->ic1[stage] = 2 * v1 - c->ic1[stage];
+		c->ic2[stage] = 2 * v2 - c->ic2[stage];
+		in = c->highpass ? in - 1.4142135623730951 * v1 - v2 : v2;
+	}
+	return (float)in;
+}
+
 static void tsf_voice_lfo_setup(struct tsf_voice_lfo* e, float delay, int freqCents, float outSampleRate)
 {
 	e->samplesUntil = (int)(delay * outSampleRate);
@@ -1397,8 +1456,8 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 	double tmpSampleEndDbl = (double)region->end, tmpLoopEndDbl = (double)tmpLoopEnd + 1.0;
 	double tmpSourceSamplePosition = v->sourceSamplePosition;
 	struct tsf_voice_lowpass tmpLowpass = v->lowpass;
-	struct tsf_voice_lowpass tmpHookCutoff = v->hookCutoff;
-	struct tsf_voice_lowpass tmpHookCutoffStage2 = v->hookCutoffStage2;
+	struct hook_voice_cutoff tmpHookCutoff = v->hookCutoff;
+	TSF_BOOL hookCutoffActive = TSF_FALSE;
 
 	TSF_BOOL dynamicLowpass = (region->modLfoToFilterFc || region->modEnvToFilterFc);
 	float tmpSampleRate = f->outSampleRate, tmpInitialFilterFc, tmpModLfoToFilterFc, tmpModEnvToFilterFc;
@@ -1425,6 +1484,8 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 		int blockSamples = (numSamples > TSF_RENDER_EFFECTSAMPLEBLOCK ? TSF_RENDER_EFFECTSAMPLEBLOCK : numSamples);
 		int blockSampleCount = blockSamples;
 		numSamples -= blockSamples;
+
+		hookCutoffActive = hook_voice_cutoff_block(&tmpHookCutoff, blockSamples, tmpSampleRate);
 
 		if (dynamicLowpass)
 		{
@@ -1471,7 +1532,7 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 
 					// Low-pass filter.
 					if (tmpLowpass.active) val = tsf_voice_lowpass_process(&tmpLowpass, val);
-					if (tmpHookCutoff.active) val = tsf_voice_lowpass_process(&tmpHookCutoff, val); if (tmpHookCutoffStage2.active) val = tsf_voice_lowpass_process(&tmpHookCutoffStage2, val);
+					if (hookCutoffActive) val = hook_voice_cutoff_process(&tmpHookCutoff, val);
 
 					*outL++ += val * gainLeft;
 					*outL++ += val * gainRight;
@@ -1502,7 +1563,7 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 
 					// Low-pass filter.
 					if (tmpLowpass.active) val = tsf_voice_lowpass_process(&tmpLowpass, val);
-					if (tmpHookCutoff.active) val = tsf_voice_lowpass_process(&tmpHookCutoff, val); if (tmpHookCutoffStage2.active) val = tsf_voice_lowpass_process(&tmpHookCutoffStage2, val);
+					if (hookCutoffActive) val = hook_voice_cutoff_process(&tmpHookCutoff, val);
 
 					*outL++ += val * gainLeft;
 					*outR++ += val * gainRight;
@@ -1531,7 +1592,7 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 
 					// Low-pass filter.
 					if (tmpLowpass.active) val = tsf_voice_lowpass_process(&tmpLowpass, val);
-					if (tmpHookCutoff.active) val = tsf_voice_lowpass_process(&tmpHookCutoff, val); if (tmpHookCutoffStage2.active) val = tsf_voice_lowpass_process(&tmpHookCutoffStage2, val);
+					if (hookCutoffActive) val = hook_voice_cutoff_process(&tmpHookCutoff, val);
 
 					*outL++ += val * gainMono;
 					gainMono += gainMonoStep;
@@ -1552,8 +1613,7 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 
 	v->sourceSamplePosition = tmpSourceSamplePosition;
 	if (tmpLowpass.active || dynamicLowpass) v->lowpass = tmpLowpass;
-	if (tmpHookCutoff.active) v->hookCutoff = tmpHookCutoff;
-	if (tmpHookCutoffStage2.active) v->hookCutoffStage2 = tmpHookCutoffStage2;
+	v->hookCutoff = tmpHookCutoff;
 }
 
 #undef TSF_HOOK_SAMPLE
@@ -1973,7 +2033,6 @@ TSFDEF int tsf_note_on(tsf* f, int preset_index, int key, float vel)
 
 		// Setup lowpass filter.
 		TSF_MEMSET(&voice->hookCutoff, 0, sizeof(voice->hookCutoff));
-		TSF_MEMSET(&voice->hookCutoffStage2, 0, sizeof(voice->hookCutoffStage2));
 		voice->hookFilterVelocity = 127;
 		voice->hookFilterEnvLevel = 0.0f;
 		voice->hookFilterEnvReachedPeak = 0;

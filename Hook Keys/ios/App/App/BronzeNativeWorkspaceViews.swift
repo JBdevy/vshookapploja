@@ -73,6 +73,58 @@ struct BronzeBackupControls: View {
     }
 }
 
+/// Export preset / Import preset (menu do preset) and Exportar banco / Importar banco
+/// (menu do banco). The file is a ZIP with the presets and the user SF2s, without MIDI mappings.
+struct BronzePresetTransferControls: View {
+    @ObservedObject var model: BronzeNativeAppModel
+    let target: BronzeNativeAppModel.PresetTransferTarget
+    var height: CGFloat = 38
+    @State private var importing = false
+    @State private var inspecting = false
+    @State private var candidate: URL?
+    @State private var explanation = ""
+    @State private var confirming = false
+    private var isBank: Bool { if case .bank = target { return true }; return false }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 8) {
+                Button(isBank ? "Exportar banco" : "Export preset") {
+                    model.presetTransferMessage = ""; model.exportPresetTransfer(target)
+                }.accessibilityIdentifier(isBank ? "bronze.bank.export" : "bronze.preset.export")
+                Button(isBank ? "Importar banco" : "Import preset") { model.presetTransferMessage = ""; importing = true }
+                    .accessibilityIdentifier(isBank ? "bronze.bank.import" : "bronze.preset.import")
+            }.buttonStyle(BronzeDeckButtonStyle(palette: .grey)).frame(height: height)
+                .disabled(model.presetTransferBusy || inspecting || !model.persistenceAvailable || model.isApplyingSnapshot)
+            if !model.presetTransferMessage.isEmpty {
+                Text(model.presetTransferMessage).font(.bronzeUI(11)).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity).textSelection(.enabled)
+            }
+        }
+        .onDisappear { if !model.presetTransferBusy { model.presetTransferMessage = "" } }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.zip, .data]) { result in
+            guard case .success(let url) = result else { return }
+            inspecting = true
+            Task {
+                defer { inspecting = false }
+                do {
+                    let answer = try await model.inspectPresetTransfer(url, target: target)
+                    if answer.importable { explanation = answer.message; candidate = url; confirming = true }
+                    else { model.presetTransferMessage = answer.message }
+                } catch { model.presetTransferMessage = "Não foi possível ler o arquivo: \(error.localizedDescription)" }
+            }
+        }
+        .alert(isBank ? "Importar banco?" : "Importar preset?", isPresented: $confirming) {
+            Button("Cancelar", role: .cancel) { candidate = nil }
+            Button("Importar") { if let candidate { model.importPresetTransfer(candidate, target: target) }; candidate = nil }
+        } message: { Text(explanation) }
+        .sheet(item: $model.presetTransferExport, onDismiss: { model.finishPresetTransferExport() }) { export in
+            BronzeNativeDocumentExport(url: export.url) { model.finishPresetTransferExport() }
+        }
+    }
+}
+
 struct BronzeNativeMIDIPanel: View {
     @ObservedObject var model: BronzeNativeAppModel
     @Environment(\.dismiss) private var dismiss
@@ -121,7 +173,7 @@ struct BronzeNativeMIDIPanel: View {
                                 model.setCCRange(target, minimum: minimumEnd ? min(value, mapping.maximum) : mapping.minimum,
                                     maximum: minimumEnd ? mapping.maximum : max(value, mapping.minimum), inverted: mapping.inverted)
                             }), in: 0...1)
-                            Text(String(format: "Mínimo %.1f%% · Máximo %.1f%%", mapping.minimum * 100, mapping.maximum * 100)).font(.caption.monospacedDigit())
+                            Text("Mínimo \(model.mappedControlText(target, normalized: mapping.minimum)) · Máximo \(model.mappedControlText(target, normalized: mapping.maximum))").font(.caption.monospacedDigit())
                             Toggle("Inverter", isOn: Binding(get: { mapping.inverted }, set: {
                                 model.setCCRange(target, minimum: mapping.minimum, maximum: mapping.maximum, inverted: $0)
                             }))
@@ -743,6 +795,37 @@ struct BronzeEditDialog<Content: View, Actions: View>: View {
     }
 }
 
+/// Confirms saving a module in Favorites, with a name for it.
+struct BronzeModuleFavoriteDialog: View {
+    @ObservedObject var model: BronzeNativeAppModel
+    let moduleIndex: Int
+    @Environment(\.dismiss) private var dismiss
+    private var soundName: String? { model.moduleSoundFonts[moduleIndex]?.name }
+    var body: some View {
+        BronzeEditDialog(title: "Salvar favorito", height: 330) {
+            VStack(spacing: 12) {
+                if let soundName {
+                    Text("Salvar o timbre \(soundName) com toda a configuração do módulo \(BronzePlayerLayout.moduleNumber(moduleIndex)) em Favorites?")
+                        .font(.bronzeUI(13)).multilineTextAlignment(.center)
+                    Text("Ele entra como " + BronzeNativeAppModel.favoriteLabel(model.moduleFavorites.count, name: String(BronzeUserWorkspace.name(soundName, fallback: "Favorito").prefix(40))))
+                        .font(.bronzeUI(15)).multilineTextAlignment(.center)
+                        .accessibilityIdentifier("bronze.favorite.label")
+                    Text("Ao escolher o favorito na biblioteca, o timbre e os ajustes voltam para o módulo. O volume e o ON/OFF do módulo não mudam.")
+                        .font(.bronzeUI(10)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                } else {
+                    Text("Escolha um timbre neste módulo antes de salvar um favorito.")
+                        .font(.bronzeUI(13)).multilineTextAlignment(.center)
+                }
+            }
+        } actions: {
+            Button("Voltar") { dismiss() }.buttonStyle(BronzeConfigActionStyle(kind: .back))
+            Button("Salvar") { if model.saveModuleFavorite(moduleIndex) { dismiss() } }
+                .buttonStyle(BronzeDeckButtonStyle(palette: .green)).disabled(soundName == nil)
+                .accessibilityIdentifier("bronze.favorite.save")
+        }
+    }
+}
+
 struct BronzeMIDILearnDialog: View {
     @ObservedObject var model: BronzeNativeAppModel
     let target: String
@@ -767,9 +850,9 @@ struct BronzeMIDILearnDialog: View {
                 if continuous {
                     Button("Inverter") { inverted.toggle() }.buttonStyle(BronzeDeckButtonStyle(palette: inverted ? .green : .grey, selected: inverted)).frame(height: 34)
                     HStack(spacing: 8) {
-                        Button(String(format: "Mínimo  %.1f%%", minimum * 100)) { minimumEnd = true }
+                        Button("Mínimo  " + model.mappedControlText(target, normalized: minimum)) { minimumEnd = true }
                             .buttonStyle(BronzeDeckButtonStyle(palette: minimumEnd ? .bronze : .grey, selected: minimumEnd))
-                        Button(String(format: "Máximo  %.1f%%", maximum * 100)) { minimumEnd = false }
+                        Button("Máximo  " + model.mappedControlText(target, normalized: maximum)) { minimumEnd = false }
                             .buttonStyle(BronzeDeckButtonStyle(palette: minimumEnd ? .grey : .bronze, selected: !minimumEnd))
                     }.frame(height: 38)
                     GeometryReader { g in
@@ -787,7 +870,7 @@ struct BronzeMIDILearnDialog: View {
                                         if low { minimum = min(maximum, n) } else { maximum = max(minimum, n) }
                                     })
                                     .accessibilityLabel(low ? "Limite mínimo" : "Limite máximo")
-                                    .accessibilityValue(String(format: "%.1f%%", (low ? minimum : maximum) * 100))
+                                    .accessibilityValue(model.mappedControlText(target, normalized: low ? minimum : maximum))
                                     .accessibilityAdjustableAction { direction in
                                         let delta = direction == .increment ? 0.01 : -0.01
                                         if low { minimum = min(maximum, max(0, minimum + delta)) }

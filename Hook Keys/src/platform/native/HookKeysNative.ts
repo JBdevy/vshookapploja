@@ -293,7 +293,7 @@ interface HookKeysNativePlugin {
   finishSoundFontUpload(options: { moduleIndex: number }): Promise<void>;
   cloneSoundFont(options: { sourceModuleIndex: number; targetModuleIndex: number }): Promise<void>;
   unloadSoundFont(options: { moduleIndex: number }): Promise<void>;
-  beginBackupZip(): Promise<{ token?: string }>;
+  beginBackupZip(options?: { fileName?: string }): Promise<{ token?: string }>;
   appendBackupZip(options: { token: string; base64: string }): Promise<void>;
   finishBackupZip(options: { token: string }): Promise<void>;
   saveBackup(options: { fileName: string; content: string }): Promise<{ saved: boolean }>;
@@ -974,7 +974,7 @@ class HookKeysNativeBridge {
       window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
       return true;
     }
-    const { token } = await plugin.beginBackupZip();
+    const { token } = await plugin.beginBackupZip({ fileName: name });
     if (!token) return false;
     try {
       for (let offset = 0; offset < blob.size; offset += 256 * 1024) {

@@ -2532,6 +2532,82 @@ void testCutoffFilterTypesAndEnvelope() {
       "the filter envelope starts closed at Note On and opens once Attack/Decay finish");
 }
 
+// Turning the Cutoff while a note sounds must not click: the largest jump
+// between two samples stays near the one of the same note with a still knob.
+void testCutoffMovesWithoutClicks() {
+  const char* path = "third_party/TinySoundFont/examples/florestan-subset.sf2";
+  const auto largestStep = [&](bool turning, hook_keys::FilterKind type) {
+    hook_keys::TinySoundFontModule sf2(48000.0, 128);
+    expect(sf2.loadFromFile(path), "load SF2 for cutoff click test");
+    hook_keys::CutoffConfig cutoff;
+    cutoff.velocityCurve = {127, 127, 127, 127, 127};
+    cutoff.type = type;
+    cutoff.frequencyHz = turning ? 600.0f : 20000.0f;
+    sf2.beginBlock();
+    sf2.setCutoffConfig(cutoff);
+    sf2.noteOn(48, 127);
+    std::vector<float> left(128, 0.0f), right(128, 0.0f);
+    sf2.renderAdd(left.data(), right.data(), left.size(), 1.0f);
+    float previous = left.back(), largest = 0.0f;
+    // A fast knob: jumps of several octaves every 128 frames, in and out of bypass.
+    const float steps[] = {600, 20000, 150, 9000, 20, 4000, 20000, 300, 12000, 600};
+    for (int block = 0; block < 60; ++block) {
+      if (turning) {
+        cutoff.frequencyHz = steps[block % 10];
+        sf2.setCutoffConfig(cutoff);
+      }
+      std::fill(left.begin(), left.end(), 0.0f);
+      std::fill(right.begin(), right.end(), 0.0f);
+      sf2.renderAdd(left.data(), right.data(), left.size(), 1.0f);
+      for (auto sample : left) {
+        largest = std::max(largest, std::abs(sample - previous));
+        previous = sample;
+      }
+    }
+    return largest;
+  };
+  for (auto type : {hook_keys::FilterKind::lowpass2, hook_keys::FilterKind::lowpass4, hook_keys::FilterKind::highpass2}) {
+    // Same note with the filter open: the steepest the sound itself gets.
+    const auto open = largestStep(false, hook_keys::FilterKind::lowpass2);
+    const auto turning = largestStep(true, type);
+    std::printf("cutoff click test type %d: open %.5f turning %.5f\n", static_cast<int>(type), open, turning);
+    expect(turning <= open * 1.1f, "turning the Cutoff in real time does not click");
+  }
+}
+
+void testSynthCutoffMovesWithoutClicks() {
+  const auto largestStep = [](bool turning) {
+    hook_keys::NativeEngineRuntime runtime(48000, 128);
+    hook_keys::ModuleConfig config;
+    config.gainLinear = 0.2f;
+    hook_keys::CatSynthSettings synth;
+    synth.patch[hook_keys::CatSynth::cutoff] = turning ? 600.f : 18000.f;
+    expect(runtime.setModuleConfig(7, config), "enable synth for cutoff click test");
+    expect(runtime.setSynthConfig(synth), "configure synth for cutoff click test");
+    expect(runtime.sendMidi(0, 0x90, 48, 110), "hold synth note");
+    std::array<float, 256> out{};
+    for (int block = 0; block < 20; ++block) runtime.renderInterleaved(out.data(), 128, 2);
+    float previous = out[254], largest = 0.f;
+    const float steps[] = {600, 18000, 150, 9000, 20, 4000, 18000, 300, 12000, 600};
+    for (int block = 0; block < 60; ++block) {
+      if (turning) {
+        synth.patch[hook_keys::CatSynth::cutoff] = steps[block % 10];
+        expect(runtime.setSynthConfig(synth), "turn synth cutoff");
+      }
+      runtime.renderInterleaved(out.data(), 128, 2);
+      for (std::size_t i = 0; i < out.size(); i += 2) {
+        largest = std::max(largest, std::abs(out[i] - previous));
+        previous = out[i];
+      }
+    }
+    return largest;
+  };
+  const auto open = largestStep(false);
+  const auto turning = largestStep(true);
+  std::printf("synth cutoff click test: open %.5f turning %.5f\n", open, turning);
+  expect(turning <= open * 1.1f, "turning the Synth Cutoff in real time does not click");
+}
+
 void testNoVelocitySensitivity() {
   const char* path = "third_party/TinySoundFont/examples/florestan-subset.sf2";
   const auto blockEnergy = [](hook_keys::TinySoundFontModule& sf2) {
@@ -5526,6 +5602,8 @@ int main() {
   testCutoffProcessing();
   testCutoffVelocityCurve();
   testCutoffFilterTypesAndEnvelope();
+  testCutoffMovesWithoutClicks();
+  testSynthCutoffMovesWithoutClicks();
   testNoVelocitySensitivity();
   testMonoNoteReturnsToStillHeldKey();
   testMonoLegatoRetunePreservesEnvelope();

@@ -53,6 +53,7 @@ import {
 import {
   createSoundCategoryContentMarkup,
   createSoundSelectionMarkup,
+  FAVORITES_CATEGORY,
   USER_SOUNDFONT_COLOR,
   type SoundCategoryId,
 } from './SoundSelectionView';
@@ -208,6 +209,10 @@ import {
 } from '../audio/AudioOutputService';
 import { androidCatalogStorage, hookKeysNative } from '../../platform/native/HookKeysNative';
 import { backupSoundIDs, portableBackupName, readPortableBackup, restoreAvailablePresets, writePortableBackup } from '../account/PortablePlayerBackup';
+import {
+  presetTransferFileName, readPresetTransfer, transferSlot, transferSlotSounds, writePresetTransfer,
+  type PresetTransferKind, type TransferSlot,
+} from '../account/PresetTransfer';
 import { LibraryUnlock } from '../account/LibraryUnlock';
 import { isDesktopRuntime } from '../../platform/runtime';
 import { Capacitor } from '@capacitor/core';
@@ -268,22 +273,28 @@ import {
 } from './PatternPlaybackController';
 
 type LogoutCallback = () => Promise<void>;
-type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'sound-selection' | 'library-unlock' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm';
+type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'sound-selection' | 'library-unlock' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm' | 'module-favorite-save';
 type BankId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
-const faderModeLabels = { default: 'Default', master: 'Master', bank2: 'Remap 1', remap2: 'Remap 2' } as const;
+const faderModeLabels = { default: 'Default', master: 'Master', bank2: 'Remap' } as const;
 type FaderBehaviorMode = keyof typeof faderModeLabels;
 
 function isFaderBehaviorMode(value: unknown): value is FaderBehaviorMode {
   return typeof value === 'string' && Object.hasOwn(faderModeLabels, value);
 }
+
+/** Reads a saved mode. The retired 'remap2' (Remap 2) opens as Remap. */
+function storedFaderMode(value: unknown): FaderBehaviorMode {
+  if (value === 'remap2') return 'bank2';
+  return isFaderBehaviorMode(value) ? value : 'default';
+}
 type PlayerView = 'bank' | 'pads-effects';
 
 function faderModeUsesPersistentVolumes(mode: FaderBehaviorMode): boolean {
-  return mode === 'master' || mode === 'remap2';
+  return mode === 'master';
 }
 
 function faderModeUsesPresetMappings(mode: FaderBehaviorMode): boolean {
-  return mode === 'bank2' || mode === 'remap2';
+  return mode === 'bank2';
 }
 
 function faderModeLabel(mode: FaderBehaviorMode): string {
@@ -342,6 +353,15 @@ interface ModulePresetState {
   volumeDb: number;
   settings: Record<string, unknown>;
 }
+
+/** A module saved in Favorites: its timbre with every setting made on it. */
+interface ModuleFavorite {
+  id: string;
+  name: string;
+  module: ModulePresetState;
+}
+
+const MODULE_FAVORITE_LIMIT = 512;
 
 type NoteRangeBound = 'low' | 'high';
 
@@ -1191,6 +1211,7 @@ export class PlayerScreen {
   private readonly synthPresetHoldGesture = new LongPressGesture(700, 10);
   private readonly bankHoldGesture = new LongPressGesture(560, 10);
   private readonly moduleConfigHoldGesture = new LongPressGesture(560, 10);
+  private readonly noteRangeHoldGesture = new LongPressGesture(560, 10);
   private readonly moduleModulationIntensityHoldGesture = new LongPressGesture(560, 10);
   private suppressNextFixedSoundClick = false;
   private suppressNextUserSoundfontClick = false;
@@ -1247,8 +1268,10 @@ export class PlayerScreen {
   private pendingBankEdit: BankId | null = null;
   private pendingEffectBankEdit: EffectBankId | null = null;
   private moduleConfigCopySource: number | null = null;
+  private moduleFavorites: ModuleFavorite[] = [];
   private suppressNextBankClick = false;
   private suppressNextModuleConfigClick = false;
+  private suppressNextNoteRangeClick = false;
   private suppressNextModuleModulationClick: HTMLButtonElement | null = null;
   private presetHoldGesture: PresetHoldGesture | null = null;
   private tracksHoldGesture: TracksHoldGesture | null = null;
@@ -2083,6 +2106,7 @@ export class PlayerScreen {
     this.voiceModeHoldGesture.cancel();
     this.bankHoldGesture.cancel();
     this.moduleConfigHoldGesture.cancel();
+    this.noteRangeHoldGesture.cancel();
     this.soundDownloadAbort?.abort();
     this.soundDownloadAbort = null;
     for (const { abort } of this.activeSoundDownloads.values()) abort.abort();
@@ -2366,6 +2390,10 @@ export class PlayerScreen {
     }
 
     if (action === 'learn-note-range') {
+      if (this.suppressNextNoteRangeClick) {
+        this.suppressNextNoteRangeClick = false;
+        return;
+      }
       const moduleNumber = Number.parseInt(actionButton.dataset.module ?? '', 10);
       const bound = actionButton.dataset.bound;
       if (Number.isInteger(moduleNumber) && (bound === 'low' || bound === 'high')) {
@@ -2963,7 +2991,21 @@ export class PlayerScreen {
         this.moduleConfigHoldGesture.start(event, () => {
           this.suppressNextModuleConfigClick = true;
           window.setTimeout(() => { this.suppressNextModuleConfigClick = false; }, 900);
-          this.beginModuleConfigCopy(moduleNumber);
+          this.openModuleFavoriteSave(moduleNumber, configButton);
+        });
+      }
+      return;
+    }
+
+    // Toque longo num limitador de Key Range volta a faixa para A-1..C7.
+    const rangeButton = eventTarget.closest<HTMLButtonElement>('[data-action="learn-note-range"]');
+    if (rangeButton && this.root.contains(rangeButton)) {
+      const moduleNumber = Number(rangeButton.dataset.module);
+      if (Number.isInteger(moduleNumber) && !this.desktopRuntime) {
+        this.noteRangeHoldGesture.start(event, () => {
+          this.suppressNextNoteRangeClick = true;
+          window.setTimeout(() => { this.suppressNextNoteRangeClick = false; }, 900);
+          this.resetModuleNoteRange(moduleNumber);
         });
       }
       return;
@@ -3005,6 +3047,7 @@ export class PlayerScreen {
     this.ccControlHoldGesture.move(event);
     this.bankHoldGesture.move(event);
     this.moduleConfigHoldGesture.move(event);
+    this.noteRangeHoldGesture.move(event);
     if (this.tempoDrag?.pointerId === event.pointerId) {
       const drag = this.tempoDrag;
       if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >= (this.desktopRuntime ? 3 : 8)) {
@@ -3079,6 +3122,7 @@ export class PlayerScreen {
     this.ccControlHoldGesture.end(event);
     this.bankHoldGesture.end(event);
     this.moduleConfigHoldGesture.end(event);
+    this.noteRangeHoldGesture.end(event);
     if (this.tempoDrag?.pointerId === event.pointerId) {
       const drag = this.tempoDrag;
       this.tempoDrag = null;
@@ -3227,7 +3271,14 @@ export class PlayerScreen {
     const configButton = target.closest<HTMLButtonElement>('[data-action="open-module-settings"]');
     if (configButton) {
       const moduleNumber = Number(configButton.dataset.module);
-      if (Number.isInteger(moduleNumber)) this.beginModuleConfigCopy(moduleNumber);
+      if (Number.isInteger(moduleNumber)) this.openModuleFavoriteSave(moduleNumber, configButton);
+      return;
+    }
+
+    const rangeButton = target.closest<HTMLButtonElement>('[data-action="learn-note-range"]');
+    if (rangeButton) {
+      const moduleNumber = Number(rangeButton.dataset.module);
+      if (Number.isInteger(moduleNumber)) this.resetModuleNoteRange(moduleNumber);
       return;
     }
 
@@ -3243,6 +3294,12 @@ export class PlayerScreen {
     if (synthPresetButton && Number.isInteger(synthPresetSlot)
         && this.modal && this.currentModalKind === 'module-synth') {
       this.openChildModal('synth-preset-name', synthPresetSlot, synthPresetButton);
+      return;
+    }
+
+    const favorite = target.closest<HTMLButtonElement>('[data-module-favorite-id]');
+    if (favorite && this.modal && this.currentModalKind === 'sound-selection') {
+      this.showModuleFavoriteRemoveConfirmation(this.modal, favorite);
       return;
     }
 
@@ -4181,6 +4238,99 @@ export class PlayerScreen {
     this.openModal('bank-name', null, trigger);
   }
 
+  /** Long press (right click on a computer) on Settings: save the module in Favorites. */
+  private openModuleFavoriteSave(moduleNumber: number, trigger: HTMLElement): void {
+    if (moduleNumber < 1 || moduleNumber > 6) {
+      this.setStatus('Favorites guarda os timbres dos módulos 1 a 6.');
+      return;
+    }
+    if (this.moduleConfigCopySource !== null) this.cancelModuleConfigCopy();
+    this.openModal('module-favorite-save', moduleNumber, trigger);
+  }
+
+  private saveModuleFavorite(moduleNumber: number): boolean {
+    const module = this.getActivePresetState()?.modules[moduleNumber - 1];
+    if (!module || moduleNumber > 6) return false;
+    if (!module.timbreId) {
+      this.setStatus('Escolha um timbre neste módulo antes de salvar um favorito.');
+      return false;
+    }
+    if (this.moduleFavorites.length >= MODULE_FAVORITE_LIMIT) {
+      this.setStatus(`Favorites aceita até ${MODULE_FAVORITE_LIMIT} favoritos. Apague algum para salvar outro.`);
+      return false;
+    }
+    const saved = JSON.parse(JSON.stringify(module)) as ModulePresetState;
+    saved.midiInputId = null;
+    const favoriteName = module.timbreName.trim().slice(0, 40) || 'Favorito';
+    this.moduleFavorites.push({ id: createFavoriteId(), name: favoriteName, module: saved });
+    this.markPlayerStateChanged();
+    this.setStatus(`${favoriteLabel(this.moduleFavorites.length - 1, favoriteName)} salvo em Favorites.`);
+    return true;
+  }
+
+  /** The favorite's timbre and settings replace the module's. The module keeps
+   * its ON/OFF state, its volume and its MIDI input. */
+  private applyModuleFavorite(moduleNumber: number, favoriteId: string): void {
+    const favorite = this.moduleFavorites.find(({ id }) => id === favoriteId);
+    const preset = this.getActivePresetState();
+    const target = preset?.modules[moduleNumber - 1];
+    if (!favorite || !preset || !target || moduleNumber > 6) return;
+    const applied = JSON.parse(JSON.stringify(favorite.module)) as ModulePresetState;
+    applied.enabled = target.enabled;
+    applied.volumeDb = target.volumeDb;
+    applied.midiInputId = target.midiInputId;
+    preset.modules[moduleNumber - 1] = applied;
+    this.nativeLoadedTimbres[moduleNumber - 1] = null;
+    this.soundfontSelectionRevision += 1;
+    this.closeModal();
+    this.restoreActivePresetState();
+    this.markPlayerStateChanged();
+    const label = favoriteLabel(this.moduleFavorites.indexOf(favorite), favorite.name);
+    this.setStatus(`Favorito ${label} aplicado no módulo ${moduleDisplayName(moduleNumber)}.`);
+  }
+
+  private showModuleFavoriteRemoveConfirmation(modal: HTMLElement, button: HTMLButtonElement): void {
+    const id = button.dataset.moduleFavoriteId;
+    const name = button.dataset.moduleFavoriteName;
+    if (!id || !name) return;
+    modal.querySelector('[data-user-sf2-remove-confirmation]')?.remove();
+    const confirmation = document.createElement('section');
+    confirmation.className = 'user-sf2-remove-confirmation';
+    confirmation.dataset.userSf2RemoveConfirmation = '';
+    confirmation.dataset.moduleFavoriteId = id;
+    confirmation.setAttribute('role', 'alertdialog');
+    confirmation.setAttribute('aria-modal', 'true');
+    confirmation.innerHTML = `
+      <div>
+        <small>Favorites</small>
+        <strong>Apagar ${escapeMarkup(name)}?</strong>
+        <p>O favorito sai de Favorites. Os presets e o timbre continuam como estão.</p>
+        <span>
+          <button type="button" data-user-sf2-remove-choice="cancel">Cancelar</button>
+          <button type="button" data-user-sf2-remove-choice="confirm">Apagar</button>
+        </span>
+      </div>
+    `;
+    modal.append(confirmation);
+    confirmation.querySelector<HTMLButtonElement>('[data-user-sf2-remove-choice="cancel"]')?.focus();
+  }
+
+  private removeModuleFavorite(modal: HTMLElement, id: string): void {
+    this.moduleFavorites = this.moduleFavorites.filter((favorite) => favorite.id !== id);
+    this.markPlayerStateChanged();
+    modal.querySelector('[data-user-sf2-remove-confirmation]')?.remove();
+    const content = modal.querySelector<HTMLElement>('.sound-browser__content');
+    if (content && content.querySelector('[data-favorites-panel]')) {
+      content.innerHTML = createSoundCategoryContentMarkup(FAVORITES_CATEGORY, [], false, new Set(), null, new Set(),
+        this.favoriteSummaries());
+    }
+  }
+
+  private favoriteSummaries(): { id: string; name: string }[] {
+    // Numerados pela ordem em que foram salvos: 001 - Timbre, 002 - Timbre...
+    return this.moduleFavorites.map(({ id, name }, index) => ({ id, name: favoriteLabel(index, name) }));
+  }
+
   private beginModuleConfigCopy(moduleNumber: number): void {
     if (moduleNumber < 1 || moduleNumber > 6) {
       this.setStatus('Você pode copiar os ajustes entre os módulos 1 a 6.');
@@ -4896,6 +5046,18 @@ export class PlayerScreen {
     button.setAttribute('aria-pressed', 'true');
     button.setAttribute('aria-label', `${button.textContent?.trim() ?? ''}. Aguardando uma tecla MIDI`);
     void this.midiInput.requestAccess();
+  }
+
+  private resetModuleNoteRange(moduleNumber: number): void {
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    if (!moduleState) return;
+    if (this.pendingNoteLearn?.moduleNumber === moduleNumber) this.cancelNoteLearn();
+    moduleState.lowNote = DEFAULT_MODULE_LOW_NOTE;
+    moduleState.highNote = DEFAULT_MODULE_HIGH_NOTE;
+    const moduleElement = this.root.querySelector<HTMLElement>(`.player-module[data-module="${moduleNumber}"]`);
+    if (moduleElement) this.renderModuleActionState(moduleElement, moduleNumber, moduleState);
+    this.markPlayerStateChanged();
+    this.setStatus(`Key Range do módulo ${moduleDisplayName(moduleNumber)} voltou para ${formatMidiNote(DEFAULT_MODULE_LOW_NOTE)} - ${formatMidiNote(DEFAULT_MODULE_HIGH_NOTE)}.`);
   }
 
   private cancelNoteLearn(): void {
@@ -5648,7 +5810,7 @@ export class PlayerScreen {
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
     modal.setAttribute('aria-labelledby', titleId);
-    const moduleKinds: readonly ModalKind[] = ['sound-selection', 'sound-download', 'module-settings', 'module-polyphony', 'module-velocity', 'module-filter-velocity', 'module-env-filter', 'module-arpeggiator', 'module-trance-gate', 'module-synth', 'module-eq', 'module-compressor', 'module-reverb', 'module-delay', 'module-rotary', 'module-chorus', 'module-lofi', 'module-organ'];
+    const moduleKinds: readonly ModalKind[] = ['sound-selection', 'sound-download', 'module-settings', 'module-polyphony', 'module-velocity', 'module-filter-velocity', 'module-env-filter', 'module-arpeggiator', 'module-trance-gate', 'module-synth', 'module-eq', 'module-compressor', 'module-reverb', 'module-delay', 'module-rotary', 'module-chorus', 'module-lofi', 'module-organ', 'module-favorite-save'];
     const moduleState = !moduleKinds.includes(kind) || moduleNumber === null
       ? null
       : this.ensureActivePresetState()?.modules[moduleNumber - 1] ?? null;
@@ -5672,6 +5834,7 @@ export class PlayerScreen {
         this.installedFixedSoundIds,
         moduleState?.timbreId ?? null,
         this.seenSoundIds,
+        this.favoriteSummaries(),
       );
     } else if (kind === 'library-unlock') {
       bodyMarkup = `
@@ -5870,6 +6033,19 @@ export class PlayerScreen {
       `;
     } else if (kind === 'output-volume') {
       bodyMarkup = createOutputFaderPanelMarkup(this.outputLevels, this.outputEnabled, OUTPUTS);
+    } else if (kind === 'module-favorite-save' && moduleNumber !== null) {
+      const timbre = moduleState?.timbreId ? moduleState.timbreName : null;
+      bodyMarkup = timbre ? `
+        <section class="preset-name-editor module-favorite-editor">
+          <p>Salvar o timbre <b>${escapeMarkup(timbre)}</b> com toda a configuração do módulo ${moduleDisplayName(moduleNumber)} em Favorites?</p>
+          <p>Ele entra como <b data-module-favorite-label>${escapeMarkup(favoriteLabel(this.moduleFavorites.length, timbre.trim().slice(0, 40) || 'Favorito'))}</b>.</p>
+          <p>Ao escolher o favorito na biblioteca, o timbre e os ajustes voltam para o módulo. O volume, o ON/OFF e a entrada MIDI do módulo não mudam.</p>
+        </section>
+      ` : `
+        <section class="cc-clear-confirmation">
+          <strong>Escolha um timbre neste módulo antes de salvar um favorito.</strong>
+        </section>
+      `;
     } else if (kind === 'module-config-copy-confirm' && moduleNumber !== null
         && this.moduleConfigCopySource !== null) {
       bodyMarkup = `
@@ -5898,6 +6074,7 @@ export class PlayerScreen {
             <button class="bank-name-editor__advanced" type="button" data-modal-action="copy-bank">Copiar banco</button>
             <button class="bank-name-editor__advanced" type="button" data-modal-action="paste-bank" ${this.bankClipboard && this.bankClipboard.source !== this.pendingBankEdit ? '' : 'disabled'}>Colar banco</button>
           </div>
+          ${presetTransferMarkup('bank')}
         </section>
       `;
     } else if (kind === 'effect-bank-name' && this.pendingEffectBankEdit) {
@@ -5919,8 +6096,7 @@ export class PlayerScreen {
           </div>
           <p><b>Default:</b> o mesmo Learn CC vale em todos os presets e cada preset restaura sua posição de volume.</p>
           <p><b>Master:</b> o mesmo Learn CC vale em todos os presets e os volumes permanecem onde estão ao trocar de preset.</p>
-          <p><b>Remap 1</b> usa o Learn CC e o volume de cada preset.</p>
-          <p><b>Remap 2</b> usa o Learn CC de cada preset e mantém os faders na posição atual ao trocar de preset no banco.</p>
+          <p><b>Remap:</b> cada preset usa o próprio Learn CC e restaura sua posição de volume.</p>
         </section>
       `;
     } else if (kind === 'preset-name' && moduleNumber !== null) {
@@ -5963,6 +6139,7 @@ export class PlayerScreen {
             <button class="cc-action-pair__clean" type="button" data-modal-action="clean-preset-cc"${
   this.compatibilityMode ? ' aria-disabled="true"' : ''}>Clean</button>
           </div>
+          ${presetTransferMarkup('preset')}
         </section>
       `;
     } else if (kind === 'module-power-learn-choice' && moduleNumber !== null) {
@@ -6337,6 +6514,12 @@ export class PlayerScreen {
           <button class="player-modal__back-button" type="button" data-modal-action="cancel">Cancelar</button>
           <button class="player-modal__confirm-button" type="button" data-modal-action="confirm">Salvar</button>
         `
+      : kind === 'module-favorite-save'
+        ? `
+          <button class="player-modal__back-button" type="button" data-modal-action="cancel">Cancelar</button>
+          <button class="player-modal__back-button" type="button" data-modal-action="favorite-copy-settings">Copiar ajustes</button>
+          <button class="player-modal__confirm-button" type="button" data-modal-action="save-module-favorite" ${moduleState?.timbreId ? '' : 'disabled'}>Salvar</button>
+        `
       : kind === 'module-config-copy-confirm'
         ? `
           <button class="player-modal__back-button" type="button" data-modal-action="cancel">Cancelar</button>
@@ -6381,11 +6564,11 @@ export class PlayerScreen {
     // Match the iPad's compact editors while leaving the instrument and library workspaces full size.
     const editorHeights: Partial<Record<ModalKind, number>> = {
       'cc-learn': this.pendingCcLearn && isContinuousCcTarget(this.pendingCcLearn) ? 480 : 310,
-      'cc-clear-confirm': 230, metronome: 330, 'tempo-edit': 290, 'bank-name': 360,
-      'preset-name': 430, 'effect-pad': 490, 'effect-bank-name': 240, 'synth-preset-name': 360,
+      'cc-clear-confirm': 230, metronome: 330, 'tempo-edit': 290, 'bank-name': 440,
+      'preset-name': 520, 'effect-pad': 490, 'effect-bank-name': 240, 'synth-preset-name': 360,
       'track-position': 320, 'module-polyphony': 270, 'module-power-learn-choice': 260,
       'module-voice-mode': 300, 'compatibility-mode': 280, 'compatibility-preset-learn-blocked': 240,
-      'module-config-copy-confirm': 250, 'sound-download': 360, 'performance-download': 310,
+      'module-config-copy-confirm': 250, 'module-favorite-save': 360, 'sound-download': 360, 'performance-download': 310,
       'backup-download': 310, 'glide-config': 330, 'library-unlock': 300,
     };
     if (mobilePlayer) {
@@ -6583,6 +6766,9 @@ export class PlayerScreen {
     } else if (kind === 'track-position') {
       eyebrow.textContent = 'Playlist';
       title.textContent = 'Posição da música';
+    } else if (kind === 'module-favorite-save') {
+      eyebrow.textContent = 'Settings · Favorites';
+      title.textContent = 'Salvar favorito';
     } else if (kind === 'module-config-copy-confirm') {
       eyebrow.textContent = 'Settings · Copy';
       title.textContent = 'Confirmar cópia';
@@ -7091,6 +7277,11 @@ export class PlayerScreen {
       if (kind === 'sound-selection' && userSoundfontRemoveChoice) {
         const confirmation = userSoundfontRemoveChoice.closest<HTMLElement>('[data-user-sf2-remove-confirmation]');
         if (userSoundfontRemoveChoice.dataset.userSf2RemoveChoice === 'confirm') {
+          const favoriteId = confirmation?.dataset.moduleFavoriteId;
+          if (favoriteId) {
+            this.removeModuleFavorite(modal, favoriteId);
+            return;
+          }
           const id = confirmation?.dataset.userSoundfontId;
           if (id) void this.removeUserSoundfont(modal, id, userSoundfontRemoveChoice);
         } else {
@@ -7122,6 +7313,19 @@ export class PlayerScreen {
       if (kind === 'sound-selection' && moduleNumber !== null &&
           target instanceof Element && target.closest('[data-sound-clean]')) {
         void this.clearModuleTimbre(moduleNumber);
+        return;
+      }
+
+      const favoriteButton = target instanceof Element
+        ? target.closest<HTMLButtonElement>('button[data-module-favorite-id]')
+        : null;
+      if (kind === 'sound-selection' && moduleNumber !== null && favoriteButton) {
+        if (this.suppressNextUserSoundfontClick) {
+          this.suppressNextUserSoundfontClick = false;
+          return;
+        }
+        const favoriteId = favoriteButton.dataset.moduleFavoriteId;
+        if (favoriteId) this.applyModuleFavorite(moduleNumber, favoriteId);
         return;
       }
 
@@ -7446,6 +7650,15 @@ export class PlayerScreen {
         else this.closeModal();
         return;
       }
+      if ((kind === 'preset-name' || kind === 'bank-name')
+          && (modalAction === 'export-preset-file' || modalAction === 'import-preset-file')) {
+        const transferKind: PresetTransferKind = kind === 'bank-name' ? 'bank' : 'preset';
+        const bankId = kind === 'bank-name' ? this.pendingBankEdit : this.activeBank;
+        if (!bankId || (transferKind === 'preset' && moduleNumber === null)) return;
+        if (modalAction === 'export-preset-file') void this.exportPresetTransfer(modal, transferKind, bankId, moduleNumber);
+        else modal.querySelector<HTMLInputElement>('[data-preset-transfer-file]')?.click();
+        return;
+      }
       if (kind === 'bank-name' && this.pendingBankEdit && modalAction === 'copy-bank') {
         this.copyPresetBank(this.pendingBankEdit);
         this.closeModal();
@@ -7457,6 +7670,15 @@ export class PlayerScreen {
           this.closeModal(false);
           this.pastePresetBank(bank);
         }
+        return;
+      }
+      if (kind === 'module-favorite-save' && moduleNumber !== null && modalAction === 'save-module-favorite') {
+        if (this.saveModuleFavorite(moduleNumber)) this.closeModal();
+        return;
+      }
+      if (kind === 'module-favorite-save' && moduleNumber !== null && modalAction === 'favorite-copy-settings') {
+        this.closeModal(false);
+        this.beginModuleConfigCopy(moduleNumber);
         return;
       }
       if (kind === 'module-config-copy-confirm' && modalAction === 'confirm-module-config-copy'
@@ -7950,14 +8172,15 @@ export class PlayerScreen {
 
       modal.addEventListener('pointerdown', (event) => {
         const button = event.target instanceof Element
-          ? event.target.closest<HTMLButtonElement>('button[data-user-soundfont-id]')
+          ? event.target.closest<HTMLButtonElement>('button[data-user-soundfont-id], button[data-module-favorite-id]')
           : null;
         if (!button || (event.pointerType === 'mouse' && event.button !== 0)) return;
         if (!this.desktopRuntime) {
           this.userSoundfontHoldGesture.start(event, () => {
             this.suppressNextUserSoundfontClick = true;
             window.setTimeout(() => { this.suppressNextUserSoundfontClick = false; }, 900);
-            this.showUserSoundfontRemoveConfirmation(modal, button);
+            if (button.dataset.moduleFavoriteId) this.showModuleFavoriteRemoveConfirmation(modal, button);
+            else this.showUserSoundfontRemoveConfirmation(modal, button);
           });
         }
       });
@@ -7986,6 +8209,16 @@ export class PlayerScreen {
       }
       if (kind === 'user' && input instanceof HTMLInputElement && input.matches('[data-user-profile-file]')) {
         void this.previewUserProfilePhoto(modal, input);
+        return;
+      }
+      if ((kind === 'preset-name' || kind === 'bank-name') && input instanceof HTMLInputElement
+          && input.matches('[data-preset-transfer-file]')) {
+        const file = input.files?.[0];
+        input.value = '';
+        const bankId = kind === 'bank-name' ? this.pendingBankEdit : this.activeBank;
+        if (file && bankId) {
+          void this.importPresetTransfer(modal, kind === 'bank-name' ? 'bank' : 'preset', bankId, moduleNumber, file);
+        }
         return;
       }
       if ((kind === 'user' || kind === 'app-settings') && input instanceof HTMLInputElement && input.matches('[data-player-backup-file]')) {
@@ -8297,6 +8530,178 @@ export class PlayerScreen {
   }
 
   private portableBackupBusy = false;
+  private presetTransferBusy = false;
+
+  private setPresetTransferBusy(modal: HTMLElement, busy: boolean): void {
+    this.presetTransferBusy = busy;
+    for (const button of modal.querySelectorAll<HTMLButtonElement>('[data-preset-transfer-actions] button')) button.disabled = busy;
+  }
+
+  /** Export preset / Exportar banco: a ZIP with the presets and the user SF2s, without MIDI mappings. */
+  private async exportPresetTransfer(modal: HTMLElement, kind: PresetTransferKind, bankId: BankId,
+    presetNumber: number | null): Promise<void> {
+    if (this.presetTransferBusy) return;
+    const message = (text: string) => setPresetTransferMessage(modal, text);
+    const bank = this.bankStates.get(bankId);
+    if (!bank) return;
+    if (bankId === this.activeBank) this.saveActivePresetState();
+    const preset = presetNumber === null ? null : bank.presets[presetNumber - 1];
+    if (kind === 'preset' && !preset) return;
+    this.setPresetTransferBusy(modal, true);
+    try {
+      message('Criando o arquivo…');
+      const slots = kind === 'preset' ? [transferSlot(preset)] : bank.presets.map(transferSlot);
+      const zip = await writePresetTransfer(kind, slots, kind === 'bank'
+        ? { name: bank.name || bankId, faderMode: bank.faderMode, masterVolumes: [...bank.masterVolumes] } : null, this.soundLibrary);
+      const fileName = presetTransferFileName(kind, kind === 'bank' ? bank.name || bankId : slots[0]?.name ?? 'Preset');
+      const saved = await hookKeysNative.savePortableBackup(zip, fileName);
+      message(saved ? `${fileName} exportado. Os mapeamentos MIDI não vão no arquivo.` : 'Exportação cancelada.');
+    } catch (error) {
+      message('Não foi possível exportar. ' + (error instanceof Error ? error.message : ''));
+    } finally {
+      if (modal.isConnected) this.setPresetTransferBusy(modal, false);
+      else this.presetTransferBusy = false;
+    }
+  }
+
+  /** Import preset / Importar banco. A preset whose timbre is locked (library
+   * not unlocked) or missing is not loaded, and the message says why. */
+  private async importPresetTransfer(modal: HTMLElement, kind: PresetTransferKind, bankId: BankId,
+    presetNumber: number | null, file: File): Promise<void> {
+    if (this.presetTransferBusy || (kind === 'preset' && presetNumber === null)) return;
+    let message = (text: string) => setPresetTransferMessage(modal, text);
+    this.setPresetTransferBusy(modal, true);
+    let archive: Awaited<ReturnType<typeof readPresetTransfer>> | undefined;
+    try {
+      message('Lendo o arquivo…');
+      archive = await readPresetTransfer(file);
+      if (archive.kind !== kind) {
+        throw new Error(archive.kind === 'bank'
+          ? 'Este arquivo é de um banco. Use Importar banco no menu do banco.'
+          : 'Este arquivo é de um preset. Use Import preset no menu do preset.');
+      }
+      const source = archive;
+      const permitted = new Set(this.availableOfficialSounds.map(sound => sound.id));
+      const installed = await this.soundLibrary.listInstalledFixedIds().catch(() => new Set<string>());
+      const users = new Set((await this.soundLibrary.listUser()).map(user => 'user:' + user.id));
+      const soundName = (ref: string) => ref.startsWith('user:')
+        ? (source.assets.get(ref)?.name ?? ref.slice(5)).replace(/\.sf2$/i, '')
+        : this.soundCatalog.get(ref.slice(6))?.name ?? ref.slice(6);
+      const reasons: (string | null)[] = source.presets.map((slot) => {
+        const refs = transferSlotSounds(slot);
+        const locked = refs.filter(ref => ref.startsWith('fixed:') && !permitted.has(ref.slice(6)));
+        if (locked.length) {
+          return (this.libraryUnlock.unlocked ? 'timbre fora da biblioteca: ' : 'precisa da biblioteca desbloqueada: ')
+            + locked.map(soundName).join(', ');
+        }
+        const lost = refs.filter(ref => ref.startsWith('user:') && !users.has(ref) && !source.assets.has(ref));
+        return lost.length ? 'o SF2 do usuário não veio no arquivo: ' + lost.map(soundName).join(', ') : null;
+      });
+      const label = (index: number) => `${String(index + 1).padStart(2, '0')} ${source.presets[index]?.name ?? ''}`.trim();
+      if (kind === 'preset' && reasons[0]) {
+        message(`O preset "${source.presets[0]?.name}" não foi carregado: ${reasons[0]}.`);
+        return;
+      }
+      if (reasons.every(Boolean)) {
+        message('Nenhum preset deste banco foi carregado: ' + reasons.map((reason, i) => `${label(i)} (${reason})`).join('; ') + '.');
+        return;
+      }
+      const accepted = source.presets.map((_, index) => !reasons[index]);
+      const needed = new Set(source.presets.flatMap((slot, index) => accepted[index] ? transferSlotSounds(slot) : []));
+      const downloads = [...needed].filter(ref => ref.startsWith('fixed:') && !installed.has(ref.slice(6)));
+      const refused = reasons.flatMap((reason, i) => reason ? [`${label(i)} (${reason})`] : []);
+      const prompt = (kind === 'preset'
+        ? `Substituir o ${presetSlotLabel(bankId, presetNumber ?? 1)} pelo preset "${source.presets[0]?.name}"?`
+        : `Substituir os presets do Banco ${bankId} pelo banco "${source.bank?.name || 'importado'}"?`)
+        + ' Os mapeamentos MIDI deste lugar continuam como estão.'
+        + (downloads.length ? ' Timbres a baixar: ' + downloads.slice(0, 6).map(soundName).join(', ') + (downloads.length > 6 ? '…' : '.') : '')
+        + (refused.length ? ` Não serão carregados (${refused.length}): ${refused.join('; ')}.` : '');
+      if (!modal.isConnected || !window.confirm(prompt)) { message('Importação cancelada.'); return; }
+      const failures = new Map<string, string>();
+      for (const ref of needed) {
+        if (!ref.startsWith('user:') || users.has(ref)) continue;
+        const asset = source.assets.get(ref);
+        try {
+          if (!asset || !await hasStorageFor(asset.entry.uncompressedSize)) throw new Error('sem espaço');
+          await this.soundLibrary.addUser(asset.name.replace(/\.sf2$/i, ''), await source.extract(ref), ref.slice(5));
+          users.add(ref);
+        } catch { failures.set(ref, 'não foi possível guardar o SF2 ' + soundName(ref)); }
+      }
+      for (const ref of downloads) {
+        const sound = this.soundCatalog.get(ref.slice(6));
+        try {
+          if (!sound || !await hasCatalogStorageFor(sound.byteSize)) throw new Error('sem espaço');
+          message('Baixando ' + sound.name + '…');
+          await this.soundLibraryEngine.install(sound.id);
+          this.installedFixedSoundIds.add(sound.id);
+        } catch { failures.set(ref, 'não foi possível baixar ' + soundName(ref)); }
+      }
+      source.presets.forEach((slot, index) => {
+        if (!accepted[index]) return;
+        const failed = transferSlotSounds(slot).map(ref => failures.get(ref)).filter(Boolean);
+        if (!failed.length) return;
+        accepted[index] = false;
+        refused.push(`${label(index)} (${failed.join(', ')})`);
+      });
+      if (!accepted.some(Boolean)) {
+        message((kind === 'preset' ? `O preset "${source.presets[0]?.name}" não foi carregado: ` : 'Nenhum preset foi carregado: ')
+          + refused.join('; ') + '.');
+        return;
+      }
+      this.saveActivePresetState();
+      const state = this.createSavedPlayerState() as { banks?: Record<string, { name?: string; faderMode?: string;
+        masterVolumes?: number[]; presets?: unknown[] } | null> };
+      const target = state.banks?.[bankId];
+      if (!target?.presets) throw new Error('Banco indisponível.');
+      const place = (slot: TransferSlot, index: number) => {
+        const { name, colorIndex, modules } = slot;
+        target.presets![index] = { ...slot, name: name.slice(0, 20) || 'Preset', colorIndex,
+          modules: modules.map(module => ({ ...module, midiInputId: null })) };
+      };
+      if (kind === 'preset') {
+        const slot = source.presets[0];
+        if (slot) place(slot, (presetNumber ?? 1) - 1);
+      } else {
+        source.presets.forEach((slot, index) => { if (accepted[index]) place(slot, index); });
+        if (source.bank?.name) target.name = source.bank.name;
+        if (source.bank && isFaderBehaviorMode(storedFaderMode(source.bank.faderMode))) {
+          target.faderMode = storedFaderMode(source.bank.faderMode);
+        }
+        if (source.bank?.masterVolumes.length === 8) target.masterVolumes = [...source.bank.masterVolumes];
+      }
+      if (bankId === this.activeBank) {
+        if (this.liveMidiEnabled) this.nativePresetTransitionPending = true;
+        this.soundfontSelectionRevision += 1;
+        this.cancelNoteLearn();
+        this.preparePatternPlaybackForPresetTransition();
+      }
+      this.applySavedPlayerState(state);
+      this.restoreActivePresetState();
+      this.updateVisibleView();
+      this.markPlayerStateChanged();
+      this.flushPlayerStateSave(true);
+      // Reopen the menu with the imported name and color, so OK does not write the old ones back.
+      if (kind === 'preset') {
+        const button = this.root.querySelector<HTMLElement>(`.player-preset-button[data-preset="${presetNumber}"]`);
+        if (button && presetNumber !== null) this.openModal('preset-name', presetNumber, button);
+      } else {
+        const button = this.root.querySelector<HTMLElement>(`[data-action="show-bank"][data-bank="${bankId}"]`);
+        if (button) this.openBankNameEditor(bankId, button);
+      }
+      if (this.modal) {
+        const reopened = this.modal;
+        message = (text: string) => setPresetTransferMessage(reopened, text);
+      }
+      message((kind === 'preset' ? `Preset "${source.presets[0]?.name}" importado.` : `Banco "${source.bank?.name || bankId}" importado.`)
+        + (refused.length ? ` Não foram carregados (${refused.length}): ${refused.join('; ')}.` : ''));
+    } catch (error) {
+      message('Não foi possível importar. ' + (error instanceof Error ? error.message : ''));
+    } finally {
+      await archive?.close();
+      if (modal.isConnected) this.setPresetTransferBusy(modal, false);
+      this.presetTransferBusy = false;
+    }
+  }
 
   private async importPortableBackup(modal: HTMLElement, file: File): Promise<void> {
     if (this.portableBackupBusy) return;
@@ -11615,9 +12020,10 @@ export class PlayerScreen {
     category: SoundCategoryId,
   ): void {
     const categories = this.soundCategoriesForModule(moduleNumber);
-    if (category !== 'user' && !categories.some(({ id }) => id === category)) return;
+    if (category !== 'user' && category !== FAVORITES_CATEGORY && !categories.some(({ id }) => id === category)) return;
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
-    if (moduleState) {
+    // Favorites is a shortcut, not where the module's timbre lives.
+    if (moduleState && category !== FAVORITES_CATEGORY) {
       moduleState.category = category;
       this.markPlayerStateChanged();
     }
@@ -11637,6 +12043,7 @@ export class PlayerScreen {
         this.installedFixedSoundIds,
         moduleState?.timbreId ?? null,
         this.seenSoundIds,
+        this.favoriteSummaries(),
       );
       if (category === 'user') void this.renderUserSoundfonts(modal);
       else this.syncSoundDownloadButtons(content);
@@ -12846,6 +13253,7 @@ export class PlayerScreen {
       organModuleSettings: cloneSettings(this.organGlobalSettings),
       banks: savedBanks,
       seenSoundIds: [...this.seenSoundIds],
+      moduleFavorites: JSON.parse(JSON.stringify(this.moduleFavorites)),
     };
   }
 
@@ -12875,6 +13283,7 @@ export class PlayerScreen {
     const migrateModuleReverbRoom = value.moduleReverbDefault !== 'room-v1';
     const savedSeenSoundIds = Array.isArray(value.seenSoundIds) ? value.seenSoundIds : [];
     this.seenSoundIds = new Set(savedSeenSoundIds.filter((id): id is string => typeof id === 'string'));
+    this.moduleFavorites = readModuleFavorites(value.moduleFavorites, createBankState().presets[0]?.modules[0]);
     const savedMidiInputIds = Array.isArray(value.midiInputIds) ? value.midiInputIds : [];
     this.selectedMidiInputIds = Array.from({ length: 3 }, (_, index) => {
       const deviceId = savedMidiInputIds[index];
@@ -13086,9 +13495,7 @@ export class PlayerScreen {
       defaults.name = typeof sourceBank.name === 'string'
         ? sourceBank.name.trim().slice(0, 12) || bankId
         : bankId;
-      defaults.faderMode = isFaderBehaviorMode(sourceBank.faderMode)
-        ? sourceBank.faderMode
-        : 'default';
+      defaults.faderMode = storedFaderMode(sourceBank.faderMode);
       const savedMasterVolumes = Array.isArray(sourceBank.masterVolumes) ? sourceBank.masterVolumes : [];
       defaults.masterVolumes = Array.from({ length: MODULE_COUNT }, (_, index) =>
         boundedNumber(savedMasterVolumes[index], MODULE_FADER_MIN_DB, MODULE_FADER_MAX_DB, 0));
@@ -13605,6 +14012,70 @@ function asString(value: unknown): string {
 
 function normalizeSoundColor(value: unknown): string | null {
   return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : null;
+}
+
+function presetTransferMarkup(kind: PresetTransferKind): string {
+  const noun = kind === 'bank' ? 'banco' : 'preset';
+  return `
+    <div class="bank-clipboard-actions preset-transfer-actions" data-preset-transfer-actions>
+      <button class="bank-name-editor__advanced" type="button" data-modal-action="export-preset-file">${kind === 'bank' ? 'Exportar banco' : 'Export preset'}</button>
+      <button class="bank-name-editor__advanced" type="button" data-modal-action="import-preset-file">${kind === 'bank' ? 'Importar banco' : 'Import preset'}</button>
+      <input type="file" accept=".zip,application/zip" data-preset-transfer-file hidden aria-label="Arquivo de ${noun}">
+    </div>
+    <p class="preset-transfer-message" data-preset-transfer-message role="status" aria-live="polite"></p>
+  `;
+}
+
+function setPresetTransferMessage(modal: HTMLElement, text: string): void {
+  const element = modal.querySelector<HTMLElement>('[data-preset-transfer-message]');
+  if (element) element.textContent = text;
+}
+
+function favoriteLabel(index: number, name: string): string {
+  return `${String(index + 1).padStart(3, '0')} - ${name}`;
+}
+
+function createFavoriteId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `favorite-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** Reads saved favorites over the factory module, so a missing field keeps its default. */
+function readModuleFavorites(value: unknown, base: ModulePresetState | undefined): ModuleFavorite[] {
+  if (!Array.isArray(value) || !base) return [];
+  const favorites: ModuleFavorite[] = [];
+  const ids = new Set<string>();
+  for (const item of value.slice(0, MODULE_FAVORITE_LIMIT)) {
+    if (!isRecord(item) || typeof item.id !== 'string' || !item.id || item.id.length > 100 || ids.has(item.id)) continue;
+    const source = isRecord(item.module) ? item.module : null;
+    if (!source || typeof source.timbreId !== 'string' || !source.timbreId) continue;
+    const name = typeof item.name === 'string' ? item.name.trim().slice(0, 40) : '';
+    const fallback = JSON.parse(JSON.stringify(base)) as ModulePresetState;
+    ids.add(item.id);
+    favorites.push({
+      id: item.id,
+      name: name || 'Favorito',
+      module: {
+        ...fallback,
+        category: typeof source.category === 'string' && isSoundCategoryId(source.category) ? source.category : fallback.category,
+        highNote: boundedNumber(source.highNote, 0, 127, fallback.highNote),
+        lowNote: boundedNumber(source.lowNote, 0, 127, fallback.lowNote),
+        modulationInputEnabled: typeof source.modulationInputEnabled === 'boolean'
+          ? source.modulationInputEnabled : fallback.modulationInputEnabled,
+        midiInputId: null,
+        octaveShift: boundedNumber(source.octaveShift, -3, 3, fallback.octaveShift),
+        sustainInputEnabled: typeof source.sustainInputEnabled === 'boolean'
+          ? source.sustainInputEnabled : fallback.sustainInputEnabled,
+        timbreId: source.timbreId.slice(0, 200),
+        timbreName: typeof source.timbreName === 'string' ? source.timbreName.slice(0, 120) : fallback.timbreName,
+        timbreColor: normalizeSoundColor(source.timbreColor),
+        volumeDb: boundedNumber(source.volumeDb, MODULE_FADER_MIN_DB, MODULE_FADER_MAX_DB, fallback.volumeDb),
+        settings: isRecord(source.settings) ? { ...fallback.settings, ...source.settings } : fallback.settings,
+      },
+    });
+  }
+  return favorites;
 }
 
 function boundedNumber(value: unknown, minimum: number, maximum: number, fallback: number): number {

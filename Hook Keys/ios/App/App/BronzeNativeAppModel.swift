@@ -214,6 +214,11 @@ final class BronzeNativeAppModel: ObservableObject {
     @Published var backupExport: BackupExport?
     @Published private(set) var backupBusy = false
     @Published var backupMessage = ""
+    // Export preset / Exportar banco and their imports.
+    enum PresetTransferTarget: Equatable { case preset(Int), bank(Int) }
+    @Published var presetTransferExport: BackupExport?
+    @Published private(set) var presetTransferBusy = false
+    @Published var presetTransferMessage = ""
     @Published var learningTarget: String?
     @Published var rangeLearnModule: Int?
     @Published var rangeLearnLow = true
@@ -263,6 +268,17 @@ final class BronzeNativeAppModel: ObservableObject {
         else { rangeLearnModule = module; rangeLearnLow = low }
     }
 
+    // Key Range de fábrica: as 88 teclas, A-1 (MIDI 21) a C7 (MIDI 108).
+    static let defaultRange = 21...108
+
+    func resetRange(module: Int) {
+        guard moduleIsAvailable(module), (0..<8).contains(module) else { return }
+        if rangeLearnModule == module { rangeLearnModule = nil }
+        var config = modulePerformance[module]
+        config.lowNote = Self.defaultRange.lowerBound; config.highNote = Self.defaultRange.upperBound
+        setPerformance(config, moduleIndex: module)
+    }
+
     private func acceptRangeNote(_ note: Int) {
         guard let index = rangeLearnModule, (0..<8).contains(index), (0...127).contains(note) else { return }
         var config = modulePerformance[index]
@@ -303,6 +319,64 @@ final class BronzeNativeAppModel: ObservableObject {
             preparePresetSounds()
             saveSessionNow()
         }
+    }
+
+    var moduleFavorites: [BronzeModuleFavorite] { workspace.moduleFavorites ?? [] }
+
+    /// Favorites are numbered in the order they were saved: "001 - Timbre".
+    static func favoriteLabel(_ position: Int, name: String) -> String {
+        String(format: "%03d", position + 1) + " - " + name
+    }
+
+    func favoriteLabel(_ favorite: BronzeModuleFavorite) -> String {
+        Self.favoriteLabel(moduleFavorites.firstIndex { $0.id == favorite.id } ?? moduleFavorites.count, name: favorite.name)
+    }
+
+    /// Saves the module's timbre and all of its settings in Favorites. Only the
+    /// SF2 modules (1 to 6) can be saved, and only with a timbre loaded.
+    @discardableResult
+    func saveModuleFavorite(_ moduleIndex: Int) -> Bool {
+        guard (0..<BronzePlayerLayout.normalModules).contains(moduleIndex), persistenceAvailable,
+              !isApplyingSnapshot, !updatingEffects, loadingSoundFontModule == nil else { return false }
+        let module = moduleSnapshot()[moduleIndex]
+        guard module.soundFontKey != nil else {
+            controlError = "Escolha um timbre neste módulo antes de salvar um favorito."
+            return false
+        }
+        let name = String(BronzeUserWorkspace.name(moduleSoundFonts[moduleIndex]?.name ?? "", fallback: "Favorito").prefix(40))
+        let favorite = BronzeModuleFavorite(name: name, module: module)
+        workspace.moduleFavorites = moduleFavorites + [favorite]
+        saveSessionNow()
+        return true
+    }
+
+    func removeModuleFavorite(_ id: UUID) {
+        guard moduleFavorites.contains(where: { $0.id == id }) else { return }
+        workspace.moduleFavorites = moduleFavorites.filter { $0.id != id }
+        saveSessionNow()
+    }
+
+    /// Loads a favorite into the module: its timbre and settings replace the
+    /// module's. The module keeps its ON/OFF state and its fader.
+    func applyModuleFavorite(_ favorite: BronzeModuleFavorite, moduleIndex: Int) {
+        guard (0..<BronzePlayerLayout.normalModules).contains(moduleIndex), persistenceAvailable,
+              !isApplyingSnapshot, !updatingEffects, loadingSoundFontModule == nil, engineState == .ready else {
+            controlError = "Aguarde o motor ficar pronto para aplicar o favorito."
+            return
+        }
+        storeActivePreset()
+        guard let active = activePreset else {
+            controlError = "Não há preset livre neste banco para aplicar o favorito."
+            return
+        }
+        var slot = presets[active]
+        var modules = slot.modules ?? moduleSnapshot()
+        var module = favorite.module
+        module.enabled = modules[moduleIndex].enabled
+        module.fader = modules[moduleIndex].fader
+        modules[moduleIndex] = module
+        slot.modules = modules
+        recallPreset(active, replacement: slot)
     }
 
     func pastePreset(_ preset: BronzePresetSlot, at index: Int, onApplied: (() -> Void)? = nil) {
@@ -2355,6 +2429,260 @@ final class BronzeNativeAppModel: ObservableObject {
         }
     }
 
+    func exportPresetTransfer(_ target: PresetTransferTarget) {
+        guard persistenceAvailable, !presetTransferBusy, !isApplyingSnapshot else { return }
+        storeActivePreset()
+        let kind: String, slots: [BronzePresetSlot], name: String, faders: BronzeBankFaders?
+        switch target {
+        case .preset(let index):
+            guard presets.indices.contains(index) else { return }
+            kind = "preset"; slots = [presets[index]]; faders = nil
+            name = presets[index].name == "Empty" ? "Preset" : presets[index].name
+        case .bank(let bank):
+            guard (0..<BronzePlayerLayout.bankCount).contains(bank) else { return }
+            kind = "bank"; slots = Array(presets[bank * 16..<(bank + 1) * 16]); faders = bankFaders(bank)
+            name = presetBankName(bank)
+        }
+        let downloads = workspace.catalogDownloads ?? [:]
+        presetTransferBusy = true
+        presetTransferMessage = "Criando o arquivo…"
+        persistenceQueue.async { [weak self] in
+            do {
+                let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let url = directory.appendingPathComponent(BronzePortableBackup.transferFileName(kind: kind, name: name))
+                do {
+                    try BronzePortableBackup.exportTransfer(kind: kind, slots: slots, bankName: name, faders: faders,
+                        catalogDownloads: downloads, store: BronzeSessionStore.applicationStore(), to: url)
+                } catch { try? FileManager.default.removeItem(at: directory); throw error }
+                DispatchQueue.main.async {
+                    self?.presetTransferBusy = false
+                    self?.presetTransferMessage = "Os mapeamentos MIDI não vão no arquivo."
+                    self?.presetTransferExport = BackupExport(url: url)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self?.presetTransferBusy = false
+                    self?.presetTransferMessage = "Não foi possível exportar: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    func finishPresetTransferExport() {
+        if let url = presetTransferExport?.url { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        presetTransferExport = nil
+    }
+
+    private struct PresetTransferPlan {
+        let archive: BronzePortableBackup
+        let rows: [[String: Any]]
+        var reasons: [String?]
+        let installed: [String: String]
+        let downloads: [BronzeCatalogSound]
+        let needed: Set<String>
+        func label(_ index: Int) -> String {
+            String(format: "%02d ", index + 1) + (rows[index]["name"] as? String ?? "")
+        }
+        var refused: [String] { reasons.enumerated().compactMap { i, reason in reason.map { "\(label(i)) (\($0))" } } }
+    }
+
+    private struct PresetTransferFailure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    private func transferSoundName(_ ref: String, archive: BronzePortableBackup) -> String {
+        if ref.hasPrefix("user:") {
+            let file = archive.assets[ref]?["name"] ?? String(ref.dropFirst(5))
+            return (file as NSString).deletingPathExtension
+        }
+        return account.sound(withID: String(ref.dropFirst(6)))?.name ?? String(ref.dropFirst(6))
+    }
+
+    /// Reads the file and decides, preset by preset, what can be loaded. A preset whose
+    /// catalog timbre is not unlocked, or whose user SF2 is missing, is refused with the reason.
+    private func planPresetTransfer(_ source: URL, target: PresetTransferTarget) async throws -> PresetTransferPlan {
+        let previous = sessionSnapshot()
+        let live = try BronzeSessionStore.applicationStore()
+        let (archive, installed) = try await Task.detached(priority: .utility) {
+            let archive = try BronzePortableBackup(url: source)
+            return (archive, archive.installedKeys(in: previous, store: live))
+        }.value
+        guard let kind = archive.transferKind else {
+            throw PresetTransferFailure(message: "Este arquivo é um backup completo. Use Importar backup para abri-lo.")
+        }
+        switch (target, kind) {
+        case (.preset, "bank"): throw PresetTransferFailure(message: "Este arquivo é de um banco. Use Importar banco no menu do banco.")
+        case (.bank, "preset"): throw PresetTransferFailure(message: "Este arquivo é de um preset. Use Import preset no menu do preset.")
+        default: break
+        }
+        if account.categories.isEmpty { await account.loadCatalog() }
+        let catalogKnown = !account.categories.isEmpty
+        let rows = archive.transferRows
+        var reasons: [String?] = [], needed = Set<String>(), downloads: [BronzeCatalogSound] = []
+        for row in rows {
+            let refs = BronzePortableBackup.rowSounds(row)
+            let locked = refs.filter { ref in
+                guard ref.hasPrefix("fixed:") else { return false }
+                if let sound = account.sound(withID: String(ref.dropFirst(6))) { return !account.canAccess(sound) }
+                // Offline without the catalog: only what is already on the device.
+                return catalogKnown || installed[ref] == nil
+            }
+            if !locked.isEmpty {
+                reasons.append((account.libraryUnlocked ? "timbre fora da biblioteca: " : "precisa da biblioteca desbloqueada: ")
+                    + locked.map { transferSoundName($0, archive: archive) }.joined(separator: ", "))
+                continue
+            }
+            let lost = refs.filter { $0.hasPrefix("user:") && installed[$0] == nil && archive.assets[$0] == nil }
+            if !lost.isEmpty {
+                reasons.append("o SF2 do usuário não veio no arquivo: " + lost.map { transferSoundName($0, archive: archive) }.joined(separator: ", "))
+                continue
+            }
+            reasons.append(nil)
+            needed.formUnion(refs)
+        }
+        for ref in needed.sorted() where ref.hasPrefix("fixed:") && installed[ref] == nil {
+            if let sound = account.sound(withID: String(ref.dropFirst(6))) { downloads.append(sound) }
+        }
+        return PresetTransferPlan(archive: archive, rows: rows, reasons: reasons, installed: installed,
+                                  downloads: downloads, needed: needed)
+    }
+
+    /// The question before the import, or (when nothing can be loaded) the reason.
+    func inspectPresetTransfer(_ source: URL, target: PresetTransferTarget) async throws -> (message: String, importable: Bool) {
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        let plan = try await planPresetTransfer(source, target: target)
+        let name = plan.rows.first?["name"] as? String ?? "Preset"
+        switch target {
+        case .preset(let index):
+            if let reason = plan.reasons.first ?? nil { return ("O preset \"\(name)\" não foi carregado: \(reason).", false) }
+            var text = "Substituir o preset \(index % 16 + 1) do banco \(presetBankName(index / 16)) pelo preset \"\(name)\"?"
+            text += " Os mapeamentos MIDI deste preset continuam como estão."
+            if !plan.downloads.isEmpty { text += " Timbres a baixar: " + plan.downloads.prefix(6).map(\.name).joined(separator: ", ") + "." }
+            return (text, true)
+        case .bank(let bank):
+            if plan.reasons.allSatisfy({ $0 != nil }) {
+                return ("Nenhum preset deste banco foi carregado: " + plan.refused.joined(separator: "; ") + ".", false)
+            }
+            let bankName = plan.archive.transferBank?["name"] as? String ?? ""
+            var text = "Substituir os presets do banco \(presetBankName(bank)) pelo banco \"\(bankName.isEmpty ? "importado" : bankName)\"?"
+            text += " Os mapeamentos MIDI deste banco continuam como estão."
+            if !plan.downloads.isEmpty { text += " Timbres a baixar: " + plan.downloads.prefix(6).map(\.name).joined(separator: ", ") + (plan.downloads.count > 6 ? "…" : ".") }
+            if !plan.refused.isEmpty { text += " Não serão carregados (\(plan.refused.count)): " + plan.refused.joined(separator: "; ") + "." }
+            return (text, true)
+        }
+    }
+
+    func importPresetTransfer(_ source: URL, target: PresetTransferTarget) {
+        guard persistenceAvailable, !presetTransferBusy, !backupBusy, !isApplyingSnapshot, !updatingEffects,
+              loadingSoundFontModule == nil, catalogDownloadTask == nil, engineState == .ready else {
+            presetTransferMessage = "Aguarde a operação de áudio ou de biblioteca terminar e tente novamente."
+            return
+        }
+        let scoped = source.startAccessingSecurityScopedResource()
+        presetTransferBusy = true
+        presetTransferMessage = "Importando…"
+        Task {
+            var created: [URL] = []
+            defer {
+                if scoped { source.stopAccessingSecurityScopedResource() }
+                presetTransferBusy = false
+            }
+            do {
+                var plan = try await planPresetTransfer(source, target: target)
+                let live = try BronzeSessionStore.applicationStore()
+                let archive = plan.archive
+                var soundKeys = plan.installed, failures: [String: String] = [:]
+                for ref in plan.needed.sorted() where ref.hasPrefix("user:") && soundKeys[ref] == nil {
+                    do {
+                        let key = try await Task.detached(priority: .utility) { try archive.extractAsset(ref, store: live) }.value
+                        soundKeys[ref] = key
+                        created.append(try live.soundFontURL(for: key).deletingLastPathComponent())
+                    } catch { failures[ref] = "não foi possível guardar o SF2 " + transferSoundName(ref, archive: archive) }
+                }
+                for sound in plan.downloads.sorted(by: { ($0.byteSize ?? 0) < ($1.byteSize ?? 0) }) {
+                    presetTransferMessage = "Baixando \(sound.name)…"
+                    do {
+                        try BronzePortableBackup.checkSpace(for: Int64(sound.byteSize ?? 0), at: live.directory)
+                        let file = try await account.download(sound) { _, _ in }
+                        defer { account.discardDownload(file) }
+                        let key = UUID().uuidString + "/" + file.lastPathComponent
+                        let destination = try live.soundFontURL(for: key)
+                        let directory = destination.deletingLastPathComponent()
+                        try await Task.detached(priority: .utility) {
+                            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                            do { try FileManager.default.moveItem(at: file, to: destination) }
+                            catch { try? FileManager.default.removeItem(at: directory); throw error }
+                        }.value
+                        created.append(directory); soundKeys["fixed:" + sound.id] = key
+                        if workspace.catalogDownloads == nil { workspace.catalogDownloads = [:] }
+                        if workspace.catalogInstalls == nil { workspace.catalogInstalls = [:] }
+                        workspace.catalogDownloads?[sound.id] = key
+                        workspace.catalogInstalls?[sound.id] = BronzeCatalogInstall(version: sound.version, objectKey: sound.objectKey)
+                    } catch is CancellationError { throw CancellationError() }
+                    catch { failures["fixed:" + sound.id] = "não foi possível baixar " + sound.name }
+                }
+                var slots: [BronzePresetSlot?] = []
+                for (index, row) in plan.rows.enumerated() {
+                    if plan.reasons[index] == nil {
+                        let failed = BronzePortableBackup.rowSounds(row).compactMap { failures[$0] }
+                        if !failed.isEmpty { plan.reasons[index] = failed.joined(separator: ", ") }
+                    }
+                    slots.append(plan.reasons[index] == nil ? try archive.transferSlot(row, soundKeys: soundKeys) : nil)
+                }
+                created.removeAll() // the SF2s now belong to the library, even if nothing below is applied
+                refreshUserSoundFonts()
+                let name = plan.rows.first?["name"] as? String ?? "Preset"
+                switch target {
+                case .preset(let index):
+                    guard var slot = slots.first ?? nil else {
+                        presetTransferMessage = "O preset \"\(name)\" não foi carregado: " + ((plan.reasons.first ?? nil) ?? "") + "."
+                        saveSessionNow()
+                        return
+                    }
+                    slot.faderMappings = presets[index].faderMappings
+                    recallPreset(index, replacement: slot)
+                    presetTransferMessage = "Preset \"\(name)\" importado."
+                case .bank(let bank):
+                    guard slots.contains(where: { $0 != nil }) else {
+                        presetTransferMessage = "Nenhum preset foi carregado: " + plan.refused.joined(separator: "; ") + "."
+                        saveSessionNow()
+                        return
+                    }
+                    let start = bank * 16
+                    var next = Array(presets[start..<(start + 16)])
+                    for (i, slot) in slots.enumerated() {
+                        guard var slot else { continue }
+                        slot.faderMappings = next[i].faderMappings
+                        next[i] = slot
+                    }
+                    let info = archive.transferBank ?? [:]
+                    let volumes = info["masterVolumes"] as? [Double] ?? []
+                    let faders = BronzeBankFaders(mode: BronzeBankFaderMode(stored: info["faderMode"] as? String ?? "") ?? bankFaders(bank).mode,
+                                                  volumes: volumes.count == 8 ? volumes.map(BronzePortableBackup.fader) : bankFaders(bank).volumes)
+                    let bankName = String((info["name"] as? String ?? "").prefix(12))
+                    let commit = { [self] in
+                        presets.replaceSubrange(start..<(start + 16), with: next)
+                        workspace.bankFaders = (workspace.bankFaders ?? [:]).merging([bank: faders]) { _, new in new }
+                        if !bankName.isEmpty { renamePresetBank(bank, name: bankName) }
+                    }
+                    if let active = activePreset, active / 16 == bank {
+                        recallPreset(active, replacement: next[active % 16], faders: faders, onApplied: commit)
+                    } else {
+                        commit(); preparePresetSounds(); saveSessionNow()
+                    }
+                    presetTransferMessage = "Banco \"\(bankName.isEmpty ? presetBankName(bank) : bankName)\" importado."
+                        + (plan.refused.isEmpty ? "" : " Não foram carregados (\(plan.refused.count)): " + plan.refused.joined(separator: "; ") + ".")
+                }
+            } catch {
+                for directory in created { try? FileManager.default.removeItem(at: directory) }
+                presetTransferMessage = "Não foi possível importar: \(error.localizedDescription)"
+            }
+        }
+    }
+
     func finishBackupExport() {
         if let url = backupExport?.url {
             // This UUID folder was created solely for the export, not the chosen destination.
@@ -2759,6 +3087,89 @@ final class BronzeNativeAppModel: ObservableObject {
         queuedMIDIPreset = nil
         if let next, next / 16 == presetBank, activePreset != next, midiSettings.compatibility {
             recallPreset(next)
+        }
+    }
+
+    /// What a mapped CC sets the target to at a point of its travel, in the
+    /// target's own unit (dB, Hz, ms…), for the Learn minimum and maximum.
+    func mappedControlText(_ target: String, normalized raw: Double) -> String {
+        let n = min(1, max(0, raw.isFinite ? raw : 0))
+        let parts = target.split(separator: ":").map(String.init)
+        let module = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
+        let parameter = parts.count > 2 ? Int(parts[2]) ?? 0 : 0
+        func decibels(_ db: Double) -> String { db <= -90 ? "−∞ dB" : String(format: "%.1f dB", db) }
+        func hertz(_ hz: Double) -> String { hz >= 1000 ? String(format: "%.1f kHz", hz / 1000) : String(format: "%.0f Hz", hz) }
+        func time(_ ms: Double) -> String { ms >= 1000 ? String(format: "%.1f s", ms / 1000) : String(format: "%.0f ms", ms) }
+        func percent(_ value: Double) -> String { String(format: "%.0f%%", value * 100) }
+        switch parts[0] {
+        case "output": return decibels(n <= 0 ? -90 : -90 + n * 90)
+        case "fader": return decibels(BronzeModuleGain.decibels(n * BronzeModuleGain.maximumValue))
+        case "padLow", "padHigh": return hertz(20 * pow(1000, n))
+        case "drawbar": return String(Int((n * 8).rounded()))
+        case "performance":
+            switch parts.count > 2 ? parts[2] : "" {
+            case "velocity": return String(Int((n * 127).rounded()))
+            case "modRate": return String(format: "%.2f Hz", 0.1 + n * 19.9)
+            case "modDepth": return percent(n)
+            default: return time(n * 5000)
+            }
+        case "arp":
+            switch parts.count > 2 ? parts[2] : "" {
+            case "rate": return time(20 + n * 1980)
+            case "gate": return percent(0.1 + n * 0.9)
+            case "swing": return percent(n * 0.75)
+            default: return String(format: "%.1f dB", n * 40)
+            }
+        case "pulse":
+            if parts.count > 2, parts[2] == "rate" { return time(20 + n * 1980) }
+            guard parts.count > 2, let p = BronzePulseParameter(rawValue: parts[2]) else { return percent(n) }
+            return p.definition.text(p.definition.value(n))
+        case "rotaryParam":
+            switch parts.count > 2 ? parts[2] : "" {
+            case "Slow": return String(format: "%.2f Hz", 0.2 + n * 1.8)
+            case "Fast": return String(format: "%.2f Hz", 2 + n * 8)
+            case "Acceleration": return String(format: "%.1f s", 0.1 + n * 9.9)
+            default: return percent(n)
+            }
+        case "env":
+            switch EnvelopeParameter.allCases.indices.contains(parameter) ? EnvelopeParameter.allCases[parameter] : .attack {
+            case .attack, .hold: return time(n * 15_000)
+            case .release, .decay: return time(n * 25_000)
+            case .sustain: return String(format: "%.1f dB", -60 + n * 60)
+            }
+        case "eq":
+            var band = BronzeEQBand()
+            let p = BronzeEQParameter.allCases[min(2, max(0, Int(parts.count > 3 ? parts[3] : "") ?? 0))]
+            band.setNormalized(p, n)
+            return band.text(p)
+        case "reverb":
+            if parameter == 0 { return percent(n) }
+            if parameter == 2 { return BronzeReverb.lowCutText(BronzeReverb.lowCutDefinition.value(n)) }
+            return percent(0.1 + n * 0.9)
+        case "delay":
+            guard BronzeDelayParameter.allCases.indices.contains(parameter) else { return percent(n) }
+            var delay = moduleDelays.indices.contains(module) ? moduleDelays[module] : BronzeDelay()
+            delay.sync = false
+            delay.setNormalized(BronzeDelayParameter.allCases[parameter], n)
+            return delay.text(BronzeDelayParameter.allCases[parameter], bpm: tempo)
+        case "tone":
+            guard BronzeToneParameter.allCases.indices.contains(parameter) else { return percent(n) }
+            let definition = BronzeToneParameter.allCases[parameter].definition
+            return definition.text(definition.value(n))
+        case "fx":
+            guard let kind = BronzeProcessorKind(rawValue: parts.count > 2 ? parts[2] : ""),
+                  let p = Int(parts.count > 3 ? parts[3] : ""), kind.parameters.indices.contains(p) else { return percent(n) }
+            return kind.parameters[p].text(kind.parameters[p].value(n))
+        case "catsynth":
+            guard BronzeCatSynthCatalog.shared.controls.indices.contains(module) else { return percent(n) }
+            let control = BronzeCatSynthCatalog.shared.controls[module]
+            let definition = control.definition(default: BronzeSynth.factoryValues[module])
+            let value = control.quantize(definition.value(n) / control.scale)
+            if let choices = control.choices, !choices.isEmpty {
+                return choices[min(choices.count - 1, max(0, Int(value.rounded() - control.min)))]
+            }
+            return definition.text(value * control.scale)
+        default: return percent(n)
         }
     }
 

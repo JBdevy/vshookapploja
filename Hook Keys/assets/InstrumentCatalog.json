@@ -214,7 +214,8 @@
             "mode": "soft",
             "fixedValue": 100
           },
-          "modulationRateHz": 6.85
+          "modulationRateHz": 6.85,
+          "velocityAmpDepth": 65
         }
       },
       "applyModuleDefaults": true,
@@ -673,7 +674,8 @@
             "mode": "soft",
             "fixedValue": 100
           },
-          "modulationRateHz": 6.85
+          "modulationRateHz": 6.85,
+          "velocityAmpDepth": 65
         }
       },
       "applyModuleDefaults": true,
@@ -976,7 +978,8 @@
             "mode": "soft",
             "fixedValue": 100
           },
-          "modulationRateHz": 6.85
+          "modulationRateHz": 6.85,
+          "velocityAmpDepth": 65
         }
       },
       "applyModuleDefaults": true,
@@ -1523,7 +1526,8 @@
             "mode": "soft",
             "fixedValue": 100
           },
-          "modulationRateHz": 6.85
+          "modulationRateHz": 6.85,
+          "velocityAmpDepth": 65
         }
       },
       "applyModuleDefaults": true,
@@ -1593,6 +1597,16 @@
           "publishedAt": "2026-09-26T06:55:14.557Z",
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/04-Keyboard/Midi%20Grand.sf2",
           "legacyObjectKey": "library/4-Keyboard/Midi Grand.sf2"
+        },
+        {
+          "id": "sound-cf5c6cc3301cd435ba4aca50",
+          "name": "34Harpsichord",
+          "order": 7,
+          "color": "#a514c2",
+          "assetVersion": 1,
+          "byteSize": 1821800,
+          "sha256": "f333f2a9ca6ad8e884489adb21dcaa0b220cefd9af94328f7e7e3a68f741c5d6",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/34Harpsichord.sf2"
         }
       ]
     },
@@ -2441,20 +2455,9 @@
           "legacyObjectKey": "library/6-Strings/Full Strings.sf2"
         },
         {
-          "id": "sound-2a03f419da064df18f109aa1",
-          "name": "Horns Orch",
-          "order": 5,
-          "color": "#00a6ed",
-          "assetVersion": 2,
-          "byteSize": 50088548,
-          "publishedAt": "2026-09-21T23:06:37.336Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/Horns%20Orch.sf2",
-          "legacyObjectKey": "library/6-Strings/Horns Orch.sf2"
-        },
-        {
           "id": "sound-11b079cbeef884658a96cdcf",
           "name": "Romantic Strings",
-          "order": 6,
+          "order": 5,
           "color": "#00a6ed",
           "assetVersion": 2,
           "byteSize": 105848938,
@@ -2465,7 +2468,7 @@
         {
           "id": "sound-07b9e55bd0b94ff66661cf74",
           "name": "Staccato W",
-          "order": 7,
+          "order": 6,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 14881728,
@@ -2476,7 +2479,7 @@
         {
           "id": "sound-c6dd912e21829bb65f1a6049",
           "name": "Staccato X",
-          "order": 8,
+          "order": 7,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 8379764,
@@ -2487,7 +2490,7 @@
         {
           "id": "sound-04ce2de64f0ea77612e3d1f2",
           "name": "Violin One",
-          "order": 9,
+          "order": 8,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 23663544,
@@ -2498,7 +2501,7 @@
         {
           "id": "sound-b81ceb34985b1ebbf04e94b4",
           "name": "Violin S",
-          "order": 10,
+          "order": 9,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 66306290,
@@ -2509,7 +2512,7 @@
         {
           "id": "sound-c0aedf2cd5ed7336da42a9ec",
           "name": "Violin",
-          "order": 11,
+          "order": 10,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 53534564,
@@ -2520,7 +2523,7 @@
         {
           "id": "sound-908becae68245b9546057ac6",
           "name": "01SP Express",
-          "order": 12,
+          "order": 11,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 80838148,
@@ -2530,7 +2533,7 @@
         {
           "id": "sound-bb0911c3fa093f2ee2a834d4",
           "name": "02LAString Essemble",
-          "order": 13,
+          "order": 12,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 67475844,
@@ -2540,7 +2543,7 @@
         {
           "id": "sound-6581f1c09161345184fb7092",
           "name": "03LAString Expressive",
-          "order": 14,
+          "order": 13,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 103103106,
@@ -2550,7 +2553,7 @@
         {
           "id": "sound-59ad4f5f8d732718f421354f",
           "name": "05SLOW STRING",
-          "order": 15,
+          "order": 14,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 65702640,
@@ -2560,7 +2563,7 @@
         {
           "id": "sound-89f68892ebca8d5fe6ac92a3",
           "name": "07SlowRev",
-          "order": 16,
+          "order": 15,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 75086892,
@@ -2570,7 +2573,7 @@
         {
           "id": "sound-bde8fec75e3827e64139549a",
           "name": "08F 18V Exp",
-          "order": 17,
+          "order": 16,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 42872596,
@@ -2580,7 +2583,7 @@
         {
           "id": "sound-8b8a249e5e28116faf775a60",
           "name": "09F SVC Leg Vib",
-          "order": 18,
+          "order": 17,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 21776462,
@@ -2590,7 +2593,7 @@
         {
           "id": "sound-f69a694766f3e859fc8dee8b",
           "name": "10F SVL Sus Vib Soft",
-          "order": 19,
+          "order": 18,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 29445014,
@@ -2600,7 +2603,7 @@
         {
           "id": "sound-9da50af94748b6ad21c76cb0",
           "name": "11String Choir",
-          "order": 20,
+          "order": 19,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 242310202,
@@ -2610,7 +2613,7 @@
         {
           "id": "sound-2212b387cd5d4104ca66c591",
           "name": "11Vlns II Full leg LP",
-          "order": 21,
+          "order": 20,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 17050204,
@@ -2620,7 +2623,7 @@
         {
           "id": "sound-7f91dd7ca0f63e9fa4a78da0",
           "name": "12Vlas Full Esp Sus",
-          "order": 22,
+          "order": 21,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 18679406,
@@ -2628,29 +2631,9 @@
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/12Vlas%20Full%20Esp%20Sus.sf2"
         },
         {
-          "id": "sound-e95540e76dc841c3465b9796",
-          "name": "13AcoDinamico",
-          "order": 23,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 9205630,
-          "sha256": "44c987ebf9b5f9a06c5a1c579e0c9a9e504c37f9aa41d7449e2c745790eb725e",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/13AcoDinamico.sf2"
-        },
-        {
-          "id": "sound-037fc7516ca622070acb6469",
-          "name": "14GuitarStereo",
-          "order": 24,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 5931090,
-          "sha256": "b71d62d16072b779ae661d30067ac1461e04ad7ee5c1cf46598acc929495d4a2",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/14GuitarStereo.sf2"
-        },
-        {
           "id": "sound-fb3816904c90c06897be12d7",
           "name": "15Exotic Harp",
-          "order": 25,
+          "order": 22,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 81250,
@@ -2658,19 +2641,9 @@
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/15Exotic%20Harp.sf2"
         },
         {
-          "id": "sound-13e28e353e6dd018a6d5f297",
-          "name": "15ViolãoAcustico",
-          "order": 26,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 6801390,
-          "sha256": "425972d9b9b23ea4be0b371d26c0f82d36f84e8824c320f9a149b2368baf7dd6",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/15Viol%C3%A3oAcustico.sf2"
-        },
-        {
           "id": "sound-272c69193f8728b9081b56c2",
           "name": "16Vlns Harmonics",
-          "order": 27,
+          "order": 23,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 40045034,
@@ -2678,149 +2651,9 @@
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/16Vlns%20Harmonics.sf2"
         },
         {
-          "id": "sound-a5897a4d5dbe492c8a69bdc4",
-          "name": "18Dark Sax",
-          "order": 28,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 45358,
-          "sha256": "6f17fbd098f97ddfe89ae2b8599e2e0cc0210c4719b7c67b70018b95b5d14f0f",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/18Dark%20Sax.sf2"
-        },
-        {
-          "id": "sound-02840f08f07e4726ab6abffe",
-          "name": "19Fat Boy Tuba",
-          "order": 29,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 44528,
-          "sha256": "18ed279f65c58eb5c078fc8559a120aa513658a36d20ad7fa0fa0b9091b1ff7e",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/19Fat%20Boy%20Tuba.sf2"
-        },
-        {
-          "id": "sound-a9f78b0265c970df80c02bd7",
-          "name": "20FlangePadA",
-          "order": 30,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 8101408,
-          "sha256": "ef07d5d8bd60924189a4c053b44002c18dfee4c324ab13be4028b4fdd12ce530",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/20FlangePadA.sf2"
-        },
-        {
-          "id": "sound-881daa1bc5e772c7cd585f3b",
-          "name": "21Bass Timpani",
-          "order": 31,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 1685318,
-          "sha256": "220ed7ffdc92219082bfea1e1cf124d972d31b4871a3f4e18c781778b0e1a8b9",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/21Bass%20Timpani.sf2"
-        },
-        {
-          "id": "sound-387e463e9c77b236a63b4faf",
-          "name": "22Flautaland",
-          "order": 32,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 12212,
-          "sha256": "584b488ddd847cc1da410fdaf3dffef6f7f7f7467817552b4cb3290be33f9b7e",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/22Flautaland.sf2"
-        },
-        {
-          "id": "sound-60a0e5d29b67ca188ed364e6",
-          "name": "23flautazzz 1",
-          "order": 33,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 1592486,
-          "sha256": "f1a663b1dcfbad87d8e80c7a79e83df3400230280846233d5dc0b47bde4deb0c",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/23flautazzz%201.sf2"
-        },
-        {
-          "id": "sound-42f3aee825d6904ff7171570",
-          "name": "24Flautissmo",
-          "order": 34,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 279740,
-          "sha256": "1a96305c72631a225b59c2421f7be5382dae1001bb4d333fc5ac3da42d5a9514",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/24Flautissmo.sf2"
-        },
-        {
-          "id": "sound-dbc5516444a3c9e9a22820d3",
-          "name": "25Flugelhorn",
-          "order": 35,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 440904,
-          "sha256": "fe58d78a212f2c36146cad14a41bef757c65e1a0263a6374510c81e34ab33a16",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/25Flugelhorn.sf2"
-        },
-        {
-          "id": "sound-deca5a97bafe37f5e99511a3",
-          "name": "26Flute no Vib",
-          "order": 36,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 45470,
-          "sha256": "a5e9ca7f2efb10fcffda3178764969b411a008b4eecee3dc630e94717e247e65",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/26Flute%20no%20Vib.sf2"
-        },
-        {
-          "id": "sound-ea872e15181a7b83ce8d48fb",
-          "name": "27Flute w Vib",
-          "order": 37,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 269498,
-          "sha256": "0253ea70271c893d91303a6724a0d530673fb6486788a3e044876876fdf01e24",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/27Flute%20w%20Vib.sf2"
-        },
-        {
-          "id": "sound-ffb53649f6dd67bafac7ba79",
-          "name": "28Flute",
-          "order": 38,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 386786,
-          "sha256": "02f169bfd73e6f00c6896099167d7dd97999e8f8d3b9657771e58d9891335d0c",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/28Flute.sf2"
-        },
-        {
-          "id": "sound-159227f22245cf74ac2e930e",
-          "name": "29Hard Trumpet Am",
-          "order": 39,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 124174,
-          "sha256": "5b0764bfc7fd18d3f08b78a73604903786738e5a8db96ca95513414ec0eb7e21",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/29Hard%20Trumpet%20Am.sf2"
-        },
-        {
-          "id": "sound-a4b001b085432d84763c96c7",
-          "name": "30Harmon Mute",
-          "order": 40,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 72298,
-          "sha256": "a4055433d110fdf5b99541493d3ee1564cbe4a4af32ce6da5570302fc1f14105",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/30Harmon%20Mute.sf2"
-        },
-        {
-          "id": "sound-780f68503563677c8b39efb1",
-          "name": "31Harmonica Live",
-          "order": 41,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 459992,
-          "sha256": "00f9ce67bf74cc427371c2242bf6b1dc64eb8a64261d2cc95fd77bcaa81f67c2",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/31Harmonica%20Live.sf2"
-        },
-        {
           "id": "sound-85ce74b472819a06bf0baa4b",
           "name": "32Harp Glisses",
-          "order": 42,
+          "order": 24,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 3927120,
@@ -2830,7 +2663,7 @@
         {
           "id": "sound-2319e69afdc108c55aa9c7e2",
           "name": "33Harp",
-          "order": 43,
+          "order": 25,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 81146,
@@ -2838,49 +2671,9 @@
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/33Harp.sf2"
         },
         {
-          "id": "sound-cf5c6cc3301cd435ba4aca50",
-          "name": "34Harpsichord",
-          "order": 44,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 1821800,
-          "sha256": "f333f2a9ca6ad8e884489adb21dcaa0b220cefd9af94328f7e7e3a68f741c5d6",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/34Harpsichord.sf2"
-        },
-        {
-          "id": "sound-15fe5841188df009dd56ac8e",
-          "name": "35Hi Trombone",
-          "order": 45,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 111910,
-          "sha256": "1a3192fec0d47be0d4f1a84206a23399fbb511b4283fcf0beedba6845fd42504",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/35Hi%20Trombone.sf2"
-        },
-        {
-          "id": "sound-d491851184d0bfe1c361c108",
-          "name": "36Trombone",
-          "order": 46,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 80308,
-          "sha256": "fd76cced198d2f480373434a5dcd146f2d56503848827366e3ca275e32b2ba5a",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/36Trombone.sf2"
-        },
-        {
-          "id": "sound-7b64b09e68aa8ab07aef27d6",
-          "name": "37M1 Trombone",
-          "order": 47,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 4876824,
-          "sha256": "7a1de2ca431d6d653f55ecca7f81380328502a22fae8418404c5f98129f80617",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/37M1%20Trombone.sf2"
-        },
-        {
           "id": "sound-eb1c65ab23d9cb6840391318",
           "name": "38Modern Harp",
-          "order": 48,
+          "order": 26,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 44552,
@@ -2890,7 +2683,7 @@
         {
           "id": "sound-335f53e257b79129690500a4",
           "name": "39Orch Harp",
-          "order": 49,
+          "order": 27,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 989566,
@@ -2898,29 +2691,9 @@
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/39Orch%20Harp.sf2"
         },
         {
-          "id": "sound-fe98b5c46dd561d84c8e2e9b",
-          "name": "40Papelmedia_Trombone",
-          "order": 50,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 7778016,
-          "sha256": "253f09abbc09a2a445fb8412a204735b4e40fe4705882dcbbb48beae096c836c",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/40Papelmedia_Trombone.sf2"
-        },
-        {
-          "id": "sound-e1c45674850b4bccee0cbbbc",
-          "name": "41Piccolo",
-          "order": 51,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 155356,
-          "sha256": "32a1209e86568567654e4b02b23d70223dbe8cb9f6ab8f3ee2ae364e0c35a017",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/41Piccolo.sf2"
-        },
-        {
           "id": "sound-39e53f7f894c80cf186820e8",
           "name": "42Pizz&Piccolo",
-          "order": 52,
+          "order": 28,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 490542,
@@ -2928,79 +2701,9 @@
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/42Pizz%26Piccolo.sf2"
         },
         {
-          "id": "sound-5a26676d933d43f4a48c6ee8",
-          "name": "43Sax_Baritone",
-          "order": 53,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 609530,
-          "sha256": "732d5d44965ee4e683d332b8f2975f7bb1f831f916b36a7e32959210e4adcd09",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/43Sax_Baritone.SF2"
-        },
-        {
-          "id": "sound-cda433464921f711ca574316",
-          "name": "44SaxGrowl",
-          "order": 54,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 1439616,
-          "sha256": "8d183a8127c5d2d75e5b16561297a085f284be62bb65ebbe58f2165f6d589d6c",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/44SaxGrowl.SF2"
-        },
-        {
-          "id": "sound-d6af51b113fc267571b58c59",
-          "name": "45SaxSweet",
-          "order": 55,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 4016054,
-          "sha256": "9c8d4eaa70752605ef97840aed946feec145fd7841279f01fd28756586c739d8",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/45SaxSweet.SF2"
-        },
-        {
-          "id": "sound-20c7d6308a64e92d674858a1",
-          "name": "46SaxSweetTenor",
-          "order": 56,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 1172542,
-          "sha256": "f7d4b989ac23430ac0c37918dd28aa5e139b58f16d02da68fcf72d71d79a2094",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/46SaxSweetTenor.SF2"
-        },
-        {
-          "id": "sound-ea4dbdc9095a4ddaa174e539",
-          "name": "47Soft Flute",
-          "order": 57,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 31478,
-          "sha256": "60076a4a925a646def3faf7526fcaa1bcbc141a4bb228d957b38609124e59680",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/47Soft%20Flute.sf2"
-        },
-        {
-          "id": "sound-595894bd027b0551008d44c6",
-          "name": "48Solo Trombone",
-          "order": 58,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 112820,
-          "sha256": "ca2eb96dcf423abc12d533bbb79d7ec83cf963d3f9d54af2e20d9c76c6eccaea",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/48Solo%20Trombone.sf2"
-        },
-        {
-          "id": "sound-5aa6cf9ebe0a77b1441b48a0",
-          "name": "49Stereo Sax",
-          "order": 59,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 45758,
-          "sha256": "be8ad1c0c0334d187249cf6588508e47086806e8f1d8a19228addf6c6e58de77",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/49Stereo%20Sax.sf2"
-        },
-        {
           "id": "sound-9ba589024df4576aa70af171",
           "name": "50Strgs&Flutes",
-          "order": 60,
+          "order": 29,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 588138,
@@ -3010,7 +2713,7 @@
         {
           "id": "sound-3894dd05a09afa8b2ce5796c",
           "name": "51Strings Harp",
-          "order": 61,
+          "order": 30,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 1243688,
@@ -3018,99 +2721,9 @@
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/51Strings%20Harp.sf2"
         },
         {
-          "id": "sound-49df9520ccaea359117dd933",
-          "name": "52SweetTrumpet",
-          "order": 62,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 845366,
-          "sha256": "5f7d12dc59e3d3f8f7960f58504eac2dbd596bfdc5a82fa961c9d64c28aef693",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/52SweetTrumpet.SF2"
-        },
-        {
-          "id": "sound-218f3fa8c2e2393b9fd12f77",
-          "name": "53Tenor Sax",
-          "order": 63,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 45322,
-          "sha256": "28f985998fc15ef693852fe841f13e2f509728717f5e3ad8c946f6e96e42f0e6",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/53Tenor%20Sax.sf2"
-        },
-        {
-          "id": "sound-af958025f508de63151798c3",
-          "name": "54Timpani vince",
-          "order": 64,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 1097734,
-          "sha256": "1431e43195de0d994732124f88f3491c0c8858531d7bea3a13d7d60577da12a4",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/54Timpani%20vince.sf2"
-        },
-        {
-          "id": "sound-1fff110f2903b9e13e49fc05",
-          "name": "55Timpani&T.Bell",
-          "order": 65,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 271926,
-          "sha256": "d90ea9e8ecf35a4f7dc8d438567fbef261e96a394d8ed5b6bc03928ee02017ee",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/55Timpani%26T.Bell.sf2"
-        },
-        {
-          "id": "sound-04435c49d0410aeccb5d5a42",
-          "name": "56Timpani",
-          "order": 66,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 8391712,
-          "sha256": "d717936e90c0b8cb2355daf41f5df46a0f1b4905367f8ecb9204a0705ffc5d5b",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/56Timpani.sf2"
-        },
-        {
-          "id": "sound-019682e4515620979ae439fe",
-          "name": "58Trumpets 1",
-          "order": 67,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 64420,
-          "sha256": "b48bd2134185fab7e94f0bba6a6bebdc47622d91bc3ea3550cab4402c9cfafb9",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/58Trumpets%201.sf2"
-        },
-        {
-          "id": "sound-c1c4ea77c097ea94777c58d4",
-          "name": "59Tuba",
-          "order": 68,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 43678,
-          "sha256": "445771a2788189ae7d9f30f35bf86839ea6bb7711d9136d811ac08def135bb11",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/59Tuba.sf2"
-        },
-        {
-          "id": "sound-e443312cf33d49a2f41e2ace",
-          "name": "60Tubular Bell",
-          "order": 69,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 579486,
-          "sha256": "37a959b689b8ed407860237ef6a0fdb51ccbd386fd4ac17dc46b4742fc31eaf1",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/60Tubular%20Bell.SF2"
-        },
-        {
-          "id": "sound-c6fc46151e17c7635b9e5826",
-          "name": "61Verb Flute",
-          "order": 70,
-          "color": "#00a6ed",
-          "assetVersion": 1,
-          "byteSize": 32280,
-          "sha256": "9f94c9656bf9aae88cf7a381b9b7877f0b938f4453a934f2d797440a7cf636dc",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/61Verb%20Flute.sf2"
-        },
-        {
           "id": "sound-d1dcad86aee239e2961e5ecc",
           "name": "62Violin Trio",
-          "order": 71,
+          "order": 31,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 816432,
@@ -3120,7 +2733,7 @@
         {
           "id": "sound-f83cf6bc113a66c6ff3c03da",
           "name": "63SP Express",
-          "order": 72,
+          "order": 32,
           "color": "#00a6ed",
           "assetVersion": 1,
           "byteSize": 80838148,
@@ -3541,6 +3154,36 @@
           "publishedAt": "2026-09-18T22:21:22.930Z",
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/07-Guitar/Stratocaster.sf2",
           "legacyObjectKey": "library/7-Guitar/Stratocaster.sf2"
+        },
+        {
+          "id": "sound-e95540e76dc841c3465b9796",
+          "name": "13AcoDinamico",
+          "order": 19,
+          "color": "#3a86ff",
+          "assetVersion": 1,
+          "byteSize": 9205630,
+          "sha256": "44c987ebf9b5f9a06c5a1c579e0c9a9e504c37f9aa41d7449e2c745790eb725e",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/13AcoDinamico.sf2"
+        },
+        {
+          "id": "sound-037fc7516ca622070acb6469",
+          "name": "14GuitarStereo",
+          "order": 20,
+          "color": "#3a86ff",
+          "assetVersion": 1,
+          "byteSize": 5931090,
+          "sha256": "b71d62d16072b779ae661d30067ac1461e04ad7ee5c1cf46598acc929495d4a2",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/14GuitarStereo.sf2"
+        },
+        {
+          "id": "sound-13e28e353e6dd018a6d5f297",
+          "name": "15ViolãoAcustico",
+          "order": 21,
+          "color": "#3a86ff",
+          "assetVersion": 1,
+          "byteSize": 6801390,
+          "sha256": "425972d9b9b23ea4be0b371d26c0f82d36f84e8824c320f9a149b2368baf7dd6",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/15Viol%C3%A3oAcustico.sf2"
         }
       ]
     },
@@ -4162,7 +3805,7 @@
           "velocityLimit": 127,
           "holdMs": 15000,
           "attackMs": 0,
-          "releaseMs": 140,
+          "releaseMs": 1900,
           "glideMs": 0,
           "arpeggiator": {
             "autoFaderDepthDb": 5,
@@ -5581,6 +5224,16 @@
           "byteSize": 58091908,
           "sha256": "c3b396fb7b10333751c7f0f22c05b8bebd697c53af006b44f6704c6e97e93272",
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/10-Synth%20Pad/Pad%20Soft%20M.sf2"
+        },
+        {
+          "id": "sound-a9f78b0265c970df80c02bd7",
+          "name": "20FlangePadA",
+          "order": 72,
+          "color": "#b14aed",
+          "assetVersion": 1,
+          "byteSize": 8101408,
+          "sha256": "ef07d5d8bd60924189a4c053b44002c18dfee4c324ab13be4028b4fdd12ce530",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/20FlangePadA.sf2"
         }
       ]
     },
@@ -6332,6 +5985,96 @@
           "byteSize": 27727740,
           "sha256": "6587d7f28c259e8f546a025b78f92ffbdeaa32d4c0b6188d56c3f987c396cb46",
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/12-Acordeon/Accordeon%20Violin%20K.sf2"
+        },
+        {
+          "id": "sound-780f68503563677c8b39efb1",
+          "name": "31Harmonica Live",
+          "order": 17,
+          "color": "#87aa08",
+          "assetVersion": 1,
+          "byteSize": 459992,
+          "sha256": "00f9ce67bf74cc427371c2242bf6b1dc64eb8a64261d2cc95fd77bcaa81f67c2",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/31Harmonica%20Live.sf2"
+        },
+        {
+          "id": "sound-387e463e9c77b236a63b4faf",
+          "name": "22Flautaland",
+          "order": 18,
+          "color": "#87aa08",
+          "assetVersion": 1,
+          "byteSize": 12212,
+          "sha256": "584b488ddd847cc1da410fdaf3dffef6f7f7f7467817552b4cb3290be33f9b7e",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/22Flautaland.sf2"
+        },
+        {
+          "id": "sound-60a0e5d29b67ca188ed364e6",
+          "name": "23flautazzz 1",
+          "order": 19,
+          "color": "#87aa08",
+          "assetVersion": 1,
+          "byteSize": 1592486,
+          "sha256": "f1a663b1dcfbad87d8e80c7a79e83df3400230280846233d5dc0b47bde4deb0c",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/23flautazzz%201.sf2"
+        },
+        {
+          "id": "sound-42f3aee825d6904ff7171570",
+          "name": "24Flautissmo",
+          "order": 20,
+          "color": "#87aa08",
+          "assetVersion": 1,
+          "byteSize": 279740,
+          "sha256": "1a96305c72631a225b59c2421f7be5382dae1001bb4d333fc5ac3da42d5a9514",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/24Flautissmo.sf2"
+        },
+        {
+          "id": "sound-deca5a97bafe37f5e99511a3",
+          "name": "26Flute no Vib",
+          "order": 21,
+          "color": "#87aa08",
+          "assetVersion": 1,
+          "byteSize": 45470,
+          "sha256": "a5e9ca7f2efb10fcffda3178764969b411a008b4eecee3dc630e94717e247e65",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/26Flute%20no%20Vib.sf2"
+        },
+        {
+          "id": "sound-ea872e15181a7b83ce8d48fb",
+          "name": "27Flute w Vib",
+          "order": 22,
+          "color": "#87aa08",
+          "assetVersion": 1,
+          "byteSize": 269498,
+          "sha256": "0253ea70271c893d91303a6724a0d530673fb6486788a3e044876876fdf01e24",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/27Flute%20w%20Vib.sf2"
+        },
+        {
+          "id": "sound-ffb53649f6dd67bafac7ba79",
+          "name": "28Flute",
+          "order": 23,
+          "color": "#87aa08",
+          "assetVersion": 1,
+          "byteSize": 386786,
+          "sha256": "02f169bfd73e6f00c6896099167d7dd97999e8f8d3b9657771e58d9891335d0c",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/28Flute.sf2"
+        },
+        {
+          "id": "sound-ea4dbdc9095a4ddaa174e539",
+          "name": "47Soft Flute",
+          "order": 24,
+          "color": "#87aa08",
+          "assetVersion": 1,
+          "byteSize": 31478,
+          "sha256": "60076a4a925a646def3faf7526fcaa1bcbc141a4bb228d957b38609124e59680",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/47Soft%20Flute.sf2"
+        },
+        {
+          "id": "sound-c6fc46151e17c7635b9e5826",
+          "name": "61Verb Flute",
+          "order": 25,
+          "color": "#87aa08",
+          "assetVersion": 1,
+          "byteSize": 32280,
+          "sha256": "9f94c9656bf9aae88cf7a381b9b7877f0b938f4453a934f2d797440a7cf636dc",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/61Verb%20Flute.sf2"
         }
       ]
     },
@@ -6715,6 +6458,207 @@
           "publishedAt": "2026-09-18T22:21:22.930Z",
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/13-Brass/Sup%20Brass.sf2",
           "legacyObjectKey": "library/13-Brass/Sup Brass.sf2"
+        },
+        {
+          "id": "sound-2a03f419da064df18f109aa1",
+          "name": "Horns Orch",
+          "order": 16,
+          "color": "#c14b0b",
+          "assetVersion": 2,
+          "byteSize": 50088548,
+          "publishedAt": "2026-09-21T23:06:37.336Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/Horns%20Orch.sf2",
+          "legacyObjectKey": "library/6-Strings/Horns Orch.sf2"
+        },
+        {
+          "id": "sound-a5897a4d5dbe492c8a69bdc4",
+          "name": "18Dark Sax",
+          "order": 17,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 45358,
+          "sha256": "6f17fbd098f97ddfe89ae2b8599e2e0cc0210c4719b7c67b70018b95b5d14f0f",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/18Dark%20Sax.sf2"
+        },
+        {
+          "id": "sound-02840f08f07e4726ab6abffe",
+          "name": "19Fat Boy Tuba",
+          "order": 18,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 44528,
+          "sha256": "18ed279f65c58eb5c078fc8559a120aa513658a36d20ad7fa0fa0b9091b1ff7e",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/19Fat%20Boy%20Tuba.sf2"
+        },
+        {
+          "id": "sound-dbc5516444a3c9e9a22820d3",
+          "name": "25Flugelhorn",
+          "order": 19,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 440904,
+          "sha256": "fe58d78a212f2c36146cad14a41bef757c65e1a0263a6374510c81e34ab33a16",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/25Flugelhorn.sf2"
+        },
+        {
+          "id": "sound-159227f22245cf74ac2e930e",
+          "name": "29Hard Trumpet Am",
+          "order": 20,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 124174,
+          "sha256": "5b0764bfc7fd18d3f08b78a73604903786738e5a8db96ca95513414ec0eb7e21",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/29Hard%20Trumpet%20Am.sf2"
+        },
+        {
+          "id": "sound-a4b001b085432d84763c96c7",
+          "name": "30Harmon Mute",
+          "order": 21,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 72298,
+          "sha256": "a4055433d110fdf5b99541493d3ee1564cbe4a4af32ce6da5570302fc1f14105",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/30Harmon%20Mute.sf2"
+        },
+        {
+          "id": "sound-15fe5841188df009dd56ac8e",
+          "name": "35Hi Trombone",
+          "order": 22,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 111910,
+          "sha256": "1a3192fec0d47be0d4f1a84206a23399fbb511b4283fcf0beedba6845fd42504",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/35Hi%20Trombone.sf2"
+        },
+        {
+          "id": "sound-d491851184d0bfe1c361c108",
+          "name": "36Trombone",
+          "order": 23,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 80308,
+          "sha256": "fd76cced198d2f480373434a5dcd146f2d56503848827366e3ca275e32b2ba5a",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/36Trombone.sf2"
+        },
+        {
+          "id": "sound-7b64b09e68aa8ab07aef27d6",
+          "name": "37M1 Trombone",
+          "order": 24,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 4876824,
+          "sha256": "7a1de2ca431d6d653f55ecca7f81380328502a22fae8418404c5f98129f80617",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/37M1%20Trombone.sf2"
+        },
+        {
+          "id": "sound-fe98b5c46dd561d84c8e2e9b",
+          "name": "40Papelmedia_Trombone",
+          "order": 25,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 7778016,
+          "sha256": "253f09abbc09a2a445fb8412a204735b4e40fe4705882dcbbb48beae096c836c",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/40Papelmedia_Trombone.sf2"
+        },
+        {
+          "id": "sound-5a26676d933d43f4a48c6ee8",
+          "name": "43Sax_Baritone",
+          "order": 26,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 609530,
+          "sha256": "732d5d44965ee4e683d332b8f2975f7bb1f831f916b36a7e32959210e4adcd09",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/43Sax_Baritone.SF2"
+        },
+        {
+          "id": "sound-cda433464921f711ca574316",
+          "name": "44SaxGrowl",
+          "order": 27,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 1439616,
+          "sha256": "8d183a8127c5d2d75e5b16561297a085f284be62bb65ebbe58f2165f6d589d6c",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/44SaxGrowl.SF2"
+        },
+        {
+          "id": "sound-d6af51b113fc267571b58c59",
+          "name": "45SaxSweet",
+          "order": 28,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 4016054,
+          "sha256": "9c8d4eaa70752605ef97840aed946feec145fd7841279f01fd28756586c739d8",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/45SaxSweet.SF2"
+        },
+        {
+          "id": "sound-20c7d6308a64e92d674858a1",
+          "name": "46SaxSweetTenor",
+          "order": 29,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 1172542,
+          "sha256": "f7d4b989ac23430ac0c37918dd28aa5e139b58f16d02da68fcf72d71d79a2094",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/46SaxSweetTenor.SF2"
+        },
+        {
+          "id": "sound-595894bd027b0551008d44c6",
+          "name": "48Solo Trombone",
+          "order": 30,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 112820,
+          "sha256": "ca2eb96dcf423abc12d533bbb79d7ec83cf963d3f9d54af2e20d9c76c6eccaea",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/48Solo%20Trombone.sf2"
+        },
+        {
+          "id": "sound-5aa6cf9ebe0a77b1441b48a0",
+          "name": "49Stereo Sax",
+          "order": 31,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 45758,
+          "sha256": "be8ad1c0c0334d187249cf6588508e47086806e8f1d8a19228addf6c6e58de77",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/49Stereo%20Sax.sf2"
+        },
+        {
+          "id": "sound-49df9520ccaea359117dd933",
+          "name": "52SweetTrumpet",
+          "order": 32,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 845366,
+          "sha256": "5f7d12dc59e3d3f8f7960f58504eac2dbd596bfdc5a82fa961c9d64c28aef693",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/52SweetTrumpet.SF2"
+        },
+        {
+          "id": "sound-218f3fa8c2e2393b9fd12f77",
+          "name": "53Tenor Sax",
+          "order": 33,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 45322,
+          "sha256": "28f985998fc15ef693852fe841f13e2f509728717f5e3ad8c946f6e96e42f0e6",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/53Tenor%20Sax.sf2"
+        },
+        {
+          "id": "sound-019682e4515620979ae439fe",
+          "name": "58Trumpets 1",
+          "order": 34,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 64420,
+          "sha256": "b48bd2134185fab7e94f0bba6a6bebdc47622d91bc3ea3550cab4402c9cfafb9",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/58Trumpets%201.sf2"
+        },
+        {
+          "id": "sound-c1c4ea77c097ea94777c58d4",
+          "name": "59Tuba",
+          "order": 35,
+          "color": "#c14b0b",
+          "assetVersion": 1,
+          "byteSize": 43678,
+          "sha256": "445771a2788189ae7d9f30f35bf86839ea6bb7711d9136d811ac08def135bb11",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/59Tuba.sf2"
         }
       ]
     },
@@ -7208,6 +7152,66 @@
           "publishedAt": "2026-09-18T22:21:22.930Z",
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/14-Mallets/WoodWind.sf2",
           "legacyObjectKey": "library/14-Mallets/WoodWind.sf2"
+        },
+        {
+          "id": "sound-e1c45674850b4bccee0cbbbc",
+          "name": "41Piccolo",
+          "order": 26,
+          "color": "#7d2308",
+          "assetVersion": 1,
+          "byteSize": 155356,
+          "sha256": "32a1209e86568567654e4b02b23d70223dbe8cb9f6ab8f3ee2ae364e0c35a017",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/41Piccolo.sf2"
+        },
+        {
+          "id": "sound-881daa1bc5e772c7cd585f3b",
+          "name": "21Bass Timpani",
+          "order": 27,
+          "color": "#7d2308",
+          "assetVersion": 1,
+          "byteSize": 1685318,
+          "sha256": "220ed7ffdc92219082bfea1e1cf124d972d31b4871a3f4e18c781778b0e1a8b9",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/21Bass%20Timpani.sf2"
+        },
+        {
+          "id": "sound-af958025f508de63151798c3",
+          "name": "54Timpani vince",
+          "order": 28,
+          "color": "#7d2308",
+          "assetVersion": 1,
+          "byteSize": 1097734,
+          "sha256": "1431e43195de0d994732124f88f3491c0c8858531d7bea3a13d7d60577da12a4",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/54Timpani%20vince.sf2"
+        },
+        {
+          "id": "sound-1fff110f2903b9e13e49fc05",
+          "name": "55Timpani&T.Bell",
+          "order": 29,
+          "color": "#7d2308",
+          "assetVersion": 1,
+          "byteSize": 271926,
+          "sha256": "d90ea9e8ecf35a4f7dc8d438567fbef261e96a394d8ed5b6bc03928ee02017ee",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/55Timpani%26T.Bell.sf2"
+        },
+        {
+          "id": "sound-04435c49d0410aeccb5d5a42",
+          "name": "56Timpani",
+          "order": 30,
+          "color": "#7d2308",
+          "assetVersion": 1,
+          "byteSize": 8391712,
+          "sha256": "d717936e90c0b8cb2355daf41f5df46a0f1b4905367f8ecb9204a0705ffc5d5b",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/56Timpani.sf2"
+        },
+        {
+          "id": "sound-e443312cf33d49a2f41e2ace",
+          "name": "60Tubular Bell",
+          "order": 31,
+          "color": "#7d2308",
+          "assetVersion": 1,
+          "byteSize": 579486,
+          "sha256": "37a959b689b8ed407860237ef6a0fdb51ccbd386fd4ac17dc46b4742fc31eaf1",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/60Tubular%20Bell.SF2"
         }
       ]
     },

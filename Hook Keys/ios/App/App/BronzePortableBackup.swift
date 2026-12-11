@@ -53,6 +53,8 @@ struct BronzePortableBackup {
     let assets: [String: [String: String]]
     let entries: [String: Entry]
     let playlistLibrary: PlaylistLibrary?
+    /// "preset" or "bank" for an Export preset/banco file; nil for a full backup.
+    let transferKind: String?
     var soundIDs: Set<String> {
         Set(banks.values.flatMap { bank in
             (bank["presets"] as? [Object] ?? []).flatMap { slot in
@@ -78,14 +80,27 @@ struct BronzePortableBackup {
             data.append(chunk)
         }
         guard crc == meta.checksum, data.count == meta.uncompressedSize,
-              let manifest = try JSONSerialization.jsonObject(with: data) as? Object,
-              manifest["format"] as? String == "bronze-keys", manifest["version"] as? Int == 1,
-              let state = manifest["state"] as? Object, let banks = state["banks"] as? [String: Object],
-              !banks.isEmpty, Set(banks.keys).isSubset(of: Self.bankIDs),
+              let manifest = try JSONSerialization.jsonObject(with: data) as? Object, manifest["version"] as? Int == 1,
               let assets = manifest["assets"] as? [String: [String: String]] else { throw BronzeSessionError.invalid }
-        for bank in banks.values {
-            guard let slots = bank["presets"] as? [Object], slots.count == 16,
-                  slots.allSatisfy({ ($0["modules"] as? [Object]).map { $0.isEmpty || $0.count == 8 } == true }) else { throw BronzeSessionError.invalid }
+        let state: Object, banks: [String: Object]
+        if manifest["format"] as? String == Self.transferFormat {
+            // One preset or one bank. It reads as bank "A" so the asset and timbre code is shared.
+            guard let kind = manifest["kind"] as? String, let rows = manifest["presets"] as? [Object],
+                  (kind == "preset" && rows.count == 1) || (kind == "bank" && rows.count == 16),
+                  rows.allSatisfy({ ($0["modules"] as? [Object]).map { $0.isEmpty || $0.count == 8 } == true }),
+                  assets.keys.allSatisfy({ $0.hasPrefix("user:") }) else { throw BronzeSessionError.invalid }
+            var bank = manifest["bank"] as? Object ?? [:]
+            bank["presets"] = rows
+            state = [:]; banks = ["A": bank]; transferKind = kind
+        } else {
+            guard manifest["format"] as? String == "bronze-keys",
+                  let backupState = manifest["state"] as? Object, let backupBanks = backupState["banks"] as? [String: Object],
+                  !backupBanks.isEmpty, Set(backupBanks.keys).isSubset(of: Self.bankIDs) else { throw BronzeSessionError.invalid }
+            for bank in backupBanks.values {
+                guard let slots = bank["presets"] as? [Object], slots.count == 16,
+                      slots.allSatisfy({ ($0["modules"] as? [Object]).map { $0.isEmpty || $0.count == 8 } == true }) else { throw BronzeSessionError.invalid }
+            }
+            state = backupState; banks = backupBanks; transferKind = nil
         }
         for (id, asset) in assets {
             guard let path = asset["path"], path.hasPrefix("assets/"), index[path] != nil,
@@ -590,7 +605,7 @@ extension BronzePortableBackup {
             guard let bank = banks[id], let rows = bank["presets"] as? [Object] else { continue }
             names[b] = String((bank["name"] as? String ?? id).prefix(12))
             if names[b].isEmpty { names[b] = id }
-            let mode = BronzeBankFaderMode(rawValue: bank["faderMode"] as? String ?? "") ?? .standard
+            let mode = BronzeBankFaderMode(stored: bank["faderMode"] as? String ?? "") ?? .standard
             let volumes = bank["masterVolumes"] as? [Double] ?? []
             faders[b] = BronzeBankFaders(mode: mode, volumes: volumes.count == 8 ? volumes.map(Self.fader) : Array(repeating: 1, count: 8))
             for (s, row) in rows.enumerated() {
@@ -689,5 +704,82 @@ extension BronzePortableBackup {
         if ns.domain == NSCocoaErrorDomain && ns.code == NSFileWriteOutOfSpaceError { return true }
         if ns.domain == NSPOSIXErrorDomain && ns.code == Int(ENOSPC) { return true }
         return (ns.userInfo[NSUnderlyingErrorKey] as? NSError).map { isOutOfSpace($0) } ?? false
+    }
+}
+
+
+// Export preset / Exportar banco: the presets with every setting and the user SF2s they
+// use, in the portable backup's layout. MIDI mappings and the MIDI input stay out.
+extension BronzePortableBackup {
+    static let transferFormat = "bronze-keys-presets"
+
+    static func transferFileName(kind: String, name: String) -> String {
+        let clean = name.components(separatedBy: CharacterSet(charactersIn: "\\/:*?\"<>|").union(.controlCharacters))
+            .joined(separator: " ").split(separator: " ").joined(separator: " ")
+        return (kind == "bank" ? "Banco " : "Preset ") + (clean.isEmpty ? "Bronze Keys" : String(clean.prefix(60))) + ".zip"
+    }
+
+    static func exportTransfer(kind: String, slots: [BronzePresetSlot], bankName: String?, faders: BronzeBankFaders?,
+                               catalogDownloads: [String: String], store: BronzeSessionStore, to url: URL) throws {
+        guard (kind == "preset" && slots.count == 1) || (kind == "bank" && slots.count == 16) else { throw BronzeSessionError.invalid }
+        var catalog: [String: String] = [:]
+        for (id, key) in catalogDownloads { catalog[key] = "fixed:" + id }
+        var assets: [String: [String: String]] = [:], sources: [(String, URL)] = []
+        var rows: [Object] = []
+        for slot in slots {
+            var modules: [Object] = []
+            for (index, module) in (slot.modules ?? []).enumerated() {
+                var clean = module
+                if var performance = clean.performance { performance.input = -1; clean.performance = performance }
+                var row = portableModule(clean, index: index)
+                if let key = module.soundFontKey {
+                    let file = try store.soundFontURL(for: key)
+                    let ref = catalog[key] ?? "user:" + file.deletingLastPathComponent().lastPathComponent
+                    row["timbreId"] = ref
+                    row["timbreName"] = file.deletingPathExtension().lastPathComponent
+                    if catalog[key] == nil && assets[ref] == nil {
+                        guard isFileName(file.lastPathComponent), validAssetName(file.lastPathComponent, font: true),
+                              FileManager.default.isReadableFile(atPath: file.path) else { throw BronzeSessionError.invalid }
+                        let path = "assets/\(sources.count).sf2"
+                        sources.append((path, file))
+                        assets[ref] = ["path": path, "name": file.lastPathComponent]
+                    }
+                }
+                modules.append(row)
+            }
+            rows.append(["name": slot.name, "colorIndex": slot.color, "modules": modules])
+        }
+        var manifest: Object = ["format": transferFormat, "version": 1, "kind": kind, "presets": rows, "assets": assets]
+        if let faders {
+            manifest["bank"] = ["name": bankName ?? "", "faderMode": faders.mode.rawValue, "masterVolumes": faders.volumes.map(db)] as Object
+        }
+        let meta = try JSONSerialization.data(withJSONObject: manifest)
+        guard meta.count <= 8 * 1024 * 1024 else { throw BronzeSessionError.invalid }
+        let zip = try Archive(url: url, accessMode: .create)
+        try zip.addEntry(with: "manifest.json", type: .file, uncompressedSize: Int64(meta.count), compressionMethod: .deflate) { offset, size in
+            meta.subdata(in: Int(offset)..<min(meta.count, Int(offset) + size))
+        }
+        for (path, source) in sources { try zip.addEntry(with: path, fileURL: source) }
+    }
+
+    /// The presets of an Export preset/banco file, in order.
+    var transferRows: [Object] { banks["A"]?["presets"] as? [Object] ?? [] }
+    var transferBank: Object? { transferKind == "bank" ? banks["A"] : nil }
+
+    static func rowSounds(_ row: Object) -> [String] {
+        var seen = Set<String>()
+        return (row["modules"] as? [Object] ?? []).compactMap { $0["timbreId"] as? String }
+            .filter { ($0.hasPrefix("fixed:") || $0.hasPrefix("user:")) && seen.insert($0).inserted }
+    }
+
+    /// One preset of the file, with its timbres mapped to this device. No MIDI mappings.
+    func transferSlot(_ row: Object, soundKeys: [String: String]) throws -> BronzePresetSlot {
+        let modules = row["modules"] as? [Object] ?? []
+        let name = String((row["name"] as? String ?? "").prefix(20))
+        var slot = BronzePresetSlot()
+        slot.name = name.isEmpty ? "Preset" : name
+        slot.color = min(15, max(0, row["colorIndex"] as? Int ?? 0))
+        slot.modules = modules.isEmpty ? nil : try modules.enumerated().map { try module($1, index: $0, keys: soundKeys) }
+        return slot
     }
 }

@@ -2,6 +2,13 @@ import type { SoundCatalogCategory } from '../sound-library/SoundCatalog';
 import type { SoundCategoryId } from '../sound-library/SoundCategories';
 
 export const USER_SOUNDFONT_COLOR = '#7254bb';
+export const FAVORITES_COLOR = '#d9a441';
+export const FAVORITES_CATEGORY = 'favorites';
+
+export interface FavoriteSummary {
+  id: string;
+  name: string;
+}
 
 function soundButtonStyle(color: string): string {
   return `--sound-button-color:${color}`;
@@ -14,8 +21,10 @@ export function createSoundSelectionMarkup(
   installedSoundIds: ReadonlySet<string> = new Set(),
   selectedTimbreId: string | null = null,
   seenSoundIds: ReadonlySet<string> = new Set(),
+  favorites: readonly FavoriteSummary[] = [],
 ): string {
-  const activeCategory = selectedCategory === 'user' || categories.some(({ id }) => id === selectedCategory)
+  const activeCategory = selectedCategory === 'user' || selectedCategory === FAVORITES_CATEGORY
+    || categories.some(({ id }) => id === selectedCategory)
     ? selectedCategory
     : categories[0]?.id ?? '';
   const categoryButtons = categories.map((category, index) => {
@@ -38,11 +47,12 @@ export function createSoundSelectionMarkup(
     <section class="sound-browser" aria-label="Categorias de timbres">
       <nav class="sound-browser__categories" aria-label="Categorias">
         <button class="sound-category-button${activeCategory === 'user' ? ' is-selected' : ''}" type="button" data-sound-category="user" style="${soundButtonStyle(USER_SOUNDFONT_COLOR)}" aria-pressed="${activeCategory === 'user'}">User</button>
+        <button class="sound-category-button${activeCategory === FAVORITES_CATEGORY ? ' is-selected' : ''}" type="button" data-sound-category="${FAVORITES_CATEGORY}" style="${soundButtonStyle(FAVORITES_COLOR)}" aria-pressed="${activeCategory === FAVORITES_CATEGORY}">Favorites</button>
         <span class="sound-category-divider" aria-hidden="true"></span>
         ${categoryButtons || '<p class="sound-browser__empty">Nenhuma categoria de fábrica disponível para este módulo.</p>'}
       </nav>
       <div class="sound-browser__content">
-        ${activeCategory ? createSoundCategoryContentMarkup(activeCategory, categories, useTabletKeyboard, installedSoundIds, selectedTimbreId, seenSoundIds) : createEmptyCatalogMarkup()}
+        ${activeCategory ? createSoundCategoryContentMarkup(activeCategory, categories, useTabletKeyboard, installedSoundIds, selectedTimbreId, seenSoundIds, favorites) : createEmptyCatalogMarkup()}
       </div>
     </section>
   `;
@@ -55,7 +65,9 @@ export function createSoundCategoryContentMarkup(
   installedSoundIds: ReadonlySet<string> = new Set(),
   selectedTimbreId: string | null = null,
   seenSoundIds: ReadonlySet<string> = new Set(),
+  favorites: readonly FavoriteSummary[] = [],
 ): string {
+  if (categoryId === FAVORITES_CATEGORY) return createFavoritesMarkup(favorites);
   if (categoryId !== 'user') {
     const category = categories.find(({ id }) => id === categoryId);
     if (!category) return createEmptyCatalogMarkup();
@@ -85,6 +97,29 @@ export function createSoundCategoryContentMarkup(
     `;
   }
   return createUserSoundfontMarkup();
+}
+
+/** Saved modules: each one brings back its timbre and all of its settings. */
+export function createFavoritesMarkup(favorites: readonly FavoriteSummary[]): string {
+  return `
+    <section class="fixed-sound-panel favorites-panel" data-favorites-panel>
+      <header class="fixed-sound-panel__header">
+        <h3>Favorites</h3>
+        <div class="fixed-sound-panel__actions">
+          <span class="fixed-sound-category-count">${favorites.length} ${favorites.length === 1 ? 'favorito' : 'favoritos'}</span>
+        </div>
+      </header>
+      <div class="fixed-sound-grid">
+        ${favorites.map((favorite) => `
+          <button class="is-installed" type="button" data-module-favorite-id="${escapeMarkup(favorite.id)}"
+            data-module-favorite-name="${escapeMarkup(favorite.name)}" style="${soundButtonStyle(FAVORITES_COLOR)}"
+            aria-label="${escapeMarkup(favorite.name)}. Favorito">
+            <span>${escapeMarkup(favorite.name)}</span><small>Favorito</small>
+          </button>
+        `).join('') || '<p class="sound-browser__empty">Nenhum favorito salvo. Segure o Settings de um módulo (clique direito no computador) para salvar o timbre com toda a configuração.</p>'}
+      </div>
+    </section>
+  `;
 }
 
 export function createUserSoundfontMarkup(): string {

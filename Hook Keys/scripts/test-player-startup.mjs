@@ -1447,7 +1447,7 @@ try {
     player.onRootContextMenu({ target: bankButton('B'), preventDefault() {} });
     window.document.querySelector('[data-modal-action="open-bank-advanced"]').click();
     assert.deepEqual([...window.document.querySelectorAll('[data-bank-fader-mode]')].map(button => button.textContent.trim()),
-      ['Default', 'Master', 'Remap 1', 'Remap 2'], 'Advanced oferece os quatro modos dos faders');
+      ['Default', 'Master', 'Remap'], 'Advanced oferece os três modos dos faders');
     window.document.querySelector('[data-bank-fader-mode="master"]').click();
     assert.equal(player.bankStates.get('B').faderMode, 'master');
     player.closeModal();
@@ -1461,7 +1461,7 @@ try {
     window.document.querySelector('[data-bank-fader-mode="bank2"]').click();
     player.closeModal();
     assert.equal(player.bankStates.get('B').faderMode, 'bank2');
-    assert.equal(bankButton('B').dataset.bankModeLabel, 'Remap 1');
+    assert.equal(bankButton('B').dataset.bankModeLabel, 'Remap');
     player.faders.get(1).setValueDb(-22, true);
     const presetFiveVolume = player.bankStates.get('B').presets[4].modules[0].volumeDb;
     presetButton(5).click();
@@ -1509,6 +1509,8 @@ try {
     const sourceConfigButton = root.querySelector('[data-action="open-module-settings"][data-module="5"]');
     const targetConfigButton = root.querySelector('[data-action="open-module-settings"][data-module="6"]');
     player.onRootContextMenu({ target: sourceConfigButton, preventDefault() {} });
+    assert.equal(player.currentModalKind, 'module-favorite-save', 'clique direito no Settings pede para salvar em Favorites');
+    window.document.querySelector('[data-modal-action="favorite-copy-settings"]').click();
     assert(sourceConfigButton.classList.contains('is-config-copy-source'), 'Config de origem fica piscando');
     targetConfigButton.click();
     assert.equal(player.currentModalKind, 'module-config-copy-confirm', 'destino pede confirmação antes de substituir o Config');
@@ -1520,6 +1522,16 @@ try {
     assert.equal(player.getActivePresetState().modules[5].midiInputId, 'midi-destino', 'não copia a entrada MIDI');
     assert.equal(player.ccMappings.get('module-control:6:attackMs'), 117, 'não altera o MIDI mapeado no destino');
     player.ccMappings.delete('module-control:6:attackMs');
+
+    const rangeState = player.getActivePresetState().modules[2];
+    rangeState.lowNote = 48;
+    rangeState.highNote = 72;
+    const lowRangeButton = root.querySelector('[data-action="learn-note-range"][data-module="3"][data-bound="low"]');
+    const highRangeButton = root.querySelector('[data-action="learn-note-range"][data-module="3"][data-bound="high"]');
+    player.onRootContextMenu({ target: highRangeButton, preventDefault() {} });
+    assert.deepEqual([rangeState.lowNote, rangeState.highNote], [21, 108], 'clique direito no Key Range volta para A-1..C7');
+    assert.deepEqual([lowRangeButton.textContent, highRangeButton.textContent], ['A-1', 'C7']);
+    assert.equal(player.pendingNoteLearn, null, 'o reset não deixa o Learn de nota ligado');
 
     player.ccMappings.set('bank:E', 41);
     player.applySavedPlayerState(JSON.parse(JSON.stringify({ ...player.createSavedPlayerState(), ccMappings: { 'bank:E': 41 } })));

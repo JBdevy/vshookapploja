@@ -59,7 +59,7 @@ test('mobile and desktop share the same filtered library and reject selecting a 
   assert.match(player, /const categories = this\.soundCatalog\.categoriesForModule\(moduleNumber\);/);
   assert.match(player, /if \(this\.libraryUnlock\.unlocked\) return categories/);
   assert.match(player, /sounds: demo \? \[demo\] : \[\]/);
-  assert.match(player, /const categories = this\.soundCategoriesForModule\(moduleNumber\);\s*if \(category !== 'user' && !categories\.some/);
+  assert.match(player, /const categories = this\.soundCategoriesForModule\(moduleNumber\);\s*if \(category !== 'user' && category !== FAVORITES_CATEGORY && !categories\.some/);
 });
 
 test('successful validation persists only the local entitlement and does not call the backend again', async () => {

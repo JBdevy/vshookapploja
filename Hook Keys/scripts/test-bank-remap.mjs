@@ -25,7 +25,7 @@ function mode(key) {
   player.openBankNameEditor('A', bankButton());
   window.document.querySelector('[data-modal-action="open-bank-advanced"]').click();
   assert.deepEqual([...window.document.querySelectorAll('[data-bank-fader-mode]')].map(b => b.textContent.trim()),
-    ['Default', 'Master', 'Remap 1', 'Remap 2']);
+    ['Default', 'Master', 'Remap']);
   window.document.querySelector('[data-bank-fader-mode="' + key + '"]').click();
   player.closeModal();
 }
@@ -53,22 +53,11 @@ try {
   select(1);
   assert.equal(fader(1).getValueDb(), -14);
   assert.equal(fader(2).getValueDb(), -9);
-  mode('remap2');
-  const before = levels();
-  select(2);
-  assert.deepEqual(levels(), before, 'all volumes stay where they were');
-  send(71, 1);
-  assert.deepEqual(levels(), before, 'inactive preset mapping ignored');
   send(72, 65);
-  assert.notEqual(fader(1).getValueDb(), before[0], 'current preset mapping moves the shared fader');
-  const after = levels();
-  select(1);
-  assert.deepEqual(levels(), after);
-  send(72, 0);
-  assert.deepEqual(levels(), after);
+  assert.deepEqual(levels().slice(0, 2), [-14, -9], 'inactive preset mapping ignored');
   send(71, 90);
-  assert.notEqual(fader(1).getValueDb(), after[0]);
-  const shared = levels();
+  assert.notEqual(fader(1).getValueDb(), -14, 'current preset mapping moves its fader');
+  const moved = levels();
   const saved = JSON.parse(JSON.stringify(player.createSavedPlayerState()));
   saved.ccMappings['pad:A:C'] = 48;
   saved.ccMappings['octave:1:up'] = 48;
@@ -78,22 +67,23 @@ try {
   player.applySavedPlayerState(saved);
   player.restoreActivePresetState();
   player.updateVisibleView();
-  assert.deepEqual(levels(), shared);
+  assert.deepEqual(levels(), moved);
   const reopened = player.createSavedPlayerState();
   assert.equal(reopened.ccMappings['pad:A:C'], 48);
   assert.equal(reopened.ccMappings['octave:1:up'], 48);
   assert.deepEqual(reopened.appleSettings, saved.appleSettings);
   assert.deepEqual(reopened.appleMidi, saved.appleMidi);
-  assert.equal(bankButton().dataset.bankModeLabel, 'Remap 2');
-  mode('master');
-  mode('remap2');
-  assert.deepEqual(levels(), shared);
-  mode('bank2');
-  assert.deepEqual(levels().slice(0, 2), [-14, -9]);
+  assert.equal(bankButton().dataset.bankModeLabel, 'Remap');
   select(2);
   assert.deepEqual(levels().slice(0, 2), [-4, -17]);
-  assert.equal(bankButton().dataset.bankModeLabel, 'Remap 1');
-  console.log('BANK_REMAP_OK: shared faders, per-preset CC, saved levels and legacy Bank');
+  const legacy = JSON.parse(JSON.stringify(saved));
+  legacy.banks.A.faderMode = 'remap2';
+  mode('default');
+  player.applySavedPlayerState(legacy);
+  player.updateVisibleView();
+  assert.equal(bankButton().dataset.bankModeLabel, 'Remap', 'a saved Remap 2 bank opens as Remap');
+  assert.equal(player.createSavedPlayerState().banks.A.faderMode, 'bank2');
+  console.log('BANK_REMAP_OK: one Remap mode, per-preset CC and levels, legacy Remap 2');
 } finally {
   player.destroy();
   await window.happyDOM.abort();

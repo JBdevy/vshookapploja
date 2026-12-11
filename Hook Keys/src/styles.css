@@ -8649,6 +8649,18 @@ html[data-keyboard="open"] .player-modal--preset-name .player-modal__confirm-but
 }
 .bank-clipboard-actions button:disabled { opacity: .45; }
 
+/* Export/Import de preset e de banco: linha inteira abaixo dos outros controles. */
+.preset-transfer-actions,
+.preset-transfer-message { grid-column: 1 / -1; }
+.preset-transfer-message {
+  min-height: 1.2em;
+  margin: 0;
+  color: #cbb8aa;
+  font-size: .85em;
+  overflow-wrap: anywhere;
+}
+.preset-transfer-message:empty { display: none; }
+
 .bank-advanced-panel__modes {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

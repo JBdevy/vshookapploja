@@ -101,19 +101,31 @@ struct BronzeFXBank: Codable, Equatable, Sendable {
 enum BronzeBankFaderMode: String, Codable, CaseIterable {
     case standard = "default"
     case master
-    case remap1 = "bank2" // Stored key of the original Bank mode.
-    case remap2
+    case remap = "bank2" // Stored key of the original Bank mode.
 
-    var sharesVolumes: Bool { self == .master || self == .remap2 }
-    var usesPresetMappings: Bool { self == .remap1 || self == .remap2 }
+    var sharesVolumes: Bool { self == .master }
+    var usesPresetMappings: Bool { self == .remap }
 
     var label: String {
         switch self {
         case .standard: return "Default"
         case .master: return "Master"
-        case .remap1: return "Remap 1"
-        case .remap2: return "Remap 2"
+        case .remap: return "Remap"
         }
+    }
+
+    /// Reads a stored mode. The retired "remap2" (Remap 2) opens as Remap.
+    init?(stored value: String) {
+        self.init(rawValue: value == "remap2" ? Self.remap.rawValue : value)
+    }
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        guard let mode = Self(stored: value) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                                                    debugDescription: "Unknown fader mode \(value)"))
+        }
+        self = mode
     }
 }
 
@@ -131,8 +143,17 @@ struct BronzeBankFaders: Codable, Equatable, Sendable {
     }
 }
 
+/// A module saved in Favorites: its timbre and every setting made on it.
+struct BronzeModuleFavorite: Codable, Equatable, Identifiable, Sendable {
+    var id = UUID()
+    var name: String
+    var module: BronzeModuleSnapshot
+}
+
 struct BronzeUserWorkspace: Codable, Equatable, Sendable {
     var bankFaders: [Int: BronzeBankFaders]?
+    // Optional: sessions saved before Favorites open with none.
+    var moduleFavorites: [BronzeModuleFavorite]?
     var presetBankNames: [String]?
     var playlistSidebar: BronzePlaylistSidebarSettings?
     var mixer: BronzeMixerSettings?
@@ -222,6 +243,14 @@ struct BronzeUserWorkspace: Codable, Equatable, Sendable {
         }
         try playlistSidebar?.validate()
         try mixer?.validate()
+        if let moduleFavorites {
+            guard moduleFavorites.count <= 512, Set(moduleFavorites.map(\.id)).count == moduleFavorites.count else { throw BronzeSessionError.invalid }
+            for favorite in moduleFavorites {
+                try Self.validateName(favorite.name)
+                guard favorite.name.count <= 40, let key = favorite.module.soundFontKey else { throw BronzeSessionError.invalid }
+                try BronzeSessionStore.validateSoundFontKey(key)
+            }
+        }
         for (id, install) in catalogInstalls ?? [:] {
             guard catalogDownloads?[id] != nil, install.version > 0,
                   !install.objectKey.isEmpty, install.objectKey.count <= 2048,

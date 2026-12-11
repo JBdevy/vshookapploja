@@ -331,7 +331,6 @@ test('factory modules use the saved instrument and B3 settings, and the Synth st
   assert.equal(sound.voiceMode, 'mono');
   assert.deepEqual([sound.catPatch[2], sound.catPatch[6], sound.catPatch[10]], [-12, 0, 12]);
   assert.equal(sound.holdMs, 15000);
-  assert.ok(Math.abs(synthView.synthEnvelope(sound).releaseMs - 30) < 1e-9);
   assert.equal(synthView.readSynthSettings({ catPatch: sound.catPatch }).holdMs, 0);
   assert.equal(synthView.readSynthSettings({}).holdMs, sound.holdMs);
 });

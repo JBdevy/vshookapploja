@@ -1604,7 +1604,7 @@ struct BronzeNativePresetEditor: View {
 
     private var target: String { "preset-slot:\(index % 16)" }
     var body: some View {
-        BronzeEditDialog(title: "Preset \(index % 16 + 1) · Banco \(["A", "B", "C", "D", "E", "F"][index / 16])", height: 430) {
+        BronzeEditDialog(title: "Preset \(index % 16 + 1) · Banco \(["A", "B", "C", "D", "E", "F"][index / 16])", height: 540) {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Nome do preset").font(.bronzeUI(13))
                 TextField("Nome do preset", text: $name).textFieldStyle(BronzeNativeFieldStyle())
@@ -1633,6 +1633,7 @@ struct BronzeNativePresetEditor: View {
                     Button("Clean") { clearMapping = true }.buttonStyle(BronzeDeckButtonStyle(palette: .red)).frame(width: 90)
                 }.frame(height: 48).disabled(model.midiSettings.compatibility)
                 if model.midiSettings.compatibility { Text("Desative o modo compatibilidade para mapear presets.").font(.bronzeUI(11)).foregroundStyle(.orange) }
+                BronzePresetTransferControls(model: model, target: .preset(index), height: 44)
             }
         } actions: {
             Button("Voltar") { dismiss() }.buttonStyle(BronzeConfigActionStyle(kind: .back))
@@ -1643,6 +1644,9 @@ struct BronzeNativePresetEditor: View {
                 .disabled(!model.persistenceAvailable || model.isApplyingSnapshot)
         }
         .fullScreenCover(isPresented: $showLearn) { Group { BronzeMIDILearnDialog(model: model, target: target) }.bronzePhoneMargins() }
+        // Import preset: the editor shows the imported name and color, so OK keeps them.
+        .onChange(of: model.presets[index].name) { name = $0 == "Empty" ? "Preset" : $0 }
+        .onChange(of: model.presets[index].color) { color = $0 }
         .alert("Limpar mapeamento?", isPresented: $clearMapping) {
             Button("Cancelar", role: .cancel) {}
             Button("Limpar", role: .destructive) { model.clearMIDIMapping(target) }
@@ -1708,6 +1712,7 @@ struct BronzeNativeSoundFontLibrary: View {
     }
 
     private static let userColor: UInt32 = 0x7254bb
+    private static let favoritesColor: UInt32 = 0xd9a441
     @ObservedObject var model: BronzeNativeAppModel
     @ObservedObject var account: BronzeNativeAccount
     let moduleIndex: Int
@@ -1718,6 +1723,7 @@ struct BronzeNativeSoundFontLibrary: View {
     @State private var confirmDownloadAll = false
     @State private var libraryAlert: LibraryAlert?
     @State private var removeUserFont: BronzeNativeAppModel.UserSoundFont?
+    @State private var removeFavorite: BronzeModuleFavorite?
     @State private var selecting = false
     private var categories: [BronzeCatalogCategory] {
         account.categories.filter { $0.visibleModule == nil || $0.visibleModule == moduleIndex + 1 }
@@ -1794,6 +1800,7 @@ struct BronzeNativeSoundFontLibrary: View {
                     ScrollView {
                         VStack(spacing: 5) {
                             categoryButton("User", id: "User", color: Self.userColor, height: compact ? 34 : 42)
+                            categoryButton("Favorites", id: "Favorites", color: Self.favoritesColor, height: compact ? 34 : 42)
                             Divider().overlay(Color.gray)
                             ForEach(Array(categories.enumerated()), id: \.element.id) { index, value in
                                 categoryButton("\(index + 1) - \(value.name)", id: value.id, color: value.color, height: compact ? 34 : 42)
@@ -1806,12 +1813,30 @@ struct BronzeNativeSoundFontLibrary: View {
                     }.frame(width: compact ? 125 : 200)
                     VStack(spacing: 6) {
                         HStack {
-                            Text(category == "User" ? "User" : chosenCategory?.name ?? "Biblioteca").font(.bronzeUI(compact ? 16 : 22))
+                            Text(category == "User" || category == "Favorites" ? category : chosenCategory?.name ?? "Biblioteca").font(.bronzeUI(compact ? 16 : 22))
                             Spacer()
-                            Text(category == "User" ? "Total - " + gigabytes(userBytes) : "\(visibleSounds.count) timbres").font(.bronzeUI(11)).foregroundStyle(.secondary)
+                            Text(category == "User" ? "Total - " + gigabytes(userBytes)
+                                 : category == "Favorites" ? "\(model.moduleFavorites.count) favoritos" : "\(visibleSounds.count) timbres").font(.bronzeUI(11)).foregroundStyle(.secondary)
                             Button("Clean") { model.clearSoundFont(moduleIndex); dismiss() }.buttonStyle(BronzeDeckButtonStyle(palette: .red)).frame(width: 70, height: 30)
                         }
-                        if category == "User" {
+                        if category == "Favorites" {
+                            ScrollView {
+                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                                    ForEach(model.moduleFavorites) { favorite in
+                                        Button { applyFavorite(favorite) } label: {
+                                            Text(model.favoriteLabel(favorite)).font(.bronzeUI(compact ? 11 : 14)).lineLimit(2).frame(maxWidth: .infinity).frame(height: compact ? 40 : 46)
+                                                .foregroundStyle(.black).modifier(BronzeCatalogSurface(color: Color(bronzeHex: Self.favoritesColor)))
+                                        }.buttonStyle(.plain)
+                                            .bronzeTapHold(tap: { applyFavorite(favorite) }, hold: { removeFavorite = favorite })
+                                            .accessibilityIdentifier("bronze.favorite.\(model.favoriteLabel(favorite))")
+                                    }
+                                }
+                                if model.moduleFavorites.isEmpty {
+                                    Text("Nenhum favorito salvo. Segure o Settings de um módulo (clique direito no Mac) para salvar o timbre com toda a configuração.")
+                                        .font(.bronzeUI(12)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(20)
+                                }
+                            }
+                        } else if category == "User" {
                             GeometryReader { grid in
                                 let height: CGFloat = compact ? 40 : 46
                                 ScrollView {
@@ -1861,6 +1886,10 @@ struct BronzeNativeSoundFontLibrary: View {
         .onChange(of: model.loadingSoundFontModule) { loading in
             if selecting && loading == nil { selecting = false; if model.controlError == nil { dismiss() } }
         }
+        .confirmationDialog("Apagar favorito?", isPresented: Binding(get: { removeFavorite != nil }, set: { if !$0 { removeFavorite = nil } }), titleVisibility: .visible) {
+            Button("Apagar", role: .destructive) { if let favorite = removeFavorite { model.removeModuleFavorite(favorite.id) }; removeFavorite = nil }
+            Button("Cancelar", role: .cancel) { removeFavorite = nil }
+        } message: { Text("O favorito \(removeFavorite.map { model.favoriteLabel($0) } ?? "") sai de Favorites. Os presets e o SF2 continuam como estão.") }
         .confirmationDialog("Apagar SF2?", isPresented: Binding(get: { removeUserFont != nil }, set: { if !$0 { removeUserFont = nil } }), titleVisibility: .visible) {
             Button("Apagar", role: .destructive) { if let font = removeUserFont { model.removeUserSoundFont(font) }; removeUserFont = nil }
             Button("Cancelar", role: .cancel) { removeUserFont = nil }
@@ -1880,6 +1909,10 @@ struct BronzeNativeSoundFontLibrary: View {
         } message: { Text(model.controlError ?? "") }
     }
     private func gigabytes(_ bytes: Double) -> String { String(format: "%.2f GB", bytes / 1_073_741_824) }
+    private func applyFavorite(_ favorite: BronzeModuleFavorite) {
+        model.applyModuleFavorite(favorite, moduleIndex: moduleIndex)
+        if model.controlError == nil { dismiss() }
+    }
     private func buyLibrary(_ sound: BronzeCatalogSound) {
         guard !account.storeOperationInProgress else { return }
         Task {

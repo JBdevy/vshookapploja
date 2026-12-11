@@ -175,6 +175,11 @@ public:
         const float driveAmount = 8.f * patch_[drive], output = patch_[volume] * .32f;
         const float levelSum = std::max(1.f, patch_[level1] + patch_[level2] + patch_[level3] + patch_[noise]);
         const float mode = patch_[filterMode];
+        // The Cutoff knob glides to its new value (6 ms, in octaves) instead of
+        // jumping, so turning it while notes sound does not click.
+        const float cutoffTarget = std::log2(std::max(20.f, patch_[cutoff]));
+        if (!(cutoffLog2_ > 0.f)) cutoffLog2_ = cutoffTarget;
+        const float cutoffGlide = 1.f - std::exp(-1.f / (rate * .006f));
         std::array<Voice*, voiceCapacity> sounding;
         unsigned count = 0;
         for (auto& voice : voices_) if (voice.active) sounding[count++] = &voice;
@@ -183,6 +188,7 @@ public:
             const float lfo = wave(lfoPhase_, lfoStep, unsigned(patch_[lfoWave] == 2 ? 3 : patch_[lfoWave]));
             lfoPhase_ = advance(lfoPhase_, lfoStep);
             const float vibrato = basePitch * std::exp2(lfo * (patch_[lfoPitch] + modWheel_ * .7f) / 12.f);
+            cutoffLog2_ += (cutoffTarget - cutoffLog2_) * cutoffGlide;
             for (unsigned i = 0; i < count; ++i) {
                 auto& voice = *sounding[i];
                 if (!voice.active) continue;
@@ -212,7 +218,7 @@ public:
                 noiseSeed_ ^= noiseSeed_ << 13; noiseSeed_ ^= noiseSeed_ >> 17; noiseSeed_ ^= noiseSeed_ << 5;
                 raw += (float(noiseSeed_ >> 8) / 8388608.f - 1.f) * patch_[noise];
                 raw = oscillatorGain * shape(raw / levelSum, driveAmount);
-                const float hz = std::clamp(patch_[cutoff] * std::exp2(4.f * env * patch_[envelopeAmount] + 2.f * lfo * patch_[lfoFilter]), 20.f, rate * .41f);
+                const float hz = std::clamp(std::exp2(cutoffLog2_ + 4.f * env * patch_[envelopeAmount] + 2.f * lfo * patch_[lfoFilter]), 20.f, rate * .41f);
                 const float angle = 3.14159265f * hz / rate;
                 const float g = std::tan(angle);
                 const float h = 1.f / (1.f + g * (g + damping));
@@ -302,6 +308,7 @@ private:
     std::atomic<std::uint32_t> read_{0}, written_{0};
     std::uint64_t order_ = 0;
     std::uint32_t noiseSeed_ = 44579;
+    float cutoffLog2_ = 0.f; // 0: not started yet, take the knob's value at once
     float lastNoteHz_ = 0, lfoPhase_ = 0, modWheel_ = 0, pitchBend_ = 0;
 
     void updateRatios() noexcept {

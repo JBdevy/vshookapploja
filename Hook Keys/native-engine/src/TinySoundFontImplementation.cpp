@@ -12,28 +12,31 @@
 #include <cmath>
 #include <cstddef>
 
-static void applyFilterStage(tsf_voice_lowpass& filter, float frequency, float sampleRate,
-    bool highpass, bool bypass) noexcept {
-  const bool active = !bypass;
-  if (active != static_cast<bool>(filter.active)) filter.z1 = filter.z2 = 0;
-  filter.active = active;
-  filter.QInv = 1.4142135623730951;
-  if (!active) return;
-  const auto normalized = std::min(frequency / sampleRate, 0.45f);
-  if (highpass) tsf_voice_highpass_setup(&filter, normalized);
-  else tsf_voice_lowpass_setup(&filter, normalized);
-}
-
-// LP4/HP4 rodam o mesmo estagio duas vezes (24 dB/oitava); LP2/HP2 deixam o
-// segundo estagio sempre em bypass. Lowpass some perto do teto (nada a cortar
-// acima); Highpass some perto do piso (nada a cortar abaixo).
+// LP4/HP4 rodam o mesmo estagio duas vezes (24 dB/oitava); LP2/HP2 usam um.
+// Lowpass some perto do teto (nada a cortar acima); Highpass some perto do piso
+// (nada a cortar abaixo). O filtro desliza ate a frequencia nova (tsf.h), e
+// snap so vale no Note On, quando a voz ainda nao soou.
 static void applyCutoffStages(tsf_voice& voice, const hook_keys::CutoffConfig& config,
-    float frequency, float sampleRate) noexcept {
+    float frequency, float sampleRate, bool snap) noexcept {
+  auto& cutoff = voice.hookCutoff;
   const bool highpass = hook_keys::filterKindIsHighpass(config.type);
-  const bool fourPole = hook_keys::filterKindIsFourPole(config.type);
+  const float lowest = 20.0f / sampleRate;
+  const float highest = std::min(19999.0f / sampleRate, 0.45f);
   const bool bypass = highpass ? frequency <= 20.5f : frequency >= 19999.0f;
-  applyFilterStage(voice.hookCutoff, frequency, sampleRate, highpass, bypass);
-  applyFilterStage(voice.hookCutoffStage2, frequency, sampleRate, highpass, bypass || !fourPole);
+  if (highpass != static_cast<bool>(cutoff.highpass) && cutoff.active) {
+    cutoff.ic1[0] = cutoff.ic1[1] = cutoff.ic2[0] = cutoff.ic2[1] = 0;
+    cutoff.primed = 0;
+  }
+  cutoff.highpass = highpass ? 1 : 0;
+  cutoff.stages = hook_keys::filterKindIsFourPole(config.type) ? 2 : 1;
+  cutoff.bypassAt = highpass ? lowest : highest;
+  cutoff.wantBypass = bypass ? 1 : 0;
+  cutoff.target = bypass ? cutoff.bypassAt : std::clamp(frequency / sampleRate, lowest, highest);
+  if (snap) {
+    cutoff.snap = 1;
+    cutoff.active = bypass ? 0 : 1;
+    cutoff.ic1[0] = cutoff.ic1[1] = cutoff.ic2[0] = cutoff.ic2[1] = 0;
+  }
 }
 
 // level 0..1: 0 é o ponto mais fechado que o Depth permite, 1 é o Cutoff
@@ -53,7 +56,7 @@ static void configureVoiceCutoff(tsf_voice& voice, const hook_keys::CutoffConfig
   }
   const auto baseFrequency = config.frequencyForVelocity(voice.hookFilterVelocity);
   const auto frequency = filterEnvelopeFrequency(config, baseFrequency, voice.hookFilterEnvLevel);
-  applyCutoffStages(voice, config, frequency, sampleRate);
+  applyCutoffStages(voice, config, frequency, sampleRate, resetEnvelope);
 }
 
 void hook_keys_tsf_set_cutoff(tsf* synth, const hook_keys::CutoffConfig& config) noexcept {
@@ -91,7 +94,7 @@ void hook_keys_tsf_advance_filter_envelope(
     }
     const auto baseFrequency = config.frequencyForVelocity(voice.hookFilterVelocity);
     const auto frequency = baseFrequency * std::pow(2.0f, envelope.depthOctaves * (voice.hookFilterEnvLevel - 1.0f));
-    applyCutoffStages(voice, config, frequency, sampleRate);
+    applyCutoffStages(voice, config, frequency, sampleRate, false);
   }
 }
 
