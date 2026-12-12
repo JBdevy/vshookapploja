@@ -94,6 +94,8 @@ typedef void (^HKHostTempoHandler)(double bpm);
       outputChannelCount:(NSInteger)outputChannelCount
             outputDualMono:(BOOL)outputDualMono;
 - (BOOL)setModuleGainDb:(float)db moduleIndex:(NSInteger)moduleIndex;
+// Limiter/Clipper do Gain do módulo, teto fixo em -0.1 dBFS.
+- (BOOL)configureGainLimiter:(NSInteger)moduleIndex enabled:(BOOL)enabled;
 - (BOOL)setModuleEnabledMask:(NSInteger)mask NS_SWIFT_NAME(setModuleEnabledMask(_:));
 // values: cutoff Hz, gain dB, filter attack/decay/sustain/release/depth octaves.
 - (BOOL)configureTone:(NSInteger)moduleIndex enabled:(BOOL)enabled type:(NSInteger)type

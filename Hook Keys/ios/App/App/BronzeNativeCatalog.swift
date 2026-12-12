@@ -24,6 +24,11 @@ struct BronzeCatalogCategory: Identifiable, Sendable {
     let visibleModule: Int?
     var sounds: [BronzeCatalogSound]
     var color: UInt32 = 0xcd7f32
+    var applyModuleDefaults = false
+    // Padrão global + padrão da categoria, sem os ajustes de cada timbre.
+    var defaultsData: Data?
+    // Aviso mostrado no topo da categoria (ex.: Premium consome mais RAM).
+    var notice: String?
 }
 
 struct BronzeCatalogInstall: Codable, Equatable, Sendable {
@@ -97,7 +102,13 @@ enum BronzeNativeCatalog {
                 sounds.append((try positiveInteger(sound["order"], fallback: soundIndex + 1), soundIndex, value))
             }
             sounds.sort { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 < $1.0 }
-            sortedCategories.append((order, categoryIndex, BronzeCatalogCategory(id: id, name: name, visibleModule: visible, sounds: sounds.map { $0.2 }, color: categoryColor)))
+            var categoryValue = BronzeCatalogCategory(id: id, name: name, visibleModule: visible, sounds: sounds.map { $0.2 }, color: categoryColor)
+            categoryValue.applyModuleDefaults = category["applyModuleDefaults"] as? Bool == true
+            if let raw = category["notice"], !(raw is NSNull) { categoryValue.notice = try text(raw, limit: 300) }
+            categoryValue.defaultsData = try JSONSerialization.data(withJSONObject: merge(
+                (payload["defaultSettings"] as? [String: Any])?["modules1To6"] as? [String: Any] ?? [:],
+                (category["defaultSettings"] as? [String: Any])?["modules1To6"] as? [String: Any] ?? [:]))
+            sortedCategories.append((order, categoryIndex, categoryValue))
         }
         sortedCategories.sort { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 < $1.0 }
         return sortedCategories.map { $0.2 }
@@ -140,12 +151,21 @@ extension BronzeCatalogSound {
     }
 }
 
+extension BronzeCatalogCategory {
+    func moduleDefaults(moduleIndex: Int) -> BronzeModuleSettings? {
+        guard applyModuleDefaults, let defaultsData,
+              let values = try? JSONSerialization.jsonObject(with: defaultsData) as? [String: Any] else { return nil }
+        return BronzeModuleSettings.fromPortable(values, moduleIndex: moduleIndex)
+    }
+}
+
 extension BronzeModuleSnapshot {
+    // userDefaults: padrão dos timbres User (o mesmo da categoria Grand Piano).
     func selectingLibrarySound(key: String, sound: BronzeCatalogSound?, previousSound: BronzeCatalogSound?,
-                               moduleIndex: Int) -> Self {
+                               moduleIndex: Int, userDefaults: BronzeModuleSettings? = nil) -> Self {
         var result = self
         if soundFontKey == nil || previousSound?.categoryID != sound?.categoryID {
-            let defaults = sound?.moduleDefaults(moduleIndex: moduleIndex) ?? .factory(moduleIndex)
+            let defaults = (sound == nil ? userDefaults : sound?.moduleDefaults(moduleIndex: moduleIndex)) ?? .factory(moduleIndex)
             result = defaults.applying(to: self)
         }
         result.soundFontKey = key
@@ -213,6 +233,7 @@ extension BronzeModuleSettings {
         settings.performance = performance
         var tone = settings.tone ?? BronzeTone()
         tone[.gain] = number(values, "gainDb", tone[.gain], -36...12)
+        if let limiter = values["gainLimiterEnabled"] as? Bool { tone.gainLimiterEnabled = limiter }
         tone[.cutoff] = number(values, "cutoffHz", tone[.cutoff], 20...20000)
         tone.type = ["lowpass2", "lowpass4", "highpass2", "highpass4"].firstIndex(of: values["cutoffFilterType"] as? String ?? "lowpass2") ?? 0
         tone.velocityEnabled = values["filterVelocityEnabled"] as? Bool ?? false

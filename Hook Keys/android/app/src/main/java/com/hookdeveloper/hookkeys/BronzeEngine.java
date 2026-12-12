@@ -167,6 +167,7 @@ public final class BronzeEngine {
         float beatMultiplier, float feedback, float mix);
     public static native boolean nativeConfigureSoundEffects(int moduleIndex, boolean compressorEnabled, float[] compressor,
         boolean chorusEnabled, float[] chorus, boolean vibesEnabled, float[] vibes, boolean vinylEnabled);
+    public static native boolean nativeConfigureGainLimiter(int moduleIndex, boolean enabled);
     public static native boolean nativeConfigureTone(int moduleIndex, boolean enabled, int type, float[] values,
         float[] velocity, boolean envelopeEnabled);
     public static native boolean nativeConfigurePerformance(int moduleIndex, float[] routing, float[] velocity,

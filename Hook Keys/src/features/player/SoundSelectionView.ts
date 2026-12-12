@@ -81,6 +81,7 @@ export function createSoundCategoryContentMarkup(
               aria-label="Deixar o modulo sem timbre selecionado">Clean</button>
           </div>
         </header>
+        ${category.notice ? `<p class="fixed-sound-notice" role="note">${escapeMarkup(category.notice)}</p>` : ''}
         <div class="fixed-sound-grid">
           ${category.sounds.map((sound) => {
             const installed = installedSoundIds.has(sound.id);

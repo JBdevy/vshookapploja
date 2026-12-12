@@ -1523,6 +1523,15 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureSoundEffects(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureGainLimiter(
+    JNIEnv*, jclass, jint moduleIndex, jboolean enabled) {
+  auto* runtime = gEngine.activeRuntime();
+  return runtime != nullptr && moduleIndex >= 0 && moduleIndex < 8 &&
+      runtime->setModuleGainLimiter(static_cast<std::size_t>(moduleIndex), enabled == JNI_TRUE)
+      ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureTone(
     JNIEnv* env, jclass, jint moduleIndex, jboolean enabled, jint type, jfloatArray values,
     jfloatArray velocity, jboolean envelopeEnabled) {

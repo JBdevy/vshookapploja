@@ -24,6 +24,7 @@ export interface SoundCatalogCategory extends SoundCategoryDefinition {
   visibleModule?: number | null;
   applyModuleDefaults?: boolean;
   defaultSettings: ModuleSoundSettings;
+  notice?: string;
 }
 
 export interface PerformanceAssetDefinition {
@@ -127,6 +128,8 @@ export function validateSoundCatalog(value: unknown): SoundCatalogPayload {
       visibleModule: visibleModule(rawCategory.visibleModule),
       applyModuleDefaults: rawCategory.applyModuleDefaults === true,
       defaultSettings: readModuleSettings(rawCategory.defaultSettings),
+      ...(typeof rawCategory.notice === 'string' && rawCategory.notice.trim()
+        ? { notice: safeName(rawCategory.notice, 300) } : {}),
       sounds,
     });
   }).sort((left, right) => left.order - right.order);

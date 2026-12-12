@@ -1,13 +1,375 @@
 {
-  "revision": 169,
+  "revision": 170,
   "defaultSettings": {
     "modules1To6": {}
   },
   "categories": [
     {
+      "id": "category-20",
+      "name": "Premium",
+      "order": 1,
+      "color": "#d4af37",
+      "visibleModule": null,
+      "notice": "Atenção: os timbres da categoria Premium consomem mais memória RAM.",
+      "defaultSettings": {
+        "modules1To6": {
+          "sustainDb": 0,
+          "gainDb": 6,
+          "glideSync": false,
+          "modulationMode": "user",
+          "decayMs": 25000,
+          "filterVelocityCutoffHz": 300,
+          "filterVelocityEnabled": true,
+          "glideMode": "auto",
+          "voiceMode": "poly",
+          "velocityCeiling": 127,
+          "glideVelocityInverted": false,
+          "tranceGate": {
+            "depth": 100,
+            "length": 16,
+            "rateMs": 125,
+            "sync": true,
+            "steps": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ],
+            "enabled": false,
+            "attackMs": 3,
+            "gate": 50,
+            "division": "1/16",
+            "releaseMs": 3,
+            "swing": 0
+          },
+          "rotary": {
+            "depth": 70,
+            "mix": 100,
+            "speed": "slow",
+            "fastHz": 6.4,
+            "slowHz": 0.8,
+            "enabled": false,
+            "rampSeconds": 1.2,
+            "modulationEnabled": false
+          },
+          "glideVelocityThreshold": 64,
+          "cutoffHz": 20000,
+          "reverbSpaces": {
+            "room2": {
+              "mix": 50
+            },
+            "room1": {
+              "mix": 50
+            },
+            "hall2": {
+              "mix": 50
+            },
+            "hall1": {
+              "mix": 50
+            }
+          },
+          "eqBands": [
+            {
+              "frequency": 80,
+              "cutSlope": 1,
+              "q": 1,
+              "type": "low-shelf",
+              "gain": 0
+            },
+            {
+              "frequency": 300,
+              "cutSlope": 1,
+              "q": 1,
+              "type": "band",
+              "gain": 0
+            },
+            {
+              "frequency": 1000,
+              "cutSlope": 1,
+              "q": 1,
+              "type": "band",
+              "gain": 0
+            },
+            {
+              "frequency": 4000,
+              "cutSlope": 1,
+              "q": 1,
+              "type": "band",
+              "gain": 0
+            },
+            {
+              "frequency": 12000,
+              "cutSlope": 1,
+              "q": 1,
+              "type": "high-shelf",
+              "gain": 0
+            }
+          ],
+          "eqEnabled": false,
+          "compressor": {
+            "gainDb": 6,
+            "mix": 100,
+            "enabled": false,
+            "attackMs": 1,
+            "releaseMs": 10,
+            "thresholdDb": -30,
+            "ratio": 4
+          },
+          "sustain": 100,
+          "filterVelocityCurve": {
+            "points": [
+              0,
+              16,
+              44,
+              84,
+              127
+            ],
+            "userPoints": [
+              0,
+              32,
+              64,
+              96,
+              127
+            ],
+            "mode": "soft",
+            "fixedValue": 127
+          },
+          "noVelocitySensitivity": false,
+          "cutoffFilterType": "lowpass2",
+          "reverb": {
+            "mix": 50,
+            "size": 0,
+            "dampen": 50,
+            "enabled": false,
+            "decay": 10,
+            "mod": 0
+          },
+          "drumZeroReleaseNotes": [],
+          "delay": {
+            "mix": 25,
+            "division": "1/4",
+            "enabled": false,
+            "milliseconds": 500,
+            "feedback": 35,
+            "sync": false
+          },
+          "chorus": {
+            "mix": 35,
+            "enabled": false,
+            "rateHz": 0.6,
+            "depth": 50
+          },
+          "polyphony": 65,
+          "velocityLimit": 127,
+          "holdMs": 15000,
+          "attackMs": 0,
+          "releaseMs": 300,
+          "glideMs": 0,
+          "arpeggiator": {
+            "autoFaderDepthDb": 5,
+            "enabled": false,
+            "mode": "up",
+            "octaves": 1,
+            "division": "1/16",
+            "autoFaderDivision": "1/4",
+            "gate": 72,
+            "autoFaderEnabled": false,
+            "swing": 0
+          },
+          "glideVelocityEnabled": false,
+          "cutoffEnvelope": {
+            "sustain": 100,
+            "attackMs": 5,
+            "enabled": false,
+            "releaseMs": 200,
+            "depthOctaves": 4,
+            "decayMs": 200
+          },
+          "velocityCurve": {
+            "points": [
+              0,
+              16,
+              44,
+              84,
+              127
+            ],
+            "userPoints": [
+              0,
+              32,
+              64,
+              96,
+              127
+            ],
+            "mode": "soft",
+            "fixedValue": 100
+          },
+          "modulationRateHz": 6.85,
+          "velocityAmpDepth": 65
+        }
+      },
+      "applyModuleDefaults": true,
+      "sounds": [
+        {
+          "id": "sound-36a3f0651c7f333aa5bd4c78",
+          "name": "Astoria Grand Premium",
+          "order": 1,
+          "color": "#d4af37",
+          "assetVersion": 1,
+          "byteSize": 594316166,
+          "sha256": "1831b95ba27a83dfcada9f9153330f205124001a8d5a598750a7cf8d927cda2f",
+          "publishedAt": "2026-12-12T06:58:10.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Astoria%20Grand%20Premium.sf2"
+        },
+        {
+          "id": "sound-56b14fc2bd95efb290e71db8",
+          "name": "Clavinet C",
+          "order": 2,
+          "color": "#d4af37",
+          "assetVersion": 1,
+          "byteSize": 607823332,
+          "sha256": "5b6520d8b4aee233b26983ceca2b7443198534cd31f304b717a10cdf9891775b",
+          "publishedAt": "2026-12-12T06:58:10.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Clavinet%20C.sf2"
+        },
+        {
+          "id": "sound-ed3a5fb4f5554d7c2b3d8ff3",
+          "name": "Felt Upright Premium",
+          "order": 3,
+          "color": "#d4af37",
+          "assetVersion": 1,
+          "byteSize": 594316166,
+          "sha256": "666131facd088184217f761a3dd00bef2baff89e6bb04d14f8da3cc4992a17ed",
+          "publishedAt": "2026-12-12T06:58:10.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Felt%20Upright%20Premium.sf2"
+        },
+        {
+          "id": "sound-281fd828a9c5366621127d5c",
+          "name": "Hollywood Rhodes",
+          "order": 4,
+          "color": "#d4af37",
+          "assetVersion": 1,
+          "byteSize": 607823338,
+          "sha256": "f91e1bb7979429ba9579daceefb88a6b684a4a3038de14b8e338f27bb52ab289",
+          "publishedAt": "2026-12-12T06:58:10.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Hollywood%20Rhodes.sf2"
+        },
+        {
+          "id": "sound-250c8b65a6f23f02ce7b99f8",
+          "name": "JD 800 Crystal RD",
+          "order": 5,
+          "color": "#d4af37",
+          "assetVersion": 1,
+          "byteSize": 607823338,
+          "sha256": "a0e90b531a9055bb7a633f24bfd33967e8a3b3cdf6e39d79e4956bf73f26448b",
+          "publishedAt": "2026-12-12T06:58:10.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/JD%20800%20Crystal%20RD.sf2"
+        },
+        {
+          "id": "sound-c1b846d962e3004d92b810ca",
+          "name": "La Custom C7",
+          "order": 6,
+          "color": "#d4af37",
+          "assetVersion": 1,
+          "byteSize": 607823334,
+          "sha256": "1b12ebf2dbc28b0130b96fec9e97e044ae816ce80302c36785203cfd09571a6e",
+          "publishedAt": "2026-12-12T06:58:10.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/La%20Custom%20C7.sf2"
+        },
+        {
+          "id": "sound-078418dbde670c356fd4780b",
+          "name": "La Custom Cinematic",
+          "order": 7,
+          "color": "#d4af37",
+          "assetVersion": 1,
+          "byteSize": 607823340,
+          "sha256": "c534751ac15032e17ef6b4189c811c6119d68349cb0234a3aa028653d6212195",
+          "publishedAt": "2026-12-12T06:58:10.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/La%20Custom%20Cinematic.sf2"
+        },
+        {
+          "id": "sound-c6881992348e3c8d8d3cec15",
+          "name": "La Custom Rhodes",
+          "order": 8,
+          "color": "#d4af37",
+          "assetVersion": 1,
+          "byteSize": 607823338,
+          "sha256": "e6547a8e13e7a42ad615c065a59a77dffb5e63ea7f61a2672550218eba440d8d",
+          "publishedAt": "2026-12-12T06:58:10.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/La%20Custom%20Rhodes.sf2"
+        },
+        {
+          "id": "sound-b90501f7511ca2a90955e8cb",
+          "name": "MKS 20",
+          "order": 9,
+          "color": "#d4af37",
+          "assetVersion": 1,
+          "byteSize": 607823328,
+          "sha256": "ecb2fccb6457693ad86b703f7ddd8fd3d761525f4ce3dde6d23edfbe5292edb6",
+          "publishedAt": "2026-12-12T06:58:10.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/MKS%2020.sf2"
+        },
+        {
+          "id": "sound-0e3d0c061314ebfe05f5e910",
+          "name": "Rhodes Amp",
+          "order": 10,
+          "color": "#d4af37",
+          "assetVersion": 1,
+          "byteSize": 607823332,
+          "sha256": "47831beeffbf50239c1b7550c5e6dd52050a914b2d034843d67d7dc8c71bdc41",
+          "publishedAt": "2026-12-12T06:58:10.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Rhodes%20Amp.sf2"
+        },
+        {
+          "id": "sound-7d60ae336e9787bd4b67a00e",
+          "name": "Rhodes Amp2",
+          "order": 11,
+          "color": "#d4af37",
+          "assetVersion": 1,
+          "byteSize": 607823332,
+          "sha256": "47831beeffbf50239c1b7550c5e6dd52050a914b2d034843d67d7dc8c71bdc41",
+          "publishedAt": "2026-12-12T06:58:10.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Rhodes%20Amp2.sf2"
+        },
+        {
+          "id": "sound-20cc0ec9727a0cef1de11f10",
+          "name": "Rhodes Classic",
+          "order": 12,
+          "color": "#d4af37",
+          "assetVersion": 1,
+          "byteSize": 607823336,
+          "sha256": "5fe3de7f3a9bb3d87bcb02f12d9833af90b91cb5f13283fa68b11c021bae2536",
+          "publishedAt": "2026-12-12T06:58:10.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Rhodes%20Classic.sf2"
+        },
+        {
+          "id": "sound-d7b4d36f97bfc05e394724bc",
+          "name": "Wurlitzer 140B",
+          "order": 13,
+          "color": "#d4af37",
+          "assetVersion": 1,
+          "byteSize": 607823336,
+          "sha256": "e0d2faee08bf0636ef0eb2170fc96c3a19c1ac272a667aaab007efc94162b738",
+          "publishedAt": "2026-12-12T06:58:10.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Wurlitzer%20140B.sf2"
+        }
+      ]
+    },
+    {
       "id": "category-01",
       "name": "Grand Piano",
-      "order": 1,
+      "order": 2,
       "color": "#d80303",
       "visibleModule": null,
       "defaultSettings": {
@@ -467,7 +829,7 @@
     {
       "id": "category-02",
       "name": "Upright",
-      "order": 2,
+      "order": 3,
       "color": "#d60a3d",
       "visibleModule": null,
       "defaultSettings": {
@@ -771,7 +1133,7 @@
     {
       "id": "category-03",
       "name": "Eletric",
-      "order": 3,
+      "order": 4,
       "color": "#b00c5c",
       "visibleModule": null,
       "defaultSettings": {
@@ -1319,7 +1681,7 @@
     {
       "id": "category-04",
       "name": "Keyboard",
-      "order": 4,
+      "order": 5,
       "color": "#a514c2",
       "visibleModule": null,
       "defaultSettings": {
@@ -1613,7 +1975,7 @@
     {
       "id": "category-05",
       "name": "Organ",
-      "order": 5,
+      "order": 6,
       "color": "#2ea9c2",
       "visibleModule": null,
       "defaultSettings": {
@@ -2198,7 +2560,7 @@
     {
       "id": "category-06",
       "name": "Strings",
-      "order": 6,
+      "order": 7,
       "color": "#00a6ed",
       "visibleModule": null,
       "defaultSettings": {
@@ -2745,7 +3107,7 @@
     {
       "id": "category-07",
       "name": "Guitar",
-      "order": 7,
+      "order": 8,
       "color": "#3a86ff",
       "visibleModule": null,
       "defaultSettings": {
@@ -2984,22 +3346,24 @@
           "name": "Guitar Boiler",
           "order": 3,
           "color": "#3a86ff",
-          "assetVersion": 1,
-          "byteSize": 125653946,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "assetVersion": 2,
+          "byteSize": 69165482,
+          "publishedAt": "2026-12-12T06:58:10.000Z",
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/07-Guitar/Guitar%20Boiler.sf2",
-          "legacyObjectKey": "library/7-Guitar/Guitar Boiler.sf2"
+          "legacyObjectKey": "library/7-Guitar/Guitar Boiler.sf2",
+          "sha256": "e51a8464dd58f61a9ea85490a74551c572db0d151d119f877e7a3672d4b4b6f0"
         },
         {
           "id": "sound-726043f60bd3d364803e2a86",
           "name": "Guitar Cappuccino",
           "order": 4,
           "color": "#3a86ff",
-          "assetVersion": 1,
-          "byteSize": 129280914,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "assetVersion": 2,
+          "byteSize": 90338466,
+          "publishedAt": "2026-12-12T06:58:10.000Z",
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/07-Guitar/Guitar%20Cappuccino.sf2",
-          "legacyObjectKey": "library/7-Guitar/Guitar Cappuccino.sf2"
+          "legacyObjectKey": "library/7-Guitar/Guitar Cappuccino.sf2",
+          "sha256": "c6f43d2d0d4fdab56495d3a22317cca2465566ce736a2f32416eb7f7611f65a7"
         },
         {
           "id": "sound-b1553d52082035492f8c671e",
@@ -3061,22 +3425,24 @@
           "name": "Guitar Jazz Cat",
           "order": 10,
           "color": "#3a86ff",
-          "assetVersion": 1,
-          "byteSize": 60615210,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "assetVersion": 2,
+          "byteSize": 90338464,
+          "publishedAt": "2026-12-12T06:58:10.000Z",
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/07-Guitar/Guitar%20Jazz%20Cat.sf2",
-          "legacyObjectKey": "library/7-Guitar/Guitar Jazz Cat.sf2"
+          "legacyObjectKey": "library/7-Guitar/Guitar Jazz Cat.sf2",
+          "sha256": "2136227e0274d016e636e179eaa631693b645465d7c03fcff8b8082408e3810f"
         },
         {
           "id": "sound-55973796e757c03a98f8099f",
           "name": "Guitar Jazzernaut",
           "order": 11,
           "color": "#3a86ff",
-          "assetVersion": 1,
-          "byteSize": 134797362,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "assetVersion": 2,
+          "byteSize": 69165486,
+          "publishedAt": "2026-12-12T06:58:10.000Z",
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/07-Guitar/Guitar%20Jazzernaut.sf2",
-          "legacyObjectKey": "library/7-Guitar/Guitar Jazzernaut.sf2"
+          "legacyObjectKey": "library/7-Guitar/Guitar Jazzernaut.sf2",
+          "sha256": "ce854356a14c54558a6610d65885d49b74d4ae06d23562403888ded5ce9f2556"
         },
         {
           "id": "sound-1906883cb52711d30f9a40a4",
@@ -3190,7 +3556,7 @@
     {
       "id": "category-08",
       "name": "Bass",
-      "order": 8,
+      "order": 9,
       "color": "#5e60ce",
       "visibleModule": null,
       "defaultSettings": {
@@ -3636,9 +4002,468 @@
       ]
     },
     {
+      "id": "category-21",
+      "name": "Plucked",
+      "order": 10,
+      "color": "#00c2a8",
+      "visibleModule": null,
+      "defaultSettings": {
+        "modules1To6": {
+          "sustainDb": 0,
+          "gainDb": 6,
+          "glideSync": false,
+          "modulationMode": "user",
+          "decayMs": 25000,
+          "filterVelocityCutoffHz": 300,
+          "filterVelocityEnabled": false,
+          "glideMode": "auto",
+          "voiceMode": "poly",
+          "velocityCeiling": 127,
+          "glideVelocityInverted": false,
+          "tranceGate": {
+            "depth": 100,
+            "length": 16,
+            "rateMs": 125,
+            "sync": true,
+            "steps": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ],
+            "enabled": false,
+            "attackMs": 3,
+            "gate": 50,
+            "division": "1/16",
+            "releaseMs": 3,
+            "swing": 0
+          },
+          "rotary": {
+            "depth": 70,
+            "mix": 100,
+            "speed": "slow",
+            "fastHz": 6.4,
+            "slowHz": 0.8,
+            "enabled": false,
+            "rampSeconds": 1.2,
+            "modulationEnabled": false
+          },
+          "glideVelocityThreshold": 64,
+          "cutoffHz": 20000,
+          "reverbSpaces": {
+            "room2": {
+              "mix": 50
+            },
+            "room1": {
+              "mix": 50
+            },
+            "hall2": {
+              "mix": 50
+            },
+            "hall1": {
+              "mix": 50
+            }
+          },
+          "eqBands": [
+            {
+              "frequency": 80,
+              "cutSlope": 1,
+              "q": 1,
+              "type": "low-shelf",
+              "gain": 0
+            },
+            {
+              "frequency": 300,
+              "cutSlope": 1,
+              "q": 1,
+              "type": "band",
+              "gain": 0
+            },
+            {
+              "frequency": 1000,
+              "cutSlope": 1,
+              "q": 1,
+              "type": "band",
+              "gain": 0
+            },
+            {
+              "frequency": 4000,
+              "cutSlope": 1,
+              "q": 1,
+              "type": "band",
+              "gain": 0
+            },
+            {
+              "frequency": 12000,
+              "cutSlope": 1,
+              "q": 1,
+              "type": "high-shelf",
+              "gain": 0
+            }
+          ],
+          "eqEnabled": false,
+          "compressor": {
+            "gainDb": 6,
+            "mix": 100,
+            "enabled": false,
+            "attackMs": 1,
+            "releaseMs": 10,
+            "thresholdDb": -30,
+            "ratio": 4
+          },
+          "sustain": 100,
+          "filterVelocityCurve": {
+            "points": [
+              0,
+              16,
+              44,
+              84,
+              127
+            ],
+            "userPoints": [
+              0,
+              32,
+              64,
+              96,
+              127
+            ],
+            "mode": "soft",
+            "fixedValue": 127
+          },
+          "noVelocitySensitivity": false,
+          "cutoffFilterType": "lowpass2",
+          "reverb": {
+            "mix": 50,
+            "size": 0,
+            "dampen": 50,
+            "enabled": false,
+            "decay": 10,
+            "mod": 0
+          },
+          "drumZeroReleaseNotes": [],
+          "delay": {
+            "mix": 25,
+            "division": "1/4",
+            "enabled": false,
+            "milliseconds": 500,
+            "feedback": 35,
+            "sync": false
+          },
+          "chorus": {
+            "mix": 35,
+            "enabled": false,
+            "rateHz": 0.6,
+            "depth": 50
+          },
+          "polyphony": 65,
+          "velocityLimit": 127,
+          "holdMs": 15000,
+          "attackMs": 0,
+          "releaseMs": 1900,
+          "glideMs": 0,
+          "arpeggiator": {
+            "autoFaderDepthDb": 5,
+            "enabled": false,
+            "mode": "up",
+            "octaves": 1,
+            "division": "1/16",
+            "autoFaderDivision": "1/4",
+            "gate": 72,
+            "autoFaderEnabled": false,
+            "swing": 0
+          },
+          "glideVelocityEnabled": false,
+          "cutoffEnvelope": {
+            "sustain": 100,
+            "attackMs": 5,
+            "enabled": false,
+            "releaseMs": 200,
+            "depthOctaves": 4,
+            "decayMs": 200
+          },
+          "velocityCurve": {
+            "points": [
+              0,
+              16,
+              44,
+              84,
+              127
+            ],
+            "userPoints": [
+              0,
+              32,
+              64,
+              96,
+              127
+            ],
+            "mode": "soft",
+            "fixedValue": 100
+          },
+          "modulationRateHz": 6.85
+        }
+      },
+      "applyModuleDefaults": true,
+      "sounds": [
+        {
+          "id": "sound-5ac7843a52ff68f5fe44122e",
+          "name": "Abyss",
+          "assetVersion": 1,
+          "byteSize": 12136206,
+          "sha256": "fa098128a373a1ef02872e35c46fb4cb6540d0bd41ed7c30b9d194c5d945c63e",
+          "publishedAt": "2026-12-12T07:13:56.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/21-Plucked/Abyss.sf2",
+          "order": 1,
+          "color": "#00c2a8"
+        },
+        {
+          "id": "sound-7af647c1da462256a7532fc2",
+          "name": "Airy Plucks 1",
+          "assetVersion": 1,
+          "byteSize": 12136214,
+          "sha256": "77c68452b86162dea34dbb68aec9855c42d6d785d90798f6751a1774fbaa74c4",
+          "publishedAt": "2026-12-12T07:13:56.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/21-Plucked/Airy%20Plucks%201.sf2",
+          "order": 2,
+          "color": "#00c2a8"
+        },
+        {
+          "id": "sound-e65fbaa7badf6099e5b76a62",
+          "name": "Airy Plucks 2",
+          "assetVersion": 1,
+          "byteSize": 12136214,
+          "sha256": "83ff17933e59ac4e12080cdc6d20dacf1488aafa7e47f7025c5bbb500fdb6d00",
+          "publishedAt": "2026-12-12T07:13:56.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/21-Plucked/Airy%20Plucks%202.sf2",
+          "order": 3,
+          "color": "#00c2a8"
+        },
+        {
+          "id": "sound-8f2da625dbddd33a07f300bd",
+          "name": "Angels Harp",
+          "assetVersion": 1,
+          "byteSize": 12136212,
+          "sha256": "3f993c6963f602bdb3b82760b44bf963e90570940fbd57138fb4d08e58cab7e6",
+          "publishedAt": "2026-12-12T07:13:56.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/21-Plucked/Angels%20Harp.sf2",
+          "order": 4,
+          "color": "#00c2a8"
+        },
+        {
+          "id": "sound-a251bfeb50f4e33d1f0719a1",
+          "name": "Anime",
+          "assetVersion": 1,
+          "byteSize": 12136206,
+          "sha256": "00b1d4796c87ed349dea6c770312fa8e80a36109face0600056cb50d20789a29",
+          "publishedAt": "2026-12-12T07:13:56.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/21-Plucked/Anime.sf2",
+          "order": 5,
+          "color": "#00c2a8"
+        },
+        {
+          "id": "sound-64f78d0e47bcd43cb1d9dfdc",
+          "name": "Ashes",
+          "assetVersion": 1,
+          "byteSize": 12136206,
+          "sha256": "975e051174279e9d9973c4b08d525eb742a5110bad6e917b65fcff0b3b800c62",
+          "publishedAt": "2026-12-12T07:13:56.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/21-Plucked/Ashes.sf2",
+          "order": 6,
+          "color": "#00c2a8"
+        },
+        {
+          "id": "sound-26266861beb41ff208cb5f4d",
+          "name": "At The Bar",
+          "assetVersion": 1,
+          "byteSize": 12136212,
+          "sha256": "cccab0aa6c63b01c99609e0e3415e66e5e2a50688db6c0deb97f5c2571e5c378",
+          "publishedAt": "2026-12-12T07:13:56.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/21-Plucked/At%20The%20Bar.sf2",
+          "order": 7,
+          "color": "#00c2a8"
+        },
+        {
+          "id": "sound-67a6dac8574243832b0d0dcd",
+          "name": "Chord Beauty",
+          "assetVersion": 1,
+          "byteSize": 12136214,
+          "sha256": "ddc276b10c8512178beabe1cc97144ea95130815aeb3fde17cd2d025d826f618",
+          "publishedAt": "2026-12-12T07:13:56.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/21-Plucked/Chord%20Beauty.sf2",
+          "order": 8,
+          "color": "#00c2a8"
+        },
+        {
+          "id": "sound-13ec6137d48d117e81d125e2",
+          "name": "Cosmic",
+          "assetVersion": 1,
+          "byteSize": 12136208,
+          "sha256": "3e1aa41b8bd6e7e8cd81492d42ea38d5e285227325c58a1d2cb2dc4c617c5bd9",
+          "publishedAt": "2026-12-12T07:13:56.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/21-Plucked/Cosmic.sf2",
+          "order": 9,
+          "color": "#00c2a8"
+        },
+        {
+          "id": "sound-33e524548367d128b6756462",
+          "name": "Pad Pluck",
+          "order": 10,
+          "color": "#00c2a8",
+          "assetVersion": 1,
+          "byteSize": 23283662,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Pad%20Pluck.sf2",
+          "legacyObjectKey": "library/9-Synth/Pad Pluck.sf2"
+        },
+        {
+          "id": "sound-64b299fbb42ec0df8cf63507",
+          "name": "Pluck Essenc",
+          "order": 11,
+          "color": "#00c2a8",
+          "assetVersion": 1,
+          "byteSize": 14661386,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Pluck%20Essenc.sf2",
+          "legacyObjectKey": "library/9-Synth/Pluck Essenc.sf2"
+        },
+        {
+          "id": "sound-09450b35547933318b077f9e",
+          "name": "Pluck Life",
+          "order": 12,
+          "color": "#00c2a8",
+          "assetVersion": 1,
+          "byteSize": 21542080,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Pluck%20Life.sf2",
+          "legacyObjectKey": "library/9-Synth/Pluck Life.sf2"
+        },
+        {
+          "id": "sound-33ac0e67351f3f63faea039f",
+          "name": "Pluck Rhodes",
+          "order": 13,
+          "color": "#00c2a8",
+          "assetVersion": 1,
+          "byteSize": 73080134,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Pluck%20Rhodes.sf2",
+          "legacyObjectKey": "library/9-Synth/Pluck Rhodes.sf2"
+        },
+        {
+          "id": "sound-96e6c58ec992fff5c9d5f3b0",
+          "name": "Pluck State",
+          "order": 14,
+          "color": "#00c2a8",
+          "assetVersion": 1,
+          "byteSize": 34487076,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Pluck%20State.sf2",
+          "legacyObjectKey": "library/9-Synth/Pluck State.sf2"
+        },
+        {
+          "id": "sound-dcedba2ea03b2e6fab93a71b",
+          "name": "Pluck White",
+          "order": 15,
+          "color": "#00c2a8",
+          "assetVersion": 1,
+          "byteSize": 22583192,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Pluck%20White.sf2",
+          "legacyObjectKey": "library/9-Synth/Pluck White.sf2"
+        },
+        {
+          "id": "sound-f0786dd6d2260a55cafb82c3",
+          "name": "Pluckverb",
+          "order": 16,
+          "color": "#00c2a8",
+          "assetVersion": 1,
+          "byteSize": 20771898,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Pluckverb.sf2",
+          "legacyObjectKey": "library/9-Synth/Pluckverb.sf2"
+        },
+        {
+          "id": "sound-f2a26ca90056d0efc8fe91e1",
+          "name": "Sine Pluck 1",
+          "order": 17,
+          "color": "#00c2a8",
+          "assetVersion": 1,
+          "byteSize": 52928930,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Sine%20Pluck%201.sf2",
+          "legacyObjectKey": "library/9-Synth/Sine Pluck 1.sf2"
+        },
+        {
+          "id": "sound-b2f50f2defdd4e0cc472b076",
+          "name": "Sine Pluck 2",
+          "order": 18,
+          "color": "#00c2a8",
+          "assetVersion": 1,
+          "byteSize": 52928930,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Sine%20Pluck%202.sf2",
+          "legacyObjectKey": "library/9-Synth/Sine Pluck 2.sf2"
+        },
+        {
+          "id": "sound-47adbc8c3f2dd1a1c626a2a3",
+          "name": "Synth Pluck 1",
+          "order": 19,
+          "color": "#00c2a8",
+          "assetVersion": 1,
+          "byteSize": 1873836,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Synth%20Pluck%201.sf2",
+          "legacyObjectKey": "library/9-Synth/Synth Pluck 1.sf2"
+        },
+        {
+          "id": "sound-c4108a2a295470d53e2761e0",
+          "name": "Synth Pluck 2",
+          "order": 20,
+          "color": "#00c2a8",
+          "assetVersion": 1,
+          "byteSize": 15194488,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Synth%20Pluck%202.sf2",
+          "legacyObjectKey": "library/9-Synth/Synth Pluck 2.sf2"
+        },
+        {
+          "id": "sound-77f23c2772273c4fa114f6e6",
+          "name": "Synth Pluck 3",
+          "order": 21,
+          "color": "#00c2a8",
+          "assetVersion": 1,
+          "byteSize": 13373954,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Synth%20Pluck%203.sf2",
+          "legacyObjectKey": "library/9-Synth/Synth Pluck 3.sf2"
+        },
+        {
+          "id": "sound-947ac563a76adb41fcb15b92",
+          "name": "Synth Pluck 4",
+          "order": 22,
+          "color": "#00c2a8",
+          "assetVersion": 1,
+          "byteSize": 23529630,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Synth%20Pluck%204.sf2",
+          "legacyObjectKey": "library/9-Synth/Synth Pluck 4.sf2"
+        }
+      ]
+    },
+    {
       "id": "category-09",
       "name": "Synth",
-      "order": 9,
+      "order": 11,
       "color": "#8338ec",
       "visibleModule": null,
       "defaultSettings": {
@@ -3983,86 +4808,9 @@
           "legacyObjectKey": "library/9-Synth/Oneverb.sf2"
         },
         {
-          "id": "sound-33e524548367d128b6756462",
-          "name": "Pad Pluck",
-          "order": 13,
-          "color": "#8338ec",
-          "assetVersion": 1,
-          "byteSize": 23283662,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Pad%20Pluck.sf2",
-          "legacyObjectKey": "library/9-Synth/Pad Pluck.sf2"
-        },
-        {
-          "id": "sound-64b299fbb42ec0df8cf63507",
-          "name": "Pluck Essenc",
-          "order": 14,
-          "color": "#8338ec",
-          "assetVersion": 1,
-          "byteSize": 14661386,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Pluck%20Essenc.sf2",
-          "legacyObjectKey": "library/9-Synth/Pluck Essenc.sf2"
-        },
-        {
-          "id": "sound-09450b35547933318b077f9e",
-          "name": "Pluck Life",
-          "order": 15,
-          "color": "#8338ec",
-          "assetVersion": 1,
-          "byteSize": 21542080,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Pluck%20Life.sf2",
-          "legacyObjectKey": "library/9-Synth/Pluck Life.sf2"
-        },
-        {
-          "id": "sound-33ac0e67351f3f63faea039f",
-          "name": "Pluck Rhodes",
-          "order": 16,
-          "color": "#8338ec",
-          "assetVersion": 1,
-          "byteSize": 73080134,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Pluck%20Rhodes.sf2",
-          "legacyObjectKey": "library/9-Synth/Pluck Rhodes.sf2"
-        },
-        {
-          "id": "sound-96e6c58ec992fff5c9d5f3b0",
-          "name": "Pluck State",
-          "order": 17,
-          "color": "#8338ec",
-          "assetVersion": 1,
-          "byteSize": 34487076,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Pluck%20State.sf2",
-          "legacyObjectKey": "library/9-Synth/Pluck State.sf2"
-        },
-        {
-          "id": "sound-dcedba2ea03b2e6fab93a71b",
-          "name": "Pluck White",
-          "order": 18,
-          "color": "#8338ec",
-          "assetVersion": 1,
-          "byteSize": 22583192,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Pluck%20White.sf2",
-          "legacyObjectKey": "library/9-Synth/Pluck White.sf2"
-        },
-        {
-          "id": "sound-f0786dd6d2260a55cafb82c3",
-          "name": "Pluckverb",
-          "order": 19,
-          "color": "#8338ec",
-          "assetVersion": 1,
-          "byteSize": 20771898,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Pluckverb.sf2",
-          "legacyObjectKey": "library/9-Synth/Pluckverb.sf2"
-        },
-        {
           "id": "sound-453cda3023bef07299c2a9e5",
           "name": "Pure Feather",
-          "order": 20,
+          "order": 13,
           "color": "#8338ec",
           "assetVersion": 1,
           "byteSize": 16868074,
@@ -4073,7 +4821,7 @@
         {
           "id": "sound-3b425dbebbd8d30a8b7b2c08",
           "name": "Purple Lullaby",
-          "order": 21,
+          "order": 14,
           "color": "#8338ec",
           "assetVersion": 1,
           "byteSize": 9120596,
@@ -4084,7 +4832,7 @@
         {
           "id": "sound-3a4860e31a0092050f3eee37",
           "name": "Quantum Pad",
-          "order": 22,
+          "order": 15,
           "color": "#8338ec",
           "assetVersion": 1,
           "byteSize": 220155652,
@@ -4093,31 +4841,9 @@
           "legacyObjectKey": "library/9-Synth/Quantum Pad.sf2"
         },
         {
-          "id": "sound-f2a26ca90056d0efc8fe91e1",
-          "name": "Sine Pluck 1",
-          "order": 23,
-          "color": "#8338ec",
-          "assetVersion": 1,
-          "byteSize": 52928930,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Sine%20Pluck%201.sf2",
-          "legacyObjectKey": "library/9-Synth/Sine Pluck 1.sf2"
-        },
-        {
-          "id": "sound-b2f50f2defdd4e0cc472b076",
-          "name": "Sine Pluck 2",
-          "order": 24,
-          "color": "#8338ec",
-          "assetVersion": 1,
-          "byteSize": 52928930,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Sine%20Pluck%202.sf2",
-          "legacyObjectKey": "library/9-Synth/Sine Pluck 2.sf2"
-        },
-        {
           "id": "sound-91eb96c1f7e4f417d4ec1c7d",
           "name": "Synth Basic",
-          "order": 25,
+          "order": 16,
           "color": "#8338ec",
           "assetVersion": 1,
           "byteSize": 97435294,
@@ -4128,7 +4854,7 @@
         {
           "id": "sound-5bcb12ed2719430307a32a97",
           "name": "Synth Bells",
-          "order": 26,
+          "order": 17,
           "color": "#8338ec",
           "assetVersion": 1,
           "byteSize": 9863764,
@@ -4139,7 +4865,7 @@
         {
           "id": "sound-806f5cf1bd618abbbaada547",
           "name": "Synth Brass 1",
-          "order": 27,
+          "order": 18,
           "color": "#8338ec",
           "assetVersion": 2,
           "byteSize": 20642906,
@@ -4150,7 +4876,7 @@
         {
           "id": "sound-979b485045d2812e9924c16e",
           "name": "Synth Brass 2",
-          "order": 28,
+          "order": 19,
           "color": "#8338ec",
           "assetVersion": 2,
           "byteSize": 20642906,
@@ -4161,7 +4887,7 @@
         {
           "id": "sound-af6ee7d88e1e065af417344d",
           "name": "Synth Hour",
-          "order": 29,
+          "order": 20,
           "color": "#8338ec",
           "assetVersion": 1,
           "byteSize": 89972692,
@@ -4170,53 +4896,9 @@
           "legacyObjectKey": "library/9-Synth/Synth Hour.sf2"
         },
         {
-          "id": "sound-47adbc8c3f2dd1a1c626a2a3",
-          "name": "Synth Pluck 1",
-          "order": 30,
-          "color": "#8338ec",
-          "assetVersion": 1,
-          "byteSize": 1873836,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Synth%20Pluck%201.sf2",
-          "legacyObjectKey": "library/9-Synth/Synth Pluck 1.sf2"
-        },
-        {
-          "id": "sound-c4108a2a295470d53e2761e0",
-          "name": "Synth Pluck 2",
-          "order": 31,
-          "color": "#8338ec",
-          "assetVersion": 1,
-          "byteSize": 15194488,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Synth%20Pluck%202.sf2",
-          "legacyObjectKey": "library/9-Synth/Synth Pluck 2.sf2"
-        },
-        {
-          "id": "sound-77f23c2772273c4fa114f6e6",
-          "name": "Synth Pluck 3",
-          "order": 32,
-          "color": "#8338ec",
-          "assetVersion": 1,
-          "byteSize": 13373954,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Synth%20Pluck%203.sf2",
-          "legacyObjectKey": "library/9-Synth/Synth Pluck 3.sf2"
-        },
-        {
-          "id": "sound-947ac563a76adb41fcb15b92",
-          "name": "Synth Pluck 4",
-          "order": 33,
-          "color": "#8338ec",
-          "assetVersion": 1,
-          "byteSize": 23529630,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/09-Synth/Synth%20Pluck%204.sf2",
-          "legacyObjectKey": "library/9-Synth/Synth Pluck 4.sf2"
-        },
-        {
           "id": "sound-0a608966434b05cf90bbc5fe",
           "name": "Synth Tesla",
-          "order": 34,
+          "order": 21,
           "color": "#8338ec",
           "assetVersion": 1,
           "byteSize": 16967520,
@@ -4227,7 +4909,7 @@
         {
           "id": "sound-f608a1ea660766321091bb27",
           "name": "Vocal Cuts 1",
-          "order": 35,
+          "order": 22,
           "color": "#8338ec",
           "assetVersion": 1,
           "byteSize": 2160790,
@@ -4238,7 +4920,7 @@
         {
           "id": "sound-e65fd23524b8932f1d57db9a",
           "name": "Vocal Cuts 2",
-          "order": 36,
+          "order": 23,
           "color": "#8338ec",
           "assetVersion": 1,
           "byteSize": 6236614,
@@ -4249,7 +4931,7 @@
         {
           "id": "sound-1b79a062e209f00d35d757f7",
           "name": "Vocal Cuts 3",
-          "order": 37,
+          "order": 24,
           "color": "#8338ec",
           "assetVersion": 1,
           "byteSize": 5742914,
@@ -4260,7 +4942,7 @@
         {
           "id": "sound-deda9eb0873c92885b04b624",
           "name": "Synth Hit",
-          "order": 38,
+          "order": 25,
           "color": "#8338ec",
           "assetVersion": 1,
           "byteSize": 18378534,
@@ -4273,7 +4955,7 @@
     {
       "id": "category-10",
       "name": "Synth Pad",
-      "order": 10,
+      "order": 12,
       "color": "#b14aed",
       "visibleModule": null,
       "defaultSettings": {
@@ -5240,7 +5922,7 @@
     {
       "id": "category-11",
       "name": "Lead",
-      "order": 11,
+      "order": 13,
       "color": "#aed100",
       "visibleModule": null,
       "defaultSettings": {
@@ -5600,7 +6282,7 @@
     {
       "id": "category-12",
       "name": "Acordeon",
-      "order": 12,
+      "order": 14,
       "color": "#87aa08",
       "visibleModule": null,
       "defaultSettings": {
@@ -6081,7 +6763,7 @@
     {
       "id": "category-13",
       "name": "Brass",
-      "order": 13,
+      "order": 15,
       "color": "#c14b0b",
       "visibleModule": null,
       "defaultSettings": {
@@ -6665,7 +7347,7 @@
     {
       "id": "category-14",
       "name": "Mallets",
-      "order": 14,
+      "order": 16,
       "color": "#7d2308",
       "visibleModule": null,
       "defaultSettings": {
@@ -7218,7 +7900,7 @@
     {
       "id": "category-15",
       "name": "Arpeggiator",
-      "order": 15,
+      "order": 17,
       "color": "#564301",
       "visibleModule": null,
       "defaultSettings": {
@@ -7502,7 +8184,7 @@
     {
       "id": "category-16",
       "name": "Drum",
-      "order": 16,
+      "order": 18,
       "color": "#b11010",
       "visibleModule": null,
       "defaultSettings": {
@@ -7801,7 +8483,7 @@
     {
       "id": "category-18",
       "name": "GM",
-      "order": 18,
+      "order": 19,
       "color": "#ff9f1c",
       "visibleModule": null,
       "defaultSettings": {
@@ -8040,7 +8722,7 @@
     {
       "id": "category-19",
       "name": "Lite",
-      "order": 19,
+      "order": 20,
       "color": "#c77f44",
       "visibleModule": null,
       "defaultSettings": {

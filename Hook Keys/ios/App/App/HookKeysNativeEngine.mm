@@ -1304,6 +1304,12 @@ static NSString *describeFormat(AVAudioFormat *format) {
   return runtime->setModuleConfig(static_cast<std::size_t>(moduleIndex), config);
 }
 
+- (BOOL)configureGainLimiter:(NSInteger)moduleIndex enabled:(BOOL)enabled {
+  auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
+  return runtime != nullptr && moduleIndex >= 0 && moduleIndex < 8 &&
+         runtime->setModuleGainLimiter(static_cast<std::size_t>(moduleIndex), enabled != NO);
+}
+
 - (BOOL)setModuleGainDb:(float)db moduleIndex:(NSInteger)moduleIndex {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
   return runtime != nullptr && moduleIndex >= 0 && moduleIndex < 8 &&

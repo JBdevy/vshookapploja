@@ -572,6 +572,13 @@ struct BronzeStableMenu: UIViewRepresentable {
 
 // UIKit presents a transparent floating panel on iOS 15/16 as well as newer
 // systems; SwiftUI's compact popover adaptation would turn it into a sheet.
+// Botão liga/desliga opcional no painel do knob (ex.: Limiter do Gain).
+struct BronzeKnobToggle {
+    let title: String
+    let isOn: Bool
+    let set: (Bool) -> Void
+}
+
 struct BronzeKnobFocusPresenter: UIViewRepresentable {
     @Binding var isPresented: Bool
     @Binding var value: Double
@@ -580,6 +587,7 @@ struct BronzeKnobFocusPresenter: UIViewRepresentable {
     var definition: BronzeProcessorParameter?
     let step: Double
     let tint: Color
+    var toggle: BronzeKnobToggle? = nil
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UIView {
         let view = UIView(); view.isUserInteractionEnabled = false
@@ -650,8 +658,16 @@ final class BronzeKnobFocusState: ObservableObject {
     var step = 0.01
     var write: (Double) -> Void = { _ in }
     var close: () -> Void = {}
+    @Published var toggleTitle: String?
+    @Published var toggleOn = false
+    var setToggle: (Bool) -> Void = { _ in }
     func synchronize(_ source: BronzeKnobFocusPresenter) {
         label = source.label; tint = source.tint; definition = source.definition; step = source.step
+        if toggleTitle != source.toggle?.title { toggleTitle = source.toggle?.title }
+        if let toggle = source.toggle {
+            if toggleOn != toggle.isOn { toggleOn = toggle.isOn }
+            setToggle = toggle.set
+        }
         if value != source.value { value = source.value }
         let next = source.displayValue ?? definition.map { $0.text($0.value(value)) } ?? "\(Int((value * 100).rounded()))%"
         if text != next { text = next }
@@ -708,6 +724,17 @@ struct BronzeKnobFocusPanel: View {
                 }
                 Text(state.text).font(.bronzeUI(16)).foregroundStyle(state.tint).monospacedDigit()
                     .accessibilityIdentifier("bronze.knob.value")
+                if let title = state.toggleTitle {
+                    Button(title) {
+                        state.toggleOn.toggle()
+                        state.setToggle(state.toggleOn)
+                        editing(false)
+                    }
+                    .buttonStyle(BronzeDeckButtonStyle(palette: state.toggleOn ? .purple : .grey, selected: state.toggleOn, size: 12))
+                    .frame(width: 170, height: 34)
+                    .accessibilityAddTraits(state.toggleOn ? .isSelected : [])
+                    .accessibilityIdentifier("bronze.knob.toggle")
+                }
             }.padding(.horizontal, 28).padding(.top, 22).padding(.bottom, 18)
                 .background(Color(bronzeHex: 0x0d0c10).opacity(0.96))
                 .clipShape(RoundedRectangle(cornerRadius: 22))

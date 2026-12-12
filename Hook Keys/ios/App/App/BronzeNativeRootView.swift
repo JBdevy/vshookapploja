@@ -263,7 +263,7 @@ struct BronzeNativeRootView: View {
     private func resetModulePage() {
         let i = model.selectedModule
         let catalogSound = model.catalogSound(forModule: i)
-        let catalogDefaults = catalogSound?.moduleDefaults(moduleIndex: i)
+        let catalogDefaults = model.timbreDefaults(moduleIndex: i)
         let factory = catalogDefaults ?? BronzeModuleSettings.factory(i)
         switch modulePage {
         case .equalizer: model.setEqualizer(factory.equalizer, moduleIndex: i)
@@ -278,6 +278,7 @@ struct BronzeNativeRootView: View {
             var tone = model.moduleTones[i]
             tone[.cutoff] = initial[.cutoff]
             tone[.gain] = initial[.gain]
+            tone.gainLimiterEnabled = initial.gainLimiterEnabled
             model.setTone(tone, moduleIndex: i)
             var performance = model.modulePerformance[i]
             performance.velocityIgnoreAbove = (factory.performance ?? BronzeModulePerformance.initial(i)).velocityIgnoreAbove
@@ -1818,6 +1819,14 @@ struct BronzeNativeSoundFontLibrary: View {
                             Text(category == "User" ? "Total - " + gigabytes(userBytes)
                                  : category == "Favorites" ? "\(model.moduleFavorites.count) favoritos" : "\(visibleSounds.count) timbres").font(.bronzeUI(11)).foregroundStyle(.secondary)
                             Button("Clean") { model.clearSoundFont(moduleIndex); dismiss() }.buttonStyle(BronzeDeckButtonStyle(palette: .red)).frame(width: 70, height: 30)
+                        }
+                        if category != "User", category != "Favorites", let notice = chosenCategory?.notice {
+                            Label(notice, systemImage: "exclamationmark.triangle.fill")
+                                .font(.bronzeUI(compact ? 11 : 13)).foregroundStyle(Color(red: 1, green: 0.8, blue: 0.3))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 10).padding(.vertical, compact ? 5 : 7)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(Color(red: 0.32, green: 0.24, blue: 0.05)))
+                                .accessibilityIdentifier("bronze.category.notice")
                         }
                         if category == "Favorites" {
                             ScrollView {

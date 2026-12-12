@@ -795,6 +795,40 @@ struct BronzeEditDialog<Content: View, Actions: View>: View {
     }
 }
 
+/// Lists every module's SOLO so each one can be mapped to a MIDI control.
+struct BronzeModuleSoloLearnDialog: View {
+    @ObservedObject var model: BronzeNativeAppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var learnTarget: String?
+    private let columns = [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
+    var body: some View {
+        BronzeEditDialog(title: "SOLO dos módulos", height: 350) {
+            VStack(spacing: 12) {
+                Text("Escolha o módulo e mova o controle MIDI que vai ligar e desligar o SOLO dele.")
+                    .font(.bronzeUI(12)).multilineTextAlignment(.center)
+                LazyVGrid(columns: columns, spacing: 6) {
+                    ForEach(BronzePlayerLayout.moduleIDs, id: \.self) { module in
+                        Button { learnTarget = "solo:\(module)" } label: {
+                            VStack(spacing: 4) {
+                                Text("Módulo \(BronzePlayerLayout.moduleNumber(module)) · SOLO").font(.bronzeUI(12))
+                                Text(model.controlMapping("solo:\(module)").map { "CC \($0.controller) · CH \($0.channel)" } ?? "Ainda não mapeado")
+                                    .font(.bronzeUI(10)).foregroundStyle(Color.bronzeLight)
+                            }.frame(maxWidth: .infinity, minHeight: 52)
+                        }
+                        .buttonStyle(BronzeDeckButtonStyle(palette: .bronze, selected: model.soloModule == module, size: 12))
+                        .accessibilityIdentifier("bronze.solo.learn.\(module)")
+                    }
+                }
+            }
+        } actions: {
+            Button("Voltar") { dismiss() }.buttonStyle(BronzeConfigActionStyle(kind: .back))
+        }
+        .fullScreenCover(isPresented: Binding(get: { learnTarget != nil }, set: { if !$0 { learnTarget = nil } })) {
+            Group { BronzeMIDILearnDialog(model: model, target: learnTarget ?? "") }.bronzePhoneMargins()
+        }
+    }
+}
+
 /// Confirms saving a module in Favorites, with a name for it.
 struct BronzeModuleFavoriteDialog: View {
     @ObservedObject var model: BronzeNativeAppModel

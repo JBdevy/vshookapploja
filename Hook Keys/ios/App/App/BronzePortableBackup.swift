@@ -483,6 +483,7 @@ extension BronzePortableBackup {
         if let previousRelease = env.releaseBeforeDrumMs { settings["releaseBeforeDrumMs"] = previousRelease }
         if let tone = module.tone {
             settings["gainDb"] = tone[.gain]; settings["cutoffHz"] = tone[.cutoff]
+            settings["gainLimiterEnabled"] = tone.gainLimiterEnabled == true
             settings["cutoffFilterType"] = ["lowpass2","lowpass4","highpass2","highpass4"][tone.type]
             settings["filterVelocityEnabled"] = tone.velocityEnabled
             settings["filterVelocityCutoffHz"] = tone.velocityCutoffHz

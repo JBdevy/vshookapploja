@@ -593,6 +593,8 @@ bool NativeEngineRuntime::setModuleEffects(
     effects.rotary.dopplerEnabled = false;
   }
   effects.tranceGate = controlLayer_->configs[moduleIndex].effects.tranceGate;
+  // O Limiter do Gain chega pelo seu próprio comando.
+  effects.gainLimiterEnabled = controlLayer_->configs[moduleIndex].effects.gainLimiterEnabled;
   controlLayer_->configs[moduleIndex].effects = effects;
   return controlLayer_->engine->setModuleConfig(moduleIndex, controlLayer_->configs[moduleIndex]);
 }
@@ -656,6 +658,17 @@ bool NativeEngineRuntime::setModuleTone(std::size_t moduleIndex, CutoffConfig cu
   auto next = controlLayer_->configs[moduleIndex];
   next.effects.cutoff = cutoff;
   next.effects.inputGainDb = std::clamp(inputGainDb, -36.0f, 12.0f);
+  if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, next)) return false;
+  controlLayer_->configs[moduleIndex] = next;
+  return true;
+}
+
+bool NativeEngineRuntime::setModuleGainLimiter(std::size_t moduleIndex, bool enabled) noexcept {
+  if (moduleIndex >= kModuleCount) return false;
+  std::scoped_lock lock(configMutex_);
+  auto next = controlLayer_->configs[moduleIndex];
+  if (next.effects.gainLimiterEnabled == enabled) return true;
+  next.effects.gainLimiterEnabled = enabled;
   if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, next)) return false;
   controlLayer_->configs[moduleIndex] = next;
   return true;

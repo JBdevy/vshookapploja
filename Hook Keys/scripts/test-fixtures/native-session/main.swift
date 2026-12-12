@@ -710,6 +710,17 @@ expect(grandPianoDefaults.performance?.velocityDepth == 65 && grandPianoDefaults
 for category in ["Grand Piano", "Upright"] {
     try expectLibraryDefaults(category, grandPianoDefaults)
 }
+// Timbres User herdam a configuração da categoria Grand Piano.
+let grandCategoryDefaults = instrumentLibrary.first { $0.name == "Grand Piano" }!.moduleDefaults(moduleIndex: 0)
+expect(grandCategoryDefaults == grandPianoDefaults, "Grand Piano category defaults match its sounds")
+let userSelected = BronzeModuleSnapshot().selectingLibrarySound(key: "user-sf2", sound: nil,
+    previousSound: librarySounds("Synth").first, moduleIndex: 0, userDefaults: grandCategoryDefaults)
+expect(userSelected.tone?[.gain] == 6 && userSelected.performance?.velocityDepth == 65,
+       "a User timbre opens with the Grand Piano settings")
+var limitedTone = BronzeTone(); limitedTone.gainLimiterEnabled = true
+let limitedRoundTrip = try JSONDecoder().decode(BronzeTone.self, from: JSONEncoder().encode(limitedTone))
+expect(limitedRoundTrip.gainLimiterEnabled == true && (try? JSONDecoder().decode(BronzeTone.self,
+       from: JSONEncoder().encode(BronzeTone())))?.gainLimiterEnabled == nil, "Gain limiter persists and old sessions stay off")
 var plainAmpDefaults = grandPianoDefaults
 plainAmpDefaults.performance?.setVelocityDepth(BronzeModulePerformance.ampDefaultDepth)
 for category in ["GM", "Lite"] {

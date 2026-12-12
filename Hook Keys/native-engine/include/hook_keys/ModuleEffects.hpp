@@ -350,6 +350,7 @@ private:
   float gateAttackCoefficient_ = 0.01f;
   float gateReleaseCoefficient_ = 0.01f;
   float currentInputGain_ = 1.0f;
+  float gainLimiterGain_ = 1.0f;
   float lastOutputLeft_ = 0.0f;
   float lastOutputRight_ = 0.0f;
   float previousOutputLeft_ = 0.0f;

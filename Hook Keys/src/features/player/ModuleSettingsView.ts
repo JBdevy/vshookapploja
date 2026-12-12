@@ -194,8 +194,8 @@ export function createModuleGainCardMarkup(settings: Readonly<Record<string, unk
   const gain = readModuleGainDb(settings);
   const progress = (gain - MODULE_GAIN_MIN_DB) / (MODULE_GAIN_MAX_DB - MODULE_GAIN_MIN_DB);
   return `
-    <article class="module-envelope-control module-gain-card" data-module-gain-card>
-      <strong>Gain</strong>
+    <article class="module-envelope-control module-gain-card${settings.gainLimiterEnabled === true ? ' is-limited' : ''}" data-module-gain-card>
+      <strong>Gain<small class="module-gain-card__limiter" aria-label="Limiter ligado">LIM</small></strong>
       ${createParameterKnobMarkup(progress, `
         <input type="range" min="${MODULE_GAIN_MIN_DB}" max="${MODULE_GAIN_MAX_DB}" step="0.5" value="${gain}"
           data-module-gain aria-label="Gain do módulo"

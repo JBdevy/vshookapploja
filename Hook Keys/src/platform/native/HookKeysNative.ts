@@ -118,6 +118,8 @@ export interface NativeModuleEffectsConfig {
   autoFaderDepthDb: number;
   // Gain de entrada do módulo, antes dos processadores.
   inputGainDb: number;
+  // Limiter/Clipper logo depois do Gain, teto fixo em -0.1 dBFS.
+  gainLimiterEnabled: boolean;
 }
 
 export interface NativeModuleEnvelopeConfig {

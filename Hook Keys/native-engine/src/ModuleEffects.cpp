@@ -17,6 +17,9 @@ namespace hook_keys {
 
 namespace {
 constexpr double kPi = 3.14159265358979323846;
+// Teto do Limiter/Clipper do Gain: -0.1 dBFS.
+constexpr float kGainLimiterCeiling = 0.98855309465f;
+constexpr float kGainLimiterReleaseSeconds = 0.05f;
 
 struct StereoImpulse final {
   std::vector<float> left;
@@ -381,6 +384,7 @@ void ModuleEffects::reset() noexcept {
   gateStep_ = 0;
   gateGain_ = 1.0f;
   currentInputGain_ = decibelsToLinear(config_.inputGainDb);
+  gainLimiterGain_ = 1.0f;
   lastOutputLeft_ = lastOutputRight_ = 0.0f;
   previousOutputLeft_ = previousOutputRight_ = 0.0f;
   recentStepLeft_ = recentStepRight_ = 0.0f;
@@ -411,6 +415,7 @@ void ModuleEffects::setConfig(ModuleEffectsConfig config, float tempoBpm) noexce
   // também este offset global em cada passo do arrasto produzia ruído.
   // O Gain de entrada tem rampa própria de 30 ms: não precisa do de-click.
   const bool soundChanged = cutoffBypassChanged || equalizerBypassChanged ||
+      config_.gainLimiterEnabled != config.gainLimiterEnabled ||
       config_.compressor.enabled != config.compressor.enabled ||
       config_.delay.enabled != config.delay.enabled || reverbTopologyChanged ||
       (rotaryChanged && (config_.rotary.enabled || config.rotary.enabled)) ||
@@ -500,6 +505,21 @@ ModuleProcessorLevels ModuleEffects::process(
       left[frame] *= currentInputGain_;
       right[frame] *= currentInputGain_;
     }
+  }
+  // Limiter/Clipper do Gain: ataque instantâneo segura o pico em -0.1 dBFS
+  // e solta em 50 ms; o clip final garante que nada passe do teto.
+  if (config_.gainLimiterEnabled) {
+    const auto release = 1.0f - std::exp(-1.0f / (kGainLimiterReleaseSeconds * static_cast<float>(sampleRate_)));
+    for (std::size_t frame = 0; frame < frames; ++frame) {
+      const auto peak = std::max(std::abs(left[frame]), std::abs(right[frame]));
+      const auto required = peak > kGainLimiterCeiling ? kGainLimiterCeiling / peak : 1.0f;
+      if (required < gainLimiterGain_) gainLimiterGain_ = required;
+      else gainLimiterGain_ = std::min(required, gainLimiterGain_ + (1.0f - gainLimiterGain_) * release);
+      left[frame] = std::clamp(left[frame] * gainLimiterGain_, -kGainLimiterCeiling, kGainLimiterCeiling);
+      right[frame] = std::clamp(right[frame] * gainLimiterGain_, -kGainLimiterCeiling, kGainLimiterCeiling);
+    }
+  } else {
+    gainLimiterGain_ = 1.0f;
   }
   if (config_.cutoff.enabled && config_.cutoff.frequencyHz < 19999.0f) {
     for (std::size_t frame = 0; frame < frames; ++frame) cutoff_.process(left[frame], right[frame]);

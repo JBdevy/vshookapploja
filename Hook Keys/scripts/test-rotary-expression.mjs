@@ -122,6 +122,7 @@ test('real Rotary handlers update module 5, retain parameters through ON/OFF and
   const { Handlers } = loadPlayerHandlers([
     'selectModuleRotarySpeed', 'setModuleRotarySpeed', 'updateModuleEffectControl',
     'toggleModuleEffectPower', 'confirmProcessorReset', 'catalogModuleDefaults',
+    'timbreModuleDefaults', 'userSoundDefaults',
   ], {
     createDefaultModuleSettings(index) {
       assert.equal(index, 4);
@@ -599,4 +600,39 @@ test('Web MIDI and native Pitch feedback keep the full fourteen-bit value and se
     { channel: 1, inputId: 'midi-a', value: 8192 },
     { channel: 1, inputId: 'midi-a', value: 16383 },
   ]);
+});
+
+test('User timbres open with the Grand Piano category settings', () => {
+  const { Handlers } = loadPlayerHandlers([
+    'librarySoundSettings', 'catalogModuleDefaults', 'userSoundDefaults', 'timbreModuleDefaults',
+  ], {
+    createDefaultModuleSettings: () => ({ gainDb: 0, velocityAmpDepth: 100, outputRoute: 'main' }),
+    mergeSettings: (base, overrides) => ({ ...base, ...overrides }),
+  });
+  const grand = { id: 'category-01', name: 'Grand Piano', applyModuleDefaults: true,
+    defaultSettings: { modules1To6: { gainDb: 6, velocityAmpDepth: 65, drumZeroReleaseNotes: [] } } };
+  const handlers = new Handlers();
+  handlers.soundCatalog = {
+    categories: [{ id: 'category-09', name: 'Synth', applyModuleDefaults: true, defaultSettings: { modules1To6: { gainDb: -3 } } }, grand],
+    defaultSettings: { modules1To6: { polyphony: 65 } },
+    getCategory: (id) => (id === grand.id ? grand : null),
+    get: () => null,
+  };
+  const module = { timbreId: 'fixed:old', settings: { gainDb: 2, outputRoute: 'out-3' } };
+  const settings = handlers.librarySoundSettings(module, 1, null);
+  assert.equal(settings.gainDb, 6);
+  assert.equal(settings.velocityAmpDepth, 65);
+  assert.equal(settings.polyphony, 65);
+  assert.equal(settings.outputRoute, 'out-3');
+  assert.equal('drumZeroReleaseNotes' in settings, false);
+  assert.equal(handlers.timbreModuleDefaults('user:abc').gainDb, 6, 'Reset de timbre User volta ao padrão Grand Piano');
+  assert.equal(handlers.timbreModuleDefaults(null), null);
+});
+
+test('Gain card shows LIM when the Limiter/Clipper is on', async () => {
+  const source = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
+  assert.match(source, /data-knob-focus-limiter[^>]*>Limiter -0\.1 dB</);
+  assert.match(source, /gainLimiterEnabled: moduleState\.settings\.gainLimiterEnabled === true/);
+  const view = readFileSync(new URL('../src/features/player/ModuleSettingsView.ts', import.meta.url), 'utf8');
+  assert.match(view, /module-gain-card\$\{settings\.gainLimiterEnabled === true \? ' is-limited' : ''\}/);
 });

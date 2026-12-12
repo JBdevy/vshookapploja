@@ -914,6 +914,7 @@ final class BronzeNativeAppModel: ObservableObject {
         }
         let previous = moduleSnapshot()
         let previousSound = self.catalogSound(forModule: moduleIndex)
+        let userDefaults = catalogSound == nil ? userSoundDefaults(moduleIndex: moduleIndex) : nil
         let engine = self.engine, solo = soloModule, bpm = tempo
         let numerator = timeSignatureNumerator, denominator = timeSignatureDenominator
         loadingSoundFontModule = moduleIndex
@@ -926,7 +927,8 @@ final class BronzeNativeAppModel: ObservableObject {
                 do {
                     var target = previous
                     target[moduleIndex] = previous[moduleIndex].selectingLibrarySound(
-                        key: entry.id, sound: catalogSound, previousSound: previousSound, moduleIndex: moduleIndex)
+                        key: entry.id, sound: catalogSound, previousSound: previousSound, moduleIndex: moduleIndex,
+                        userDefaults: userDefaults)
                     let fonts = try Self.applySnapshot(target, previous: previous, solo: solo, tempo: bpm,
                         numerator: numerator, denominator: denominator, engine: engine, store: BronzeSessionStore.applicationStore())
                     return (target, fonts, entry)
@@ -1011,6 +1013,19 @@ final class BronzeNativeAppModel: ObservableObject {
     /// Bronze Synth (7) have none, so their index must not reach the array.
     func soundFont(forModule index: Int) -> UserSoundFont? {
         moduleSoundFonts.indices.contains(index) ? moduleSoundFonts[index] : nil
+    }
+
+    // Timbres User (SF2 do usuário) herdam a configuração da categoria Grand Piano.
+    func userSoundDefaults(moduleIndex: Int) -> BronzeModuleSettings? {
+        let category = account.categories.first { $0.name.trimmingCharacters(in: .whitespaces).lowercased() == "grand piano" }
+            ?? account.categories.first { $0.id == "category-01" }
+        return category?.moduleDefaults(moduleIndex: moduleIndex)
+    }
+
+    // Padrão do timbre que está no módulo: o da biblioteca ou, para User, o do Grand Piano.
+    func timbreDefaults(moduleIndex: Int) -> BronzeModuleSettings? {
+        if let sound = catalogSound(forModule: moduleIndex) { return sound.moduleDefaults(moduleIndex: moduleIndex) }
+        return soundFont(forModule: moduleIndex) == nil ? nil : userSoundDefaults(moduleIndex: moduleIndex)
     }
 
     func catalogSound(forModule index: Int) -> BronzeCatalogSound? {
@@ -1533,7 +1548,8 @@ final class BronzeNativeAppModel: ObservableObject {
     nonisolated private static func sendTone(_ value: BronzeTone, moduleIndex: Int, engine: HookKeysNativeEngine) -> Bool {
         engine.configureTone(moduleIndex, enabled: moduleIndex != 6 && (value.enabled || value[.cutoff] < 20000 || value.envelopeEnabled || value.velocityEnabled == true), type: value.type,
             values: value.values.map { NSNumber(value: $0) }, velocity: (value.engineVelocity + (value.velocityInputs ?? BronzeVelocityInputs.grid)).map { NSNumber(value: $0) },
-            envelopeEnabled: value.envelopeEnabled)
+            envelopeEnabled: value.envelopeEnabled) &&
+        engine.configureGainLimiter(moduleIndex, enabled: value.gainLimiterEnabled == true)
     }
 
     nonisolated private static func sendArpeggiator(_ arp: BronzeArpeggiator, moduleIndex: Int, tempo: Double,

@@ -346,6 +346,8 @@ struct ModuleEffectsConfig final {
   // Gain de entrada do módulo, em dB: empurra o sinal nos processadores sem
   // mexer no fader, que continua sendo o volume de saída.
   float inputGainDb = 0.0f;
+  // Limiter/Clipper logo depois do Gain, com teto fixo em -0.1 dBFS.
+  bool gainLimiterEnabled = false;
   RotaryConfig rotary{};
   ChorusConfig chorus{};
   LoFiConfig loFi{};

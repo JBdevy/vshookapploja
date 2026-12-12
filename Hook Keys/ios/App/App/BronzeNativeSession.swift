@@ -752,6 +752,8 @@ struct BronzeTone: Codable, Equatable, Sendable {
     var velocityFixedValue: Int?
     var velocityInputs: [Int]?
     var velocityUserInputs: [Int]?
+    // Limiter/Clipper logo depois do Gain, teto fixo em -0.1 dBFS.
+    var gainLimiterEnabled: Bool?
     var engineVelocity: [Int] {
         guard let velocityEnabled else { return velocity }
         guard velocityEnabled else { return Array(repeating: 127, count: 5) }

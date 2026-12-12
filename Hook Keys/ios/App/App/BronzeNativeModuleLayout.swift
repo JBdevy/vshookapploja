@@ -262,9 +262,13 @@ struct BronzeModuleEnvelopeGrid: View {
                             get: { Double(model.modulePerformance[index].velocityIgnoreAbove) / 127 },
                             set: { n in var v = model.modulePerformance[index]; v.velocityIgnoreAbove = Int((n * 127).rounded()); model.setPerformance(v, moduleIndex: index) }), tint: .purple, border: .purple, step: 1.0 / 127).frame(width: width).modifier(BronzeConfigLearn(model: model, target: "performance:\(index):velocity"))
                     }
-                    BronzeParameterCard(title: "Gain", text: BronzeToneParameter.gain.definition.text(model.moduleTones[index][.gain]), value: Binding(
+                    let gainLimited = model.moduleTones[index].gainLimiterEnabled == true
+                    BronzeParameterCard(title: "Gain", text: BronzeToneParameter.gain.definition.text(model.moduleTones[index][.gain]) + (gainLimited ? " · LIM" : ""), value: Binding(
                         get: { BronzeToneParameter.gain.definition.normalized(model.moduleTones[index][.gain]) },
-                        set: { n in var t = model.moduleTones[index]; t[.gain] = BronzeToneParameter.gain.definition.value(n); model.setTone(t, moduleIndex: index) }), tint: .orange, border: .purple, definition: BronzeToneParameter.gain.definition).frame(width: width).modifier(BronzeConfigLearn(model: model, target: "tone:\(index):\(BronzeToneParameter.gain.index)"))
+                        set: { n in var t = model.moduleTones[index]; t[.gain] = BronzeToneParameter.gain.definition.value(n); model.setTone(t, moduleIndex: index) }), tint: .orange, border: .purple, definition: BronzeToneParameter.gain.definition,
+                        knobToggle: BronzeKnobToggle(title: "Limiter -0.1 dB", isOn: gainLimited) { on in
+                            var t = model.moduleTones[index]; t.gainLimiterEnabled = on; model.setTone(t, moduleIndex: index)
+                        }).frame(width: width).modifier(BronzeConfigLearn(model: model, target: "tone:\(index):\(BronzeToneParameter.gain.index)"))
                 }
             }
         }
@@ -486,6 +490,7 @@ struct BronzeParameterCard: View {
     var definition: BronzeProcessorParameter? = nil
     var step = 0.01
     var expanded = false
+    var knobToggle: BronzeKnobToggle? = nil
     var body: some View {
         GeometryReader { g in
             let small = g.size.height < 120
@@ -503,7 +508,7 @@ struct BronzeParameterCard: View {
                     Text(title).font(.bronzeUI(labelSize)).foregroundStyle(.white.opacity(0.8)).lineLimit(1).minimumScaleFactor(0.6)
                 }
                 Spacer(minLength: 0)
-                BronzeDial(value: $value, tint: tint, label: title, displayValue: text, definition: definition, step: step).frame(width: dial, height: dial)
+                BronzeDial(value: $value, tint: tint, label: title, displayValue: text, definition: definition, step: step, toggle: knobToggle).frame(width: dial, height: dial)
                 Spacer(minLength: 0)
                 Text(text).font(.bronzeUI(labelSize - 1)).foregroundStyle(Color.bronzeLight).lineLimit(1).minimumScaleFactor(0.7)
             }.padding(5).frame(width: g.size.width, height: g.size.height)

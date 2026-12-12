@@ -3457,6 +3457,46 @@ void testBypassedModuleEffectsAreBitTransparent() {
       "all module effects OFF and Gain at 0 dB preserve audio bit for bit");
 }
 
+void testGainLimiterHoldsCeiling() {
+  constexpr float ceiling = 0.98855309465f; // -0.1 dBFS
+  hook_keys::ModuleEffects effects;
+  effects.prepare(48000.0, false);
+  hook_keys::ModuleEffectsConfig config;
+  config.cutoff.enabled = false;
+  config.equalizer.enabled = false;
+  config.inputGainDb = 12.0f;
+  config.gainLimiterEnabled = true;
+  effects.setConfig(config, 120.0f);
+  std::vector<float> left(48000), right(48000);
+  for (std::size_t index = 0; index < left.size(); ++index) {
+    left[index] = 0.8f * std::sin(static_cast<float>(index) * 0.057f);
+    right[index] = -left[index];
+  }
+  for (std::size_t offset = 0; offset < left.size(); offset += 256) {
+    effects.process(left.data() + offset, right.data() + offset, 256);
+  }
+  float peak = 0.0f, loud = 0.0f;
+  for (std::size_t index = 0; index < left.size(); ++index) {
+    peak = std::max(peak, std::max(std::abs(left[index]), std::abs(right[index])));
+    if (index > 24000) loud = std::max(loud, std::abs(left[index]));
+  }
+  expect(peak <= ceiling + 0.000001f, "gain limiter keeps +12 dB of drive at -0.1 dBFS");
+  expect(loud > 0.95f, "gain limiter keeps the signal loud right under the ceiling");
+
+  hook_keys::ModuleEffects quiet;
+  quiet.prepare(48000.0, false);
+  config.inputGainDb = 0.0f;
+  quiet.setConfig(config, 120.0f);
+  std::vector<float> l(4096), r(4096);
+  for (std::size_t index = 0; index < l.size(); ++index) {
+    l[index] = 0.37f * std::sin(static_cast<float>(index) * 0.037f);
+    r[index] = 0.29f * std::cos(static_cast<float>(index) * 0.053f);
+  }
+  const auto expectedLeft = l, expectedRight = r;
+  quiet.process(l.data(), r.data(), l.size());
+  expect(l == expectedLeft && r == expectedRight, "gain limiter leaves audio under -0.1 dBFS untouched");
+}
+
 void testOrganCabinetDoesNotBoostResonances() {
   for (const auto rotaryOn : {false, true}) {
     for (const auto frequency : {60.0, 110.0, 440.0, 925.0, 1000.0, 1255.0, 2500.0}) {
@@ -5627,6 +5667,7 @@ int main() {
   testClosedOrganDrawbarDoesNotKeepReleasedVoices();
   testOrganCabinetImpulseSelection();
   testBypassedModuleEffectsAreBitTransparent();
+  testGainLimiterHoldsCeiling();
   testOrganCabinetDoesNotBoostResonances();
   testOrganFullRegistrationThroughCabinet();
   testRotarySpeakerProcessing();

@@ -273,7 +273,7 @@ import {
 } from './PatternPlaybackController';
 
 type LogoutCallback = () => Promise<void>;
-type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'sound-selection' | 'library-unlock' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm' | 'module-favorite-save';
+type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'module-solo-learn-menu' | 'sound-selection' | 'library-unlock' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm' | 'module-favorite-save';
 type BankId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 const faderModeLabels = { default: 'Default', master: 'Master', bank2: 'Remap' } as const;
 type FaderBehaviorMode = keyof typeof faderModeLabels;
@@ -1633,6 +1633,7 @@ export class PlayerScreen {
             </div>
           </div>
           <output data-knob-focus-value></output>
+          <button type="button" class="knob-focus__limiter" data-knob-focus-limiter aria-pressed="false" hidden>Limiter -0.1 dB</button>
         </div>
       </div>
     `;
@@ -2825,6 +2826,12 @@ export class PlayerScreen {
       return;
     }
 
+    const padsEffectsButton = eventTarget.closest<HTMLButtonElement>('[data-action="show-pads-effects"]');
+    if (padsEffectsButton && this.root.contains(padsEffectsButton)) {
+      this.startModuleSoloLearnMenu(event, padsEffectsButton);
+      return;
+    }
+
     const powerButton = eventTarget.closest<HTMLButtonElement>('[data-action="toggle-module"]');
     if (powerButton && this.root.contains(powerButton)) {
       const moduleNumber = Number.parseInt(powerButton.dataset.module ?? '', 10);
@@ -3211,6 +3218,19 @@ export class PlayerScreen {
     });
   }
 
+  // Toque longo no botão Pads/Effects abre o menu que mapeia o SOLO de cada
+  // módulo por MIDI. No computador o mesmo menu abre com o clique direito.
+  private startModuleSoloLearnMenu(event: PointerEvent, trigger: HTMLButtonElement): void {
+    if (this.desktopRuntime) return;
+    this.ccControlHoldGesture.start(event, () => {
+      this.suppressNextCcControlClick = trigger;
+      window.setTimeout(() => {
+        if (this.suppressNextCcControlClick === trigger) this.suppressNextCcControlClick = null;
+      }, 900);
+      this.openModal('module-solo-learn-menu', null, trigger);
+    });
+  }
+
   private releasePressedKeyboardKey(): void {
     this.pressedKeyboardKey?.button.classList.remove('is-pressed');
     this.pressedKeyboardKey = null;
@@ -3258,6 +3278,12 @@ export class PlayerScreen {
     const bankStep = target.closest<HTMLButtonElement>('[data-action="step-bank"]');
     if (bankStep) {
       this.openCcLearn({ kind: 'bank-step', direction: Number(bankStep.dataset.direction) < 0 ? -1 : 1 }, bankStep);
+      return;
+    }
+
+    const padsEffectsButton = target.closest<HTMLButtonElement>('[data-action="show-pads-effects"]');
+    if (padsEffectsButton) {
+      this.openModal('module-solo-learn-menu', null, padsEffectsButton);
       return;
     }
 
@@ -6158,6 +6184,21 @@ export class PlayerScreen {
           </div>
         </section>
       `;
+    } else if (kind === 'module-solo-learn-menu') {
+      bodyMarkup = `
+        <section class="module-power-learn-choice module-solo-learn-menu">
+          <p>Escolha o módulo e mova o controle MIDI que vai ligar e desligar o SOLO dele.</p>
+          <div>
+            ${moduleNumbers.map((soloModule) => `
+              <button type="button" data-modal-action="learn-module-solo" data-module="${soloModule}"
+                class="${this.soloedModuleNumber === soloModule ? 'is-soloed' : ''}">
+                <strong>Módulo ${moduleDisplayName(soloModule)} · SOLO</strong>
+                <small>${this.ccMappingLabel({ kind: 'module-solo', moduleNumber: soloModule })}</small>
+              </button>
+            `).join('')}
+          </div>
+        </section>
+      `;
     } else if (kind === 'cc-learn' && this.pendingCcLearn) {
       const currentController = this.pendingCcController;
       const continuous = isContinuousCcTarget(this.pendingCcLearn);
@@ -6499,7 +6540,7 @@ export class PlayerScreen {
         `
       : kind === 'sound-download' || kind === 'performance-download'
         ? `<button class="player-modal__back-button" type="button" data-modal-action="cancel">Voltar</button>`
-      : kind === 'module-power-learn-choice'
+      : kind === 'module-power-learn-choice' || kind === 'module-solo-learn-menu'
         ? `<button class="player-modal__back-button" type="button" data-modal-action="cancel">Voltar</button>`
       : kind === 'cc-learn'
         ? `
@@ -6567,6 +6608,7 @@ export class PlayerScreen {
       'cc-clear-confirm': 230, metronome: 330, 'tempo-edit': 290, 'bank-name': 440,
       'preset-name': 520, 'effect-pad': 490, 'effect-bank-name': 240, 'synth-preset-name': 360,
       'track-position': 320, 'module-polyphony': 270, 'module-power-learn-choice': 260,
+      'module-solo-learn-menu': moduleNumbers.length > 6 ? 340 : 320,
       'module-voice-mode': 300, 'compatibility-mode': 280, 'compatibility-preset-learn-blocked': 240,
       'module-config-copy-confirm': 250, 'module-favorite-save': 360, 'sound-download': 360, 'performance-download': 310,
       'backup-download': 310, 'glide-config': 330, 'library-unlock': 300,
@@ -6751,6 +6793,9 @@ export class PlayerScreen {
     } else if (kind === 'module-power-learn-choice') {
       eyebrow.textContent = `Módulo ${moduleDisplayName(moduleNumber ?? 0).padStart(2, '0')}`;
       title.textContent = 'Escolher mapeamento';
+    } else if (kind === 'module-solo-learn-menu') {
+      eyebrow.textContent = 'MIDI';
+      title.textContent = 'SOLO dos módulos';
     } else if (kind === 'cc-learn' && this.pendingCcLearn) {
       eyebrow.textContent = ccLearnTargetLabel(this.pendingCcLearn);
       title.textContent = mobilePlayer ? ccLearnTargetLabel(this.pendingCcLearn) : isPadNoteTarget(this.pendingCcLearn) ? 'Learn Note · CH 10' : 'Learn CC';
@@ -6794,6 +6839,15 @@ export class PlayerScreen {
       const target = event.target;
       const modulePowerLearnButton = target instanceof Element
         ? target.closest<HTMLButtonElement>('[data-modal-action="learn-module-power"]') : null;
+      const moduleSoloLearnButton = target instanceof Element
+        ? target.closest<HTMLButtonElement>('[data-modal-action="learn-module-solo"]') : null;
+      if (kind === 'module-solo-learn-menu' && moduleSoloLearnButton) {
+        const soloModule = Number.parseInt(moduleSoloLearnButton.dataset.module ?? '', 10);
+        if (!moduleNumbers.includes(soloModule)) return;
+        this.closeModal();
+        this.openCcLearn({ kind: 'module-solo', moduleNumber: soloModule }, moduleSoloLearnButton);
+        return;
+      }
       if (kind === 'module-power-learn-choice' && moduleNumber !== null && modulePowerLearnButton) {
         const choice = modulePowerLearnButton.dataset.moduleLearnChoice;
         const learnTarget: CcLearnTarget | null = choice === 'power'
@@ -10460,10 +10514,51 @@ export class PlayerScreen {
       };
     }
     this.bindKnobFocusStepButtons(overlay);
+    this.bindKnobFocusGainLimiter(overlay, input);
     overlay.classList.add('is-visible');
     overlay.setAttribute('aria-hidden', 'false');
     this.syncKnobFocus(input);
     this.hideKnobFocus(KNOB_FOCUS_IDLE_MS);
+  }
+
+  // Limiter/Clipper do Gain: só aparece no visor do Gain do módulo e segura o
+  // sinal empurrado em -0.1 dBFS antes dos processadores.
+  private bindKnobFocusGainLimiter(overlay: HTMLElement, input: HTMLInputElement): void {
+    const button = overlay.querySelector<HTMLButtonElement>('[data-knob-focus-limiter]');
+    if (!button) return;
+    const moduleNumber = input.matches('[data-module-gain]') && this.currentModalKind === 'module-settings'
+      ? this.currentModalModuleNumber : null;
+    const moduleState = moduleNumber === null ? null : this.getActivePresetState()?.modules[moduleNumber - 1];
+    button.hidden = !moduleState;
+    button.onpointerdown = null;
+    button.onclick = null;
+    if (!moduleState || moduleNumber === null) return;
+    const render = (): void => {
+      const enabled = moduleState.settings.gainLimiterEnabled === true;
+      button.classList.toggle('is-active', enabled);
+      button.setAttribute('aria-pressed', String(enabled));
+    };
+    render();
+    button.onpointerdown = () => {
+      if (this.knobFocusHideTimer !== null) window.clearTimeout(this.knobFocusHideTimer);
+      this.knobFocusHideTimer = null;
+    };
+    button.onclick = (event) => {
+      event.preventDefault();
+      this.setModuleGainLimiter(moduleNumber, moduleState.settings.gainLimiterEnabled !== true);
+      input.closest<HTMLElement>('[data-module-gain-card]')
+        ?.classList.toggle('is-limited', moduleState.settings.gainLimiterEnabled === true);
+      render();
+      this.hideKnobFocus(KNOB_FOCUS_IDLE_MS);
+    };
+  }
+
+  private setModuleGainLimiter(moduleNumber: number, enabled: boolean): void {
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    if (!moduleState) return;
+    moduleState.settings.gainLimiterEnabled = enabled;
+    this.markPlayerStateChanged();
+    void this.syncNativeEngine();
   }
 
   private bindKnobFocusStepButtons(overlay: HTMLElement): void {
@@ -11100,13 +11195,29 @@ export class PlayerScreen {
     return defaults;
   }
 
+  // Timbres User (SF2 do usuário) herdam a configuração da categoria Grand Piano.
+  private userSoundDefaults(): Record<string, unknown> | null {
+    const category = this.soundCatalog.categories.find((item) => item.name.trim().toLowerCase() === 'grand piano')
+      ?? this.soundCatalog.getCategory('category-01');
+    if (!category?.applyModuleDefaults) return null;
+    const defaults = mergeSettings(this.soundCatalog.defaultSettings.modules1To6, category.defaultSettings.modules1To6);
+    delete defaults.drumZeroReleaseNotes;
+    return defaults;
+  }
+
+  private timbreModuleDefaults(timbreId: string | null | undefined): Record<string, unknown> | null {
+    const sound = savedCatalogSound(this.soundCatalog, timbreId);
+    if (sound) return this.catalogModuleDefaults(sound);
+    return timbreId?.startsWith('user:') ? this.userSoundDefaults() : null;
+  }
+
   private librarySoundSettings(module: ModulePresetState, moduleNumber: number, sound: FixedSoundDefinition | null): Record<string, unknown> {
     // A categoria navegada na biblioteca pode ser diferente da que está soando.
     const currentCategory = savedCatalogSound(this.soundCatalog, module.timbreId)?.category
       ?? (module.timbreId?.startsWith('user:') ? 'user' : null);
     if (currentCategory === (sound?.category ?? 'user')) return module.settings;
     const factory = createDefaultModuleSettings(moduleNumber - 1);
-    const catalogDefaults = this.catalogModuleDefaults(sound);
+    const catalogDefaults = sound ? this.catalogModuleDefaults(sound) : this.userSoundDefaults();
     return {
       ...(catalogDefaults ? mergeSettings(factory, catalogDefaults) : factory),
       outputRoute: module.settings.outputRoute,
@@ -11118,7 +11229,7 @@ export class PlayerScreen {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!moduleState) return;
     const moduleDefaults = createDefaultModuleSettings(moduleNumber - 1);
-    const catalogDefaults = this.catalogModuleDefaults(savedCatalogSound(this.soundCatalog, moduleState.timbreId));
+    const catalogDefaults = this.timbreModuleDefaults(moduleState.timbreId);
     const defaults = catalogDefaults ? mergeSettings(moduleDefaults, catalogDefaults) : moduleDefaults;
     const drum = findDrumCatalogSound(this.soundCatalog, moduleState.timbreId);
     moduleState.settings = {
@@ -11180,11 +11291,12 @@ export class PlayerScreen {
     if (!moduleState) return;
     // O Reset usa o padrão do timbre e afeta apenas a página ativa.
     const moduleDefaults = createDefaultModuleSettings(moduleNumber - 1);
-    const catalogDefaults = this.catalogModuleDefaults(savedCatalogSound(this.soundCatalog, moduleState.timbreId));
+    const catalogDefaults = this.timbreModuleDefaults(moduleState.timbreId);
     const reference = catalogDefaults ? mergeSettings(moduleDefaults, catalogDefaults) : moduleDefaults;
     if (catalogDefaults && (processor === 'general' || processor === 'envelope')) {
       Object.assign(moduleState.settings, {
         gainDb: reference.gainDb,
+        gainLimiterEnabled: reference.gainLimiterEnabled === true,
         noVelocitySensitivity: reference.noVelocitySensitivity,
         modulationMode: reference.modulationMode,
         modulationRateHz: reference.modulationRateHz,
@@ -11219,6 +11331,7 @@ export class PlayerScreen {
     } else if (processor === 'general') {
       moduleState.settings.cutoffHz = reference.cutoffHz;
       moduleState.settings.gainDb = reference.gainDb;
+      moduleState.settings.gainLimiterEnabled = reference.gainLimiterEnabled === true;
       moduleState.settings.velocityLimit = reference.velocityLimit;
     } else if (processor === 'envelope') {
       if (findDrumCatalogSound(this.soundCatalog, moduleState.timbreId)) {
@@ -13027,6 +13140,7 @@ export class PlayerScreen {
           ),
           autoFaderDepthDb: autoFader.depthDb,
           inputGainDb: readModuleGainDb(moduleState.settings),
+          gainLimiterEnabled: moduleState.settings.gainLimiterEnabled === true,
         }));
       }
     }
@@ -13841,6 +13955,7 @@ function createDefaultModuleSettings(moduleIndex = -1): Record<string, unknown> 
     sustain: 100,
     sustainDb: 0,
     gainDb: 0,
+    gainLimiterEnabled: false,
     cutoffHz: 20_000,
     eqEnabled: moduleIndex !== 6,
     polyphony: modulePolyphony(undefined, moduleIndex === 6),

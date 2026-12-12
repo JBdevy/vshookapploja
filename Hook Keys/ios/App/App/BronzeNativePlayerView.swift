@@ -137,6 +137,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
     @State private var tempoText = ""
     @State private var renameBank = false
     @State private var learnBank = false
+    @State private var showSoloLearn = false
     @State private var bankName = ""
     @State private var bankToRename = 0
     @State private var bankAdvanced = false
@@ -558,6 +559,11 @@ struct BronzeNativePlayerView<Pads: View>: View {
             .buttonStyle(BronzeDeckButtonStyle(palette: .yellow, size: 17, backgroundOpacity: 0.55))
     }
 
+    private func togglePadsPage() {
+        showingPads.toggle()
+        model.page = showingPads ? .pads : .modules
+    }
+
     private func mixerHeader(compact: Bool, width: CGFloat, height: CGFloat) -> some View {
         let onMac = BronzePlayerLayout.runsOnMac
         let controlHeight = onMac ? BronzeHeaderPanel.controlHeight : height - (compact ? 6 : 10)
@@ -570,11 +576,15 @@ struct BronzeNativePlayerView<Pads: View>: View {
         let dialSide: CGFloat = compact ? 24 : 34
         #endif
         return HStack(spacing: onMac ? 0 : controlSpacing) {
-            Button(compressForPlaylist ? "FX" : showingPads ? "Módulos" : "Pads - Efects") { showingPads.toggle(); model.page = showingPads ? .pads : .modules }
+            Button(compressForPlaylist ? "FX" : showingPads ? "Módulos" : "Pads - Efects") { togglePadsPage() }
                 .buttonStyle(BronzeDeckButtonStyle(palette: .bronze, selected: showingPads, size: onMac ? 17 : (compressForPlaylist ? (compact ? 15 : 20) : BronzePlayerLayout.performanceButtonFontSize(compact ? 10 : 13))))
+                // Toque longo (clique direito no Mac) abre o mapeamento MIDI do SOLO dos módulos.
+                .bronzeTapHold(tap: { togglePadsPage() }, hold: { showSoloLearn = true })
                 .frame(width: compressForPlaylist ? (compact ? 36 : 52) : onMac ? 150 : (compact ? 90 : 132), height: controlHeight)
                 .accessibilityLabel(showingPads ? "Voltar aos módulos" : "Abrir Pads e Effects")
+                .accessibilityAction(named: "Mapear SOLO dos módulos") { showSoloLearn = true }
                 .accessibilityIdentifier("bronze.pads.toggle")
+                .fullScreenCover(isPresented: $showSoloLearn) { Group { BronzeModuleSoloLearnDialog(model: model) }.bronzePhoneMargins() }
             if onMac { Spacer(minLength: controlSpacing) }
             if !compressForPlaylist {
                 stereoButton(compact: compact, buttonWidth: transportButtonWidth(compact: compact, width: width))
@@ -853,6 +863,7 @@ struct BronzeDial: View {
     var displayValue: String? = nil
     var definition: BronzeProcessorParameter? = nil
     var step = 0.01
+    var toggle: BronzeKnobToggle? = nil
     @State private var focused = false
     private var dialButton: some View {
         Button { focused = true } label: {
@@ -865,7 +876,7 @@ struct BronzeDial: View {
             else { dialButton }
         }
             .background(BronzeKnobFocusPresenter(isPresented: $focused, value: $value, label: label,
-                displayValue: displayValue, definition: definition, step: step, tint: tint))
+                displayValue: displayValue, definition: definition, step: step, tint: tint, toggle: toggle))
             .accessibilityLabel(label).accessibilityValue(displayValue ?? definition.map { $0.text($0.value(value)) } ?? "\(Int(value * 100))%")
             .accessibilityHint("Toque para ajustar com o slider e os botões mais e menos")
             .onDisappear { focused = false }
