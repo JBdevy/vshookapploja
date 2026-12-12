@@ -118,6 +118,8 @@ import {
   MODULE_SUSTAIN_MIN_DB,
   readModuleSustainDb,
   readModuleModulationIntensity,
+  isModuleModulationIntensityMode,
+  moduleModulationIntensityKey,
   readModuleModulationMode,
   readModuleModulationRate,
   type ModuleEqBand,
@@ -1633,7 +1635,6 @@ export class PlayerScreen {
             </div>
           </div>
           <output data-knob-focus-value></output>
-          <button type="button" class="knob-focus__limiter" data-knob-focus-limiter aria-pressed="false" hidden>Limiter -0.1 dB</button>
         </div>
       </div>
     `;
@@ -2769,6 +2770,12 @@ export class PlayerScreen {
     const current = settingKey === 'filterVelocityCurve'
       ? readFilterVelocityCurve(moduleState.settings[settingKey])
       : readVelocityCurveSettings(moduleState.settings[settingKey]);
+    if (current.mode === 'fixed') {
+      // Fixed: arrastar qualquer ponto move a linha inteira, sem sair do Fixed.
+      this.setFixedModuleVelocity(modal, moduleNumber, velocityFromClientY(plot, clientY), settingKey);
+      if (persist) this.markPlayerStateChanged();
+      return;
+    }
     if (current.mode !== 'user') return;
     current.points[pointIndex] = velocityFromClientY(plot, clientY);
     current.userPoints = [...current.points];
@@ -3278,6 +3285,16 @@ export class PlayerScreen {
     const bankStep = target.closest<HTMLButtonElement>('[data-action="step-bank"]');
     if (bankStep) {
       this.openCcLearn({ kind: 'bank-step', direction: Number(bankStep.dataset.direction) < 0 ? -1 : 1 }, bankStep);
+      return;
+    }
+
+    // Clique direito em LFO, Tremolo ou Pan do card Mod abre a intensidade do modo.
+    const modulationModeButton = target.closest<HTMLButtonElement>('[data-module-modulation-mode]');
+    const modulationMode = modulationModeButton?.dataset.moduleModulationMode;
+    if (modulationModeButton && this.modal && this.currentModalKind === 'module-settings'
+        && isModuleModulationIntensityMode(modulationMode)) {
+      const input = this.modal.querySelector<HTMLInputElement>(`[data-module-modulation-intensity="${modulationMode}"]`);
+      if (input) this.showKnobFocus(input);
       return;
     }
 
@@ -8005,7 +8022,8 @@ export class PlayerScreen {
         const target = event.target instanceof Element ? event.target : null;
         const plot = target?.closest<HTMLElement>('[data-velocity-curve-plot]');
         const editor = plot?.closest<HTMLElement>('.velocity-curve-editor');
-        if (!plot || editor?.dataset.velocityMode !== 'user') return;
+        // User move cada ponto; Fixed move a linha inteira.
+        if (!plot || (editor?.dataset.velocityMode !== 'user' && editor?.dataset.velocityMode !== 'fixed')) return;
         // O primeiro e o último ponto ficam nos cantos e a borda da curva corta
         // quase todo o círculo: tocar só nele era impossível. Qualquer toque na
         // curva pega o ponto mais próximo na horizontal (5 faixas iguais).
@@ -8106,11 +8124,11 @@ export class PlayerScreen {
       modal.addEventListener('pointerdown', (event) => {
         const button = event.target instanceof Element
           ? event.target.closest<HTMLButtonElement>(
-            '[data-module-modulation-mode="pan"], [data-module-modulation-mode="tremolo"]',
+            '[data-module-modulation-mode="lfo"], [data-module-modulation-mode="pan"], [data-module-modulation-mode="tremolo"]',
           ) : null;
         if (!button || (event.pointerType === 'mouse' && event.button !== 0)) return;
         const mode = button.dataset.moduleModulationMode;
-        if (mode !== 'pan' && mode !== 'tremolo') return;
+        if (!isModuleModulationIntensityMode(mode)) return;
         this.moduleModulationIntensityHoldGesture.start(event, () => {
           this.suppressNextModuleModulationClick = button;
           window.setTimeout(() => {
@@ -10119,9 +10137,9 @@ export class PlayerScreen {
   private updateModuleModulationIntensity(input: HTMLInputElement, moduleNumber: number): void {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     const mode = input.dataset.moduleModulationIntensity;
-    if (!moduleState || (mode !== 'pan' && mode !== 'tremolo')) return;
+    if (!moduleState || !isModuleModulationIntensityMode(mode)) return;
     const value = Math.round(boundedNumber(input.value, 0, 100, 100));
-    moduleState.settings[mode === 'pan' ? 'panIntensity' : 'tremoloIntensity'] = value;
+    moduleState.settings[moduleModulationIntensityKey(mode)] = value;
     input.value = String(value);
     input.setAttribute('aria-valuetext', `${value}%`);
     const control = input.closest<HTMLElement>('.module-effect-knob');
@@ -10514,51 +10532,10 @@ export class PlayerScreen {
       };
     }
     this.bindKnobFocusStepButtons(overlay);
-    this.bindKnobFocusGainLimiter(overlay, input);
     overlay.classList.add('is-visible');
     overlay.setAttribute('aria-hidden', 'false');
     this.syncKnobFocus(input);
     this.hideKnobFocus(KNOB_FOCUS_IDLE_MS);
-  }
-
-  // Limiter/Clipper do Gain: só aparece no visor do Gain do módulo e segura o
-  // sinal empurrado em -0.1 dBFS antes dos processadores.
-  private bindKnobFocusGainLimiter(overlay: HTMLElement, input: HTMLInputElement): void {
-    const button = overlay.querySelector<HTMLButtonElement>('[data-knob-focus-limiter]');
-    if (!button) return;
-    const moduleNumber = input.matches('[data-module-gain]') && this.currentModalKind === 'module-settings'
-      ? this.currentModalModuleNumber : null;
-    const moduleState = moduleNumber === null ? null : this.getActivePresetState()?.modules[moduleNumber - 1];
-    button.hidden = !moduleState;
-    button.onpointerdown = null;
-    button.onclick = null;
-    if (!moduleState || moduleNumber === null) return;
-    const render = (): void => {
-      const enabled = moduleState.settings.gainLimiterEnabled === true;
-      button.classList.toggle('is-active', enabled);
-      button.setAttribute('aria-pressed', String(enabled));
-    };
-    render();
-    button.onpointerdown = () => {
-      if (this.knobFocusHideTimer !== null) window.clearTimeout(this.knobFocusHideTimer);
-      this.knobFocusHideTimer = null;
-    };
-    button.onclick = (event) => {
-      event.preventDefault();
-      this.setModuleGainLimiter(moduleNumber, moduleState.settings.gainLimiterEnabled !== true);
-      input.closest<HTMLElement>('[data-module-gain-card]')
-        ?.classList.toggle('is-limited', moduleState.settings.gainLimiterEnabled === true);
-      render();
-      this.hideKnobFocus(KNOB_FOCUS_IDLE_MS);
-    };
-  }
-
-  private setModuleGainLimiter(moduleNumber: number, enabled: boolean): void {
-    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
-    if (!moduleState) return;
-    moduleState.settings.gainLimiterEnabled = enabled;
-    this.markPlayerStateChanged();
-    void this.syncNativeEngine();
   }
 
   private bindKnobFocusStepButtons(overlay: HTMLElement): void {
@@ -11300,6 +11277,7 @@ export class PlayerScreen {
         noVelocitySensitivity: reference.noVelocitySensitivity,
         modulationMode: reference.modulationMode,
         modulationRateHz: reference.modulationRateHz,
+        lfoIntensity: reference.lfoIntensity,
         tremoloIntensity: reference.tremoloIntensity,
         panIntensity: reference.panIntensity,
         voiceMode: reference.voiceMode,
@@ -12999,7 +12977,7 @@ export class PlayerScreen {
           mode: moduleIndex === 6 && modulationMode === 'rotary'
             ? 4 : moduleModulationEngineMode(modulationMode),
           rateHz: readModuleModulationRate(moduleState.settings),
-          intensity: (modulationMode === 'pan' || modulationMode === 'tremolo'
+          intensity: (isModuleModulationIntensityMode(modulationMode)
             ? readModuleModulationIntensity(moduleState.settings, modulationMode) : 100) / 100,
         }));
         const glideSource = moduleIndex === 7 && synthSettings
@@ -13140,7 +13118,9 @@ export class PlayerScreen {
           ),
           autoFaderDepthDb: autoFader.depthDb,
           inputGainDb: readModuleGainDb(moduleState.settings),
-          gainLimiterEnabled: moduleState.settings.gainLimiterEnabled === true,
+          // O limiter -0.1 dBFS do Gain fica sempre ligado em todos os módulos,
+          // menos no Órgão, que trabalha com sinal quente antes do fader.
+          gainLimiterEnabled: moduleIndex !== 6,
         }));
       }
     }
@@ -13955,7 +13935,7 @@ function createDefaultModuleSettings(moduleIndex = -1): Record<string, unknown> 
     sustain: 100,
     sustainDb: 0,
     gainDb: 0,
-    gainLimiterEnabled: false,
+    gainLimiterEnabled: true,
     cutoffHz: 20_000,
     eqEnabled: moduleIndex !== 6,
     polyphony: modulePolyphony(undefined, moduleIndex === 6),
@@ -13965,6 +13945,7 @@ function createDefaultModuleSettings(moduleIndex = -1): Record<string, unknown> 
     // O Organ nasce com a roda em Rotary; os demais módulos começam em User.
     modulationMode: moduleIndex === 6 ? 'rotary' : 'user',
     modulationRateHz: DEFAULT_MODULE_MODULATION_RATE_HZ,
+    lfoIntensity: 100,
     tremoloIntensity: 100,
     panIntensity: 100,
     velocityLimit: 127,

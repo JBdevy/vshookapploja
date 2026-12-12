@@ -942,8 +942,9 @@ public class HookKeysNativePlugin extends Plugin {
             call.getFloat("inputGainDb", 0.0f)
         );
         // Limiter/Clipper do Gain (-0.1 dBFS) chega pelo seu próprio comando.
-        Boolean gainLimiter = call.getBoolean("gainLimiterEnabled", false);
-        ok = ok && BronzeEngine.nativeConfigureGainLimiter(moduleIndex, gainLimiter != null && gainLimiter);
+        // O limiter -0.1 dBFS do Gain fica sempre ligado, menos no Órgão (módulo 6),
+        // que trabalha com sinal quente antes do fader.
+        ok = ok && BronzeEngine.nativeConfigureGainLimiter(moduleIndex, moduleIndex != 6);
         if (ok) call.resolve();
         else call.reject("O motor ainda não foi inicializado.");
     }

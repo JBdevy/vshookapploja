@@ -11,6 +11,10 @@ namespace hook_keys {
 
 namespace {
 constexpr int kChannel = 0;
+// Entrada mínima da nota nova quando ela substitui outra no Mono.
+constexpr float kMonoCrossfadeSeconds = 0.006f;
+// Saída da nota antiga quando a nova a substitui no Mono.
+constexpr float kMonoFadeOutSeconds = 0.03f;
 constexpr double kMinimumSampleRate = 8000.0;
 constexpr double kMaximumSampleRate = 384000.0;
 // Samplers reserve nominal polyphonic headroom at their source. This is a
@@ -309,9 +313,14 @@ void TinySoundFontModule::noteOnWithFilterVelocity(std::uint8_t note, std::uint8
     monoNote_ = note;
     return;
   }
-  if (monoSounding_) hook_keys_tsf_steal_note(active_, glide_, kChannel, monoNote_);
+  const bool replacing = monoSounding_;
+  if (replacing) hook_keys_tsf_fade_note(active_, glide_, kChannel, monoNote_, kMonoFadeOutSeconds);
+  // A nota antiga desce reto em 30 ms e a nova entra em pelo menos 6 ms: as duas
+  // se cruzam. Cortar a antiga em 10 ms dava um "tic" na troca.
+  if (replacing) hook_keys_tsf_set_min_attack(active_, kMonoCrossfadeSeconds);
   hook_keys_tsf_note_on_with_auto_glide(active_, glide_, kChannel, note,
       static_cast<float>(velocity) / 127.0f, milliseconds, &cutoffConfig_, filterVelocity, behavior);
+  hook_keys_tsf_set_min_attack(active_, 0.0f);
   monoSounding_ = true;
   monoNote_ = note;
 }
@@ -337,9 +346,11 @@ void TinySoundFontModule::noteOff(std::uint8_t note) noexcept {
   const auto fallbackFilterVelocity = monoHeldFilterVelocity_[fallback];
   if (!hook_keys_tsf_legato_retune(active_, glide_, kChannel, monoNote_,
       static_cast<std::uint8_t>(fallback), milliseconds, &cutoffConfig_, fallbackFilterVelocity, behavior)) {
+    hook_keys_tsf_set_min_attack(active_, kMonoCrossfadeSeconds);
     hook_keys_tsf_note_on_with_auto_glide(active_, glide_, kChannel, static_cast<std::uint8_t>(fallback),
         static_cast<float>(monoHeldVelocity_[fallback]) / 127.0f, milliseconds, &cutoffConfig_,
         fallbackFilterVelocity, behavior);
+    hook_keys_tsf_set_min_attack(active_, 0.0f);
   }
   monoNote_ = static_cast<std::uint8_t>(fallback);
 }
@@ -432,10 +443,10 @@ void TinySoundFontModule::renderAdd(
       modulationDepth_ += (target - modulationDepth_) * smoothing;
     }
     if (vibrato) {
-      // User-selectable pitch LFO, up to +/- 50 cents at full wheel. A separate
-      // base pitch preserves MIDI pitch bend and Auto Glide at the same time.
+      // User-selectable pitch LFO, up to +/- 1 semitone (100 cents) at full wheel.
+      // A separate base pitch preserves MIDI pitch bend and Auto Glide at the same time.
       const int bend = static_cast<int>(pitchBendValue_) + static_cast<int>(std::lround(
-          std::sin(modulationPhase_) * modulationDepth_ * 2048.0));
+          std::sin(modulationPhase_) * modulationDepth_ * 4096.0));
       tsf_channel_set_pitchwheel(active_, kChannel, std::clamp(bend, 0, 16383));
     }
     hook_keys_tsf_advance_filter_envelope(active_, cutoffConfig_, blockFrames, static_cast<float>(sampleRate_));
@@ -463,10 +474,10 @@ void TinySoundFontModule::renderAdd(
         right[rendered + frame] += scratchInterleaved_[frame * 2 + 1] * gainLinear * (1.0f + std::min(0.0f, pan));
       }
     } else if (tremolo) {
-      // Tremolo: a roda abre o quanto o volume balança, até -12 dB no fundo da
+      // Tremolo: a roda abre o quanto o volume balança, até -20 dB no fundo da
       // onda. O ganho anda junto com a fase, sem degrau entre blocos.
       const auto tremoloGain = [](double phase, float depth) {
-        return 1.0f - depth * 0.75f * static_cast<float>(0.5 - 0.5 * std::cos(phase));
+        return 1.0f - depth * 0.9f * static_cast<float>(0.5 - 0.5 * std::cos(phase));
       };
       const float startGain = tremoloGain(modulationPhase_, modulationDepth_);
       const float endGain = tremoloGain(modulationPhase_ + phaseStep, modulationDepth_);

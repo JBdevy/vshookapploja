@@ -629,10 +629,16 @@ test('User timbres open with the Grand Piano category settings', () => {
   assert.equal(handlers.timbreModuleDefaults(null), null);
 });
 
-test('Gain card shows LIM when the Limiter/Clipper is on', async () => {
+test('Gain limiter -0.1 dB is always on, without a toggle', async () => {
   const source = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
-  assert.match(source, /data-knob-focus-limiter[^>]*>Limiter -0\.1 dB</);
-  assert.match(source, /gainLimiterEnabled: moduleState\.settings\.gainLimiterEnabled === true/);
+  assert.doesNotMatch(source, /data-knob-focus-limiter/);
+  assert.match(source, /gainLimiterEnabled: moduleIndex !== 6,/);
   const view = readFileSync(new URL('../src/features/player/ModuleSettingsView.ts', import.meta.url), 'utf8');
-  assert.match(view, /module-gain-card\$\{settings\.gainLimiterEnabled === true \? ' is-limited' : ''\}/);
+  assert.doesNotMatch(view, /module-gain-card__limiter|is-limited/);
+  const swift = readFileSync(new URL('../ios/App/App/BronzeNativeAppModel.swift', import.meta.url), 'utf8');
+  assert.match(swift, /configureGainLimiter\(moduleIndex, enabled: moduleIndex != 6\)/);
+  const layout = readFileSync(new URL('../ios/App/App/BronzeNativeModuleLayout.swift', import.meta.url), 'utf8');
+  assert.doesNotMatch(layout, /Limiter -0\.1 dB/);
+  const android = readFileSync(new URL('../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java', import.meta.url), 'utf8');
+  assert.match(android, /nativeConfigureGainLimiter\(moduleIndex, moduleIndex != 6\)/);
 });

@@ -795,6 +795,30 @@ struct BronzeEditDialog<Content: View, Actions: View>: View {
     }
 }
 
+/// Intensidade da modulação (LFO, Tremolo e Pan dividem o mesmo valor).
+struct BronzeModulationIntensityDialog: View {
+    @ObservedObject var model: BronzeNativeAppModel
+    let moduleIndex: Int
+    let mode: Int
+    @Environment(\.dismiss) private var dismiss
+    private var config: BronzeModulePerformance { model.modulePerformance[moduleIndex] }
+    var body: some View {
+        BronzeEditDialog(title: "Intensidade · " + ["User", "LFO", "Tremolo", "Pan", "Wheel Rotary"][min(4, max(0, mode))], height: 330) {
+            VStack(spacing: 12) {
+                BronzeNativeValueKnob(definition: .init("Intensity", 0, 1, 1, .percent),
+                    value: Binding(get: { config.modulationIntensity }, set: { value in
+                        var next = config; next.modulationIntensity = min(1, max(0, value)); model.setPerformance(next, moduleIndex: moduleIndex)
+                    }))
+                    .modifier(BronzeConfigLearn(model: model, target: "performance:\(moduleIndex):modDepth"))
+                    .frame(height: 150)
+                Text("LFO, Tremolo e Pan usam a mesma intensidade.").font(.bronzeUI(10)).foregroundStyle(.secondary)
+            }
+        } actions: {
+            Button("OK") { dismiss() }.buttonStyle(BronzeDeckButtonStyle(palette: .green))
+        }
+    }
+}
+
 /// Lists every module's SOLO so each one can be mapped to a MIDI control.
 struct BronzeModuleSoloLearnDialog: View {
     @ObservedObject var model: BronzeNativeAppModel

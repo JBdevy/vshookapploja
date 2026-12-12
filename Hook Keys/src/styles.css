@@ -3867,26 +3867,6 @@ html[data-keyboard="open"][data-app-mode="login"] .form-footnote {
 .knob-focus__card strong { color: #fff; font-size: 18px; }
 .knob-focus__face { width: 118px; border-width: 8px; }
 .knob-focus__card output { color: var(--knob-accent); font-size: 16px; font-weight: 950; }
-.knob-focus__limiter {
-  min-width: 150px;
-  min-height: 34px;
-  padding: 0 14px;
-  color: #d9dde4;
-  border: 1px solid #626a76;
-  border-radius: 6px;
-  background: linear-gradient(180deg, #343943, #121419);
-  font-size: 13px;
-  font-weight: 950;
-}
-.knob-focus__limiter[hidden] { display: none; }
-.knob-focus__limiter.is-active {
-  color: #fff;
-  border-color: #b07cff;
-  background: linear-gradient(180deg, #8a55e0, #4b2496);
-  box-shadow: 0 0 10px rgba(160, 110, 255, .45);
-}
-.module-gain-card__limiter { display: none; margin-left: 6px; color: #b07cff; font-size: 10px; font-weight: 950; }
-.module-gain-card.is-limited .module-gain-card__limiter { display: inline; }
 .knob-focus__controls {
   display: grid;
   grid-template-columns: 34px 118px 34px;

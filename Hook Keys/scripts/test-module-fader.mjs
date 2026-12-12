@@ -1041,13 +1041,15 @@ test('Organ envia Rotary, Tremolo e Pan às nove vozes em vez de ficar no LFO', 
   assert.match(bridge, /Math\.min\(4, Math\.max\(0, config\.mode\)\)/);
 });
 
-test('toque longo em Pan e Tremolo abre intensidade independente em porcentagem', () => {
+test('toque longo em LFO, Pan e Tremolo abre intensidade independente em porcentagem', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
   const settings = readFileSync(new URL('../src/features/player/ModuleSettingsView.ts', import.meta.url), 'utf8');
   const sf2 = readFileSync(new URL('../native-engine/src/TinySoundFontModule.cpp', import.meta.url), 'utf8');
   assert.match(player, /moduleModulationIntensityHoldGesture\.start\(event,/);
   assert.match(player, /data-module-modulation-intensity="\$\{mode\}"/);
-  assert.match(settings, /mode === 'pan' \? 'panIntensity' : 'tremoloIntensity'/);
+  assert.match(settings, /mode === 'pan' \? 'panIntensity' : mode === 'lfo' \? 'lfoIntensity' : 'tremoloIntensity'/);
+  assert.match(player, /\[data-module-modulation-mode="lfo"\], \[data-module-modulation-mode="pan"\], \[data-module-modulation-mode="tremolo"\]/);
+  assert.match(player, /Clique direito em LFO, Tremolo ou Pan do card Mod abre a intensidade do modo/);
   assert.match(settings, /aria-valuetext="\$\{Math\.round\(value\)\}%"/);
   assert.match(css, /\.module-mod-card__intensity-control,\s*\.module-mod-card__intensity-control\[hidden\] \{\s*display: none !important;/);
   assert.match(sf2, /modulationIntensity_\.load\(std::memory_order_relaxed\)/);

@@ -262,13 +262,10 @@ struct BronzeModuleEnvelopeGrid: View {
                             get: { Double(model.modulePerformance[index].velocityIgnoreAbove) / 127 },
                             set: { n in var v = model.modulePerformance[index]; v.velocityIgnoreAbove = Int((n * 127).rounded()); model.setPerformance(v, moduleIndex: index) }), tint: .purple, border: .purple, step: 1.0 / 127).frame(width: width).modifier(BronzeConfigLearn(model: model, target: "performance:\(index):velocity"))
                     }
-                    let gainLimited = model.moduleTones[index].gainLimiterEnabled == true
-                    BronzeParameterCard(title: "Gain", text: BronzeToneParameter.gain.definition.text(model.moduleTones[index][.gain]) + (gainLimited ? " · LIM" : ""), value: Binding(
+                    // O limiter -0.1 dBFS do Gain fica sempre ligado (menos no Órgão).
+                    BronzeParameterCard(title: "Gain", text: BronzeToneParameter.gain.definition.text(model.moduleTones[index][.gain]), value: Binding(
                         get: { BronzeToneParameter.gain.definition.normalized(model.moduleTones[index][.gain]) },
-                        set: { n in var t = model.moduleTones[index]; t[.gain] = BronzeToneParameter.gain.definition.value(n); model.setTone(t, moduleIndex: index) }), tint: .orange, border: .purple, definition: BronzeToneParameter.gain.definition,
-                        knobToggle: BronzeKnobToggle(title: "Limiter -0.1 dB", isOn: gainLimited) { on in
-                            var t = model.moduleTones[index]; t.gainLimiterEnabled = on; model.setTone(t, moduleIndex: index)
-                        }).frame(width: width).modifier(BronzeConfigLearn(model: model, target: "tone:\(index):\(BronzeToneParameter.gain.index)"))
+                        set: { n in var t = model.moduleTones[index]; t[.gain] = BronzeToneParameter.gain.definition.value(n); model.setTone(t, moduleIndex: index) }), tint: .orange, border: .purple, definition: BronzeToneParameter.gain.definition).frame(width: width).modifier(BronzeConfigLearn(model: model, target: "tone:\(index):\(BronzeToneParameter.gain.index)"))
                 }
             }
         }
@@ -297,6 +294,7 @@ struct BronzeModuleModulationCard: View {
     @ObservedObject var model: BronzeNativeAppModel
     let index: Int
     var advanced: (() -> Void)? = nil
+    @State private var intensityMode: Int?
     private var config: BronzeModulePerformance { model.modulePerformance[index] }
     var body: some View {
         GeometryReader { g in
@@ -324,9 +322,19 @@ struct BronzeModuleModulationCard: View {
                 .background(Color(bronzeHex: 0x0b0e18)).cornerRadius(4)
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.purple.opacity(0.8)))
         }
+        .fullScreenCover(isPresented: Binding(get: { intensityMode != nil }, set: { if !$0 { intensityMode = nil } })) {
+            Group { BronzeModulationIntensityDialog(model: model, moduleIndex: index, mode: intensityMode ?? 1) }.bronzePhoneMargins()
+        }
     }
-    private func mode(_ title: String, value: Int) -> some View {
-        Button(title) { edit { $0.modulationMode = value } }.buttonStyle(BronzeDeckButtonStyle(palette: config.modulationMode == value ? .green : .grey, selected: config.modulationMode == value))
+    @ViewBuilder private func mode(_ title: String, value: Int) -> some View {
+        let button = Button(title) { edit { $0.modulationMode = value } }.buttonStyle(BronzeDeckButtonStyle(palette: config.modulationMode == value ? .green : .grey, selected: config.modulationMode == value))
+        if (1...3).contains(value) {
+            // Toque longo (clique direito no Mac) em LFO, Tremolo ou Pan abre a intensidade.
+            button.bronzeTapHold(tap: { edit { $0.modulationMode = value } }, hold: { intensityMode = value })
+                .accessibilityAction(named: "Intensidade") { intensityMode = value }
+        } else {
+            button
+        }
     }
     private func edit(_ change: (inout BronzeModulePerformance) -> Void) { var v = config; change(&v); model.setPerformance(v, moduleIndex: index) }
 }

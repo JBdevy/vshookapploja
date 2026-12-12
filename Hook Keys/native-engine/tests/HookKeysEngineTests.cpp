@@ -2696,7 +2696,7 @@ void testMonoStolenSoundFontNoteFadesSmoothly() {
   std::size_t last = on;
   for (std::size_t i = on; i < total; ++i) if (std::abs(both[i] - only[i]) > level * 0.01f) last = i;
   const double fadeMs = static_cast<double>(last - on) / 48.0;
-  expect(level > 0.01f && fadeMs > 8.0 && fadeMs < 12.0, "a stolen mono SF2 note fades over 10 ms instead of being cut");
+  expect(level > 0.01f && fadeMs > 27.0 && fadeMs < 33.0, "a stolen mono SF2 note crossfades over 30 ms instead of being cut");
 }
 
 void testMonoLegatoRetunePreservesEnvelope() {

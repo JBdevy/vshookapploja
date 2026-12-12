@@ -402,6 +402,9 @@ struct tsf
 	// Curva do amplificador; hookAmpCurveSet = 0 deixa o velocity como veio.
 	int hookAmpCurveSet;
 	unsigned char hookAmpCurve[5], hookAmpInputs[5];
+	// Ataque mínimo (segundos) da próxima nota. O Mono liga por um instante
+	// quando a nota nova substitui a anterior: as duas se cruzam e não estala.
+	float hookMinAttackSeconds;
 };
 
 #ifndef TSF_NO_STDIO
@@ -2018,17 +2021,19 @@ TSFDEF int tsf_note_on(tsf* f, int preset_index, int key, float vel)
 		voice->loopEnd = (doLoop ? region->loop_end : 0);
 
 		// Setup envelopes.
-		if (f->hookVolumeEnvelopeOverride)
 		{
 			struct tsf_envelope envelope = region->ampenv;
-			if (f->hookSustain >= 0.0f) envelope.sustain = f->hookSustain;
-			if (f->hookAttackSeconds >= 0.0f) envelope.attack = f->hookAttackSeconds;
-			if (f->hookHoldSeconds >= 0.0f) { envelope.hold = f->hookHoldSeconds; envelope.keynumToHold = 0.0f; }
-			if (f->hookDecaySeconds >= 0.0f) { envelope.decay = f->hookDecaySeconds; envelope.keynumToDecay = 0.0f; }
-			if (f->hookReleaseSeconds >= 0.0f) envelope.release = f->hookReleaseSeconds;
+			if (f->hookVolumeEnvelopeOverride)
+			{
+				if (f->hookSustain >= 0.0f) envelope.sustain = f->hookSustain;
+				if (f->hookAttackSeconds >= 0.0f) envelope.attack = f->hookAttackSeconds;
+				if (f->hookHoldSeconds >= 0.0f) { envelope.hold = f->hookHoldSeconds; envelope.keynumToHold = 0.0f; }
+				if (f->hookDecaySeconds >= 0.0f) { envelope.decay = f->hookDecaySeconds; envelope.keynumToDecay = 0.0f; }
+				if (f->hookReleaseSeconds >= 0.0f) envelope.release = f->hookReleaseSeconds;
+			}
+			if (f->hookMinAttackSeconds > 0.0f && envelope.attack < f->hookMinAttackSeconds) envelope.attack = f->hookMinAttackSeconds;
 			tsf_voice_envelope_setup(&voice->ampenv, &envelope, key, midiVelocity, TSF_TRUE, f->outSampleRate);
 		}
-		else tsf_voice_envelope_setup(&voice->ampenv, &region->ampenv, key, midiVelocity, TSF_TRUE, f->outSampleRate);
 		tsf_voice_envelope_setup(&voice->modenv, &region->modenv, key, midiVelocity, TSF_FALSE, f->outSampleRate);
 
 		// Setup lowpass filter.

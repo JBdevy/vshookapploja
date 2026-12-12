@@ -40,6 +40,12 @@ void hook_keys_tsf_set_cutoff(tsf* synth, const hook_keys::CutoffConfig& config)
 // TinySoundFont): o envelope não precisa de resolução de amostra a amostra.
 void hook_keys_tsf_advance_filter_envelope(
     tsf* synth, const hook_keys::CutoffConfig& config, std::size_t frames, float sampleRate) noexcept;
+// Ataque mínimo da próxima nota (0 desliga). Usado pelo Mono ao trocar de nota.
+void hook_keys_tsf_set_min_attack(tsf* synth, float seconds) noexcept;
+// Tira a nota com uma descida reta de `seconds`, ignorando o pedal. O Mono usa
+// para a nota antiga cruzar com a nova em vez de sumir em 10 ms.
+void hook_keys_tsf_fade_note(tsf* synth, HookKeysGlideState& state,
+    int channel, std::uint8_t note, float seconds) noexcept;
 void hook_keys_tsf_steal_note(tsf* synth, HookKeysGlideState& state,
     int channel, std::uint8_t note) noexcept;
 // Encerra na hora as vozes que ja estao em release. Para um timbre que esta

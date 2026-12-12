@@ -49,7 +49,8 @@ export function readVelocityCurveSettings(value: unknown): VelocityCurveSettings
       : DEFAULT_VELOCITY_CURVE.fixedValue;
   // Soft, Middle e Hard são curvas de fábrica: ajustar a tabela precisa
   // valer também para módulos salvos, então os pontos gravados não mandam.
-  const activePoints = mode === 'user' || mode === 'fixed'
+  // No Fixed a linha é sempre plana no valor fixo, mesmo que os pontos salvos não estejam.
+  const activePoints = mode === 'user'
     ? points ?? velocityCurvePointsForMode(mode, userPoints, fixedValue)
     : velocityCurvePointsForMode(mode, userPoints, fixedValue);
   return {

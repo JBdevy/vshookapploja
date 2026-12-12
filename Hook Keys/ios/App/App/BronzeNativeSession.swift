@@ -692,12 +692,19 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
         return value >= 64 ? 2 : 1
     }
     var routingValues: [Int] { [input, lowNote, highNote, octave, polyphony, outputStart, outputCount, mode] }
-    var velocityValues: [Int] { velocityCurve + [velocityIgnoreAbove, velocityCeiling] }
+    // No Fixed toda nota toca no mesmo valor, mesmo que a curva salva não esteja plana.
+    var engineVelocityCurve: [Int] {
+        velocityMode == 3 ? Array(repeating: min(127, max(0, velocityFixedValue ?? velocityCurve.max() ?? 100)), count: 5) : velocityCurve
+    }
+    var engineAmpCurve: [Int] {
+        ampMode == 3 ? Array(repeating: min(127, max(0, ampFixedValue ?? ampCurveValues.max() ?? 100)), count: 5) : ampCurveValues
+    }
+    var velocityValues: [Int] { engineVelocityCurve + [velocityIgnoreAbove, velocityCeiling] }
     // Contrato do motor: alturas, Limite, Teto, posições e Pedal Noise.
     func engineVelocityValues(pedalNoise allowed: Bool) -> [Int] {
-        velocityValues + (velocityInputs ?? BronzeVelocityInputs.grid) + [allowed && pedalNoise == true ? 1 : 0,
+        velocityValues + (velocityMode == 3 ? BronzeVelocityInputs.grid : velocityInputs ?? BronzeVelocityInputs.grid) + [allowed && pedalNoise == true ? 1 : 0,
             Int((pedalNoiseDb ?? Self.pedalNoiseDefaultDb).rounded()) + 60, min(100, max(0, velocityDepth))]
-            + ampCurveValues + (ampInputs ?? BronzeVelocityInputs.grid)
+            + engineAmpCurve + (ampMode == 3 ? BronzeVelocityInputs.grid : ampInputs ?? BronzeVelocityInputs.grid)
     }
     func validate() throws {
         guard (-1...2).contains(input), (0...127).contains(lowNote), (lowNote...127).contains(highNote),

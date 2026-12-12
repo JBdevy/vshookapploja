@@ -134,6 +134,31 @@ bool hook_keys_tsf_note_on_with_auto_glide(tsf* synth, HookKeysGlideState& state
   return true;
 }
 
+void hook_keys_tsf_set_min_attack(tsf* synth, float seconds) noexcept {
+  if (synth) synth->hookMinAttackSeconds = seconds > 0.0f ? seconds : 0.0f;
+}
+
+void hook_keys_tsf_fade_note(tsf* synth, HookKeysGlideState& state,
+    int channel, std::uint8_t note, float seconds) noexcept {
+  if (!synth) return;
+  const int samples = std::max(1, static_cast<int>(seconds * synth->outSampleRate));
+  const auto count = std::min(synth->voiceNum, static_cast<int>(state.voices.size()));
+  for (int i = 0; i < count; ++i) {
+    auto& voice = synth->voices[i];
+    if (voice.playingPreset < 0 || voice.playingChannel != channel || voice.playingKey != note) continue;
+    voice.heldSustain = 0;
+    auto& envelope = voice.ampenv;
+    if (envelope.segment == TSF_SEGMENT_DONE) continue;
+    // Já soltando mais rápido que isso: deixa como está.
+    if (envelope.segment == TSF_SEGMENT_RELEASE && envelope.samplesUntilNextSegment <= samples) continue;
+    envelope.segment = TSF_SEGMENT_RELEASE;
+    envelope.segmentIsExponential = TSF_FALSE;
+    envelope.samplesUntilNextSegment = samples;
+    envelope.slope = -envelope.level / static_cast<float>(samples);
+    state.voices[i] = {};
+  }
+}
+
 void hook_keys_tsf_steal_note(tsf* synth, HookKeysGlideState& state,
     int channel, std::uint8_t note) noexcept {
   if (!synth) return;

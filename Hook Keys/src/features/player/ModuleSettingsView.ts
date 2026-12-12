@@ -64,13 +64,21 @@ export function readModuleModulationRate(settings: Readonly<Record<string, unkno
   return Number.isFinite(value) ? Math.min(20, Math.max(0.1, value)) : DEFAULT_MODULE_MODULATION_RATE_HZ;
 }
 
-export type ModuleModulationIntensityMode = 'tremolo' | 'pan';
+export type ModuleModulationIntensityMode = 'lfo' | 'tremolo' | 'pan';
+
+export function isModuleModulationIntensityMode(value: unknown): value is ModuleModulationIntensityMode {
+  return value === 'lfo' || value === 'tremolo' || value === 'pan';
+}
+
+export function moduleModulationIntensityKey(mode: ModuleModulationIntensityMode): string {
+  return mode === 'pan' ? 'panIntensity' : mode === 'lfo' ? 'lfoIntensity' : 'tremoloIntensity';
+}
 
 export function readModuleModulationIntensity(
   settings: Readonly<Record<string, unknown>>,
   mode: ModuleModulationIntensityMode,
 ): number {
-  const value = Number(settings[mode === 'pan' ? 'panIntensity' : 'tremoloIntensity']);
+  const value = Number(settings[moduleModulationIntensityKey(mode)]);
   return Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 100;
 }
 
@@ -79,8 +87,8 @@ function createModuleModulationIntensityControl(
   mode: ModuleModulationIntensityMode,
 ): string {
   const value = readModuleModulationIntensity(settings, mode);
-  const label = mode === 'pan' ? 'Intensidade do Pan' : 'Intensidade do Tremolo';
-  const accent = mode === 'pan' ? '#25b9ff' : '#ff4d67';
+  const label = mode === 'pan' ? 'Intensidade do Pan' : mode === 'lfo' ? 'Intensidade do LFO' : 'Intensidade do Tremolo';
+  const accent = mode === 'pan' ? '#25b9ff' : mode === 'lfo' ? '#ffb020' : '#ff4d67';
   return `
     <label class="module-effect-knob module-mod-card__intensity-control"
       data-module-modulation-intensity-control="${mode}"
@@ -139,6 +147,7 @@ export function createModuleModulationCardMarkup(
         <output data-module-modulation-rate-value>${rate.toFixed(2)} Hz</output>
       </label>`}
       ${owner === 'synth' ? '' : `
+        ${owner === 'sf2' ? createModuleModulationIntensityControl(settings, 'lfo') : ''}
         ${createModuleModulationIntensityControl(settings, 'tremolo')}
         ${createModuleModulationIntensityControl(settings, 'pan')}
       `}
@@ -194,8 +203,8 @@ export function createModuleGainCardMarkup(settings: Readonly<Record<string, unk
   const gain = readModuleGainDb(settings);
   const progress = (gain - MODULE_GAIN_MIN_DB) / (MODULE_GAIN_MAX_DB - MODULE_GAIN_MIN_DB);
   return `
-    <article class="module-envelope-control module-gain-card${settings.gainLimiterEnabled === true ? ' is-limited' : ''}" data-module-gain-card>
-      <strong>Gain<small class="module-gain-card__limiter" aria-label="Limiter ligado">LIM</small></strong>
+    <article class="module-envelope-control module-gain-card" data-module-gain-card>
+      <strong>Gain</strong>
       ${createParameterKnobMarkup(progress, `
         <input type="range" min="${MODULE_GAIN_MIN_DB}" max="${MODULE_GAIN_MAX_DB}" step="0.5" value="${gain}"
           data-module-gain aria-label="Gain do módulo"

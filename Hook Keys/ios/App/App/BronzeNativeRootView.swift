@@ -675,6 +675,11 @@ struct BronzeNativeToneEditor: View {
                 }.frame(height: 30)
                 HStack(spacing: 8) {
                     BronzeVelocityCurveGraph(points: tone.velocity, inputs: tone.velocityInputs ?? BronzeVelocityInputs.grid, label: "Velocity do filtro") { index, input, value in
+                        // Fixed: arrastar qualquer ponto move a linha inteira, sem sair do Fixed.
+                        if velocityMode == 3 {
+                            edit { $0.velocityFixedValue = value; $0.velocity = Array(repeating: value, count: 5); $0.velocityInputs = nil }
+                            return
+                        }
                         edit {
                             $0.velocity[index] = value; $0.velocityMode = 4; $0.velocityUserCurve = $0.velocity
                             if let input { $0.velocityInputs = BronzeVelocityInputs.moving($0.velocityInputs, point: index, to: input) }
@@ -876,6 +881,12 @@ struct BronzeNativeVelocityEditor: View {
                                     let value = Int((127 * (1 - (gesture.location.y - 14) / height)).rounded())
                                     let input = Int((127 * (gesture.location.x - 14) / width).rounded())
                                     let f = fields
+                                    // Fixed: arrastar qualquer ponto move a linha inteira, sem sair do Fixed.
+                                    if mode == 3 {
+                                        let level = min(127, max(0, value))
+                                        edit { $0[keyPath: f.fixed] = level; $0[keyPath: f.curve] = Array(repeating: level, count: 5); $0[keyPath: f.inputs] = nil }
+                                        return
+                                    }
                                     edit {
                                         $0[keyPath: f.curve][index] = min(127, max(0, value)); $0[keyPath: f.mode] = 4
                                         $0[keyPath: f.userCurve] = $0[keyPath: f.curve]
@@ -887,6 +898,11 @@ struct BronzeNativeVelocityEditor: View {
                                 .accessibilityValue("\(points[index])")
                                 .accessibilityAdjustableAction { direction in
                                     let f = fields
+                                    if mode == 3 {
+                                        let level = min(127, max(0, points[index] + (direction == .increment ? 1 : -1)))
+                                        edit { $0[keyPath: f.fixed] = level; $0[keyPath: f.curve] = Array(repeating: level, count: 5) }
+                                        return
+                                    }
                                     edit {
                                         $0[keyPath: f.curve][index] = min(127, max(0, $0[keyPath: f.curve][index] + (direction == .increment ? 1 : -1)))
                                         $0[keyPath: f.mode] = 4; $0[keyPath: f.userCurve] = $0[keyPath: f.curve]

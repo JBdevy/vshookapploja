@@ -1549,7 +1549,7 @@ final class BronzeNativeAppModel: ObservableObject {
         engine.configureTone(moduleIndex, enabled: moduleIndex != 6 && (value.enabled || value[.cutoff] < 20000 || value.envelopeEnabled || value.velocityEnabled == true), type: value.type,
             values: value.values.map { NSNumber(value: $0) }, velocity: (value.engineVelocity + (value.velocityInputs ?? BronzeVelocityInputs.grid)).map { NSNumber(value: $0) },
             envelopeEnabled: value.envelopeEnabled) &&
-        engine.configureGainLimiter(moduleIndex, enabled: value.gainLimiterEnabled == true)
+        engine.configureGainLimiter(moduleIndex, enabled: moduleIndex != 6)
     }
 
     nonisolated private static func sendArpeggiator(_ arp: BronzeArpeggiator, moduleIndex: Int, tempo: Double,
