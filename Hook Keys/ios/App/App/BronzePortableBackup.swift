@@ -47,6 +47,13 @@ struct BronzePortableBackup {
         let supported = Set(BronzeMIDITarget.all.map(\.id))
         return keys.filter { supported.contains($0.key) }
     }()
+    /// Controles do Remap guardados por preset (fora o volume, que usa module-bank:).
+    static let remapKeys = midiKeys.filter { BronzeMIDITarget.isPresetScoped($0.key) && !$0.key.hasPrefix("fader:") }
+    /// "remap:A:3:module-control:1:attackMs" → "module-control:1:attackMs".
+    static func remapBase(_ key: String) -> String? {
+        let parts = key.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false)
+        return parts.count == 4 && parts[0] == "remap" ? String(parts[3]) : nil
+    }
     let archive: Archive
     let state: Object
     let banks: [String: Object]
@@ -183,6 +190,9 @@ struct BronzePortableBackup {
                     row["appleFaders"] = try json(mappings)
                     for number in 0..<8 {
                         if let mapping = mappings["fader:\(number)"] { addMapping(mapping, at: "module-bank:\(id):\(s + 1):\(number + 1)") }
+                    }
+                    for (target, mapping) in mappings {
+                        if let key = Self.remapKeys[target] { addMapping(mapping, at: "remap:\(id):\(s + 1):\(key)") }
                     }
                 }
                 presets.append(row)
@@ -565,6 +575,7 @@ extension BronzePortableBackup {
             let supported = Set(Self.midiKeys.values)
             let other = numbers.filter { key, _ in
                 !supported.contains(key) && !key.hasPrefix("module-bank:") && !key.hasPrefix("pad:") && !key.hasPrefix("effect:")
+                    && !(Self.remapBase(key).map(supported.contains) ?? false)
             }
             if !other.isEmpty {
                 android["ccMappings"] = other
@@ -623,6 +634,7 @@ extension BronzePortableBackup {
                 var slotMappings = try row["appleFaders"].map { try Self.decode([String: BronzeCCMapping].self, $0) } ?? [:]
                 if numbers != nil {
                     for n in 0..<8 { slotMappings["fader:\(n)"] = mapping("module-bank:\(id):\(s + 1):\(n + 1)") }
+                    for (target, key) in Self.remapKeys { slotMappings[target] = mapping("remap:\(id):\(s + 1):\(key)") }
                 }
                 result.presets[position] = try BronzePresetSlot(name: name.isEmpty ? "Empty" : name,
                     color: min(15, max(0, row["colorIndex"] as? Int ?? 0)),

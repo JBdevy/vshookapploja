@@ -57,6 +57,19 @@ try {
   assert.deepEqual(levels().slice(0, 2), [-14, -9], 'inactive preset mapping ignored');
   send(71, 90);
   assert.notEqual(fader(1).getValueDb(), -14, 'current preset mapping moves its fader');
+  // No Remap, ON/OFF, SOLO e tudo de Settings também ganham Learn por preset.
+  const attack = { kind: 'module-control', moduleNumber: 1, control: 'attackMs', label: 'Attack' };
+  assert.equal(player.ccMappingKeyForTarget(attack), 'remap:A:1:module-control:1:attackMs');
+  assert.equal(player.ccMappingKeyForTarget({ kind: 'tap-tempo' }), 'metronome:tap', 'Tap stays global');
+  player.openCcLearn({ kind: 'module-power', moduleNumber: 2 }, root);
+  send(73, 127);
+  window.document.querySelector('[data-modal-action="confirm-cc-learn"]').click();
+  assert.equal(player.ccMappings.get('remap:A:1:power:2'), 73, 'ON/OFF learned only for preset 1');
+  assert.equal(player.ccMappings.has('power:2'), false);
+  assert.equal(player.activeCcTargetKey('remap:A:1:power:2'), 'power:2');
+  assert.equal(player.activeCcTargetKey('remap:A:2:power:2'), null, 'another preset mapping is idle');
+  assert.equal(player.activeCcTargetKey('module-control:1:attackMs'), null, 'global Settings mapping idle in Remap');
+  assert.equal(player.activeCcTargetKey('metronome:tap'), 'metronome:tap');
   const moved = levels();
   const saved = JSON.parse(JSON.stringify(player.createSavedPlayerState()));
   saved.ccMappings['pad:A:C'] = 48;
@@ -74,8 +87,13 @@ try {
   assert.deepEqual(reopened.appleSettings, saved.appleSettings);
   assert.deepEqual(reopened.appleMidi, saved.appleMidi);
   assert.equal(bankButton().dataset.bankModeLabel, 'Remap');
+  assert.equal(reopened.ccMappings['remap:A:1:power:2'], 73, 'per-preset Settings mapping is saved');
   select(2);
   assert.deepEqual(levels().slice(0, 2), [-4, -17]);
+  assert.equal(player.activeCcTargetKey('remap:A:1:power:2'), null);
+  const copied = player.copyFaderMappings('A', 1);
+  player.pasteFaderMappings('A', 3, copied);
+  assert.equal(player.ccMappings.get('remap:A:3:power:2'), 73, 'copy/paste of a preset carries its Settings mappings');
   const legacy = JSON.parse(JSON.stringify(saved));
   legacy.banks.A.faderMode = 'remap2';
   mode('default');
@@ -83,7 +101,7 @@ try {
   player.updateVisibleView();
   assert.equal(bankButton().dataset.bankModeLabel, 'Remap', 'a saved Remap 2 bank opens as Remap');
   assert.equal(player.createSavedPlayerState().banks.A.faderMode, 'bank2');
-  console.log('BANK_REMAP_OK: one Remap mode, per-preset CC and levels, legacy Remap 2');
+  console.log('BANK_REMAP_OK: one Remap mode, per-preset CC (faders and Settings) and levels, legacy Remap 2');
 } finally {
   player.destroy();
   await window.happyDOM.abort();

@@ -2932,7 +2932,7 @@ final class BronzeNativeAppModel: ObservableObject {
     private var midiLearnDraftTarget: String?
 
     private func scopedFaderSlot(_ target: String) -> Int? {
-        guard target.hasPrefix("fader:"), let slot = activePreset,
+        guard BronzeMIDITarget.isPresetScoped(target), let slot = activePreset,
               workspace.bankFaders?[slot / 16]?.mode.usesPresetMappings == true else { return nil }
         return slot
     }
@@ -3545,19 +3545,19 @@ extension BronzeNativeAppModel {
             sampleRate: engine.effectiveSampleRate, preserveEngine: true)
         NSLog("[BronzeMacSmoke] BUFFER_HARDWARE_ROUNDTRIP_OK")
         let target = "env:0:0"
-        let previous = midiSettings.controls[target]
+        let previous = controlMapping(target)
         beginMIDILearnDraft(target)
         engine.onMidiControl?(0, "smoke-midi", 1, 74, 100)
         try? await Task.sleep(nanoseconds: 30_000_000)
-        precondition(midiLearnCandidate?.controller == 74 && midiSettings.controls[target] == previous)
+        precondition(midiLearnCandidate?.controller == 74 && controlMapping(target) == previous)
         cancelMIDILearnDraft()
-        precondition(midiSettings.controls[target] == previous)
+        precondition(controlMapping(target) == previous)
         beginMIDILearnDraft(target)
         engine.onMidiControl?(0, "smoke-midi", 1, 71, 100)
         try? await Task.sleep(nanoseconds: 30_000_000)
         commitMIDILearnDraft(target, minimum: 0.2, maximum: 0.8, inverted: true)
-        precondition(midiSettings.controls[target]?.controller == 71)
-        precondition(abs((midiSettings.controls[target]?.normalized(127) ?? -1) - 0.2) < 0.001)
+        precondition(controlMapping(target)?.controller == 71)
+        precondition(abs((controlMapping(target)?.normalized(127) ?? -1) - 0.2) < 0.001)
         engine.onMidiControl?(0, "smoke-midi", 1, 71, 127)
         try? await Task.sleep(nanoseconds: 30_000_000)
         precondition(abs(envelopeValue(.attack, moduleIndex: 0) - 0.2) < 0.001)

@@ -48,6 +48,22 @@ final class BronzeBackup {
 
     private BronzeBackup() {}
 
+    /** BronzeMIDITarget.globalPrefixes: comandos que o Remap não separa por preset. */
+    static final Set<String> GLOBAL_MIDI_PREFIXES = new HashSet<>(Arrays.asList("tempo", "tap", "click", "transport", "output",
+        "padLow", "padHigh", "preset-slot", "bank", "bank-step", "note"));
+
+    /** BronzePortableBackup.remapKeys: os controles de módulo que o Remap guarda por preset (fora o volume). */
+    static boolean isRemapTarget(String target) {
+        String prefix = target.split(":", 2)[0];
+        return !target.isEmpty() && !GLOBAL_MIDI_PREFIXES.contains(prefix) && !target.startsWith("fader:");
+    }
+
+    /** BronzePortableBackup.remapBase: "remap:A:3:module:..." → "module:...". */
+    static String remapBase(String key) {
+        String[] parts = key.split(":", 4);
+        return parts.length == 4 && parts[0].equals("remap") ? parts[3] : null;
+    }
+
     /** BronzePortableBackup.midiKeys: Apple MIDI targets and their portable names. */
     static Map<String, String> midiKeys(int synthControls) {
         Map<String, String> keys = new LinkedHashMap<>();
@@ -207,6 +223,12 @@ final class BronzeBackup {
                     for (int number = 0; number < 8; number++) {
                         JSONObject mapping = mappings.optJSONObject("fader:" + number);
                         if (mapping != null) addMapping(mapping, "module-bank:" + id + ":" + (s + 1) + ":" + (number + 1), numbers, mappingSources, mappingOptions);
+                    }
+                    for (Iterator<String> it = mappings.keys(); it.hasNext();) {
+                        String target = it.next();
+                        String key = isRemapTarget(target) ? midiKeys.get(target) : null;
+                        JSONObject mapping = key == null ? null : mappings.optJSONObject(target);
+                        if (mapping != null) addMapping(mapping, "remap:" + id + ":" + (s + 1) + ":" + key, numbers, mappingSources, mappingOptions);
                     }
                 }
                 rows.put(row);
@@ -624,6 +646,8 @@ final class BronzeBackup {
                 for (Iterator<String> it = numbers.keys(); it.hasNext();) {
                     String key = it.next();
                     if (supported.contains(key) || key.startsWith("module-bank:") || key.startsWith("pad:") || key.startsWith("effect:")) continue;
+                    String remapBase = remapBase(key);
+                    if (remapBase != null && supported.contains(remapBase)) continue;
                     other.put(key, numbers.get(key));
                     if (sources.has(key)) otherSources.put(key, sources.get(key));
                     if (options.has(key)) otherOptions.put(key, options.get(key));
@@ -715,6 +739,11 @@ final class BronzeBackup {
                     if (numbers != null) for (int n = 0; n < 8; n++) {
                         JSONObject mapping = mapping("module-bank:" + id + ":" + (s + 1) + ":" + (n + 1), numbers, sources, options);
                         if (mapping == null) slotMappings.remove("fader:" + n); else slotMappings.put("fader:" + n, mapping);
+                    }
+                    if (numbers != null) for (Map.Entry<String, String> entry : midiKeys.entrySet()) {
+                        if (!isRemapTarget(entry.getKey())) continue;
+                        JSONObject mapping = mapping("remap:" + id + ":" + (s + 1) + ":" + entry.getValue(), numbers, sources, options);
+                        if (mapping == null) slotMappings.remove(entry.getKey()); else slotMappings.put(entry.getKey(), mapping);
                     }
                     JSONObject slot = new JSONObject().put("name", name.isEmpty() ? "Empty" : name)
                         .put("color", Math.max(0, Math.min(15, row.optInt("colorIndex", 0))));

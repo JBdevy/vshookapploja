@@ -1032,7 +1032,7 @@ struct BronzeNativeSession: Codable, Equatable, Sendable {
             }
             if let modules = preset.modules { try Self.validateModules(modules) }
             if let mappings = preset.faderMappings, !mappings.isEmpty {
-                guard mappings.keys.allSatisfy({ $0.hasPrefix("fader:") }) else { throw BronzeSessionError.invalid }
+                guard mappings.keys.allSatisfy(BronzeMIDITarget.isPresetScoped) else { throw BronzeSessionError.invalid }
                 try BronzeMIDISettings(controls: mappings).validate()
             }
         }

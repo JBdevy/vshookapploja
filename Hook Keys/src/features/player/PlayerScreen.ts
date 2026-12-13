@@ -321,6 +321,8 @@ interface ModalRoute {
 
 interface PresetFaderMapping {
   module: number;
+  /** Controle de Settings/ON/SOLO do Remap (chave sem o prefixo remap:banco:preset). */
+  key?: string;
   cc: number;
   options?: CcMappingOptions;
   source?: CcSource;
@@ -743,8 +745,20 @@ function ccLearnTargetLabel(target: CcLearnTarget): string {
   return `FX ${target.bank} · Efeito ${target.effectNumber}`;
 }
 
+// No Remap, tudo o que pertence a um módulo (ON/OFF, SOLO, OCT, HLD/MOD e os
+// controles de Settings) ganha Learn próprio por preset, como o volume.
+function isRemapScopedKey(value: string): boolean {
+  return /^(module-control|octave|power|solo|input):/.test(value);
+}
+
+function remapKeyParts(value: string): RegExpExecArray | null {
+  return /^remap:([A-F]):([1-9]|1[0-6]):(.+)$/.exec(value);
+}
+
 function isCcMappingKey(value: string): boolean {
   if (/^module-bank:[A-F]:([1-9]|1[0-6]):[1-8]$/.test(value)) return true;
+  const remap = remapKeyParts(value);
+  if (remap) return isRemapScopedKey(remap[3] ?? '') && isCcMappingKey(remap[3] ?? '');
   if (/^module-control:[1-8]:tranceGate:(gate|depth|attackMs|releaseMs|swing)$/.test(value)) return true;
   if (/^module-control:[1-8]:synth:sustain$/.test(value)) return false;
   if (/^module:[1-8]$/.test(value)) return true;
@@ -767,7 +781,7 @@ function isCcMappingKey(value: string): boolean {
 
 function ccMappingConflictScope(key: string): string {
   if (key.startsWith('pad:') || key.startsWith('effect:')) return 'notes';
-  const bankFader = /^module-bank:([A-F]):([1-9]|1[0-6]):[1-8]$/.exec(key);
+  const bankFader = /^module-bank:([A-F]):([1-9]|1[0-6]):[1-8]$/.exec(key) ?? remapKeyParts(key);
   return bankFader ? `bank-faders:${bankFader[1]}:${bankFader[2]}` : 'global';
 }
 
@@ -4223,6 +4237,13 @@ export class PlayerScreen {
         result.push({ module, cc, options: options && { ...options }, source: this.ccMappingSources?.get(key) });
       }
     }
+    const prefix = `remap:${bank}:${preset}:`;
+    for (const [key, cc] of this.ccMappings) {
+      if (!key.startsWith(prefix)) continue;
+      const options = this.ccMappingOptions.get(key);
+      result.push({ module: 0, key: key.slice(prefix.length), cc, options: options && { ...options },
+        source: this.ccMappingSources?.get(key) });
+    }
     return result;
   }
 
@@ -4233,8 +4254,14 @@ export class PlayerScreen {
       this.ccMappingOptions.delete(key);
       this.ccMappingSources.delete(key);
     }
+    const prefix = `remap:${bank}:${preset}:`;
+    for (const key of [...this.ccMappings.keys()].filter((key) => key.startsWith(prefix))) {
+      this.ccMappings.delete(key);
+      this.ccMappingOptions.delete(key);
+      this.ccMappingSources.delete(key);
+    }
     for (const mapping of mappings) {
-      const key = `module-bank:${bank}:${preset}:${mapping.module}`;
+      const key = mapping.key ? prefix + mapping.key : `module-bank:${bank}:${preset}:${mapping.module}`;
       this.ccMappings.set(key, mapping.cc);
       if (mapping.options) this.ccMappingOptions.set(key, { ...mapping.options });
       if (mapping.source) this.ccMappingSources.set(key, mapping.source);
@@ -5299,12 +5326,28 @@ export class PlayerScreen {
   }
 
   private ccMappingKeyForTarget(target: CcLearnTarget): string {
-    if (target.kind !== 'module-volume') return ccMappingKey(target);
+    const key = ccMappingKey(target);
+    if (target.kind !== 'module-volume' && !isRemapScopedKey(key)) return key;
     const bank = this.bankStates.get(this.activeBank);
     const presetNumber = bank?.selectedPreset ?? null;
-    return bank && faderModeUsesPresetMappings(bank.faderMode) && presetNumber !== null
+    if (!bank || !faderModeUsesPresetMappings(bank.faderMode) || presetNumber === null) return key;
+    return target.kind === 'module-volume'
       ? `module-bank:${this.activeBank}:${presetNumber}:${target.moduleNumber}`
-      : ccMappingKey(target);
+      : `remap:${this.activeBank}:${presetNumber}:${key}`;
+  }
+
+  /** O alvo que um mapeamento comanda agora: no Remap valem só os Learn do
+   * preset aberto para os controles dos módulos; fora dele, só os globais. */
+  private activeCcTargetKey(mappingKey: string): string | null {
+    const activeBank = this.bankStates.get(this.activeBank);
+    const remapActive = !!activeBank && faderModeUsesPresetMappings(activeBank.faderMode);
+    const remap = remapKeyParts(mappingKey);
+    if (remap) {
+      return remapActive && remap[1] === this.activeBank && Number(remap[2]) === activeBank?.selectedPreset
+        ? remap[3] ?? null
+        : null;
+    }
+    return remapActive && isRemapScopedKey(mappingKey) ? null : mappingKey;
   }
 
   private mappedCcRatio(targetKey: string, value: number): number {
@@ -5385,13 +5428,15 @@ export class PlayerScreen {
     let outputChanged = false;
     let metronomeVolumeChanged = false;
     let padFiltersChanged = false;
-    for (const [targetKey, controller] of this.ccMappings) {
-      if (targetKey.startsWith('pad:') || targetKey.startsWith('effect:')) continue;
+    for (const [mappingKey, controller] of this.ccMappings) {
+      if (mappingKey.startsWith('pad:') || mappingKey.startsWith('effect:')) continue;
       if (controller !== input.controller) continue;
-      const source = this.ccMappingSources?.get(targetKey);
+      const source = this.ccMappingSources?.get(mappingKey);
       if (source && (source.channel !== input.channel ||
           source.device !== (this.midiInput?.mappingDeviceKey?.(input.inputId) ?? input.inputId))) continue;
-      const continuousRatio = this.mappedCcRatio(targetKey, input.value);
+      const continuousRatio = this.mappedCcRatio(mappingKey, input.value);
+      const targetKey = this.activeCcTargetKey(mappingKey);
+      if (targetKey === null) continue;
       const bankModuleMatch = /^module-bank:([A-F]):([1-9]|1[0-6]):([1-8])$/.exec(targetKey);
       if (bankModuleMatch) {
         const bank = bankModuleMatch[1];
@@ -6139,7 +6184,7 @@ export class PlayerScreen {
           </div>
           <p><b>Default:</b> o mesmo Learn CC vale em todos os presets e cada preset restaura sua posição de volume.</p>
           <p><b>Master:</b> o mesmo Learn CC vale em todos os presets e os volumes permanecem onde estão ao trocar de preset.</p>
-          <p><b>Remap:</b> cada preset usa o próprio Learn CC e restaura sua posição de volume.</p>
+          <p><b>Remap:</b> cada preset usa o próprio Learn CC (volume, ON/OFF, SOLO e tudo de Settings) e restaura sua posição de volume.</p>
         </section>
       `;
     } else if (kind === 'preset-name' && moduleNumber !== null) {

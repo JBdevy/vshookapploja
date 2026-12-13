@@ -435,6 +435,17 @@ struct BronzeMIDITarget: Identifiable, Equatable {
     static let all = makeTargets(mobile: false)
     static let available = BronzePlayerLayout.mobile ? makeTargets(mobile: true) : all
 
+    /// Comandos gerais que valem para todos os presets mesmo no modo Remap: BPM,
+    /// Tap, Click, Play/Stop, volumes principais, filtro dos Pads, troca de preset
+    /// e banco. Todo o resto (volume, ON/OFF, SOLO e o que fica em Settings de cada
+    /// módulo) ganha mapeamento próprio por preset no Remap.
+    static let globalPrefixes: Set<String> = ["tempo", "tap", "click", "transport", "output",
+        "padLow", "padHigh", "preset-slot", "bank", "bank-step", "note"]
+    static func isPresetScoped(_ target: String) -> Bool {
+        let prefix = target.split(separator: ":", maxSplits: 1).first.map(String.init) ?? target
+        return !target.isEmpty && !globalPrefixes.contains(prefix)
+    }
+
     private static func makeTargets(mobile: Bool) -> [Self] {
         var result: [Self] = [Self(id: "tempo:-", name: "BPM −0,5"), Self(id: "tempo:+", name: "BPM +0,5"),
             Self(id: "tap", name: "Tap Tempo"), Self(id: "click", name: "Metrônomo ON/OFF"), Self(id: "transport", name: "Play / Stop"),

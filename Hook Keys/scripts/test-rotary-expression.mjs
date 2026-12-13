@@ -36,7 +36,7 @@ function loadPlayerHandlers(names, globals = {}) {
     assert(method, `Missing real handler: ${name}`);
     return method.getText(ast);
   }).join('\n');
-  const helpers = ['isModuleEffectKind', 'isCcMappingKey', 'ccMappingKey', 'isPadNoteTarget', 'moduleDisplayName', 'savedCatalogSound'].map((name) => (
+  const helpers = ['isModuleEffectKind', 'isRemapScopedKey', 'remapKeyParts', 'isCcMappingKey', 'ccMappingKey', 'isPadNoteTarget', 'moduleDisplayName', 'savedCatalogSound'].map((name) => (
     ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name).getText(ast)
   )).join('\n');
   const context = {
@@ -212,7 +212,8 @@ test('clicking one of the four convolution IRs replaces the reverb page without 
 
 test('M-RT pode desligar a roda; R-TG e CC 1 mantêm Slow/Fast sincronizados sem conflito', () => {
   const { Handlers, isCcMappingKey } = loadPlayerHandlers([
-    'toggleModuleRotarySpeed', 'receiveRotaryModulation', 'setModuleRotarySpeed', 'mappedCcRatio', 'handleMidiControlChange',
+    'toggleModuleRotarySpeed', 'receiveRotaryModulation', 'setModuleRotarySpeed', 'mappedCcRatio', 'activeCcTargetKey',
+    'handleMidiControlChange',
   ], {
     readModuleModulationMode: (settings) => ['lfo', 'tremolo', 'pan', 'rotary'].includes(settings.modulationMode)
       ? settings.modulationMode : 'user',
@@ -226,7 +227,7 @@ test('M-RT pode desligar a roda; R-TG e CC 1 mantêm Slow/Fast sincronizados sem
     modal: { querySelector: () => toggle, querySelectorAll: () => speeds }, currentModalKind: 'module-settings',
     liveMidiEnabled: true, compatibilityMode: false, pendingCcLearn: null,
     lastCcValues: new Map(), ccMappings: new Map(),
-    ccMappingOptions: new Map(),
+    ccMappingOptions: new Map(), bankStates: new Map(),
     getActivePresetState: () => ({ modules }), markPlayerStateChanged: () => changes++,
     scheduleNativeEngineSync() {},
   });
