@@ -401,6 +401,7 @@ struct MainView: View {
                                    partsOpen: Binding(get: { partsRightOpen }, set: setRightPartsOpen))
                 .environment(\.multitrackAction, documents.openMultitrackExport)
                 .modifier(RegionImageConversionHost(show: show, documents: documents))
+                .modifier(RegionVideoExportHost(show: show, documents: documents))
         }
     }
     private func showDetachedMixer(activate: Bool = true) {
@@ -773,6 +774,7 @@ struct MainView: View {
             .environment(\.multitrackAction, documents.openMultitrackExport)
             .modifier(MultitrackSheet(presentation: documents.multitrack))
             .modifier(RegionImageConversionHost(show: show, documents: documents))
+            .modifier(RegionVideoExportHost(show: show, documents: documents))
             .environment(\.openFX, { track, effect in
                 #if os(macOS)
                 openDesktopFX(track, effect)

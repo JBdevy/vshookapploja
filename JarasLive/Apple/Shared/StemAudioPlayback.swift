@@ -689,6 +689,7 @@ enum MixerConsoleFaderGeometry {
 final class MixerConsoleFaderLayers {
     let root = CALayer()
     private var gripTheme: JarasInterfaceTheme?
+    private var gripRed: Bool?
     #if os(iOS)
     private let well = CALayer()
     private let grip = CALayer()
@@ -763,17 +764,20 @@ final class MixerConsoleFaderLayers {
         active.isHidden = !vertical
         grip.frame = CGRect(x: center.x - thumb.width/2, y: center.y - thumb.height/2, width: thumb.width, height: thumb.height)
         grip.cornerRadius = min(5, thickness / 2)
-        if gripTheme != theme {
-            gripTheme = theme
+        // A linked stereo pair has a red handle on both sides.
+        if gripTheme != theme || gripRed != linked {
+            gripTheme = theme; gripRed = linked
             #if os(iOS)
-            grip.backgroundColor = MixerMeterStyle.cgColor(theme == .lightDark ? 0x909092 : 0x303031)
+            grip.backgroundColor = MixerMeterStyle.cgColor(linked ? 0xd8382e : theme == .lightDark ? 0x909092 : 0x303031)
             #else
-            let colors: [UInt32] = theme == .lightDark ? [0xa6a6a8, 0x909092, 0x767678] : [0x3a3a3b, 0x272728, 0x222223]
+            let colors: [UInt32] = linked ? [MixerFaderThumbStyle.redFaceTop, 0xd8382e, MixerFaderThumbStyle.redFaceBottom]
+                : theme == .lightDark ? [0xa6a6a8, 0x909092, 0x767678] : [0x3a3a3b, 0x272728, 0x222223]
             grip.colors = colors.map(MixerMeterStyle.cgColor)
             #endif
+            mark.backgroundColor = MixerMeterStyle.cgColor(linked ? MixerFaderThumbStyle.redMark : 0xffba45)
         }
-        grip.opacity = vertical ? 1 : 0.62
-        grip.borderColor = MixerMeterStyle.cgColor(selected ? 0xffb848 : (linked ? 0x94723b : 0x151516))
+        grip.opacity = vertical || linked ? 1 : 0.62
+        grip.borderColor = MixerMeterStyle.cgColor(selected ? 0xffb848 : (linked ? MixerFaderThumbStyle.redRim : 0x151516))
         let stripe = min(9, max(1, thickness - 4))
         mark.frame = CGRect(x: center.x - (vertical ? stripe : 2) / 2, y: (vertical ? position : center.y) - (vertical ? 2 : stripe) / 2,
                             width: vertical ? stripe : 2, height: vertical ? 2 : stripe)
@@ -2142,6 +2146,7 @@ struct TimecodePlaybackSpan {
     }
     private var automatedMix: [UUID: AutomatedMix] = [:]
     private var automationPlan: [(UUID, TrackAutomation)] = []
+    private var automationTransport: TransportState?
     private var automationPlanRevision: UInt64?
     private var automationSong: UUID?
     private var itemAutomationVoiceKeys = Set<VoiceKey>()
@@ -2156,6 +2161,27 @@ struct TimecodePlaybackSpan {
         guard let mix = automatedMix[id], let value = mix.gain else { return manual }
         return mix.trim ? manual * value / max(0.000001, mix.baseGain) : value
     }
+    private func automationPosition(_ transport: TransportState) -> Double {
+        let head = transport.subPlay.playing ? 1 : 0
+        if realtime, transport.playing || transport.subPlay.playing, let anchor = headAudioClock[head] {
+            let now = mach_absolute_time()
+            return anchor.position + (now >= anchor.host ? AVAudioTime.seconds(forHostTime: now-anchor.host) : -AVAudioTime.seconds(forHostTime: anchor.host-now))
+        }
+        return transport.subPlay.playing ? transport.subPlay.position : transport.playing ? transport.position : transport.editPosition ?? transport.position
+    }
+    /// An edit of one processor must not drop the other parameters of the
+    /// chain back to their manual values until the next automation update:
+    /// parameters driven by an enabled envelope keep their automated value.
+    private func automatedFX(_ settings: NativeFXSettings, for id: UUID) -> NativeFXSettings {
+        guard let transport = automationTransport, automatedMix[id] != nil,
+              let automation = automationPlan.first(where: { $0.0 == id })?.1, automation.enabled else { return settings }
+        let position = automationPosition(transport)
+        var fx = settings
+        for envelope in automation.active where envelope.target.kind == .nativeFX {
+            _ = envelope.target.native?.apply(normalized: automationOverrides[id]?[envelope.id] ?? envelope.value(at: position), to: &fx)
+        }
+        return fx
+    }
     private func applyAutomation(_ snapshot: ShowSnapshot, song: Song, revision: UInt64) {
         let masterID = MultiLoopTrack.masterID
         if automationPlanRevision != revision || automationSong != song.id {
@@ -2165,13 +2191,8 @@ struct TimecodePlaybackSpan {
             automationPlanRevision = revision
         }
         guard !automationPlan.isEmpty || !automatedMix.isEmpty || !externalAutomationBase.isEmpty else { return }
-        let transport = snapshot.transport
-        let head = transport.subPlay.playing ? 1 : 0
-        let position: Double
-        if realtime, transport.playing || transport.subPlay.playing, let anchor = headAudioClock[head] {
-            let now = mach_absolute_time()
-            position = anchor.position + (now >= anchor.host ? AVAudioTime.seconds(forHostTime: now-anchor.host) : -AVAudioTime.seconds(forHostTime: anchor.host-now))
-        } else { position = transport.subPlay.playing ? transport.subPlay.position : transport.playing ? transport.position : transport.editPosition ?? transport.position }
+        automationTransport = snapshot.transport
+        let position = automationPosition(snapshot.transport)
         var active = Set<UUID>(), externalActive = Set<String>()
         for (id, automation) in automationPlan {
             let target: UUID? = id == masterID ? nil : id
@@ -4891,13 +4912,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
     private func remove(_ key: VoiceKey, keepingTailAt position: Double? = nil) {
         guard let voice = voices.removeValue(forKey: key) else { return }
         if let position, voice.clip.muted != true, voice.clip.fxBypassed != true, (voice.clip.gain ?? 1) > 0,
-           let settings = voice.clip.fx, voice.effects != nil {
-            var duration = voice.effects?.sampleEffectTailDuration ?? 0
-            if settings.delayEnabled && settings.delayMix > 0 {
-                let repeats = settings.feedback <= 0 ? 1 : max(1, ceil(log(0.001) / log(settings.feedback / 100)))
-                duration += min(120, settings.delayTime * repeats)
-            }
-            if settings.reverbEnabled && settings.reverbMix > 0 { duration += settings.reverbDecay * 2 }
+           voice.clip.fx != nil, let duration = voice.effects?.sampleEffectTailDuration {
             if duration > 0 {
                 voice.stopSource(silenceOutput: false)
                 if let old = effectTails.removeValue(forKey: key) { recycle(old.voice) }
@@ -5214,7 +5229,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
             #if os(macOS)
             if let effects = trackBuses[track]?.effects { configureTrackARA(track, settings: settings, effects: effects) }
             #endif
-            trackBuses[track]?.effects.apply(settings)
+            trackBuses[track]?.effects.apply(automatedFX(settings, for: track))
             if instrumentsChanged {
                 syncInstruments(only: track)
                 applyInstrumentLevels(only: track)
@@ -5222,7 +5237,7 @@ for sampler in samplers.values { engine.detach(sampler.node) }; samplers.removeA
             onRecordingFXChanged?(track, settings)
         } else {
             masterFXSettings = settings
-            masterEffects.apply(settings)
+            masterEffects.apply(automatedFX(settings, for: MultiLoopTrack.masterID))
         }
         // An FX edit changes this chain only. Reapplying the complete mixer on
         // every knob event reconfigured unrelated plugins/instruments and reset
@@ -5492,7 +5507,9 @@ for (key, sampler) in samplers where key.track == id {
     }
     private func applyMasterGain() {
         let gain = effectiveLoopGain(MultiLoopTrack.masterID, manual: automationGain(MultiLoopTrack.masterID, manual: master))
-        masterGain.globalGain = Float(min(12, max(-96, 20 * log10(max(0.0000001, gain)))))
+        // The fader ramps inside the master controls, like track faders.
+        // AVAudioUnitEQ.globalGain jumps per step and clicked while dragging.
+        JarasEqualizer.setInputGain(masterChannelMode, gain: min(pow(10, 12.0 / 20), max(0, gain)))
         // Preserve the existing zero/mute gate before master FX as well as
         // the post-FX gain, including how effect tails behave at zero.
         masterBus.outputVolume = (automatedMix[MultiLoopTrack.masterID]?.mute ?? masterMuted) || gain <= 0 ? 0 : 1

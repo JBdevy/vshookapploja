@@ -680,6 +680,18 @@ struct Kernel {
         if(chain)for(auto &i:chain->instances)if(!i->bypass.load())seconds+=i->audioUnit ? i->audioUnit->unit.latency : i->processor->getLatencySamples()/i->rate;
         readers.fetch_sub(1);return seconds;
     }
+    double tail(){
+        // Plugins report their own tail. Infinite tails are clamped by the
+        // caller, which also keeps a minimum for plugins that report zero.
+        readers.fetch_add(1);auto chain=published.load();double seconds=0;
+        if(chain)for(auto &i:chain->instances)if(!i->bypass.load()){
+            double t=0;
+            if(i->audioUnit)t=i->audioUnit->unit.tailTime;
+            else{const uint32 samples=i->processor->getTailSamples();t=samples==kInfiniteTail?HUGE_VAL:samples/i->rate;}
+            seconds+=std::isfinite(t)&&t>0?t:(t>0?3600:0);
+        }
+        readers.fetch_sub(1);return seconds;
+    }
     void replace(std::unique_ptr<Chain> next){
         // Reserve ownership before publication. If allocation fails, keep the
         // live chain intact instead of freeing an in-flight reader's old one.
@@ -727,6 +739,7 @@ NSError *failure(const std::exception &e){return [NSError errorWithDomain:@"Jara
 - (AUAudioUnitBusArray *)inputBusses{return _inputs;}
 - (AUAudioUnitBusArray *)outputBusses{return _outputs;}
 - (NSTimeInterval)latency {return kernel.latency();}
+- (NSTimeInterval)tailTime {return kernel.tail();}
 - (AUInternalRenderBlock)internalRenderBlock {Kernel *state=&kernel;return ^AUAudioUnitStatus(AudioUnitRenderActionFlags *flags,const AudioTimeStamp *t,AVAudioFrameCount n,NSInteger bus,AudioBufferList *out,const AURenderEvent *events,AURenderPullInputBlock pull){if(!pull)return kAudioUnitErr_NoConnection;auto result=pull(flags,t,n,0,out);
     // Bus 1 is the sidechain (3+4). It is pulled only when connected.
     bool side=false;

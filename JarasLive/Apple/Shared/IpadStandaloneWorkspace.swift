@@ -325,6 +325,7 @@ import Combine
         .environment(\.nativeGridFileDrop, documents.dropAtNativeGrid)
         .modifier(MultitrackSheet(presentation: documents.multitrack))
         .modifier(RegionImageConversionHost(show: show, documents: documents))
+        .modifier(RegionVideoExportHost(show: show, documents: documents))
         .onReceive(show.$adjustBPMRegion) { region in
             guard let region else { return }
             DispatchQueue.main.async {
@@ -415,6 +416,7 @@ import Combine
         }
         if clip.midi != nil {
             if ids.count == 1 { actions.append(command("Exportar MIDI", { open("exportMIDI") })) }
+            if ids.count == 1 { actions.append(command("Export Sheet Music", { open("exportSheetMusic") })) }
             actions.append(command("Convert Mono", { open("midiMono") }))
             actions.append(command("Convert Stereo", { open("midiStereo") }))
         }

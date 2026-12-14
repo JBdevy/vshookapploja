@@ -2907,6 +2907,11 @@ enum MixerFaderThumbStyle {
     static let matteFace: UInt32 = 0x4b3d50
     static let matteRim: UInt32 = 0x7d6b82
     static let mark: UInt32 = 0xFFF9FF
+    // Linked stereo pairs: red handle on both sides.
+    static let redFaceTop: UInt32 = 0xff5a4f
+    static let redFaceBottom: UInt32 = 0xb3221a
+    static let redRim: UInt32 = 0xff9a92
+    static let redMark: UInt32 = 0x3d0a07
     static let outlineWidth: CGFloat = 0.85
     private static let points: [CGPoint] = [
         CGPoint(x: -0.35, y: -0.5), CGPoint(x: 0.35, y: -0.5),

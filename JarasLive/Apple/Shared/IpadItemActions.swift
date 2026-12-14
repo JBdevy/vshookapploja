@@ -117,6 +117,8 @@ import UniformTypeIdentifiers
     @State private var editingName = false
     @State private var exportingMIDI = false
     @State private var midiDocument: MIDIItemDocument?
+    @State private var sheetMusicDocument: SheetMusicDocument?
+    @State private var exportingSheetMusic = false
     @State private var fx = false
     @State private var exporting = false
     @State private var videoExport: ItemVideoExportRequest?
@@ -177,6 +179,7 @@ import UniformTypeIdentifiers
                         }
                     }
                     if entries.count == 1, clip.midi != nil { action("Exportar MIDI", symbol: "square.and.arrow.up") { exportMIDI() } }
+                    if entries.count == 1, clip.midi != nil { action("Export Sheet Music", symbol: "music.note.list") { exportSheetMusic() } }
                     if fileURL != nil { action("Open file location", symbol: "folder") { locatingFile = true } }
                     if track.kind.isText && !clip.isProjectionMedia { action("Edit", symbol: "text.alignleft") { editingText = true } }
                     if track.kind == .standard || clip.isProjectionMedia {
@@ -264,6 +267,7 @@ import UniformTypeIdentifiers
             case "text": editingText = true
             case "name": editingName = true
             case "exportMIDI": exportMIDI()
+            case "exportSheetMusic": exportSheetMusic()
             case "video": videoExport = videoRequest
             case "file": locatingFile = true
             case "separate": beginSeparation()
@@ -294,6 +298,10 @@ import UniformTypeIdentifiers
             if case .failure(let error) = result { show.message = error.localizedDescription }
             midiDocument = nil; if initialAction == "exportMIDI" { close() }
         }
+        .background(Color.clear.fileExporter(isPresented: $exportingSheetMusic, document: sheetMusicDocument, contentType: .pdf, defaultFilename: context?.1.name ?? "Item") { result in
+            if case .failure(let error) = result { show.message = error.localizedDescription }
+            sheetMusicDocument = nil; if initialAction == "exportSheetMusic" { close() }
+        })
         .onChange(of: editingName) { if !$0 && initialAction == "name" { close() } }
         .onChange(of: editingText) { if !$0 && initialAction == "text" { close() } }
         .onChange(of: processing.running) { running in
@@ -310,6 +318,11 @@ import UniformTypeIdentifiers
     private func exportMIDI() {
         guard entries.count == 1, let clip = context?.1 else { return }
         do { midiDocument = try MIDIItemDocument(clip: clip); exportingMIDI = true }
+        catch { show.message = error.localizedDescription; close() }
+    }
+    private func exportSheetMusic() {
+        guard entries.count == 1, let clip = context?.1 else { return }
+        do { sheetMusicDocument = try SheetMusicDocument(clip: clip, song: show.current); exportingSheetMusic = true }
         catch { show.message = error.localizedDescription; close() }
     }
     private func channelTitle(_ mode: Int) -> String {
