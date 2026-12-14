@@ -106,10 +106,22 @@ final class RemoteSession {
             public void onResolveFailed(NsdServiceInfo s,int error){main.post(()->{if(token!=discoveryGeneration)return;resolving=false;resolveNext(token);});}
             public void onServiceResolved(NsdServiceInfo s){main.post(()->{
                 if(token!=discoveryGeneration)return;resolving=false;
-                if(s.getHost()!=null)resolvedPeer(new Peer(s.getServiceName(),s.getHost().getHostAddress(),s.getPort()));
+                java.net.InetAddress host=preferredAddress(s);
+                if(host!=null)resolvedPeer(new Peer(s.getServiceName(),host.getHostAddress(),s.getPort()));
                 resolveNext(token);
             });}
         });
+    }
+    // A Windows PC answers with its IPv4 and its local IPv6 (fe80::). A connection to
+    // the local IPv6 can hang; the IPv4 always works on the same Wi-Fi.
+    private static java.net.InetAddress preferredAddress(NsdServiceInfo service){
+        if(android.os.Build.VERSION.SDK_INT>=34){
+            java.util.List<java.net.InetAddress> addresses=service.getHostAddresses();
+            for(java.net.InetAddress address:addresses)if(address instanceof java.net.Inet4Address)return address;
+            for(java.net.InetAddress address:addresses)if(!address.isLinkLocalAddress())return address;
+            if(!addresses.isEmpty())return addresses.get(0);
+        }
+        return service.getHost();
     }
     void resolvedPeer(Peer peer){
         peers.removeIf(p->p.name.equals(peer.name));peers.add(peer);
