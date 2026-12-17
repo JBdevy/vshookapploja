@@ -1190,6 +1190,7 @@ struct ProTransportButtons: View {
                     selectedColor: recording ? JarasTheme.liveOffRed : nil, enabled: !recorder.busy || recorder.countingIn) {
                     recorder.toggle(show: show)
                 }.contextMenu {
+                    RecordCountInToggle()
                     StopPlaybackOnRecordDisarm()
                     TransportRecordFormatMenu()
                 }

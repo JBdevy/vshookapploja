@@ -8,7 +8,7 @@ var project = Project.demo()
 var resolume = ResolumeSettings(); resolume.oscPort = 7001; resolume.withMarkers = ["region:example": "2:0"]
 project.resolume = resolume
 project.savedCursor = SavedProjectCursor(songID: project.songs[0].id, position: 42.125)
-project.songs[0].markers = [TimelineMarker(id: UUID(), name: "Refrão", position: 12, color: 0xffcc00, section: true, loopSection: true)]
+project.songs[0].markers = [TimelineMarker(id: UUID(), name: "Refrão", position: 12, color: TimelineMarker.loopSectionColor, section: true, loopSection: true)]
 project.songs[0].markers?[0].automaticSectionTargetID = UUID()
 project.songs[0].tracks[1].parentTrackID = project.songs[0].tracks[0].id
 project.songs[0].tracks[1].patch = .masterGroup
@@ -88,5 +88,5 @@ try data.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
 SWIFT
 swiftc Application/Project/OutputPatch.swift Application/Project/DrummerPadKit.swift Application/Project/NativeFXSettings.swift Application/Project/TrackRouting.swift Application/Project/MultiLoop.swift Application/Project/TrackAutomation.swift Application/Controls/NativeFXParameter.swift Application/Project/ProjectModels.swift Application/Project/MIDIItem.swift Application/Project/ItemFade.swift Application/Project/ItemFadeCurve.swift Application/Project/TimelineTempo.swift build/bridge-tests/main.swift -o build/bridge-tests/fixture
 build/bridge-tests/fixture build/bridge-tests/demo.json
-clang++ -std=c++17 -fobjc-arc -framework Foundation Core/Project/Models.cpp Core/Transport/Engine.cpp Core/Import/TrackTaxonomy.cpp Apple/Bridge/JarasCoreBridge.mm Tests/Core/BridgeTests.mm -o build/bridge-tests/test
+clang++ -std=c++17 -fobjc-arc -framework Foundation Core/Project/Models.cpp Core/Transport/Engine.cpp Core/Import/TrackTaxonomy.cpp Apple/Bridge/JarasCoreBridge.mm Tests/Core/BridgeTests.mm -framework Accelerate -framework CoreGraphics -framework CoreText -o build/bridge-tests/test
 build/bridge-tests/test build/bridge-tests/demo.json

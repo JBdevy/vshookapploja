@@ -792,7 +792,7 @@ void Engine::regionsFromClips(const std::vector<std::pair<ID, ID>>& items) {
     for (const auto& [clipId, regionId] : items) {
         const AudioClip* source = nullptr;
         for (const auto& track : song->tracks) for (const auto& clip : track.clips) if (clip.id == clipId) {
-            if (track.role.id == "timecode" && !(clip.audioFile && clip.audioFile->path.rfind("Videos/", 0) == 0)) throw std::invalid_argument("Timecode items cannot create regions");
+            if (track.role.id == "timecode" && !itemCarriesMedia(clip)) throw std::invalid_argument("Timecode items cannot create regions");
             source = &clip;
         }
         if (!source) throw std::invalid_argument("Unknown clip");
@@ -846,7 +846,7 @@ void Engine::setClipFX(const ID& id, std::string json) {
     projectSync::requireWritable();
     validateClipFXJSON(json);
     for (auto& song : project_.songs) for (auto& track : song.tracks) for (auto& clip : track.clips) if (clip.id == id) {
-        if (!fixedTrackName(track.role).empty() && !(clip.audioFile && clip.audioFile->path.rfind("Videos/", 0) == 0)) throw std::invalid_argument("Item FX requires an audio item");
+        if (!fixedTrackName(track.role).empty() && !itemCarriesMedia(clip)) throw std::invalid_argument("Item FX requires an audio item");
         clip.fxJSON = std::move(json); return;
     }
     throw std::invalid_argument("Unknown FX item");
@@ -854,7 +854,7 @@ void Engine::setClipFX(const ID& id, std::string json) {
 void Engine::setClipFXBypass(const ID& id, bool bypassed) {
     projectSync::requireWritable();
     for (auto& song : project_.songs) for (auto& track : song.tracks) for (auto& clip : track.clips) if (clip.id == id) {
-        if (!fixedTrackName(track.role).empty() && !(clip.audioFile && clip.audioFile->path.rfind("Videos/", 0) == 0)) throw std::invalid_argument("Item FX requires an audio item");
+        if (!fixedTrackName(track.role).empty() && !itemCarriesMedia(clip)) throw std::invalid_argument("Item FX requires an audio item");
         clip.fxBypassed = bypassed; return;
     }
     throw std::invalid_argument("Unknown FX item");
@@ -865,7 +865,7 @@ void Engine::setClipPitchState(const ID& id, std::optional<double> semitones) {
     if (semitones && (!std::isfinite(*semitones) || *semitones < -12 || *semitones > 12))
         throw std::invalid_argument("Invalid item pitch");
     for (auto& song : project_.songs) for (auto& track : song.tracks) for (auto& clip : track.clips) if (clip.id == id) {
-        if (!fixedTrackName(track.role).empty() || clip.midi || (!clip.audioFile && !track.audioFile))
+        if ((!fixedTrackName(track.role).empty() && !itemCarriesMedia(clip)) || clip.midi || (!clip.audioFile && !track.audioFile))
             throw std::invalid_argument("Item pitch requires an audio item");
         clip.pitchSemitones = semitones; return;
     }
@@ -876,9 +876,11 @@ static std::vector<AudioClip*> editableMixItems(Project& project, const std::set
     selected.reserve(ids.size());
     for (auto& song : project.songs) {
         for (auto& track : song.tracks) {
-            if (!fixedTrackName(track.role).empty()) continue;
+            const bool standard = fixedTrackName(track.role).empty();
+            // Media on Teleprompter and the other special tracks has its own audio.
             for (auto& clip : track.clips)
-                if (ids.count(clip.id)) selected.push_back(&clip);
+                if (ids.count(clip.id) && (standard || itemCarriesMedia(clip)))
+                    selected.push_back(&clip);
         }
     }
     if (selected.size() != ids.size()) throw std::invalid_argument("Unknown or ineligible item");
@@ -944,7 +946,18 @@ void Engine::setMIDIChannel(const ID& id, int channel) {
 void Engine::setInputMonitoring(const ID& id, bool enabled) {
     projectSync::requireWritable();
     for(auto& song : project_.songs) for(auto& track : song.tracks) if(track.id == id) {
-        if (!track.receivesMain()) track.inputMonitoring = enabled;
+        if (track.receivesMain()) return;
+        // Keep the Rec option of an older file before the I button changes.
+        track.recordingMonitoring = track.monitorsRecording();
+        track.inputMonitoring = enabled;
+        return;
+    }
+    throw std::invalid_argument("Unknown track");
+}
+void Engine::setRecordingMonitoring(const ID& id, bool enabled) {
+    projectSync::requireWritable();
+    for(auto& song : project_.songs) for(auto& track : song.tracks) if(track.id == id) {
+        if (!track.receivesMain()) track.recordingMonitoring = enabled;
         return;
     }
     throw std::invalid_argument("Unknown track");
@@ -1504,7 +1517,7 @@ void Engine::execute(const Command& c) {
     }
     case CommandKind::clipMute:
         for (auto& song : project_.songs) for (auto& track : song.tracks) for (auto& clip : track.clips)
-            if (clip.id == c.target) { if (!fixedTrackName(track.role).empty() && !(clip.audioFile && clip.audioFile->path.rfind("Videos/", 0) == 0)) throw std::invalid_argument("Special items cannot be muted"); clip.muted = !clip.muted; return; }
+            if (clip.id == c.target) { if (!fixedTrackName(track.role).empty() && !itemCarriesMedia(clip)) throw std::invalid_argument("Special items cannot be muted"); clip.muted = !clip.muted; return; }
         throw std::invalid_argument("Unknown clip");
     case CommandKind::clipPhase:
     case CommandKind::clipPan:
@@ -1522,7 +1535,7 @@ void Engine::execute(const Command& c) {
         if (!std::isfinite(c.value) || c.value < -12 || c.value > 12) throw std::invalid_argument("Invalid item pitch");
         for (auto& song : project_.songs) for (auto& track : song.tracks) for (auto& clip : track.clips)
             if (clip.id == c.target) {
-                if ((!fixedTrackName(track.role).empty() && !(clip.audioFile && clip.audioFile->path.rfind("Videos/", 0) == 0)) || clip.midi) throw std::invalid_argument("Select audio items to tune");
+                if ((!fixedTrackName(track.role).empty() && !itemCarriesMedia(clip)) || clip.midi) throw std::invalid_argument("Select audio items to tune");
                 clip.pitchSemitones = c.value == 0 ? std::nullopt : std::optional<double>(c.value); return;
             }
         throw std::invalid_argument("Unknown clip");
@@ -1530,7 +1543,7 @@ void Engine::execute(const Command& c) {
         if (!std::isfinite(c.value) || c.value < 0 || c.value > 4 || c.value != std::floor(c.value)) throw std::invalid_argument("Invalid item channel mode");
         for (auto& song : project_.songs) for (auto& track : song.tracks) for (auto& clip : track.clips)
             if (clip.id == c.target) {
-                if (!fixedTrackName(track.role).empty() && !(clip.audioFile && clip.audioFile->path.rfind("Videos/", 0) == 0)) throw std::invalid_argument("Special item channels cannot be changed");
+                if (!fixedTrackName(track.role).empty() && !itemCarriesMedia(clip)) throw std::invalid_argument("Special item channels cannot be changed");
                 clip.channelMode = c.value == 0 ? std::nullopt : std::optional<int>(int(c.value)); return;
             }
         throw std::invalid_argument("Unknown clip");
@@ -1541,7 +1554,7 @@ void Engine::execute(const Command& c) {
         if (!std::isfinite(c.value) || c.value < -1 || c.value > 1) throw std::invalid_argument("Invalid fade curve");
         for (auto& song : project_.songs) for (auto& track : song.tracks) for (auto& clip : track.clips)
             if (clip.id == c.target) {
-                if (!fixedTrackName(track.role).empty() && !(clip.audioFile && clip.audioFile->path.rfind("Videos/", 0) == 0)) throw std::invalid_argument("Special items cannot have fades");
+                if (!fixedTrackName(track.role).empty() && !itemCarriesMedia(clip)) throw std::invalid_argument("Special items cannot have fades");
                 if (c.kind == CommandKind::clipFadeInCurve) clip.fadeInCurve = c.value;
                 if (c.kind == CommandKind::clipFadeInSCurve) clip.fadeInSCurve = c.value;
                 if (c.kind == CommandKind::clipFadeOutCurve) clip.fadeOutCurve = c.value;
@@ -1554,7 +1567,7 @@ void Engine::execute(const Command& c) {
         if (!std::isfinite(c.value) || c.value < 0) throw std::invalid_argument("Invalid item fade");
         for (auto& song : project_.songs) for (auto& track : song.tracks) for (auto& clip : track.clips)
             if (clip.id == c.target) {
-                if (!fixedTrackName(track.role).empty() && !(clip.audioFile && clip.audioFile->path.rfind("Videos/", 0) == 0)) throw std::invalid_argument("Special items cannot have fades");
+                if (!fixedTrackName(track.role).empty() && !itemCarriesMedia(clip)) throw std::invalid_argument("Special items cannot have fades");
                 if (clip.fadeIn.value_or(0) > 0 || clip.fadeOut.value_or(0) > 0 || c.value > 0)
                     clip.fadeControlsEnabled = true;
                 auto& fade = c.kind == CommandKind::clipFadeIn ? clip.fadeIn : clip.fadeOut;
@@ -1568,7 +1581,7 @@ void Engine::execute(const Command& c) {
         if (c.kind == CommandKind::clipGain && c.value > std::pow(10.0, AudioClip::maximumGainDecibels / 20.0)) throw std::invalid_argument("Item gain must be between silence and +30 dB");
         for (auto& song : project_.songs) for (auto& track : song.tracks) for (auto& clip : track.clips)
             if (clip.id == c.target) {
-                if (!fixedTrackName(track.role).empty() && !(clip.audioFile && clip.audioFile->path.rfind("Videos/", 0) == 0)) throw std::invalid_argument("Special item gain cannot be changed");
+                if (!fixedTrackName(track.role).empty() && !itemCarriesMedia(clip)) throw std::invalid_argument("Special item gain cannot be changed");
                 if (c.kind == CommandKind::clipNormalization) { if (c.value == 1) clip.normalizationGain.reset(); else clip.normalizationGain = c.value; }
                 else clip.gain = c.value;
                 return;

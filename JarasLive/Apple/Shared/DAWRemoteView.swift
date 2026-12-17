@@ -836,7 +836,7 @@ extension TeleprompterLyricScroll {
             }
             if [.clipGain, .clipMute].contains(command.action) {
                 guard let target = command.target, show.current?.tracks.contains(where: { track in
-                    (session?.isLocalWorkspace == true || track.kind == .standard) && track.clips.contains { $0.id == target }
+                    track.clips.contains { $0.id == target && (session?.isLocalWorkspace == true || $0.hasEditableAudio(on: track)) }
                 }) == true else { return }
             }
             switch command.action {
@@ -7534,8 +7534,9 @@ private struct RemoteNativeTimeline: View, Equatable {
             !mix.committed && mix.project == state.project && mix.song == song.id && mix.parameter == parameter && mix.items.contains(id)
                 ? mix : nil
         }
-        let ids = active?.items ?? Set(song.tracks.lazy.filter { $0.kind == .standard }
-            .flatMap(\.clips).map(\.id).filter { selected.contains($0) })
+        let ids = active?.items ?? Set(song.tracks.lazy.flatMap { track in
+            track.clips.filter { selected.contains($0.id) && $0.hasEditableAudio(on: track) }.map(\.id)
+        })
         guard !ids.isEmpty, value.isFinite else { scrolling.itemMix = nil; return }
         if finished {
             if ids.count == 1, let target = ids.first {
