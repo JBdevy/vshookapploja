@@ -979,6 +979,19 @@ public class HookKeysNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void configureModuleNoise(PluginCall call) {
+        int moduleIndex = call.getInt("moduleIndex", -1);
+        if (moduleIndex < 0 || moduleIndex >= 8) {
+            call.reject("Módulo inválido.");
+            return;
+        }
+        if (BronzeEngine.nativeConfigureModuleNoise(
+                moduleIndex, call.getBoolean("pedal", false), call.getFloat("pedalDb", -20.0f),
+                call.getBoolean("release", false), call.getFloat("releaseDb", -20.0f))) call.resolve();
+        else call.reject("O motor ainda não foi inicializado.");
+    }
+
+    @PluginMethod
     public void configureModuleModulation(PluginCall call) {
         int moduleIndex = call.getInt("moduleIndex", -1);
         if (moduleIndex < 0 || moduleIndex >= 8) {

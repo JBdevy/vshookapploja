@@ -139,11 +139,10 @@ struct BronzeTileGrid: UIViewRepresentable {
     }
 }
 
-/// Nome da categoria numa faixa cinza gelo, seguido de uma linha pontilhada até o fim da linha.
+/// Nome da categoria numa etiqueta no lado direito, com uma linha pontilhada vindo da esquerda.
 /// Rola junto com os timbres: prender no topo refaz o layout a cada quadro e dobra o custo da rolagem.
 private final class BronzeBandView: UICollectionReusableView {
     static let orange = UIColor(red: 0xf5 / 255, green: 0x82 / 255, blue: 0x1f / 255, alpha: 1)
-    // Name on a tag lying down (rounded left, pointed right), then a dotted line.
     private let chip = CAShapeLayer()
     private let label = UILabel()
     private let dots = CAShapeLayer()
@@ -170,25 +169,27 @@ private final class BronzeBandView: UICollectionReusableView {
     }
     override func layoutSubviews() {
         super.layoutSubviews()
-        let h = bounds.height, point = h / 2, radius = min(5, h / 2)
+        // Etiqueta no lado direito (ponta para a esquerda, cantos redondos à direita),
+        // com a linha pontilhada vindo da esquerda até ela.
+        let h = bounds.height, point = h / 2, radius = min(5, h / 2), maxX = bounds.maxX
         let textWidth = min(bounds.width * 0.6 - 16 - point, label.sizeThatFits(bounds.size).width)
         let width = 10 + max(0, textWidth) + 6 + point
-        label.frame = CGRect(x: 10, y: 0, width: max(0, textWidth), height: h)
+        let left = maxX - width
+        label.frame = CGRect(x: maxX - 10 - max(0, textWidth), y: 0, width: max(0, textWidth), height: h)
         let tag = UIBezierPath()
-        tag.move(to: CGPoint(x: radius, y: 0))
-        tag.addLine(to: CGPoint(x: width - point, y: 0))
-        tag.addLine(to: CGPoint(x: width, y: h / 2))
-        tag.addLine(to: CGPoint(x: width - point, y: h))
-        tag.addLine(to: CGPoint(x: radius, y: h))
-        tag.addArc(withCenter: CGPoint(x: radius, y: h - radius), radius: radius, startAngle: .pi / 2, endAngle: .pi, clockwise: true)
-        tag.addLine(to: CGPoint(x: 0, y: radius))
-        tag.addArc(withCenter: CGPoint(x: radius, y: radius), radius: radius, startAngle: .pi, endAngle: .pi * 1.5, clockwise: true)
+        tag.move(to: CGPoint(x: left + point, y: 0))
+        tag.addLine(to: CGPoint(x: maxX - radius, y: 0))
+        tag.addArc(withCenter: CGPoint(x: maxX - radius, y: radius), radius: radius, startAngle: -.pi / 2, endAngle: 0, clockwise: true)
+        tag.addLine(to: CGPoint(x: maxX, y: h - radius))
+        tag.addArc(withCenter: CGPoint(x: maxX - radius, y: h - radius), radius: radius, startAngle: 0, endAngle: .pi / 2, clockwise: true)
+        tag.addLine(to: CGPoint(x: left + point, y: h))
+        tag.addLine(to: CGPoint(x: left, y: h / 2))
         tag.close()
         chip.frame = bounds
         chip.path = tag.cgPath
         let path = UIBezierPath()
-        path.move(to: CGPoint(x: width + 8, y: bounds.midY))
-        path.addLine(to: CGPoint(x: bounds.maxX - 1, y: bounds.midY))
+        path.move(to: CGPoint(x: bounds.minX + 1, y: bounds.midY))
+        path.addLine(to: CGPoint(x: left - 8, y: bounds.midY))
         dots.frame = bounds
         dots.path = path.cgPath
     }

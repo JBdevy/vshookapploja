@@ -105,8 +105,9 @@ enum BronzeTheme {
 
 /// Fills the screen behind safe areas and rounded device corners without a frame.
 struct BronzeScreenBackground: View {
+    var color = BronzeTheme.surface
     var body: some View {
-        BronzeTheme.surface.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+        color.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -962,6 +963,85 @@ struct BronzeEQGraphInput: UIViewRepresentable {
             let delta = sender.translation(in: self).y
             sender.setTranslation(.zero, in: self)
             if delta != 0 { graph?.quality(band, -delta) }
+        }
+    }
+}
+
+// MARK: - Cores escolhidas no Config (Background e Fader)
+
+/// Cor do fundo da interface e da alça dos faders, escolhidas em Config.
+@MainActor
+final class BronzeAppearance: ObservableObject {
+    static let shared = BronzeAppearance()
+    static let defaultBackground: UInt32 = 0x0A0C11
+    static let defaultFader: UInt32 = 0xC6C6C6
+    static let backgroundChoices: [UInt32] = [0x0A0C11, 0x000000, 0x1B2233, 0x2A1430, 0x1E3328,
+                                              0x3A3F4A, 0x5A606B, 0x8E939C, 0xB4B8BF, 0xD9DCE1]
+    static let faderChoices: [UInt32] = [0xC6C6C6, 0xFFFFFF, 0x8E939C, 0x3A3A3B, 0x111111,
+                                         0xFFBA45, 0xFF6A00, 0x23B26D, 0x3B6FE0, 0xF0544C]
+
+    @Published var background: UInt32 { didSet { UserDefaults.standard.set(Int(background), forKey: "bronze.appearance.background") } }
+    @Published var fader: UInt32 { didSet { UserDefaults.standard.set(Int(fader), forKey: "bronze.appearance.fader") } }
+
+    private init() {
+        let defaults = UserDefaults.standard
+        background = defaults.object(forKey: "bronze.appearance.background") == nil ? Self.defaultBackground
+            : UInt32(truncatingIfNeeded: defaults.integer(forKey: "bronze.appearance.background"))
+        fader = defaults.object(forKey: "bronze.appearance.fader") == nil ? Self.defaultFader
+            : UInt32(truncatingIfNeeded: defaults.integer(forKey: "bronze.appearance.fader"))
+    }
+
+    /// Mistura a cor com branco (amount > 0) ou preto (amount < 0).
+    static func shade(_ hex: UInt32, _ amount: Double) -> Color {
+        let target: Double = amount > 0 ? 255 : 0, t = abs(amount)
+        func mix(_ shift: UInt32) -> Double { let c = Double((hex >> shift) & 0xFF); return (c + (target - c) * t) / 255 }
+        return Color(red: mix(16), green: mix(8), blue: mix(0))
+    }
+}
+
+extension Color {
+    /// Cor como 0xRRGGBB (para guardar a escolha do seletor livre).
+    var bronzeHex: UInt32 {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
+        func byte(_ v: CGFloat) -> UInt32 { UInt32(max(0, min(255, (v * 255).rounded()))) }
+        return byte(r) << 16 | byte(g) << 8 | byte(b)
+    }
+}
+
+/// Fundo da tela do player com a cor escolhida em Config › Background.
+struct BronzeAppearanceBackground: View {
+    @ObservedObject private var appearance = BronzeAppearance.shared
+    var body: some View { BronzeScreenBackground(color: Color(bronzeHex: appearance.background)) }
+}
+
+/// Modal de Config para escolher uma cor: cores prontas, seletor livre e Padrão.
+struct BronzeColorChoiceDialog: View {
+    let title: String
+    let detail: String
+    let choices: [UInt32]
+    let defaultHex: UInt32
+    @Binding var hex: UInt32
+
+    var body: some View {
+        BronzeNativeModal(title: title) {
+            VStack(spacing: 14) {
+                Text(detail).font(.bronzeUI(13)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 5), spacing: 10) {
+                    ForEach(choices, id: \.self) { choice in
+                        Button { hex = choice } label: {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(bronzeHex: choice)).frame(height: 54)
+                                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(hex == choice ? Color.white : Color.white.opacity(0.22), lineWidth: hex == choice ? 3 : 1))
+                        }.buttonStyle(.plain).accessibilityLabel(String(format: "Cor #%06X", choice))
+                    }
+                }
+                HStack(spacing: 10) {
+                    ColorPicker("Outra cor", selection: Binding(get: { Color(bronzeHex: hex) }, set: { hex = $0.bronzeHex }), supportsOpacity: false)
+                        .font(.bronzeUI(14)).foregroundStyle(Color.bronzeLight)
+                    Button("Padrão") { hex = defaultHex }.buttonStyle(BronzeDeckButtonStyle(palette: .grey)).frame(width: 110, height: 40)
+                }
+            }.frame(maxWidth: 640)
         }
     }
 }

@@ -280,7 +280,7 @@ test('all eight modules inherit the same darker Synth gray theme', () => {
 });
 
 test('vertical volume faders share the CatLive Dark grip and amber position mark', () => {
-  assert.match(css, /background: linear-gradient\(#e4e4e4, #c6c6c6, #b2b2b2\)/);
+  assert.match(css, /background: linear-gradient\(color-mix\(in srgb, var\(--fader-handle-color, #c6c6c6\) 70%, #fff\)/);
   assert.match(css, /\.output-fader-handle::before\s*\{[^}]*height: 3px;[^}]*background: #ff6a00;/s);
   assert.match(css, /--module-fader-handle-height: min\(40px, 42%\)/);
 });

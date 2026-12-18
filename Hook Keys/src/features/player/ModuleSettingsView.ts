@@ -414,7 +414,7 @@ export function createModuleSettingsPageMarkup(
   if (page === 'trance-gate') return createTranceGateMarkup(settings.tranceGate, bpm);
   const organ = processorReplacement === 'organ';
   // Módulos 1-4: 5 em cima (Attack, Release, Hold, Decay, Sustain) e 5 em
-  // baixo (Tuner, Low Cut, Cutoff, Limite Velocity, Gain).
+  // baixo (Tuner, Low Cut + Cutoff num cartão largo, Limite Velocity, Gain).
   if (pitchControls && !organ) {
     return `
     <div class="module-envelope-grid module-envelope-grid--pitch" aria-label="Envelope do timbre">
@@ -429,8 +429,10 @@ export function createModuleSettingsPageMarkup(
       )).join('')}
       ${createSustainControl(settings)}
       ${createModuleTuningCardMarkup(settings)}
-      ${createModuleLowCutCardMarkup(settings)}
-      ${createCutoffControl(readModuleCutoffFrequency(settings.cutoffHz), readFilterVelocityEnabled(settings), settings)}
+      <div class="module-envelope-pair" data-module-cutoff-pair>
+        ${createModuleLowCutCardMarkup(settings)}
+        ${createCutoffControl(readModuleCutoffFrequency(settings.cutoffHz), readFilterVelocityEnabled(settings), settings)}
+      </div>
       ${createVelocityLimitCardMarkup(settings)}
       ${createModuleGainCardMarkup(settings)}
     </div>

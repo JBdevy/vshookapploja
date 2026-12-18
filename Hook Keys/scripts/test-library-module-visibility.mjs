@@ -219,7 +219,7 @@ test('a biblioteca instalada mostra todos os timbres desde a primeira abertura o
 test('a biblioteca Premium inclui os novos SF2 nos caminhos do R2', () => {
   const data = JSON.parse(readFileSync(new URL('../assets/InstrumentCatalog.json', import.meta.url), 'utf8'));
   const premium = new catalog.SoundCatalog(data).getCategory('category-20');
-  assert.equal(premium.sounds.length, 15);
+  assert.equal(premium.sounds.length, 18);
   for (const sound of premium.sounds) {
     assert.equal(new Date(sound.publishedAt).toISOString(), sound.publishedAt);
     assert.equal(decodeURIComponent(new URL(sound.sf2ObjectKey).pathname), `/20-Premium/${sound.section}/${sound.name}.sf2`);

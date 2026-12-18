@@ -34,6 +34,9 @@ struct BronzeNativeSettingsView: View {
     @State private var currentAudioName = "Saída do sistema"
     @State private var activeOutputName = ""
     @AppStorage("bronze.seamless") private var seamless = false
+    @ObservedObject private var appearance = BronzeAppearance.shared
+    @State private var showingBackgroundColor = false
+    @State private var showingFaderColor = false
     @AppStorage("bronze.audioBuffer") private var buffer = 256
     @AppStorage("bronze.sampleRate") private var sampleRate = 48000
     private var session: AVAudioSession { .sharedInstance() }
@@ -79,6 +82,22 @@ struct BronzeNativeSettingsView: View {
                             .disabled(account.libraryUnlocked)
                             .accessibilityIdentifier("bronze.settings.libraryUnlock")
                             .sheet(isPresented: $showingLibraryUnlock) { BronzeLibraryUnlockView(account: account) }
+                        }
+                        HStack(spacing: 8) {
+                            navigationCard("Background", detail: "Cor do fundo da interface", height: cardHeight) { showingBackgroundColor = true }
+                                .accessibilityIdentifier("bronze.settings.background")
+                                .fullScreenCover(isPresented: $showingBackgroundColor) {
+                                    Group { BronzeColorChoiceDialog(title: "Background", detail: "Cor do fundo da interface, atrás dos módulos.",
+                                        choices: BronzeAppearance.backgroundChoices, defaultHex: BronzeAppearance.defaultBackground,
+                                        hex: $appearance.background) }.bronzePhoneMargins()
+                                }
+                            navigationCard("Fader", detail: "Cor da alça dos faders de volume", height: cardHeight) { showingFaderColor = true }
+                                .accessibilityIdentifier("bronze.settings.fader")
+                                .fullScreenCover(isPresented: $showingFaderColor) {
+                                    Group { BronzeColorChoiceDialog(title: "Fader", detail: "Cor da alça dos faders de volume dos módulos.",
+                                        choices: BronzeAppearance.faderChoices, defaultHex: BronzeAppearance.defaultFader,
+                                        hex: $appearance.fader) }.bronzePhoneMargins()
+                                }
                         }
                         BronzeBackupControls(model: model, account: account, height: controlHeight)
                     }.frame(maxWidth: 1000)

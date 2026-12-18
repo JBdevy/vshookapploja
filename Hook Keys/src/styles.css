@@ -16816,9 +16816,10 @@ html[data-runtime="native"] :is(.player-screen, .player-modal, .knob-focus) butt
 
 .player-screen .player-module__fader-handle,
 .output-fader-handle {
-  border: 0.8px solid #6b6b6b;
+  /* Cor escolhida em Config › Fader (padrão cinza claro #c6c6c6). */
+  border: 0.8px solid color-mix(in srgb, var(--fader-handle-color, #c6c6c6) 55%, #000);
   border-radius: 5px;
-  background: linear-gradient(#e4e4e4, #c6c6c6, #b2b2b2);
+  background: linear-gradient(color-mix(in srgb, var(--fader-handle-color, #c6c6c6) 70%, #fff), var(--fader-handle-color, #c6c6c6), color-mix(in srgb, var(--fader-handle-color, #c6c6c6) 90%, #000));
   box-shadow: none;
 }
 
@@ -17397,8 +17398,9 @@ html[data-runtime="native"] .player-screen .player-header .player-tempo-stepper 
   padding-inline: 0;
 }
 @media (max-height: 620px), (max-width: 760px) {
+  /* Celular: a barra da música cede espaço para OCT e TRS globais ficarem maiores. */
   html[data-runtime="native"] .player-screen--tablet .player-primary > .player-top-transport {
-    --pitch-button-width: 35px;
+    --pitch-button-width: 60px;
   }
   html[data-runtime="native"] .player-screen .player-header {
     --bus-dial: 24px;
@@ -17662,9 +17664,10 @@ html[data-runtime="native"] .player-screen .player-header .player-tempo-stepper 
   content-visibility: auto;
   contain-intrinsic-size: auto calc(var(--section-rows, 1) * 52px + 34px);
 }
-/* Nome numa faixa cinza gelo e, depois dele, uma linha pontilhada. */
+/* Linha pontilhada à esquerda e o nome numa etiqueta no lado direito. */
 .sound-browser .fixed-sound-band {
   display: flex;
+  flex-direction: row-reverse;
   align-items: center;
   gap: 8px;
   margin: 0;
@@ -17673,13 +17676,14 @@ html[data-runtime="native"] .player-screen .player-header .player-tempo-stepper 
 .sound-browser .fixed-sound-band span {
   flex: 0 1 auto;
   max-width: 60%;
-  padding: 5px 20px 5px 10px;
+  padding: 5px 10px 5px 20px;
   overflow: hidden;
   color: #000;
-  border-radius: 5px 0 0 5px;
+  text-align: right;
+  border-radius: 0 5px 5px 0;
   background: #f5821f;
-  /* Tag lying down: rounded left side, pointed right end. */
-  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 0 100%);
+  /* Etiqueta deitada: ponta à esquerda, lado direito arredondado. */
+  clip-path: polygon(12px 0, 100% 0, 100% 100%, 12px 100%, 0 50%);
   font-size: clamp(11px, 1.2vw, 15px);
   line-height: 1.2;
   text-overflow: ellipsis;
@@ -17694,13 +17698,221 @@ html[data-runtime="native"] .player-screen .player-header .player-tempo-stepper 
 /* Envelope dos módulos 1-4: 5 cards em cima e 5 embaixo (Tuner, Low Cut,
    Cutoff, Limite Velocity e Gain). */
 .module-envelope-grid.module-envelope-grid--pitch {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  /* !important: a regra geral do envelope (4 colunas) também usa !important. */
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
   grid-template-rows: repeat(2, minmax(0, 1fr));
 }
 .module-envelope-grid--pitch > .module-envelope-control:nth-child(-n + 5) {
   border-color: rgba(73, 201, 255, 0.72);
 }
+/* Low Cut e Cutoff num cartão só, com a largura de dois. */
+.module-envelope-grid--pitch > .module-envelope-pair {
+  display: grid;
+  grid-column: span 2;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid rgba(73, 201, 255, 0.72);
+  border-radius: 4px;
+}
+.module-envelope-grid--pitch > .module-envelope-pair > .module-envelope-control {
+  border: 0 !important;
+  border-radius: 0;
+}
 .module-tuning-card { border-color: #f5c542; }
 .module-tuning-card .module-envelope-knob { --knob-accent: #f5c542; }
 .module-low-cut-card { border-color: #49c9ff; }
 .module-low-cut-card .module-envelope-knob { --knob-accent: #49c9ff; }
+
+/* ===== Visual novo: igual ao iPad/Mac (BronzeTheme.modern) ===== */
+html[data-runtime="native"] {
+  --interface-background: #0a0c11;
+  --player-panel-background: #131722;
+  --music-background: #2a1430;
+  --player-button-radius: 9px;
+}
+/* Fundo atrás dos cartões: cor de Config › Background (padrão grafite). */
+html[data-runtime="native"] .player-screen { background: var(--player-backdrop, #0a0c11) !important; }
+html[data-runtime="native"] .player-screen .player-modules-row { background: transparent; }
+html[data-runtime="native"] .player-screen .player-module,
+html[data-runtime="native"] .player-primary > :is(.player-top-transport, .player-header) {
+  border: 1px solid #262c3b;
+  border-radius: 10px;
+}
+html[data-runtime="native"] :is(.player-screen, .player-modal) {
+  --gold-bright: #f6b467;
+  --gold-deep: #b8642a;
+}
+/* Botões: degradê vertical sobre base grafite, contorno suave e sem sombra. */
+html[data-runtime="native"] :where(.player-screen, .player-modal) button:not(:where(.player-preset-button, .performance-keyboard__key, .performance-pad, .pad-bank-button)) {
+  background-color: #151924;
+  background-image: linear-gradient(180deg, var(--button-color-a), var(--button-color-b));
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .10);
+  text-shadow: none;
+}
+/* Mesmo laranja da roda Mod quando sobe: Settings, Pads - Efects, BPM e Config. */
+html[data-runtime="native"] .player-screen :is(.player-module__settings-button, .player-navigation__pads-button, .player-tempo-button, .player-navigation__settings-button) {
+  --button-color-a: #ffad45 !important;
+  --button-color-b: #e95b08 !important;
+  --button-border: #ffc477 !important;
+  border: 1px solid #ffc477 !important;
+  border-radius: 7px !important;
+  background-color: #202020 !important;
+  background-image: linear-gradient(135deg, #ffad45, #e95b08) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06) !important;
+  color: #000 !important;
+}
+html[data-runtime="native"] .player-screen .player-navigation__settings-button svg { fill: #000; stroke: #000; }
+
+/* Config › Background e Config › Fader */
+.appearance-panel { display: grid; gap: 14px; padding: 6px 0; }
+.appearance-panel__detail { margin: 0; color: var(--muted); font-size: 13px; }
+.appearance-panel__grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.player-modal button.appearance-swatch {
+  height: 54px;
+  border: 1px solid rgba(255, 255, 255, .22) !important;
+  border-radius: 9px !important;
+  background: var(--swatch) !important;
+  box-shadow: none !important;
+}
+.player-modal button.appearance-swatch.is-selected { border: 3px solid #fff !important; }
+.appearance-panel__actions { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.appearance-panel__custom { display: flex; gap: 10px; align-items: center; color: #fff9f4; font-weight: 800; }
+.appearance-panel__custom input { width: 54px; height: 40px; padding: 0; border: 0; background: none; }
+.player-modal button.appearance-panel__reset {
+  --button-color-a: #2b3346;
+  --button-color-b: #181d29;
+  --button-border: #4a5570;
+  min-width: 110px;
+  height: 40px;
+  color: #fff !important;
+}
+
+/* Igual ao iPad/Mac: A-1, C7 e OCT em grafite, timbre no verde clássico e sem linha entre módulos. */
+html[data-runtime="native"] .player-screen .player-module__action-button:not(.is-octave-active):not(.is-selected):not(.player-module__filter-button) {
+  --button-color-a: #1d2230 !important;
+  --button-color-b: #10131b !important;
+  --button-border: #343c50 !important;
+  border-color: rgb(52 60 80 / 45%) !important;
+}
+html[data-runtime="native"] .player-screen .player-module__sound-button {
+  border: 1px solid #459a6b !important;
+  border-radius: 7px !important;
+  background-color: #202020 !important;
+  background-image: linear-gradient(135deg, #18874e, #064526) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06) !important;
+}
+html[data-runtime="native"] .player-screen .player-module-divider { background: transparent; }
+
+/* Presets sem contorno, como no iPhone; só o preset ativo tem a marca. */
+html[data-runtime="native"] .player-screen .player-presets .player-preset-button:not(.is-selected) {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+/* Botões pequenos do módulo (ON, faixa, Oct/Trs, HLD/MOD) e o campo do dB:
+   cantos menos redondos, igual ao iPad/Mac. */
+html[data-runtime="native"] .player-screen .player-module :is(.player-module__action-button, .player-module__power-button, .player-module__fader-output) {
+  border-radius: 4px !important;
+}
+
+/* Teclado próprio do Android: aparência do teclado escuro do iPhone, só letras
+   e números. Os modais encolhem para cima dele; a interface por trás não muda. */
+html[data-custom-keyboard="open"] .player-modal {
+  height: calc(var(--app-viewport-height) - var(--custom-keyboard-height, 0px)) !important;
+  bottom: auto !important;
+}
+.bronze-keyboard {
+  --kb-key-height: clamp(30px, 8.2vh, 48px);
+  --kb-gap: clamp(5px, 0.9vh, 7px);
+  position: fixed;
+  z-index: 10000;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  gap: var(--kb-gap);
+  padding: var(--kb-gap) max(4px, env(safe-area-inset-right)) max(var(--kb-gap), env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
+  background: rgb(43 43 43 / 97%);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.bronze-keyboard[hidden] { display: none; }
+.bronze-keyboard__row {
+  display: flex;
+  gap: var(--kb-gap);
+  width: min(100%, 980px);
+  margin: 0 auto;
+}
+.bronze-keyboard .bronze-keyboard__key {
+  flex: 1 1 0;
+  min-width: 0;
+  height: var(--kb-key-height);
+  padding: 0;
+  color: #fff;
+  border: 0 !important;
+  border-radius: clamp(5px, 0.9vh, 7px) !important;
+  background: #6b6b6b !important;
+  background-image: none !important;
+  box-shadow: 0 1px 0 rgb(0 0 0 / 35%) !important;
+  font: 400 clamp(17px, 4.6vh, 24px)/1 -apple-system, system-ui, sans-serif !important;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.bronze-keyboard .bronze-keyboard__key--special { background: #464646 !important; }
+.bronze-keyboard .bronze-keyboard__key--space { flex-grow: 3; font-size: clamp(13px, 3.4vh, 18px) !important; }
+.bronze-keyboard .bronze-keyboard__key--done { flex-grow: 2; font-size: clamp(13px, 3.4vh, 18px) !important; }
+.bronze-keyboard .bronze-keyboard__key.is-pressed { background: #464646 !important; }
+.bronze-keyboard .bronze-keyboard__key--special.is-pressed { background: #6b6b6b !important; }
+.bronze-keyboard .bronze-keyboard__key.is-active { color: #000; background: #fff !important; }
+.bronze-keyboard .bronze-keyboard__key svg {
+  width: 46%;
+  max-width: 24px;
+  height: 60%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.bronze-keyboard .bronze-keyboard__key.is-active svg { fill: currentColor; }
+
+/* Android (igual ao iPhone, iPad e Mac): no cartão Low Cut + Cutoff, o knob do
+   Cutoff fica à esquerda e o botão Envelope vai para o lado, só com a largura
+   do nome. */
+  html[data-platform="android"] .module-envelope-pair > .module-cutoff-control {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    column-gap: 4px;
+    justify-items: center;
+    padding-right: 5px;
+  }
+  html[data-platform="android"] .module-envelope-pair > .module-cutoff-control > button {
+    grid-column: 2;
+    grid-row: 1 / -1;
+    align-self: center;
+    width: auto;
+    min-height: 22px;
+    padding: 3px 7px;
+    font-size: clamp(9px, .95vw, 12px);
+    white-space: nowrap;
+  }
+  html[data-platform="android"] .module-envelope-pair > .module-cutoff-control > h3 { grid-column: 1; grid-row: 1; }
+  html[data-platform="android"] .module-envelope-pair > .module-cutoff-control > :not(button):not(h3):not(output) { grid-column: 1; grid-row: 2; }
+  html[data-platform="android"] .module-envelope-pair > .module-cutoff-control > output { grid-column: 1; grid-row: 3; }
+
+/* Tablet Android (igual ao iPad e ao Mac): tem espaço, o Envelope fica mais largo. */
+@media (min-height: 521px) {
+  html[data-platform="android"] .module-envelope-pair > .module-cutoff-control {
+    column-gap: 8px;
+    padding-right: 8px;
+  }
+  html[data-platform="android"] .module-envelope-pair > .module-cutoff-control > button {
+    width: clamp(70px, 40%, 160px);
+    min-height: 30px;
+  }
+}

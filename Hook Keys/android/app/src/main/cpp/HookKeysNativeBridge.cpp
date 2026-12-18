@@ -630,6 +630,11 @@ public:
     return runtime != nullptr && runtime->setModulePitch(moduleIndex, tuning, transpose, lowCutHz);
   }
 
+  bool configureModuleNoise(std::size_t moduleIndex, bool pedal, float pedalDb, bool release, float releaseDb) noexcept {
+    auto* runtime = activeRuntime_.load(std::memory_order_acquire);
+    return runtime != nullptr && runtime->setModuleNoise(moduleIndex, pedal, pedalDb, release, releaseDb);
+  }
+
   bool configureVelocityLimits(std::size_t moduleIndex, std::uint8_t ignoreAbove, std::uint8_t ceiling,
       std::uint8_t oscillator1Limit, std::uint8_t oscillator2Limit, std::uint8_t oscillator3Limit) noexcept {
     auto* runtime = activeRuntime_.load(std::memory_order_acquire);
@@ -1350,6 +1355,14 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModulePitch(
   if (moduleIndex < 0) return JNI_FALSE;
   return gEngine.configureModulePitch(static_cast<std::size_t>(moduleIndex), tuning,
              static_cast<int>(transpose), lowCutHz) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModuleNoise(
+    JNIEnv*, jclass, jint moduleIndex, jboolean pedal, jfloat pedalDb, jboolean release, jfloat releaseDb) {
+  if (moduleIndex < 0) return JNI_FALSE;
+  return gEngine.configureModuleNoise(static_cast<std::size_t>(moduleIndex), pedal == JNI_TRUE, pedalDb,
+             release == JNI_TRUE, releaseDb) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

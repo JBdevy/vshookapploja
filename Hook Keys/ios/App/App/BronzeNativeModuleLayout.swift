@@ -253,25 +253,32 @@ struct BronzeModuleEnvelopeGrid: View {
                 let width = max(1, (row.size.width - (columns - 1) * 2) / columns)
                 HStack(spacing: 2) {
                     if pianoRow {
-                        // Tuner (desafina -12...+12 st) e Low Cut à esquerda do Cutoff.
+                        // Tuner (desafina -12...+12 st); o Low Cut divide um cartão largo com o Cutoff.
                         BronzeParameterCard(title: "Tuner", text: BronzeModulePerformance.tuningText(config.tuningValue), value: Binding(
                             get: { (config.tuningValue + 12) / 24 },
                             set: { n in var v = config; v.setTuning(n * 24 - 12); model.setPerformance(v, moduleIndex: index) }),
                             tint: .yellow, border: .yellow, definition: BronzeModulePerformance.tuningDefinition, step: 1.0 / 2400)
                             .frame(width: width).accessibilityIdentifier("bronze.module.\(index).tuner")
-                        BronzeParameterCard(title: "Low Cut", text: BronzeModulePerformance.lowCutText(config.lowCut), value: Binding(
-                            get: { BronzeModulePerformance.lowCutDefinition.normalized(config.lowCut) },
-                            set: { n in var v = config; v.setLowCut(BronzeModulePerformance.lowCutDefinition.value(n)); model.setPerformance(v, moduleIndex: index) }),
-                            tint: .cyan, border: .cyan, definition: BronzeModulePerformance.lowCutDefinition)
-                            .frame(width: width).accessibilityIdentifier("bronze.module.\(index).lowCut")
                     } else if index != 7 { envelope(.sustain, color: .cyan).frame(width: width) }
                     if index == 6 {
                         BronzeModuleModulationCard(model: model, index: index).frame(width: width * 2 + 2)
                     } else {
-                        BronzeParameterCard(title: "Cutoff", text: BronzeToneParameter.cutoff.definition.text(model.moduleTones[index][.cutoff]), value: Binding(
-                            get: { BronzeToneParameter.cutoff.definition.normalized(model.moduleTones[index][.cutoff]) },
-                            set: { n in var t = model.moduleTones[index]; t[.cutoff] = BronzeToneParameter.cutoff.definition.value(n); model.setTone(t, moduleIndex: index) }),
-                            tint: .cyan, border: .cyan, topAction: index == 7 ? nil : "Envelope", action: openFilter, definition: BronzeToneParameter.cutoff.definition).frame(width: width).modifier(BronzeConfigLearn(model: model, target: "tone:\(index):\(BronzeToneParameter.cutoff.index)"))
+                        if pianoRow {
+                            // Low Cut e Cutoff num cartão só, com a largura de dois.
+                            HStack(spacing: 0) {
+                                BronzeParameterCard(title: "Low Cut", text: BronzeModulePerformance.lowCutText(config.lowCut), value: Binding(
+                                    get: { BronzeModulePerformance.lowCutDefinition.normalized(config.lowCut) },
+                                    set: { n in var v = config; v.setLowCut(BronzeModulePerformance.lowCutDefinition.value(n)); model.setPerformance(v, moduleIndex: index) }),
+                                    tint: .cyan, definition: BronzeModulePerformance.lowCutDefinition)
+                                    .accessibilityIdentifier("bronze.module.\(index).lowCut")
+                                cutoffCard(border: .clear)
+                            }
+                            .frame(width: width * 2 + 2)
+                            .background(BronzeTheme.configurationField).clipShape(RoundedRectangle(cornerRadius: 4))
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.cyan.opacity(0.6), lineWidth: 1).allowsHitTesting(false))
+                        } else {
+                            cutoffCard(border: .cyan).frame(width: width)
+                        }
                         BronzeParameterCard(title: "Limite Velocity", text: "\(model.modulePerformance[index].velocityIgnoreAbove)", value: Binding(
                             get: { Double(model.modulePerformance[index].velocityIgnoreAbove) / 127 },
                             set: { n in var v = model.modulePerformance[index]; v.velocityIgnoreAbove = Int((n * 127).rounded()); model.setPerformance(v, moduleIndex: index) }), tint: .purple, border: .purple, step: 1.0 / 127).frame(width: width).modifier(BronzeConfigLearn(model: model, target: "performance:\(index):velocity"))
@@ -286,6 +293,14 @@ struct BronzeModuleEnvelopeGrid: View {
     }
     private func envelope(_ parameter: BronzeNativeAppModel.EnvelopeParameter, color: Color) -> some View {
         BronzeEnvelopeControl(model: model, index: index, parameter: parameter, color: color)
+    }
+    private func cutoffCard(border: Color) -> some View {
+        BronzeParameterCard(title: "Cutoff", text: BronzeToneParameter.cutoff.definition.text(model.moduleTones[index][.cutoff]), value: Binding(
+            get: { BronzeToneParameter.cutoff.definition.normalized(model.moduleTones[index][.cutoff]) },
+            set: { n in var t = model.moduleTones[index]; t[.cutoff] = BronzeToneParameter.cutoff.definition.value(n); model.setTone(t, moduleIndex: index) }),
+            tint: .cyan, border: border, topAction: index == 7 ? nil : "Envelope", action: openFilter, definition: BronzeToneParameter.cutoff.definition,
+            sideAction: true)
+            .modifier(BronzeConfigLearn(model: model, target: "tone:\(index):\(BronzeToneParameter.cutoff.index)"))
     }
     private var pianoRow: Bool { BronzePlayerLayout.isNormal(index) }
     private var config: BronzeModulePerformance { model.modulePerformance[index] }
@@ -550,7 +565,38 @@ struct BronzeParameterCard: View {
     var step = 0.01
     var expanded = false
     var knobToggle: BronzeKnobToggle? = nil
+    /// O botão do topo vai para o lado, estreito, e o knob fica à esquerda (Cutoff).
+    var sideAction = false
     var body: some View {
+        if sideAction, let topAction, let action {
+            sideLayout(topAction, action: action)
+        } else {
+            stackedLayout
+        }
+    }
+
+    private func sideLayout(_ topAction: String, action: @escaping () -> Void) -> some View {
+        // Celular: botão só com a largura do nome. Mac e iPad têm espaço: ~40% do cartão.
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        return GeometryReader { g in
+            HStack(spacing: phone ? 4 : 8) {
+                BronzeParameterCard(title: title, text: text, value: $value, tint: tint, definition: definition, step: step, knobToggle: knobToggle)
+                Button(topAction, action: action)
+                    .buttonStyle(BronzeDeckButtonStyle(palette: topSelected.map { $0 ? .purple : .grey } ?? .cyan,
+                                                       selected: topSelected ?? false, size: phone ? 9 : (BronzePlayerLayout.runsOnMac ? 14 : 12)))
+                    .fixedSize(horizontal: phone, vertical: false)
+                    .frame(width: phone ? nil : max(70, g.size.width * 0.4), height: phone ? 24 : min(40, max(28, g.size.height * 0.26)))
+                    .accessibilityAddTraits(topSelected == true ? .isSelected : [])
+            }
+            .padding(.trailing, phone ? 5 : 8)
+            .frame(width: g.size.width, height: g.size.height)
+        }
+        .background(BronzeTheme.configurationField)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .overlay(RoundedRectangle(cornerRadius: 4).stroke(border.opacity(0.6), lineWidth: 1))
+    }
+
+    private var stackedLayout: some View {
         GeometryReader { g in
             let small = g.size.height < 120
             let labelSize: CGFloat = expanded ? min(22, max(10, g.size.width / 8), max(10, g.size.height / 9)) : (small ? 9 : 12)

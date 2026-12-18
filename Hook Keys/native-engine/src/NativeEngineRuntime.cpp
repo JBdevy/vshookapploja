@@ -693,6 +693,22 @@ bool NativeEngineRuntime::setModuleGainLimiter(std::size_t moduleIndex, bool ena
   return true;
 }
 
+bool NativeEngineRuntime::setModuleNoise(std::size_t moduleIndex, bool pedalNoise, float pedalNoiseDb,
+    bool releaseNoise, float releaseNoiseDb) noexcept {
+  if (moduleIndex >= kModuleCount || !std::isfinite(pedalNoiseDb) || !std::isfinite(releaseNoiseDb)) return false;
+  std::scoped_lock lock(configMutex_);
+  auto next = controlLayer_->configs[moduleIndex];
+  // Organ e Synth não têm pedal; o Release Noise é só dos quatro primeiros módulos.
+  next.pedalNoise = pedalNoise && isSampleModule(moduleIndex);
+  next.pedalNoiseDb = std::clamp(pedalNoiseDb, -40.0f, 12.0f);
+  next.releaseNoise = releaseNoise && moduleIndex < 4;
+  next.releaseNoiseDb = std::clamp(releaseNoiseDb, -40.0f, 12.0f);
+  next.normalize();
+  if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, next)) return false;
+  controlLayer_->configs[moduleIndex] = next;
+  return true;
+}
+
 bool NativeEngineRuntime::setModulePitch(std::size_t moduleIndex, float tuningSemitones, int transposeSemitones,
     float lowCutHz) noexcept {
   if (moduleIndex >= kModuleCount || !std::isfinite(tuningSemitones) || !std::isfinite(lowCutHz)) return false;

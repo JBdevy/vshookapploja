@@ -135,6 +135,9 @@ public final class BronzeEngine {
     public static native boolean nativeConfigureModulePitch(
         int moduleIndex, float tuning, int transpose, float lowCutHz
     );
+    public static native boolean nativeConfigureModuleNoise(
+        int moduleIndex, boolean pedal, float pedalDb, boolean release, float releaseDb
+    );
     public static native boolean nativeConfigureModuleModulation(
         int moduleIndex, int mode, float rateHz, float intensity
     );

@@ -130,6 +130,15 @@ export interface NativeModulePitchConfig {
   lowCutHz: number;
 }
 
+/** Pedal Noise (ao pisar no sustain) e Release Noise (a cada note off), em dB. */
+export interface NativeModuleNoiseConfig {
+  moduleIndex: number;
+  pedal: boolean;
+  pedalDb: number;
+  release: boolean;
+  releaseDb: number;
+}
+
 export interface NativeModuleEnvelopeConfig {
   moduleIndex: number;
   attackMs: number;
@@ -312,6 +321,7 @@ interface HookKeysNativePlugin {
   configureTranceGate(options: NativeTranceGateConfig): Promise<void>;
   configureModuleEnvelope(options: NativeModuleEnvelopeConfig): Promise<void>;
   configureModulePitch(options: NativeModulePitchConfig): Promise<void>;
+  configureModuleNoise(options: NativeModuleNoiseConfig): Promise<void>;
   configureModuleModulation(options: NativeModuleModulationConfig): Promise<void>;
   configureGlide(options: NativeGlideConfig): Promise<void>;
   configureVelocityLimits(options: NativeVelocityLimitsConfig): Promise<void>;
@@ -397,6 +407,7 @@ class HookKeysNativeBridge {
   private readonly moduleEffectsKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
   private readonly moduleEnvelopeKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
   private readonly modulePitchKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
+  private readonly moduleNoiseKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
   private readonly moduleModulationKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
   private readonly glideKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
   private readonly velocityLimitKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
@@ -783,6 +794,14 @@ class HookKeysNativeBridge {
     if (this.modulePitchKeys[config.moduleIndex] === key) return;
     await this.call('configure_module_pitch', { config }, () => plugin.configureModulePitch(config));
     this.modulePitchKeys[config.moduleIndex] = key;
+  }
+
+  async configureModuleNoise(config: NativeModuleNoiseConfig): Promise<void> {
+    if (!await this.initialize()) return;
+    const key = JSON.stringify(config);
+    if (this.moduleNoiseKeys[config.moduleIndex] === key) return;
+    await this.call('configure_module_noise', { config }, () => plugin.configureModuleNoise(config));
+    this.moduleNoiseKeys[config.moduleIndex] = key;
   }
 
   async configureVelocityLimits(config: NativeVelocityLimitsConfig): Promise<void> {
@@ -1196,6 +1215,7 @@ class HookKeysNativeBridge {
     this.moduleEffectsKeys.fill(null);
     this.moduleEnvelopeKeys.fill(null);
     this.modulePitchKeys.fill(null);
+    this.moduleNoiseKeys.fill(null);
     this.moduleModulationKeys.fill(null);
     this.glideKeys.fill(null);
     this.velocityLimitKeys.fill(null);

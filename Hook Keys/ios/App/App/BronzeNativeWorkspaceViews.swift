@@ -46,9 +46,9 @@ struct BronzeBackupControls: View {
             HStack {
                 Button("Exportar backup") {
                     model.backupMessage = ""
-                    // No Mac o backup leva os 10 módulos; iPad e Android leem só
+                    // Mac, iPad e tablet salvam os 10 módulos; os celulares leem só
                     // os módulos 1-4, o Organ e o Synth.
-                    if BronzePlayerLayout.moduleIDs.count > 6 { warningMobile = true } else { model.exportBackup() }
+                    if BronzePlayerLayout.tenModules { warningMobile = true } else { model.exportBackup() }
                 }
                     .buttonStyle(BronzeDeckButtonStyle(palette: .grey))
                 Button("Importar backup") { model.backupMessage = ""; importing = true }
@@ -69,11 +69,11 @@ struct BronzeBackupControls: View {
                 catch { model.backupMessage = "Não foi possível ler o backup: \(error.localizedDescription)" }
             }
         }
-        .alert("Backup no Mac", isPresented: $warningMobile) {
+        .alert("Exportar backup", isPresented: $warningMobile) {
             Button("Cancelar", role: .cancel) {}
             Button("Exportar") { model.exportBackup() }
         } message: {
-            Text("O backup salva os 10 módulos. Nas versões mobile (iPad e Android), os módulos 5, 6, 7 e 8 não serão lidos: elas usam só os módulos 1 a 4, o Organ e o Synth.")
+            Text(BronzePortableBackup.exportNotice)
         }
         .alert("Importar backup?", isPresented: $confirming) {
             Button("Cancelar", role: .cancel) { candidate = nil }
@@ -96,13 +96,15 @@ struct BronzePresetTransferControls: View {
     @State private var candidate: URL?
     @State private var explanation = ""
     @State private var confirming = false
+    @State private var warningMobile = false
     private var isBank: Bool { if case .bank = target { return true }; return false }
 
     var body: some View {
         VStack(spacing: 4) {
             HStack(spacing: 8) {
                 Button(isBank ? "Exportar banco" : "Export preset") {
-                    model.presetTransferMessage = ""; model.exportPresetTransfer(target)
+                    model.presetTransferMessage = ""
+                    if BronzePlayerLayout.tenModules { warningMobile = true } else { model.exportPresetTransfer(target) }
                 }.accessibilityIdentifier(isBank ? "bronze.bank.export" : "bronze.preset.export")
                 Button(isBank ? "Importar banco" : "Import preset") { model.presetTransferMessage = ""; importing = true }
                     .accessibilityIdentifier(isBank ? "bronze.bank.import" : "bronze.preset.import")
@@ -127,6 +129,10 @@ struct BronzePresetTransferControls: View {
                 } catch { model.presetTransferMessage = "Não foi possível ler o arquivo: \(error.localizedDescription)" }
             }
         }
+        .alert(isBank ? "Exportar banco" : "Exportar preset", isPresented: $warningMobile) {
+            Button("Cancelar", role: .cancel) {}
+            Button("Exportar") { model.exportPresetTransfer(target) }
+        } message: { Text(BronzePortableBackup.exportNotice) }
         .alert(isBank ? "Importar banco?" : "Importar preset?", isPresented: $confirming) {
             Button("Cancelar", role: .cancel) { candidate = nil }
             Button("Importar") { if let candidate { model.importPresetTransfer(candidate, target: target) }; candidate = nil }

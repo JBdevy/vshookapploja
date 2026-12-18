@@ -68,6 +68,20 @@ struct BronzePortableBackup {
         (row["modules"] as? [Object] ?? []).enumerated()
             .filter { BronzePlayerLayout.moduleIDs.contains($0.offset) }.map(\.element)
     }
+    /// Algum preset usa os módulos que o celular não lê (5 a 8 da tela de 10 módulos).
+    var usesExtraModules: Bool {
+        banks.values.contains { bank in
+            (bank["presets"] as? [Object] ?? []).contains { slot in
+                let modules = slot["modules"] as? [Object] ?? []
+                return BronzePlayerLayout.macOnlyModuleIDs.contains { $0 < modules.count && modules[$0]["timbreId"] is String }
+            }
+        }
+    }
+    /// Aviso do celular ao ler um arquivo vindo de Mac, iPad ou tablet.
+    static let extraModulesNotice = " Este arquivo veio de um aparelho com 10 módulos: neste celular os módulos 5, 6, 7 e 8 serão ignorados (ficam só os módulos 1 a 4, o Organ e o Synth)."
+    /// Aviso de Mac, iPad e tablet ao exportar.
+    static let exportNotice = "O arquivo salva os 10 módulos. Nos celulares (iPhone e Android), os módulos 5, 6, 7 e 8 não serão lidos: eles usam só os módulos 1 a 4, o Organ e o Synth."
+
     var soundIDs: Set<String> {
         Set(banks.values.flatMap { bank in
             (bank["presets"] as? [Object] ?? []).flatMap { slot in

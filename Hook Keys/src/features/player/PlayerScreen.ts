@@ -1,5 +1,6 @@
 import { mobilePlayer, moduleNumbers, moduleIndices, presetColumns as PRESETS_PER_ROW, presetCount as PRESET_COUNT } from './PlayerLayout';
 import type { HookKeysAccount } from '../auth/types';
+import { applyAppearance, createAppearanceMarkup, setAppearanceColor, type AppearanceTarget } from './Appearance';
 import {
   createGlideCardMarkup,
   createGlideVelocityMarkup,
@@ -288,7 +289,7 @@ import {
 } from './PatternPlaybackController';
 
 type LogoutCallback = () => Promise<void>;
-type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'module-solo-learn-menu' | 'sound-selection' | 'library-unlock' | 'library-terms' | 'library-blocked' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm' | 'module-favorite-save';
+type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'module-solo-learn-menu' | 'sound-selection' | 'library-unlock' | 'library-terms' | 'library-blocked' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm' | 'module-favorite-save' | 'appearance-background' | 'appearance-fader';
 type BankId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 const faderModeLabels = { default: 'Default', master: 'Master', bank2: 'Remap' } as const;
 type FaderBehaviorMode = keyof typeof faderModeLabels;
@@ -1499,6 +1500,20 @@ export class PlayerScreen {
     this.trackLibrary = new TrackLibraryStore(storageOwner);
     this.effectAudioLibrary = new EffectAudioStore(storageOwner);
     this.linkOrganSettingsToGlobal();
+    applyAppearance();
+  }
+
+  /** Config › Background / Fader: grava a cor, aplica na hora e marca a escolhida. */
+  private chooseAppearanceColor(modal: HTMLElement, target: AppearanceTarget, color: string): void {
+    setAppearanceColor(target, color);
+    const chosen = color.toLowerCase();
+    for (const swatch of modal.querySelectorAll<HTMLButtonElement>('.appearance-swatch')) {
+      const selected = swatch.dataset.appearanceColor === chosen;
+      swatch.classList.toggle('is-selected', selected);
+      swatch.setAttribute('aria-pressed', String(selected));
+    }
+    const custom = modal.querySelector<HTMLInputElement>('[data-appearance-custom]');
+    if (custom && custom.value.toLowerCase() !== chosen) custom.value = chosen;
   }
 
   mount(): void {
@@ -6199,6 +6214,8 @@ export class PlayerScreen {
         !this.desktopRuntime,
         this.libraryUnlock.unlocked,
       );
+    } else if (kind === 'appearance-background' || kind === 'appearance-fader') {
+      bodyMarkup = createAppearanceMarkup(kind === 'appearance-background' ? 'background' : 'fader');
     } else if (kind === 'app-settings-midi') {
       bodyMarkup = createMidiSettingsMarkup(this.midiInput.getInputDevices(), this.selectedMidiInputIds);
     } else if (kind === 'app-settings-audio') {
@@ -6960,6 +6977,9 @@ export class PlayerScreen {
     } else if (kind === 'app-settings') {
       eyebrow.textContent = 'Bronze Keys';
       title.textContent = 'Settings';
+    } else if (kind === 'appearance-background' || kind === 'appearance-fader') {
+      eyebrow.textContent = 'Settings';
+      title.textContent = kind === 'appearance-background' ? 'Background' : 'Fader';
     } else if (kind === 'app-settings-midi') {
       eyebrow.textContent = 'Settings';
       title.textContent = 'Dispositivos MIDI';
@@ -7257,6 +7277,15 @@ export class PlayerScreen {
         if (page === 'midi') this.openChildModal('app-settings-midi', null, settingsPageButton);
         if (page === 'audio') this.openChildModal('app-settings-audio', null, settingsPageButton);
         if (page === 'library' && !this.libraryUnlock.unlocked) this.openChildModal('library-unlock', null, settingsPageButton);
+        if (page === 'background') this.openChildModal('appearance-background', null, settingsPageButton);
+        if (page === 'fader') this.openChildModal('appearance-fader', null, settingsPageButton);
+        return;
+      }
+      const appearanceButton = target instanceof Element
+        ? target.closest<HTMLButtonElement>('[data-appearance-color]')
+        : null;
+      if ((kind === 'appearance-background' || kind === 'appearance-fader') && appearanceButton) {
+        this.chooseAppearanceColor(modal, kind === 'appearance-background' ? 'background' : 'fader', appearanceButton.dataset.appearanceColor ?? '');
         return;
       }
       const keyboardMidiButton = target instanceof Element
@@ -8521,6 +8550,10 @@ export class PlayerScreen {
     modal.addEventListener('input', (event) => {
       const input = event.target;
       if (!(input instanceof HTMLInputElement)) return;
+      if ((kind === 'appearance-background' || kind === 'appearance-fader') && input.matches('[data-appearance-custom]')) {
+        this.chooseAppearanceColor(modal, kind === 'appearance-background' ? 'background' : 'fader', input.value);
+        return;
+      }
       if (kind === 'cc-learn' && input.matches('[data-cc-limit]')) {
         const endpoint = input.dataset.ccLimit;
         if (endpoint !== 'minimum' && endpoint !== 'maximum') return;

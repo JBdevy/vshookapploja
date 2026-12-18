@@ -93,6 +93,16 @@ export function createAppSettingsMarkup(
         <i aria-hidden="true"></i>
       </label>
 
+      <button class="app-settings-navigation-card" type="button" data-settings-page="background">
+        <strong>Background</strong>
+        <small>Cor do fundo da interface</small>
+      </button>
+
+      <button class="app-settings-navigation-card" type="button" data-settings-page="fader">
+        <strong>Fader</strong>
+        <small>Cor da alça dos faders de volume</small>
+      </button>
+
       <button class="app-settings-navigation-card" type="button" data-modal-action="make-backup"><strong>Exportar backup</strong></button>
       <button class="app-settings-navigation-card" type="button" data-modal-action="restore-backup"><strong>Importar backup</strong></button>
       <input type="file" accept=".zip,application/zip,.json,application/json" data-player-backup-file hidden>

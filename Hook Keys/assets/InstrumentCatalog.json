@@ -1,5 +1,5 @@
 {
-  "revision": 175,
+  "revision": 176,
   "defaultSettings": {
     "modules1To6": {}
   },
@@ -434,6 +434,42 @@
               }
             }
           }
+        },
+        {
+          "id": "sound-5a237b6109c4094b06a77c49",
+          "name": "La Custom C7 1975",
+          "order": 16,
+          "section": "Especiales",
+          "color": "#d4af37",
+          "assetVersion": 2,
+          "byteSize": 1390764354,
+          "sha256": "8700765ca3bf8b91fbdc38e71bf1e8e52f92a24c8288c5d6dfc88e40c11f2539",
+          "publishedAt": "2026-12-18T13:48:29.228Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Especiales/La%20Custom%20C7%201975.sf2"
+        },
+        {
+          "id": "sound-d3254b3aeb645c0f82d61734",
+          "name": "La Custom C7",
+          "order": 17,
+          "section": "Especiales",
+          "color": "#d4af37",
+          "assetVersion": 2,
+          "byteSize": 1495766914,
+          "sha256": "29c0fce19cd1dc63ffcb1b1766f6c1333422acc09a936f89dbe238f79e18730f",
+          "publishedAt": "2026-12-18T13:49:24.522Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Especiales/La%20Custom%20C7.sf2"
+        },
+        {
+          "id": "sound-0029dadc9f4f86b706944c61",
+          "name": "La Custom Cinematic",
+          "order": 18,
+          "section": "Especiales",
+          "color": "#d4af37",
+          "assetVersion": 2,
+          "byteSize": 1495684556,
+          "sha256": "2f0193b78029e757b902b9183da28f5121f2e55895e29f367c72271aa2d64049",
+          "publishedAt": "2026-12-18T13:51:59.507Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Especiales/La%20Custom%20Cinematic.sf2"
         }
       ]
     },

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // Pure Foundation data: shared by the Apple hosts, with no UI/audio dependency.
 struct BronzeEnvelope: Codable, Equatable, Sendable {
@@ -1100,21 +1103,26 @@ struct BronzeOrganRotary: Codable, Equatable, Sendable {
 enum BronzePlayerLayout {
     static let mobile = true
     // Posições do motor: 0-5, 8 e 9 são timbres (SF2), 6 é o Organ e 7 o Synth.
-    // O Mac mostra 8 módulos normais + Organ (9) + Synth (10); iPad e Android
-    // mostram 4 + Organ + Synth. Sessão, presets e backup guardam as 10.
+    // Mac e iPad mostram 8 módulos normais + Organ (9) + Synth (10); o iPhone e
+    // o celular Android mostram 4 + Organ + Synth. Sessão, presets e backup
+    // guardam as 10 posições em todos.
     static let moduleCount = 10
-    // BRONZE_IPAD_10: build de teste do iPad com os 10 módulos (só para ver a tela).
-    #if targetEnvironment(macCatalyst) || BRONZE_IPAD_10
-    static let moduleIDs = [0, 1, 2, 3, 4, 5, 8, 9, 6, 7]
-    #else
-    static let moduleIDs = [0, 1, 2, 3, 6, 7]
-    #endif
+    static let tenModules: Bool = {
+        #if targetEnvironment(macCatalyst)
+        return true
+        #elseif canImport(UIKit)
+        return UIDevice.current.userInterfaceIdiom != .phone
+        #else
+        return false
+        #endif
+    }()
+    static let moduleIDs = tenModules ? [0, 1, 2, 3, 4, 5, 8, 9, 6, 7] : [0, 1, 2, 3, 6, 7]
     static let normalModuleIDs = moduleIDs.filter { $0 != 6 && $0 != 7 }
-    /// Módulo normal visível nesta plataforma (Mac: 8, iPad: 4).
+    /// Módulo normal visível neste aparelho (Mac e iPad: 8, iPhone: 4).
     static func isNormal(_ index: Int) -> Bool { normalModuleIDs.contains(index) }
     /// Posição de timbre SF2, visível ou não.
     static func isSampleModule(_ index: Int) -> Bool { (0..<moduleCount).contains(index) && index != 6 && index != 7 }
-    /// Módulos que só o Mac lê (5 a 8 na tela do Mac).
+    /// Módulos que o celular não lê (5 a 8 na tela de 10 módulos).
     static let macOnlyModuleIDs = [4, 5, 8, 9]
     static let bankCount = 4
     static let slotsPerBank = 16

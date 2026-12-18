@@ -2789,13 +2789,14 @@ final class BronzeNativeAppModel: ObservableObject {
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         let plan = try await planPresetTransfer(source, target: target)
         let name = plan.rows.first?["name"] as? String ?? "Preset"
+        let extra = !BronzePlayerLayout.tenModules && plan.archive.usesExtraModules ? BronzePortableBackup.extraModulesNotice : ""
         switch target {
         case .preset(let index):
             if let reason = plan.reasons.first ?? nil { return ("O preset \"\(name)\" não foi carregado: \(reason).", false) }
             var text = "Substituir o preset \(index % 16 + 1) do banco \(presetBankName(index / 16)) pelo preset \"\(name)\"?"
             text += " Os mapeamentos MIDI deste preset continuam como estão."
             if !plan.downloads.isEmpty { text += " Timbres a baixar: " + plan.downloads.prefix(6).map(\.name).joined(separator: ", ") + "." }
-            return (text, true)
+            return (text + extra, true)
         case .bank(let bank):
             if plan.reasons.allSatisfy({ $0 != nil }) {
                 return ("Nenhum preset deste banco foi carregado: " + plan.refused.joined(separator: "; ") + ".", false)
@@ -2805,7 +2806,7 @@ final class BronzeNativeAppModel: ObservableObject {
             text += " Os mapeamentos MIDI deste banco continuam como estão."
             if !plan.downloads.isEmpty { text += " Timbres a baixar: " + plan.downloads.prefix(6).map(\.name).joined(separator: ", ") + (plan.downloads.count > 6 ? "…" : ".") }
             if !plan.refused.isEmpty { text += " Não serão carregados (\(plan.refused.count)): " + plan.refused.joined(separator: "; ") + "." }
-            return (text, true)
+            return (text + extra, true)
         }
     }
 
@@ -2931,17 +2932,18 @@ final class BronzeNativeAppModel: ObservableObject {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         let previous = sessionSnapshot()
-        let missing = try await Task.detached(priority: .utility) {
+        let (missing, usesExtra) = try await Task.detached(priority: .utility) {
             let backup = try BronzePortableBackup(url: source)
             let installed = backup.installedKeys(in: previous, store: try .applicationStore())
-            return backup.soundIDs.filter { $0.hasPrefix("fixed:") && installed[$0] == nil }.sorted()
+            return (backup.soundIDs.filter { $0.hasPrefix("fixed:") && installed[$0] == nil }.sorted(), backup.usesExtraModules)
         }.value
-        if missing.isEmpty { return "Importar os bancos, os presets e os efeitos deste arquivo?" }
+        let extra = !BronzePlayerLayout.tenModules && usesExtra ? BronzePortableBackup.extraModulesNotice : ""
+        if missing.isEmpty { return "Importar os bancos, os presets e os efeitos deste arquivo?" + extra }
         if account.categories.isEmpty { await account.loadCatalog() }
         let catalog = account.categories.flatMap(\.sounds)
         let names = missing.prefix(6).map { ref in catalog.first { "fixed:" + $0.id == ref }?.name ?? String(ref.dropFirst(6)) }
         return "Os timbres que faltam serão baixados da biblioteca (\(missing.count)): " + names.joined(separator: ", ")
-            + (missing.count > names.count ? "…" : ".") + " Se faltar espaço, as posições dos presets que dependem deles serão preservadas."
+            + (missing.count > names.count ? "…" : ".") + " Se faltar espaço, as posições dos presets que dependem deles serão preservadas." + extra
     }
 
     func importBackup(_ source: URL, account: BronzeNativeAccount) {

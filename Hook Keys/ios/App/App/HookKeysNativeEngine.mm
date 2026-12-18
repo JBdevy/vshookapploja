@@ -10,6 +10,17 @@
 
 #include "hook_keys/NativeEngineRuntime.hpp"
 
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+#import <UIKit/UIKit.h>
+#endif
+
+// iPhone mostra 4 módulos + Organ + Synth; iPad e Mac mostram os 10.
+static void HKChooseModuleSet(void) {
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+  hook_keys::setTenModulePlayer(UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone);
+#endif
+}
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -461,6 +472,7 @@ void allNotesOff(void *context) noexcept {
 - (instancetype)init {
   self = [super init];
   if (self) {
+    HKChooseModuleSet();
     _midiClient = 0;
     _midiInputPort = 0;
     _selectedDeviceIds = @[[NSNull null], [NSNull null], [NSNull null]];
@@ -479,6 +491,7 @@ void allNotesOff(void *context) noexcept {
 - (instancetype)initHosted {
   self = [super init];
   if (self) {
+    HKChooseModuleSet();
     _midiClient = 0;
     _midiInputPort = 0;
     _selectedDeviceIds = @[[NSNull null], [NSNull null], [NSNull null]];
@@ -1189,7 +1202,8 @@ static NSString *describeFormat(AVAudioFormat *format) {
     runtime->setOrganDrawbarPosition(index, index < 3 ? 8 : 0);
   }
   hook_keys::ModuleConfig module;
-  module.enabled = true;
+  // Mudo até a sessão salva chegar: senão o Organ toca na tela de carregamento.
+  module.enabled = false;
   module.midiInputSlot = hook_keys::kAllMidiInputs;
   module.sustainInputEnabled = true;
   module.modulationInputEnabled = true;

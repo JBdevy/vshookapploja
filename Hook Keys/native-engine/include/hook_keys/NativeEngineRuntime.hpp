@@ -70,6 +70,8 @@ public:
   [[nodiscard]] bool setModuleGainLimiter(std::size_t moduleIndex, bool enabled) noexcept;
   // Tuner (semitons, -12..+12), Trs (semitons, -12..+12) e Low Cut (Hz, 20 = desligado).
   [[nodiscard]] bool setModulePitch(std::size_t moduleIndex, float tuningSemitones, int transposeSemitones, float lowCutHz) noexcept;
+  /// Pedal Noise e Release Noise sem mexer no resto do módulo (tela do Android).
+  [[nodiscard]] bool setModuleNoise(std::size_t moduleIndex, bool pedalNoise, float pedalNoiseDb, bool releaseNoise, float releaseNoiseDb) noexcept;
   [[nodiscard]] bool setModuleReverb(std::size_t moduleIndex, bool enabled,
       std::uint8_t impulse, float mix, float tail = 1.0f, float lowCutHz = -1.0f,
       float mod = -1.0f) noexcept;

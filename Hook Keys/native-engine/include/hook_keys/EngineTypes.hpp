@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -15,19 +16,31 @@
 namespace hook_keys {
 
 // Dez posições: 0-5, 8 e 9 são módulos de timbre (SF2); 6 é o Organ e 7 o
-// Synth. iPad e Android usam 0-3, 6 e 7; o Mac usa as dez (8 normais + 2).
+// Synth. Celulares usam 0-3, 6 e 7; Mac, iPad e tablet usam as dez.
 inline constexpr std::size_t kModuleCount = 10;
 inline constexpr std::size_t kOrganModule = 6;
 inline constexpr std::size_t kSynthModule = 7;
 inline constexpr bool isSampleModule(std::size_t index) noexcept {
   return index < kModuleCount && index != kOrganModule && index != kSynthModule;
 }
-inline constexpr bool playerHasModule(std::size_t index) noexcept {
-#if defined(__ANDROID__) || defined(HOOK_KEYS_TEST_MOBILE) || (defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_MACCATALYST && !defined(BRONZE_IPAD_10))
-  return index < 4 || index == kOrganModule || index == kSynthModule;
+namespace detail {
+#if defined(__ANDROID__) || defined(HOOK_KEYS_TEST_MOBILE) || (defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_MACCATALYST)
+inline std::atomic<bool> tenModulePlayer{false};
 #else
-  return index < kModuleCount;
+inline std::atomic<bool> tenModulePlayer{true};
 #endif
+}  // namespace detail
+
+/// Celular (false) ou aparelho de 10 módulos (true). Chame antes de criar o motor:
+/// os módulos que o aparelho não mostra não reservam memória de efeitos.
+inline void setTenModulePlayer(bool enabled) noexcept {
+  detail::tenModulePlayer.store(enabled, std::memory_order_relaxed);
+}
+
+inline bool playerHasModule(std::size_t index) noexcept {
+  if (index >= kModuleCount) return false;
+  return detail::tenModulePlayer.load(std::memory_order_relaxed) ||
+         index < 4 || index == kOrganModule || index == kSynthModule;
 }
 
 inline constexpr std::uint16_t defaultModulePolyphony(std::size_t index) noexcept {

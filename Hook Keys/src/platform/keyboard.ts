@@ -1,5 +1,6 @@
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { Keyboard, type KeyboardInfo } from '@capacitor/keyboard';
+import { installCustomKeyboard, isInsideCustomKeyboard } from './onScreenKeyboard';
 
 const KEYBOARD_THRESHOLD_PX = 90;
 const VIEWPORT_SETTLE_DELAY_MS = 80;
@@ -9,6 +10,7 @@ let largestViewportHeight = 0;
 let lastViewportWidth = 0;
 let nativeKeyboardOpen = false;
 let nativeKeyboardHeight = 0;
+let customKeyboardHeight = 0;
 let viewportFrame: number | null = null;
 let revealTimer: number | null = null;
 const listenerHandles: PluginListenerHandle[] = [];
@@ -28,7 +30,7 @@ function revealFocusedField(): void {
 
   const viewport = window.visualViewport;
   const viewportTop = viewport?.offsetTop ?? 0;
-  const viewportBottom = viewportTop + (viewport?.height ?? window.innerHeight);
+  const viewportBottom = viewportTop + (viewport?.height ?? window.innerHeight) - customKeyboardHeight;
   const safeGap = 12;
   const availableHeight = viewportBottom - viewportTop - safeGap * 2;
   const form = field.closest<HTMLElement>('form');
@@ -87,8 +89,8 @@ function updateVisualViewport(): void {
     : 0;
   const inferredKeyboardOpen = inferredKeyboardHeight >= KEYBOARD_THRESHOLD_PX;
   setKeyboardState(
-    nativeKeyboardOpen || inferredKeyboardOpen,
-    nativeKeyboardHeight || inferredKeyboardHeight,
+    nativeKeyboardOpen || inferredKeyboardOpen || customKeyboardHeight > 0,
+    nativeKeyboardHeight || inferredKeyboardHeight || customKeyboardHeight,
   );
   if (inferredKeyboardOpen && !nativeKeyboardOpen) scheduleSettledReveal();
 }
@@ -121,12 +123,12 @@ function onFocusOut(): void {
   window.setTimeout(() => {
     if (activeEditable()) return;
     document.documentElement.dataset.inputFocused = 'false';
-    if (!nativeKeyboardOpen) setKeyboardState(false);
+    if (!nativeKeyboardOpen && customKeyboardHeight === 0) setKeyboardState(false);
   }, 0);
 }
 
 function onDocumentClick(event: MouseEvent): void {
-  if (editableFromTarget(event.target)) return;
+  if (editableFromTarget(event.target) || isInsideCustomKeyboard(event.target)) return;
 
   // Fecha o teclado somente depois que o controle tocado concluiu seu clique.
   window.setTimeout(() => {
@@ -196,6 +198,13 @@ export async function initializeKeyboardExperience(): Promise<void> {
 
   if (Capacitor.isNativePlatform()) {
     await initializeNativeKeyboard();
+  }
+  if (Capacitor.getPlatform() === 'android') {
+    installCustomKeyboard((height) => {
+      customKeyboardHeight = Math.round(height);
+      updateVisualViewport();
+      if (customKeyboardHeight > 0) scheduleSettledReveal(0);
+    });
   }
 }
 

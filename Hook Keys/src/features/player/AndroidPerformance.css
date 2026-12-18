@@ -407,13 +407,19 @@ html[data-platform="android"] .player-screen--cellular {
   --cellular-preset-rows: clamp(20px, 6.5dvh, 26px) minmax(0, 1fr);
 }
 
+/* Celular: espaços curtos entre os presets e embaixo dos módulos, para os
+   botões ficarem maiores (igual ao iPhone). */
 html[data-platform="android"] .player-screen--cellular .player-presets--combined {
-  gap: 4px;
-  padding: 5px;
+  gap: 3px;
+  padding: 2px 5px;
 }
 
 html[data-platform="android"] .player-screen--cellular .player-presets--combined :is(.player-presets__header, .player-presets__grid) {
-  gap: 5px;
+  gap: 3px;
+}
+
+html[data-platform="android"] .player-screen--cellular .player-module {
+  padding-bottom: 2px;
 }
 
 html[data-platform="android"] .player-screen--cellular :is(.player-module__actions, .player-module__action-pair) {
