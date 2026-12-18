@@ -36,7 +36,7 @@ final class BronzeDeck {
     static final int NORMAL_MODULES = 4;
     static final int ORGAN = 6, SYNTH = 7;
     static final int BANK_COUNT = 4, SLOTS_PER_BANK = 16;
-    static final double MAX_FADER = (36 + 6.0) / 36;
+    static final double MAX_FADER = 1; // 0 dB
     private static final int ALL_INPUTS = 0xff;
     private static final String TAG = "BronzeDeck";
 
@@ -63,6 +63,10 @@ final class BronzeDeck {
     final String[] soundName = new String[8], soundKey = new String[8];
     /** BronzeLibrary.pedalNoise: catalog sounds that take the pedal noise (Grand Piano and Upright). */
     java.util.function.Predicate<String> pedalNoiseSounds = key -> false;
+    /** BronzeLibrary.releaseNoise: catalog sounds that take the release noise (Grand Piano, Upright, Premium). */
+    java.util.function.Predicate<String> releaseNoiseSounds = key -> false;
+    /** Release Noise exists only on the first four modules. */
+    static final int RELEASE_NOISE_MODULES = 4;
     final JSONObject[] snapshots = new JSONObject[8];
     /** Editor pages of each module, in the iOS session format (BronzeModuleSettings.KEYS). */
     final JSONObject[] settings = new JSONObject[8];
@@ -150,6 +154,7 @@ final class BronzeDeck {
     BronzeDeck(Context context) {
         this.context = context.getApplicationContext();
         BronzeModuleSettings.pedalNoiseAllowed = this::pedalNoiseAvailable;
+        BronzeModuleSettings.releaseNoiseAllowed = this::releaseNoiseAvailable;
         File directory = new File(context.getFilesDir(), "BronzeKeys");
         if (!directory.isDirectory() && !directory.mkdirs()) Log.w(TAG, "Session folder unavailable");
         sessionFile = new File(directory, "native-session.json");
@@ -596,12 +601,17 @@ final class BronzeDeck {
         return index >= 0 && index < NORMAL_MODULES && soundKey[index] != null && pedalNoiseSounds.test(soundKey[index]);
     }
 
+    /** Release Noise: modules 1-4 playing a Grand Piano, Upright or Premium catalog sound. */
+    boolean releaseNoiseAvailable(int index) {
+        return index >= 0 && index < RELEASE_NOISE_MODULES && soundKey[index] != null && releaseNoiseSounds.test(soundKey[index]);
+    }
+
     /** The catalog arrived after the session: modules with the pedal on are sent again. */
     void resendPedalNoise() {
         if (engine != Engine.READY) return;
         for (int i = 0; i < NORMAL_MODULES; i++) {
             JSONObject p = settings[i] == null ? null : settings[i].optJSONObject("performance");
-            if (p != null && p.optBoolean("pedalNoise")) BronzeModuleSettings.sendPerformance(i, performance(i));
+            if (p != null && (p.optBoolean("pedalNoise") || p.optBoolean("releaseNoise"))) BronzeModuleSettings.sendPerformance(i, performance(i));
         }
         changed();
     }

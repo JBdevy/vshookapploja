@@ -41,14 +41,37 @@ let factorySynth = BronzeModuleSettings.factory(7)
 expect(!factorySynth.reverb.enabled && factorySynth.pulse?.enabled != true
        && !BronzeModuleSnapshot.defaults[7].reverb.enabled && BronzeModuleSnapshot.defaults[7].pulse?.enabled != true,
        "the Bronze Synth factory settings and new presets start with Reverb and Pulse off")
-expect(BronzeModulePerformance.initial(0).pedalNoiseDb == nil && BronzeModulePerformance.pedalNoiseDefaultDb == -22
-       && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[13] == -22 + 60,
-       "Pedal Noise starts at -22 dB")
-expect(BronzeModulePerformance.initial(0).noSensDepth == nil && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true).count == 25
+expect(BronzeModulePerformance.initial(0).pedalNoiseDb == nil && BronzeModulePerformance.pedalNoiseDefaultDb == -20
+       && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[13] == -20 + 60,
+       "Pedal Noise starts at -20 dB")
+expect(BronzeModulePerformance.initial(0).noSensDepth == nil && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true).count == 27
        && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[14] == 50
        && BronzeModulePerformance.initial(6).velocityDepth == 0
-       && Array(BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[15...]) == BronzeVelocityInputs.grid + BronzeVelocityInputs.grid,
+       && Array(BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[15..<25]) == BronzeVelocityInputs.grid + BronzeVelocityInputs.grid,
        "Amp starts at 50% with the Middle curve; the Organ (old No Sens) at 0%")
+var releaseNoiseModule = BronzeModulePerformance.initial(0)
+expect(Array(releaseNoiseModule.engineVelocityValues(pedalNoise: true, releaseNoise: true)[25...]) == [0, -20 + 60],
+       "Release Noise starts off at -20 dB")
+releaseNoiseModule.releaseNoise = true; releaseNoiseModule.releaseNoiseDb = -10
+expect(Array(releaseNoiseModule.engineVelocityValues(pedalNoise: false, releaseNoise: true)[25...]) == [1, 50]
+       && releaseNoiseModule.engineVelocityValues(pedalNoise: false, releaseNoise: false)[25] == 0
+       && (try? releaseNoiseModule.validate()) != nil,
+       "Release Noise is sent only where the timbre allows it, with its own volume")
+releaseNoiseModule.releaseNoiseDb = 30
+expect((try? releaseNoiseModule.validate()) == nil, "a Release Noise volume out of range is rejected")
+expect(BronzePedalNoise.accepts(categoryID: "category-20", categoryName: "premium", section: "Grand Pianos")
+       && BronzePedalNoise.accepts(categoryID: "category-20", categoryName: "premium", section: "Upright")
+       && !BronzePedalNoise.accepts(categoryID: "category-20", categoryName: "premium", section: "Eletric")
+       && BronzePedalNoise.accepts(categoryID: "category-01", categoryName: "grand piano", section: nil),
+       "Pedal Noise also covers the Premium Grand Pianos and Upright sections")
+expect(BronzeReleaseNoise.accepts(categoryID: "category-01", categoryName: "grand piano", section: nil)
+       && BronzeReleaseNoise.accepts(categoryID: "category-02", categoryName: "upright", section: nil)
+       && BronzeReleaseNoise.accepts(categoryID: "category-20", categoryName: "premium", section: "Grand Pianos")
+       && BronzeReleaseNoise.accepts(categoryID: "category-20", categoryName: "premium", section: "Upright")
+       && !BronzeReleaseNoise.accepts(categoryID: "category-20", categoryName: "premium", section: "Eletric")
+       && !BronzeReleaseNoise.accepts(categoryID: "category-20", categoryName: "premium", section: "Especiales")
+       && !BronzeReleaseNoise.accepts(categoryID: "category-03", categoryName: "eletric piano", section: nil),
+       "Release Noise only for Grand Piano, Upright and the Grand Pianos and Upright bands of Premium")
 var customVoices = BronzeModulePerformance.initial(0)
 customVoices.polyphony = 91
 expect(try JSONDecoder().decode(BronzeModulePerformance.self, from: JSONEncoder().encode(customVoices)).polyphony == 91,
@@ -144,15 +167,16 @@ session.modules[0].equalizer.bands[2].gain = -9.5
 session.modules[6].equalizer.enabled = true
 session.modules[6].equalizer.bands[4].frequency = 8500
 session.modules[0].reverb.enabled = true
-session.modules[0].reverb.mixes = [0.12, 0.34, 0.56, 0.78]
-session.modules[0].reverb.decays = [0.25, 0.5, 0.75, 1]
+session.modules[0].reverb.mixes = [0.12, 0.34, 0.56, 0.78, 0.5]
+session.modules[0].reverb.decays = [0.25, 0.5, 0.75, 1, 1]
 session.modules[0].delay.enabled = true
 session.modules[0].delay.sync = true
 session.modules[0].delay.division = 6
 session.modules[0].delay.milliseconds = 1234
 session.modules[6].delay.mix = 0.8
 session.modules[0].reverb.select(2)
-session.modules[6].reverb.mixes = [0.9, 0.8, 0.7, 0.6]
+session.modules[6].reverb.mixes = [0.9, 0.8, 0.7, 0.6, 0.5]
+session.modules[6].reverb.setMod(0.35)
 session.organDrawbars = [8, 7, 6, 5, 4, 3, 2, 1, 0]
 session.organRotaryFast = true
 session.organCabinetEnabled = false
@@ -251,7 +275,7 @@ var band = BronzeEQBand(frequency: 990)
 var reverb = session.modules[0].reverb
 reverb.select(2)
 reverb.setDecay(0.65)
-expect(reverb.decays == [0.25, 0.5, 0.65, 1], "each IR has its own Decay")
+expect(reverb.decays == [0.25, 0.5, 0.65, 1, 1], "each IR has its own Decay")
 expect(reverb.mixes == session.modules[0].reverb.mixes, "Decay does not alter Mix")
 reverb.setDecay(.infinity)
 expect(reverb.decays[2] == 0.65, "non-finite legacy Decay is ignored")
@@ -268,7 +292,7 @@ rejects { try store.save(invalid) }
 reverb.select(1)
 expect(reverb.mix == 0.12, "Room and Hall changes preserve the currently audible mix")
 reverb.setMix(0.45)
-expect(reverb.mixes == [0.12, 0.45, 0.12, 0.78], "editing Mix changes only the selected IR")
+expect(reverb.mixes == [0.12, 0.45, 0.12, 0.78, 0.5], "editing Mix changes only the selected IR")
 reverb.enabled = false
 reverb.enabled = true
 expect(reverb.mix == 0.45, "bypass retains all mixes")
@@ -284,7 +308,7 @@ invalid = session
 invalid.modules[0].reverb.mixes.removeLast()
 rejects { try store.save(invalid) }
 invalid = session
-invalid.modules[6].reverb.impulse = 4
+invalid.modules[6].reverb.impulse = 5
 rejects { try store.save(invalid) }
 invalid = session
 invalid.presets[95].modules?[7].reverb.mixes[0] = .infinity
@@ -293,6 +317,28 @@ invalid = session
 invalid.modules[0].reverb.mixes[1] = -0.1
 rejects { try store.save(invalid) }
 expect(try Data(contentsOf: store.sessionURL) == before, "invalid reverb cannot overwrite the valid session")
+do {
+    var shimmer = BronzeReverb()
+    shimmer.select(BronzeReverb.shimmer)
+    expect(BronzeReverb.names[shimmer.impulse] == "Shimmer" && shimmer.mod == 0, "the Shimmer starts with Mod off")
+    shimmer.setMod(2)
+    expect(shimmer.mod == 1, "Mod clamps at 100 percent")
+    shimmer.setMod(0.4); shimmer.setMod(.nan)
+    expect(shimmer.mod == 0.4, "non-finite Mod is ignored")
+    expect(try JSONDecoder().decode(BronzeReverb.self, from: JSONEncoder().encode(shimmer)) == shimmer, "Shimmer and Mod survive saving")
+    shimmer.modulation = 1.5
+    expect((try? shimmer.validate()) == nil, "Mod out of range is refused")
+    let old = try JSONDecoder().decode(BronzeReverb.self, from: Data(#"{"enabled":true,"impulse":3,"mixes":[0.1,0.2,0.3,0.4],"decays":[1,1,1,0.5]}"#.utf8))
+    try old.validate()
+    expect(old.mixes == [0.1, 0.2, 0.3, 0.4, 0.5] && old.decays == [1, 1, 1, 0.5, 1] && old.mix == 0.4 && old.mod == 0,
+           "sessions saved before the Shimmer keep their four reverbs")
+    var loud = try JSONSerialization.jsonObject(with: JSONEncoder().encode(BronzeModuleSnapshot.defaults[0])) as! [String: Any]
+    loud["fader"] = 1.1
+    let lowered = try JSONDecoder().decode(BronzeModuleSnapshot.self, from: JSONSerialization.data(withJSONObject: loud))
+    expect(lowered.fader == 1 && BronzeModuleGain.decibels(lowered.fader) == 0, "faders saved above 0 dB open at 0 dB")
+    let bank = try JSONDecoder().decode(BronzeBankFaders.self, from: Data(#"{"mode":"master","volumes":[1.1,1,0.5,1,1,1,1,1]}"#.utf8))
+    expect(bank.volumes[0] == 1 && bank.volumes[2] == 0.5, "bank faders saved above 0 dB open at 0 dB")
+}
 band.step(.frequency, direction: 1)
 expect(band.frequency == 1000, "below 1k, frequency step is 10 Hz")
 band.step(.frequency, direction: 1)
@@ -481,6 +527,23 @@ for category in bundledCategories {
     let actual = instrumentLibrary.first { $0.id == category["id"] as? String }
     expect(actual != nil && Set(actual!.sounds.map(\.id)) == expectedIDs, "every bundled sound is available offline")
 }
+let libraryFolders = BronzeLibraryFolder.folders(instrumentLibrary)
+expect(libraryFolders.map(\.name) == ["Premium", "Pro", "Lite"], "library shows the three folders")
+expect(libraryFolders[0].sections.map(\.name) == ["Grand Pianos", "Upright", "Eletric", "Keyboard", "Especiales"], "Premium follows its R2 folders")
+let normalCategories = instrumentLibrary.filter { !["Premium", "Lite"].contains($0.name) }
+expect(libraryFolders[1].sections.map(\.name) == normalCategories.map(\.name), "Pro separates the normal categories")
+expect(libraryFolders[1].sections.map(\.color) == normalCategories.map(\.color), "each band keeps its category color")
+expect(zip(libraryFolders[0].sections, ["Grand Piano", "Upright", "Eletric", "Keyboard"]).allSatisfy { section, name in
+    let color = instrumentLibrary.first { $0.name == name }!.color
+    return section.color == color && section.sounds.allSatisfy { $0.color == color }
+}, "Premium sounds use the color of the normal category")
+expect(libraryFolders[2].sections.map(\.name) == [nil], "Lite has no bands")
+expect(libraryFolders.flatMap { $0.sections.flatMap(\.sounds) }.count == instrumentLibrary.flatMap(\.sounds).count, "no sound is lost in the folders")
+let favoriteSounds: [BronzeCatalogSound?] = [nil, libraryFolders[1].sections[2].sounds[0], libraryFolders[0].sections[0].sounds[0],
+    libraryFolders[1].sections[0].sounds[0], libraryFolders[0].sections[4].sounds[0]]
+let favoriteGroups = BronzeLibraryFolder.favorites(Array(favoriteSounds.indices), categories: instrumentLibrary) { favoriteSounds[$0] }
+expect(favoriteGroups.map(\.name) == ["Grand Piano", "Eletric", "Especiales", "User"], "favorites use the category bands")
+expect(favoriteGroups.map(\.items) == [[2, 3], [1], [4], [0]], "Premium and Pro favorites of one category stay together")
 var kitEnvelope = BronzeEnvelope(attackMs: 123, releaseMs: 810)
 kitEnvelope.selectSound(drum: true)
 expect(kitEnvelope.releaseMs == 25_000 && kitEnvelope.attackMs == 123, "selecting a kit changes only release")
@@ -702,7 +765,7 @@ func expectLibraryDefaults(_ category: String, _ expected: BronzeModuleSettings)
     try expected.validate(index: 0)
 }
 let grandPianoDefaults = librarySounds("Grand Piano").first!.moduleDefaults(moduleIndex: 0)!
-expect(grandPianoDefaults.envelope.releaseMs == 300 && grandPianoDefaults.tone?[.gain] == 6
+expect(grandPianoDefaults.envelope.releaseMs == 300 && grandPianoDefaults.tone?[.gain] == 0
        && grandPianoDefaults.tone?.velocityEnabled == true, "Grand Piano retains its captured settings")
 // Grand Piano, Upright, Eletric e Keyboard: Amp em 65%; as outras ficam no padrão (50%).
 expect(grandPianoDefaults.performance?.velocityDepth == 65 && grandPianoDefaults.performance?.noSens == false,
@@ -715,7 +778,7 @@ let grandCategoryDefaults = instrumentLibrary.first { $0.name == "Grand Piano" }
 expect(grandCategoryDefaults == grandPianoDefaults, "Grand Piano category defaults match its sounds")
 let userSelected = BronzeModuleSnapshot().selectingLibrarySound(key: "user-sf2", sound: nil,
     previousSound: librarySounds("Synth").first, moduleIndex: 0, userDefaults: grandCategoryDefaults)
-expect(userSelected.tone?[.gain] == 6 && userSelected.performance?.velocityDepth == 65,
+expect(userSelected.tone?[.gain] == 0 && userSelected.performance?.velocityDepth == 65,
        "a User timbre opens with the Grand Piano settings")
 var limitedTone = BronzeTone(); limitedTone.gainLimiterEnabled = true
 let limitedRoundTrip = try JSONDecoder().decode(BronzeTone.self, from: JSONEncoder().encode(limitedTone))
@@ -776,6 +839,8 @@ brassDefaults.performance?.noSens = true
 brassDefaults.reverb.enabled = true
 brassDefaults.reverb.impulse = 1
 brassDefaults.reverb.setMix(0.09)
+// O Shimmer não está no catálogo e herda o Mix da categoria.
+brassDefaults.reverb.mixes[BronzeReverb.shimmer] = 0.09
 try expectLibraryDefaults("Brass", brassDefaults)
 var malletsDefaults = brassDefaults
 malletsDefaults.performance?.noSens = false

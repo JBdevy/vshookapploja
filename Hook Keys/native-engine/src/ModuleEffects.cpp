@@ -26,7 +26,15 @@ struct StereoImpulse final {
   std::vector<float> right;
 };
 
-using ImpulseBank = std::array<StereoImpulse, 6>;
+// Ambientes do Reverb e, no fim, os dois gabinetes do Rotary.
+constexpr std::size_t kReverbImpulses = ReverbConfig::kImpulseCount;
+// Mod do Shimmer: até 3 ms para cada lado do centro, em duas ondas lentas que
+// não se repetem juntas. No máximo dá uns 20 cents de ondulação.
+constexpr double kShimmerModSeconds = 0.003;
+constexpr double kShimmerModSlowHz = 0.53;
+constexpr double kShimmerModFastHz = 1.27;
+using ImpulseBank = std::array<StereoImpulse, kReverbImpulses + 2>;
+static_assert(embedded_ir::kImpulses.size() == std::tuple_size_v<ImpulseBank>);
 
 std::uint16_t readU16(const std::vector<std::uint8_t>& bytes, std::size_t offset) {
   return static_cast<std::uint16_t>(bytes[offset]) |
@@ -279,8 +287,8 @@ std::shared_ptr<const ImpulseBank> impulseBank(double sampleRate) {
   if (existing != cache.end()) return existing->second;
   auto bank = std::make_shared<ImpulseBank>();
   for (std::size_t index = 0; index < bank->size(); ++index) {
-    (*bank)[index] = decodeWav(embedded_ir::kImpulses[index].base64Wav, sampleRate, index < 4);
-    if (index >= 4) {
+    (*bank)[index] = decodeWav(embedded_ir::kImpulses[index].base64Wav, sampleRate, index < kReverbImpulses);
+    if (index >= kReverbImpulses) {
       auto& cabinet = (*bank)[index];
       cabinet.left = smoothCabinetImpulse(cabinet.left, sampleRate);
       cabinet.right = smoothCabinetImpulse(cabinet.right, sampleRate);
@@ -324,7 +332,8 @@ bool sameDelay(const DelayConfig& left, const DelayConfig& right) noexcept {
 
 bool sameReverb(const ReverbConfig& left, const ReverbConfig& right) noexcept {
   return left.enabled == right.enabled && left.impulse == right.impulse &&
-         left.mix == right.mix && left.tail == right.tail && left.lowCutHz == right.lowCutHz;
+         left.mix == right.mix && left.tail == right.tail && left.lowCutHz == right.lowCutHz &&
+         left.mod == right.mod;
 }
 
 bool sameRotary(const RotaryConfig& left, const RotaryConfig& right) noexcept {
@@ -359,7 +368,7 @@ void ModuleEffects::prepareFor(const ModuleEffectsConfig& config) noexcept {
 }
 
 bool ModuleEffects::prepareReverbImpulse(std::uint8_t impulse, float tail) noexcept {
-  return impulse < 4 && reverb_.prepareImpulse(impulse, tail);
+  return impulse < kReverbImpulses && reverb_.prepareImpulse(impulse, tail);
 }
 
 bool ModuleEffects::prepareDelayLines() noexcept {
@@ -385,6 +394,8 @@ void ModuleEffects::reset() noexcept {
   gateGain_ = 1.0f;
   currentInputGain_ = decibelsToLinear(config_.inputGainDb);
   gainLimiterGain_ = 1.0f;
+  currentLowCutHz_ = config_.lowCutHz;
+  lowCutState_ = {};
   lastOutputLeft_ = lastOutputRight_ = 0.0f;
   previousOutputLeft_ = previousOutputRight_ = 0.0f;
   recentStepLeft_ = recentStepRight_ = 0.0f;
@@ -524,6 +535,7 @@ ModuleProcessorLevels ModuleEffects::process(
   if (config_.cutoff.enabled && config_.cutoff.frequencyHz < 19999.0f) {
     for (std::size_t frame = 0; frame < frames; ++frame) cutoff_.process(left[frame], right[frame]);
   }
+  processLowCut(left, right, frames);
   if (spectrum) spectrum->captureInput(left, right, frames);
   if (config_.equalizer.enabled) equalizer_.process(left, right, frames);
   if (spectrum) spectrum->append(left, right, frames);
@@ -615,6 +627,38 @@ ModuleProcessorLevels ModuleEffects::process(
 
 // Auto Fader: o volume desce até -depthDb e volta. `beats` representa a volta
 // inteira; cada trajeto entre os extremos dura metade desse ciclo.
+void ModuleEffects::processLowCut(float* left, float* right, std::size_t frames) noexcept {
+  constexpr auto off = ModuleEffectsConfig::kLowCutOffHz + 0.5f;
+  const auto target = config_.lowCutHz;
+  if (target <= off && currentLowCutHz_ <= off) {
+    currentLowCutHz_ = target;
+    if (lowCutState_[0][2] != 0.0f || lowCutState_[1][2] != 0.0f) lowCutState_ = {};
+    return;
+  }
+  // Rampa de ~30 ms em escala logarítmica, uma vez por bloco.
+  const auto smoothing = 1.0f - std::exp(-static_cast<float>(frames) / (0.030f * static_cast<float>(sampleRate_)));
+  currentLowCutHz_ = std::exp(std::log(currentLowCutHz_) + (std::log(target) - std::log(currentLowCutHz_)) * smoothing);
+  if (std::abs(currentLowCutHz_ - target) < 0.01f) currentLowCutHz_ = target;
+  const auto hz = std::clamp(currentLowCutHz_, ModuleEffectsConfig::kLowCutOffHz, static_cast<float>(sampleRate_) * 0.45f);
+  const auto omega = 2.0f * static_cast<float>(kPi) * hz / static_cast<float>(sampleRate_);
+  const auto cosine = std::cos(omega), alpha = std::sin(omega) / (2.0f * 0.70710678f);
+  const auto a0 = 1.0f + alpha;
+  lowCutCoefficients_ = {{(1.0f + cosine) * 0.5f / a0, -(1.0f + cosine) / a0, (1.0f + cosine) * 0.5f / a0,
+                          -2.0f * cosine / a0, (1.0f - alpha) / a0}};
+  const auto& c = lowCutCoefficients_;
+  for (std::size_t channel = 0; channel < 2; ++channel) {
+    auto* data = channel == 0 ? left : right;
+    auto& s = lowCutState_[channel]; // x1, x2, y1, y2
+    for (std::size_t frame = 0; frame < frames; ++frame) {
+      const auto x = data[frame];
+      auto y = c[0] * x + c[1] * s[0] + c[2] * s[1] - c[3] * s[2] - c[4] * s[3];
+      if (!std::isfinite(y) || std::abs(y) < 1.0e-20f) y = 0.0f;
+      s[1] = s[0]; s[0] = x; s[3] = s[2]; s[2] = y;
+      data[frame] = y;
+    }
+  }
+}
+
 void ModuleEffects::processAutoFader(float* left, float* right, std::size_t frames) noexcept {
   const auto& fader = config_.autoFader;
   if (!fader.enabled) {
@@ -1487,6 +1531,11 @@ void ModuleEffects::Reverb::prepare(double nextSampleRate) {
   currentLowCutHz = config.lowCutHz;
   lowCutState = {};
   updateLowCut(0);
+  // Atraso máximo do Mod mais a folga da interpolação.
+  for (auto& buffer : modBuffers) {
+    buffer.assign(static_cast<std::size_t>(std::ceil(sampleRate * kShimmerModSeconds * 2.0)) + 4, 0.0f);
+  }
+  resetModulation();
   activeImpulse = kNoImpulse;
   // Decodifica os IRs embutidos (uma vez por processo e taxa) já aqui, fora do
   // caminho de ligar o Reverb durante a apresentação.
@@ -1497,7 +1546,7 @@ void ModuleEffects::Reverb::prepare(double nextSampleRate) {
 bool ModuleEffects::Reverb::prepareImpulse(std::uint8_t impulse, float tail) noexcept {
   if (!std::isfinite(tail)) return false;
   tail = std::clamp(tail, 0.1f, 1.0f);
-  impulse = std::min<std::uint8_t>(impulse, 3);
+  impulse = std::min<std::uint8_t>(impulse, ReverbConfig::kImpulseCount - 1);
   try {
     std::scoped_lock lock(preparation);
     const auto collect = [&] {
@@ -1574,6 +1623,55 @@ void ModuleEffects::Reverb::reset() noexcept {
   currentLowCutHz = config.lowCutHz;
   lowCutState = {};
   updateLowCut(0);
+  resetModulation();
+}
+
+void ModuleEffects::Reverb::resetModulation() noexcept {
+  for (auto& buffer : modBuffers) std::fill(buffer.begin(), buffer.end(), 0.0f);
+  modWriteIndex = 0;
+  currentModDepth = config.mod;
+}
+
+void ModuleEffects::Reverb::modulate(std::size_t frames) noexcept {
+  const auto capacity = modBuffers[0].size();
+  if (capacity == 0) return;
+  // Mexer no knob muda o atraso; a rampa lenta evita um salto de afinação.
+  const auto smoothing = 1.0f - std::exp(-1.0f / (0.250f * static_cast<float>(sampleRate)));
+  const auto sweep = static_cast<float>(sampleRate * kShimmerModSeconds);
+  const auto slowStep = kShimmerModSlowHz / sampleRate, fastStep = kShimmerModFastHz / sampleRate;
+  for (std::size_t frame = 0; frame < frames; ++frame) {
+    currentModDepth += (config.mod - currentModDepth) * smoothing;
+    if (std::abs(config.mod - currentModDepth) < 1.0e-5f) currentModDepth = config.mod;
+    float* const wet[2] = {wetLeft.data() + frame, wetRight.data() + frame};
+    for (std::size_t channel = 0; channel < 2; ++channel) {
+      auto& line = modBuffers[channel];
+      line[modWriteIndex] = *wet[channel];
+      if (currentModDepth <= 0.0f) continue;
+      const auto offset = channel == 0 ? 0.0 : 0.25;
+      const auto lfo = static_cast<float>(0.7 * std::sin(2.0 * kPi * (modSlowPhase + offset)) +
+          0.3 * std::sin(2.0 * kPi * (modFastPhase + offset)));
+      const auto delay = sweep * currentModDepth * (1.0f + lfo);
+      const auto whole = static_cast<std::size_t>(delay);
+      const auto fraction = delay - static_cast<float>(whole);
+      const auto at = [&](std::size_t age) { return line[(modWriteIndex + capacity - age) % capacity]; };
+      const auto b = at(whole), c = at(whole + 1);
+      if (whole == 0) {
+        *wet[channel] = b + (c - b) * fraction;
+        continue;
+      }
+      // Hermite de 4 pontos: a interpolação linear escureceria o brilho do
+      // Shimmer conforme o atraso passa entre duas amostras.
+      const auto a = at(whole - 1), d = at(whole + 2);
+      const auto c1 = 0.5f * (c - a), c2 = a - 2.5f * b + 2.0f * c - 0.5f * d;
+      const auto c3 = 0.5f * (d - a) + 1.5f * (b - c);
+      *wet[channel] = ((c3 * fraction + c2) * fraction + c1) * fraction + b;
+    }
+    modWriteIndex = modWriteIndex + 1 == capacity ? 0 : modWriteIndex + 1;
+    modSlowPhase += slowStep;
+    if (modSlowPhase >= 1.0) modSlowPhase -= 1.0;
+    modFastPhase += fastStep;
+    if (modFastPhase >= 1.0) modFastPhase -= 1.0;
+  }
 }
 
 void ModuleEffects::Reverb::updateLowCut(std::size_t frames) noexcept {
@@ -1596,7 +1694,7 @@ void ModuleEffects::Reverb::updateLowCut(std::size_t frames) noexcept {
 
 void ModuleEffects::Reverb::process(float* left, float* right, std::size_t frames) noexcept {
   if (!config.enabled) return;
-  const auto impulse = std::min<std::uint8_t>(config.impulse, 3);
+  const auto impulse = std::min<std::uint8_t>(config.impulse, ReverbConfig::kImpulseCount - 1);
   auto* candidate = convolvers[impulse].load();
   acquiring.store(candidate);
   // A single bounded acquisition attempt. If the worker publishes meanwhile,
@@ -1608,6 +1706,7 @@ void ModuleEffects::Reverb::process(float* left, float* right, std::size_t frame
     activePair->left.clearHistory();
     activePair->right.clearHistory();
     activeImpulse = impulse;
+    resetModulation();
   }
   acquiring.store(nullptr);
   auto* pair = activePair;
@@ -1641,6 +1740,7 @@ void ModuleEffects::Reverb::process(float* left, float* right, std::size_t frame
     } else if (lowCutState[0][2] != 0.0f || lowCutState[1][2] != 0.0f) {
       lowCutState = {};
     }
+    if (activeImpulse == ReverbConfig::kShimmerImpulse) modulate(count);
     for (std::size_t frame = 0; frame < count; ++frame) {
       currentMix += (config.mix - currentMix) * mixSmoothing;
       const auto dryGain = currentMix <= 0.5f ? 1.0f : 1.0f - (currentMix - 0.5f) * 2.0f;
@@ -1656,7 +1756,7 @@ void ModuleEffects::Cabinet::prepare(double nextSampleRate) {
   sampleRate = nextSampleRate;
   const auto bank = impulseBank(sampleRate);
   for (std::size_t index = 0; index < convolvers.size(); ++index) {
-    const auto& source = (*bank)[index + 4];
+    const auto& source = (*bank)[index + kReverbImpulses];
     if (source.left.empty() || source.right.empty()) continue;
     constexpr std::size_t headBlockSize = 64;
     constexpr std::size_t tailBlockSize = 2048;

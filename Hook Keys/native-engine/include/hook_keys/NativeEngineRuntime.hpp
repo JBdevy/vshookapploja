@@ -62,14 +62,17 @@ public:
   [[nodiscard]] bool setModuleConfig(std::size_t moduleIndex, ModuleConfig config) noexcept;
   [[nodiscard]] bool setModulePerformance(std::size_t moduleIndex, ModuleConfig config) noexcept;
   [[nodiscard]] bool setModuleGainDb(std::size_t moduleIndex, float db) noexcept;
-  [[nodiscard]] bool setModuleEnabledMask(std::uint8_t mask) noexcept;
+  [[nodiscard]] bool setModuleEnabledMask(std::uint16_t mask) noexcept;
   [[nodiscard]] bool setNativeArpeggiator(std::size_t moduleIndex, NativeArpeggiatorConfig config) noexcept;
   [[nodiscard]] bool setModuleEffects(std::size_t moduleIndex, ModuleEffectsConfig effects) noexcept;
   [[nodiscard]] bool setModuleEqualizer(std::size_t moduleIndex, EqConfig equalizer) noexcept;
   [[nodiscard]] bool setModuleTone(std::size_t moduleIndex, CutoffConfig cutoff, float inputGainDb) noexcept;
   [[nodiscard]] bool setModuleGainLimiter(std::size_t moduleIndex, bool enabled) noexcept;
+  // Tuner (semitons, -12..+12), Trs (semitons, -12..+12) e Low Cut (Hz, 20 = desligado).
+  [[nodiscard]] bool setModulePitch(std::size_t moduleIndex, float tuningSemitones, int transposeSemitones, float lowCutHz) noexcept;
   [[nodiscard]] bool setModuleReverb(std::size_t moduleIndex, bool enabled,
-      std::uint8_t impulse, float mix, float tail = 1.0f, float lowCutHz = -1.0f) noexcept;
+      std::uint8_t impulse, float mix, float tail = 1.0f, float lowCutHz = -1.0f,
+      float mod = -1.0f) noexcept;
   [[nodiscard]] bool setModuleDelay(std::size_t moduleIndex, DelayConfig delay) noexcept;
   [[nodiscard]] bool setModuleSoundEffects(std::size_t moduleIndex, CompressorConfig compressor,
       ChorusConfig chorus, LoFiConfig vibes) noexcept;
@@ -182,7 +185,7 @@ private:
   void enqueueCurrentExpression(PresetLayer* layer) noexcept;
   void publishAudioLoad(float load) noexcept;
   HookKeysEngine::SynthModules modulePointers(
-      const std::array<std::unique_ptr<TinySoundFontModule>, kModuleCount - 1>& modules,
+      const std::array<std::unique_ptr<TinySoundFontModule>, kModuleCount>& modules,
       CatSynthModule* synth) noexcept;
 
   double sampleRate_ = 48000.0;
@@ -192,8 +195,8 @@ private:
   // dividida entre todas as camadas de preset — ver o comentário da classe.
   std::unique_ptr<OrganModule> organModule_;
   struct PresetLayer final {
-    std::array<std::unique_ptr<TinySoundFontModule>, kModuleCount - 1> modules{};
-    std::array<std::shared_ptr<ProgressiveSamples>, kModuleCount - 1> pendingSamples{};
+    std::array<std::unique_ptr<TinySoundFontModule>, kModuleCount> modules{};
+    std::array<std::shared_ptr<ProgressiveSamples>, kModuleCount> pendingSamples{};
     std::unique_ptr<CatSynthModule> synth;
     std::unique_ptr<HookKeysEngine> engine;
     std::array<ModuleConfig, kModuleCount> configs{};
@@ -215,7 +218,7 @@ private:
   PresetLayer* controlLayer_ = nullptr; // guarded by control mutexes
   PresetLayer* pendingTransitionLayer_ = nullptr;
   PresetLayer* previousControlLayer_ = nullptr;
-  std::array<std::string, kModuleCount - 1> previousSoundFontPaths_{};
+  std::array<std::string, kModuleCount> previousSoundFontPaths_{};
   PresetLayer* renderLayer_ = nullptr; // audio thread only
   std::array<PresetLayer*, kMaximumPresetLayers - 1> tailLayers_{};
   std::size_t tailLayerCount_ = 0;
@@ -283,7 +286,7 @@ private:
   std::mutex configMutex_;
   std::mutex soundFontMutex_;
   bool seamlessPresetSwitching_ = false;
-  std::array<std::string, kModuleCount - 1> currentSoundFontPaths_{};
+  std::array<std::string, kModuleCount> currentSoundFontPaths_{};
   std::atomic<float> audioLoadPeak_{0.0f};
   std::atomic<float> audioLoadSmoothed_{0.0f};
   std::atomic<std::uint32_t> audioLoadOverruns_{0};

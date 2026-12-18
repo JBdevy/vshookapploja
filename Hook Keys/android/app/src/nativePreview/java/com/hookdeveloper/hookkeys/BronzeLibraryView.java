@@ -108,10 +108,11 @@ final class BronzeLibraryView extends FrameLayout implements BronzeLibrary.Liste
         preview = null;
         selecting = false;
         BronzeLibrary.Sound current = library.sound(deck.soundKey[module]);
-        List<BronzeLibrary.Category> categories = library.categories(module);
-        if (current != null) category = current.category;
-        else if (deck.soundKey[module] == null && !categories.isEmpty()) category = categories.get(0).id;
-        else category = USER;
+        List<BronzeLibrary.Folder> folders = library.folders(module);
+        category = USER;
+        if (current != null) {
+            for (BronzeLibrary.Folder folder : folders) if (folder.categories.contains(current.category)) category = folder.id;
+        } else if (deck.soundKey[module] == null && !folders.isEmpty()) category = folders.get(0).id;
         library.addListener(this);
         rebuild();
     }
@@ -322,14 +323,14 @@ final class BronzeLibraryView extends FrameLayout implements BronzeLibrary.Liste
         LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1) / 2));
         line.topMargin = dp(5);
         categoryList.addView(divider, line);
-        List<BronzeLibrary.Category> categories = library.categories(module);
-        for (int i = 0; i < categories.size(); i++) {
-            BronzeLibrary.Category value = categories.get(i);
+        List<BronzeLibrary.Folder> folders = library.folders(module);
+        for (int i = 0; i < folders.size(); i++) {
+            BronzeLibrary.Folder value = folders.get(i);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, height);
             params.topMargin = dp(5);
             categoryList.addView(categoryButton((i + 1) + " - " + value.name, value.id, value.color), params);
         }
-        if (categories.isEmpty()) {
+        if (folders.isEmpty()) {
             TextView empty = text(library.catalogMessage.isEmpty() ? "Carregando…" : library.catalogMessage, 10, 0x99ffffff);
             empty.setPadding(0, dp(8), 0, 0);
             categoryList.addView(empty);
@@ -356,8 +357,8 @@ final class BronzeLibraryView extends FrameLayout implements BronzeLibrary.Liste
         background.setCornerRadius(dp(6));
         right.setBackground(background);
         boolean user = USER.equals(category);
-        BronzeLibrary.Category chosen = null;
-        for (BronzeLibrary.Category value : library.categories(module)) if (value.id.equals(category)) chosen = value;
+        BronzeLibrary.Folder chosen = null;
+        for (BronzeLibrary.Folder value : library.folders(module)) if (value.id.equals(category)) chosen = value;
         if (!user && chosen == null) { category = USER; user = true; }
         LinearLayout title = row();
         title.setGravity(Gravity.CENTER_VERTICAL);
@@ -365,7 +366,7 @@ final class BronzeLibraryView extends FrameLayout implements BronzeLibrary.Liste
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
         title.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        title.addView(text(user ? "Total - " + gigabytes(library.userBytes()) : chosen.sounds.size() + " timbres", 11, 0x99ffffff));
+        title.addView(text(user ? "Total - " + gigabytes(library.userBytes()) : chosen.count() + " timbres", 11, 0x99ffffff));
         TextView clean = button("Clean", BronzePlayerView.RED, 0xffffffff, 12);
         clean.setOnClickListener(v -> {
             if (deck.loadingModule >= 0) return;
@@ -434,9 +435,84 @@ final class BronzeLibraryView extends FrameLayout implements BronzeLibrary.Liste
             .show();
     }
 
-    private void buildSounds(BronzeLibrary.Category chosen) {
+    private void buildSounds(BronzeLibrary.Folder chosen) {
+        int height = dp(soundScroll.getHeight() > 0 && soundScroll.getHeight() < dp(300) ? 40 : 46);
+        for (BronzeLibrary.Section section : chosen.sections) {
+            if (section.name != null) addBand(section);
+            else if (soundList.getChildCount() > 0) addGap();
+            grid(soundTiles(section.sounds), height);
+        }
+        if (chosen.sections.isEmpty()) {
+            TextView empty = text("Nenhum timbre nesta categoria.", 12, 0x99ffffff);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, dp(20), 0, dp(20));
+            soundList.addView(empty);
+        }
+    }
+
+    private void addGap() {
+        soundList.addView(new View(getContext()), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(6)));
+    }
+
+    /** The band with the category name that separates the sounds of a folder. */
+    private void addBand(BronzeLibrary.Section section) {
+        if (soundList.getChildCount() > 0) addGap();
+        // Name on an orange tag lying down (rounded left, pointed right), then a dotted line.
+        LinearLayout band = row();
+        band.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = text(section.name, compact ? 12 : 15, 0xff000000);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setGravity(Gravity.CENTER_VERTICAL);
+        final int point = dp(compact ? 11 : 14);
+        name.setPadding(dp(10), 0, dp(6) + point, 0);
+        name.setBackground(new android.graphics.drawable.Drawable() {
+            private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            private final android.graphics.Path tag = new android.graphics.Path();
+            { paint.setColor(0xfff5821f); }
+            @Override public void draw(android.graphics.Canvas canvas) {
+                android.graphics.Rect b = getBounds();
+                float w = b.width(), h = b.height(), r = Math.min(dp(5), h / 2f);
+                tag.reset();
+                tag.moveTo(r, 0);
+                tag.lineTo(w - point, 0);
+                tag.lineTo(w, h / 2f);
+                tag.lineTo(w - point, h);
+                tag.lineTo(r, h);
+                tag.arcTo(new android.graphics.RectF(0, h - 2 * r, 2 * r, h), 90, 90);
+                tag.lineTo(0, r);
+                tag.arcTo(new android.graphics.RectF(0, 0, 2 * r, 2 * r), 180, 90);
+                tag.close();
+                canvas.save();
+                canvas.translate(b.left, b.top);
+                canvas.drawPath(tag, paint);
+                canvas.restore();
+            }
+            @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+            @Override public void setColorFilter(android.graphics.ColorFilter filter) { paint.setColorFilter(filter); }
+            @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+        });
+        band.addView(name, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
+        View dots = new View(getContext()) {
+            private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            {
+                paint.setColor(0xfff5821f);
+                paint.setStrokeWidth(dp(2));
+                paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                paint.setPathEffect(new android.graphics.DashPathEffect(new float[] { 0.1f, dp(5) }, 0));
+            }
+            @Override protected void onDraw(android.graphics.Canvas canvas) {
+                canvas.drawLine(dp(8), getHeight() / 2f, getWidth() - dp(1), getHeight() / 2f, paint);
+            }
+        };
+        band.addView(dots, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        soundList.addView(band, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(compact ? 22 : 28)));
+        addGap();
+    }
+
+    private List<View> soundTiles(List<BronzeLibrary.Sound> sounds) {
         List<View> tiles = new ArrayList<>();
-        for (BronzeLibrary.Sound sound : chosen.sounds) {
+        for (BronzeLibrary.Sound sound : sounds) {
             boolean installed = library.installed(sound), locked = !library.canAccess(sound);
             boolean current = !locked && installed && sound.key.equals(deck.soundKey[module]);
             LinearLayout tile = tile(sound.color, current);
@@ -469,13 +545,7 @@ final class BronzeLibraryView extends FrameLayout implements BronzeLibrary.Liste
             });
             tiles.add(tile);
         }
-        grid(tiles, dp(soundScroll.getHeight() > 0 && soundScroll.getHeight() < dp(300) ? 40 : 46));
-        if (tiles.isEmpty()) {
-            TextView empty = text("Nenhum timbre nesta categoria.", 12, 0x99ffffff);
-            empty.setGravity(Gravity.CENTER);
-            empty.setPadding(0, dp(20), 0, dp(20));
-            soundList.addView(empty);
-        }
+        return tiles;
     }
 
     private void grid(List<View> tiles, int height) {

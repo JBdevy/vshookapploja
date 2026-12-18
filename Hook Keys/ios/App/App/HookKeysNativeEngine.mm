@@ -1167,7 +1167,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
 
 - (BOOL)loadSoundFontAtPath:(NSString *)path moduleIndex:(NSInteger)moduleIndex {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  return runtime != nullptr && moduleIndex >= 0 && moduleIndex < 8 &&
+  return runtime != nullptr && moduleIndex >= 0 && moduleIndex < static_cast<NSInteger>(hook_keys::kModuleCount) &&
          runtime->loadSoundFont(static_cast<std::size_t>(moduleIndex), path.UTF8String);
 }
 
@@ -1239,15 +1239,15 @@ static NSString *describeFormat(AVAudioFormat *format) {
 - (BOOL)cloneSoundFontFromModule:(NSInteger)sourceModuleIndex
                         toModule:(NSInteger)targetModuleIndex {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  return runtime != nullptr && sourceModuleIndex >= 0 && sourceModuleIndex < 7 &&
-      targetModuleIndex >= 0 && targetModuleIndex < 7 && sourceModuleIndex != targetModuleIndex &&
+  return runtime != nullptr && sourceModuleIndex >= 0 && sourceModuleIndex < static_cast<NSInteger>(hook_keys::kModuleCount) && sourceModuleIndex != static_cast<NSInteger>(hook_keys::kSynthModule) &&
+      targetModuleIndex >= 0 && targetModuleIndex < static_cast<NSInteger>(hook_keys::kModuleCount) && targetModuleIndex != static_cast<NSInteger>(hook_keys::kSynthModule) && sourceModuleIndex != targetModuleIndex &&
       runtime->cloneSoundFont(static_cast<std::size_t>(sourceModuleIndex),
                               static_cast<std::size_t>(targetModuleIndex));
 }
 
 - (void)unloadSoundFontFromModule:(NSInteger)moduleIndex {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  if (runtime != nullptr && moduleIndex >= 0 && moduleIndex < 7) {
+  if (runtime != nullptr && moduleIndex >= 0 && moduleIndex < static_cast<NSInteger>(hook_keys::kModuleCount) && moduleIndex != static_cast<NSInteger>(hook_keys::kSynthModule)) {
     runtime->unloadSoundFont(static_cast<std::size_t>(moduleIndex));
   }
 }
@@ -1270,7 +1270,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
        outputChannelCount:(NSInteger)outputChannelCount
              outputDualMono:(BOOL)outputDualMono {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  if (runtime == nullptr || moduleIndex < 0 || moduleIndex >= 8) return NO;
+  if (runtime == nullptr || moduleIndex < 0 || moduleIndex >= static_cast<NSInteger>(hook_keys::kModuleCount)) return NO;
   hook_keys::ModuleConfig config;
   config.enabled = enabled;
   config.midiInputSlot = !_hostedBridge && inputSlot >= 0 &&
@@ -1287,7 +1287,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
       static_cast<std::uint32_t>(drumZeroReleaseMask1),
       static_cast<std::uint32_t>(drumZeroReleaseMask2),
       static_cast<std::uint32_t>(drumZeroReleaseMask3)};
-  config.gainLinear = volumeDb <= -90.0f ? 0.0f : std::pow(10.0f, volumeDb / 20.0f);
+  config.gainLinear = volumeDb <= -90.0f ? 0.0f : std::pow(10.0f, std::min(0.0f, volumeDb) / 20.0f);
   config.polyphony = static_cast<std::uint16_t>(std::clamp<NSInteger>(polyphony, 1, 128));
   config.velocityCurve = {
       static_cast<std::uint8_t>(std::clamp<NSInteger>(velocityCurve0, 0, 127)),
@@ -1306,13 +1306,19 @@ static NSString *describeFormat(AVAudioFormat *format) {
 
 - (BOOL)configureGainLimiter:(NSInteger)moduleIndex enabled:(BOOL)enabled {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  return runtime != nullptr && moduleIndex >= 0 && moduleIndex < 8 &&
+  return runtime != nullptr && moduleIndex >= 0 && moduleIndex < static_cast<NSInteger>(hook_keys::kModuleCount) &&
          runtime->setModuleGainLimiter(static_cast<std::size_t>(moduleIndex), enabled != NO);
+}
+
+- (BOOL)configureModulePitch:(NSInteger)moduleIndex tuning:(float)tuning transpose:(NSInteger)transpose lowCutHz:(float)lowCutHz {
+  auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
+  return runtime != nullptr && moduleIndex >= 0 && moduleIndex < static_cast<NSInteger>(hook_keys::kModuleCount) &&
+         runtime->setModulePitch(static_cast<std::size_t>(moduleIndex), tuning, static_cast<int>(transpose), lowCutHz);
 }
 
 - (BOOL)setModuleGainDb:(float)db moduleIndex:(NSInteger)moduleIndex {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  return runtime != nullptr && moduleIndex >= 0 && moduleIndex < 8 &&
+  return runtime != nullptr && moduleIndex >= 0 && moduleIndex < static_cast<NSInteger>(hook_keys::kModuleCount) &&
          runtime->setModuleGainDb(static_cast<std::size_t>(moduleIndex), db);
 }
 
@@ -1364,7 +1370,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
                autoFaderDepthDb:(float)autoFaderDepthDb
                     inputGainDb:(float)inputGainDb {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  if (runtime == nullptr || moduleIndex < 0 || moduleIndex >= 8) return NO;
+  if (runtime == nullptr || moduleIndex < 0 || moduleIndex >= static_cast<NSInteger>(hook_keys::kModuleCount)) return NO;
   hook_keys::ModuleEffectsConfig effects;
   effects.cutoff.enabled = true;
   effects.cutoff.frequencyHz = cutoffHz;
@@ -1398,7 +1404,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
                         compressorReleaseMs, compressorGainDb, compressorMix};
   effects.delay = {delayMix > 0.0001f, static_cast<bool>(delaySync), delayMs, delayBeatMultiplier, delayFeedback, delayMix};
   effects.reverb = {reverbMix > 0.0001f,
-                    static_cast<std::uint8_t>(std::clamp<NSInteger>(reverbImpulse, 0, 3)),
+                    static_cast<std::uint8_t>(std::clamp<NSInteger>(reverbImpulse, 0, hook_keys::ReverbConfig::kImpulseCount - 1)),
                     reverbDecay, reverbDampen, reverbSize, reverbMix, reverbMod};
   effects.rotary = {rotaryEnabled != NO, static_cast<std::uint8_t>(std::clamp<NSInteger>(rotarySpeed, 0, 2)),
                     rotarySlowHz, rotaryFastHz, rotaryRampSeconds, rotaryDepth, rotaryMix,
@@ -1428,17 +1434,17 @@ static NSString *describeFormat(AVAudioFormat *format) {
                           holdMs:(float)holdMs decayMs:(float)decayMs releaseMs:(float)releaseMs glideMs:(float)glideMs
                        sustainDb:(float)sustainDb {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  return runtime != nullptr && moduleIndex >= 0 && moduleIndex < 8 &&
+  return runtime != nullptr && moduleIndex >= 0 && moduleIndex < static_cast<NSInteger>(hook_keys::kModuleCount) &&
          runtime->setModuleEnvelope(
              static_cast<std::size_t>(moduleIndex), attackMs, holdMs, decayMs, releaseMs, glideMs, sustainDb);
 }
 
 - (BOOL)configureReverb:(NSInteger)moduleIndex enabled:(BOOL)enabled impulse:(NSInteger)impulse mix:(float)mix decay:(float)decay
-                 lowCut:(float)lowCut {
+                 lowCut:(float)lowCut mod:(float)mod {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  return runtime && moduleIndex >= 0 && moduleIndex < 8 && impulse >= 0 && impulse < 4 && std::isfinite(lowCut) &&
+  return runtime && moduleIndex >= 0 && moduleIndex < static_cast<NSInteger>(hook_keys::kModuleCount) && impulse >= 0 && impulse < hook_keys::ReverbConfig::kImpulseCount && std::isfinite(lowCut) && std::isfinite(mod) &&
       runtime->setModuleReverb(static_cast<std::size_t>(moduleIndex), enabled,
-          static_cast<std::uint8_t>(impulse), mix, decay, std::max(20.0f, lowCut));
+          static_cast<std::uint8_t>(impulse), mix, decay, std::max(20.0f, lowCut), std::max(0.0f, mod));
 }
 
 - (BOOL)configureTone:(NSInteger)moduleIndex enabled:(BOOL)enabled type:(NSInteger)type
@@ -1446,7 +1452,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
       envelopeEnabled:(BOOL)envelopeEnabled {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
   // velocity: 5 alturas, ou 5 alturas + 5 posições (pontos livres do modo User).
-  if (!runtime || moduleIndex < 0 || moduleIndex >= 8 || type < 0 || type > 3 || values.count != 7 ||
+  if (!runtime || moduleIndex < 0 || moduleIndex >= static_cast<NSInteger>(hook_keys::kModuleCount) || type < 0 || type > 3 || values.count != 7 ||
       (velocity.count != 5 && velocity.count != 10)) return NO;
   for (NSNumber *value in values) if (!std::isfinite(value.doubleValue)) return NO;
   hook_keys::CutoffConfig filter;
@@ -1472,11 +1478,12 @@ static NSString *describeFormat(AVAudioFormat *format) {
                      noSens:(BOOL)noSens dualMono:(BOOL)dualMono {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
   // velocity: 5 alturas, Limite, Teto; opcionais: 5 posições livres, Pedal Noise, o volume dele (dB + 60)
-  // e a % do amplificador que segue o velocity com o No Sens desligado; por fim a
-  // curva do amplificador (5 alturas e 5 posições).
-  if (!runtime || moduleIndex < 0 || moduleIndex >= 8 || routing.count != 8 ||
+  // e a % do amplificador que segue o velocity com o No Sens desligado; depois a
+  // curva do amplificador (5 alturas e 5 posições) e por fim o Release Noise e o
+  // volume dele (dB + 60).
+  if (!runtime || moduleIndex < 0 || moduleIndex >= static_cast<NSInteger>(hook_keys::kModuleCount) || routing.count != 8 ||
       (velocity.count != 7 && velocity.count != 12 && velocity.count != 13 && velocity.count != 14 &&
-       velocity.count != 15 && velocity.count != 25)) return NO;
+       velocity.count != 15 && velocity.count != 25 && velocity.count != 27)) return NO;
   const std::array<int, 8> lower{-1, 0, 0, -3, 1, 0, 1, 0}, upper{2, 127, 127, 3, 128, 31, 2, 2};
   for (std::size_t index = 0; index < lower.size(); ++index) {
     const auto value = routing[index].doubleValue;
@@ -1507,10 +1514,12 @@ static NSString *describeFormat(AVAudioFormat *format) {
   config.pedalNoise = velocity.count >= 13 && velocity[12].intValue > 0;
   if (velocity.count >= 14) config.pedalNoiseDb = static_cast<float>(std::min(72, velocity[13].intValue) - 60);
   if (velocity.count >= 15) config.velocityAmpDepth = static_cast<float>(std::min(100, velocity[14].intValue)) / 100.0f;
-  if (velocity.count == 25) for (std::size_t index = 0; index < 5; ++index) {
+  if (velocity.count >= 25) for (std::size_t index = 0; index < 5; ++index) {
     config.ampVelocityCurve[index] = velocity[15 + index].unsignedCharValue;
     config.ampVelocityInputs[index] = velocity[20 + index].unsignedCharValue;
   }
+  config.releaseNoise = velocity.count == 27 && velocity[25].intValue > 0;
+  if (velocity.count == 27) config.releaseNoiseDb = static_cast<float>(std::min(72, velocity[26].intValue) - 60);
   return runtime->setModulePerformance(static_cast<std::size_t>(moduleIndex), config);
 }
 
@@ -1519,7 +1528,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
                        gate:(float)gate swing:(float)swing autoFaderEnabled:(BOOL)autoFaderEnabled
              autoFaderBeats:(float)autoFaderBeats autoFaderDepthDb:(float)autoFaderDepthDb {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  if (!runtime || moduleIndex < 0 || moduleIndex >= 8 || mode < 0 || mode > 4 || octaves < 1 || octaves > 4) return NO;
+  if (!runtime || moduleIndex < 0 || moduleIndex >= static_cast<NSInteger>(hook_keys::kModuleCount) || mode < 0 || mode > 4 || octaves < 1 || octaves > 4) return NO;
   hook_keys::NativeArpeggiatorConfig config;
   config.enabled = enabled; config.mode = static_cast<std::uint8_t>(mode);
   config.octaves = static_cast<std::uint8_t>(octaves); config.beatMultiplier = beatMultiplier;
@@ -1533,7 +1542,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
           milliseconds:(float)milliseconds beatMultiplier:(float)beatMultiplier
               feedback:(float)feedback mix:(float)mix {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  if (!runtime || moduleIndex < 0 || moduleIndex >= 8) return NO;
+  if (!runtime || moduleIndex < 0 || moduleIndex >= static_cast<NSInteger>(hook_keys::kModuleCount)) return NO;
   hook_keys::DelayConfig delay;
   delay.enabled = enabled;
   delay.sync = sync;
@@ -1549,7 +1558,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
                chorusEnabled:(BOOL)chorusEnabled chorus:(NSArray<NSNumber *> *)chorus
                 vibesEnabled:(BOOL)vibesEnabled vibes:(NSArray<NSNumber *> *)vibes vinylEnabled:(BOOL)vinylEnabled {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  if (!runtime || moduleIndex < 0 || moduleIndex >= 8 || compressor.count != 6 || chorus.count != 3 || vibes.count != 3) return NO;
+  if (!runtime || moduleIndex < 0 || moduleIndex >= static_cast<NSInteger>(hook_keys::kModuleCount) || compressor.count != 6 || chorus.count != 3 || vibes.count != 3) return NO;
   return runtime->setModuleSoundEffects(static_cast<std::size_t>(moduleIndex),
       {compressorEnabled != NO, compressor[0].floatValue, compressor[1].floatValue,
        compressor[2].floatValue, compressor[3].floatValue, compressor[4].floatValue, compressor[5].floatValue},
@@ -1562,7 +1571,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
                     gains:(NSArray<NSNumber *> *)gains qualities:(NSArray<NSNumber *> *)qualities
                 cutStages:(NSArray<NSNumber *> *)cutStages {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  if (!runtime || moduleIndex < 0 || moduleIndex >= 8 || types.count != 5 ||
+  if (!runtime || moduleIndex < 0 || moduleIndex >= static_cast<NSInteger>(hook_keys::kModuleCount) || types.count != 5 ||
       frequencies.count != 5 || gains.count != 5 || qualities.count != 5 || cutStages.count != 5) return NO;
   hook_keys::EqConfig eq;
   eq.enabled = enabled;
@@ -1609,7 +1618,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
                             rateHz:(float)rateHz
                          intensity:(float)intensity {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  return runtime != nullptr && moduleIndex >= 0 && moduleIndex < 8 &&
+  return runtime != nullptr && moduleIndex >= 0 && moduleIndex < static_cast<NSInteger>(hook_keys::kModuleCount) &&
          runtime->setModuleModulationMode(
              static_cast<std::size_t>(moduleIndex),
              static_cast<std::uint8_t>(std::clamp(static_cast<int>(mode), 0, 4)), rateHz, intensity);
@@ -1617,7 +1626,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
 
 - (BOOL)configureTranceGate:(NSInteger)moduleIndex enabled:(BOOL)enabled steps:(NSInteger)steps length:(NSInteger)length beatMultiplier:(float)beatMultiplier measureBeats:(float)measureBeats gate:(float)gate depth:(float)depth attackMs:(float)attackMs releaseMs:(float)releaseMs swing:(float)swing {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  if (runtime == nullptr || moduleIndex < 0 || moduleIndex >= 8) return NO;
+  if (runtime == nullptr || moduleIndex < 0 || moduleIndex >= static_cast<NSInteger>(hook_keys::kModuleCount)) return NO;
   hook_keys::ModuleEffectsConfig::TranceGateConfig config;
   config.enabled = enabled;
   config.steps = static_cast<std::uint16_t>(steps);
@@ -1686,8 +1695,8 @@ static NSString *describeFormat(AVAudioFormat *format) {
 
 - (BOOL)setModuleEnabledMask:(NSInteger)mask {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
-  return runtime != nullptr && mask >= 0 && mask <= 255 &&
-      runtime->setModuleEnabledMask(static_cast<std::uint8_t>(mask));
+  return runtime != nullptr && mask >= 0 && mask < (1 << hook_keys::kModuleCount) &&
+      runtime->setModuleEnabledMask(static_cast<std::uint16_t>(mask));
 }
 
 - (void)clearPerformanceMappings {

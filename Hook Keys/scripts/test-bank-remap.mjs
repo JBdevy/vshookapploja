@@ -101,7 +101,28 @@ try {
   player.updateVisibleView();
   assert.equal(bankButton().dataset.bankModeLabel, 'Remap', 'a saved Remap 2 bank opens as Remap');
   assert.equal(player.createSavedPlayerState().banks.A.faderMode, 'bank2');
-  console.log('BANK_REMAP_OK: one Remap mode, per-preset CC (faders and Settings) and levels, legacy Remap 2');
+  // Presets e bancos aprendem Program Change e trocam por ele (não por CC).
+  const program = (number) => player.receiveProgramChange({ channel: 1, inputId: 'keyboard', program: number });
+  player.openCcLearn({ kind: 'bank', bank: 'B' }, root);
+  program(4);
+  window.document.querySelector('[data-modal-action="confirm-cc-learn"]').click();
+  assert.equal(player.ccMappings.get('bank:B'), 4);
+  assert.equal(player.ccMappingOptions.get('bank:B').program, true);
+  assert.equal(player.ccMappingLabel({ kind: 'bank', bank: 'B' }), 'PC 5 · CH 1');
+  player.showBank('A');
+  send(4, 127);
+  assert.equal(player.activeBank, 'A', 'a CC with the program number does not switch banks');
+  program(4);
+  assert.equal(player.activeBank, 'B', 'Program Change 5 opens bank B');
+  player.openCcLearn({ kind: 'preset', presetNumber: 3 }, root);
+  program(9);
+  window.document.querySelector('[data-modal-action="confirm-cc-learn"]').click();
+  select(1);
+  program(9);
+  assert.equal(player.bankStates.get(player.activeBank).selectedPreset, 3, 'Program Change 10 opens preset 3');
+  const savedPrograms = JSON.parse(JSON.stringify(player.createSavedPlayerState()));
+  assert.equal(savedPrograms.ccMappingOptions['bank:B'].program, true, 'the Program Change flag is saved');
+  console.log('BANK_REMAP_OK: one Remap mode, per-preset CC (faders and Settings) and levels, legacy Remap 2, Program Change for presets and banks');
 } finally {
   player.destroy();
   await window.happyDOM.abort();

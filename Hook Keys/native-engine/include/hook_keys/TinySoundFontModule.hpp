@@ -81,6 +81,7 @@ public:
   void setVelocityDepth(float depth) noexcept override;
   void setAmpVelocityCurve(const std::array<std::uint8_t, 5>& curve, const std::array<std::uint8_t, 5>& inputs) noexcept override;
   void setVoiceMode(bool mono, bool legato) noexcept override;
+  void setTuning(float semitones) noexcept override;
   void noteOff(std::uint8_t note) noexcept override;
   void stealNote(std::uint8_t note) noexcept override;
   void controlChange(std::uint8_t controller, std::uint8_t value) noexcept override;
@@ -124,6 +125,7 @@ private:
   // instância nova nasce zerada e perderia o No Sens sem isso.
   bool noVelocitySensitivity_ = false;
   float velocityDepth_ = 0.5f; // Amp 50%: resposta linear
+  float tuning_ = 0.0f; // Tuner em semitons
   std::array<std::uint8_t, 5> ampCurve_{{0, 32, 64, 96, 127}};
   std::array<std::uint8_t, 5> ampInputs_{{0, 32, 64, 96, 127}};
   // Mono/Legato: mesmo desenho do AnalogSynthModule (held_/heldOrder_/

@@ -307,10 +307,10 @@ try {
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(calls.filter(({ command }) => command === 'send_midi').length, 2,
     'somente mensagens novas após liberar a interface chegam ao motor');
-  assert.equal(player.getActivePresetState().modules[7].settings.velocityCurve.mode, 'soft', 'o Synth nasce em Soft');
+  assert.equal(player.getActivePresetState().modules[7].settings.velocityCurve.mode, 'middle', 'o Synth nasce em Middle');
   assert.equal(player.getActivePresetState().modules[7].settings.synth.noVelocitySensitivity, false,
     'o preset inicial do Bronze Synth responde à intensidade das notas');
-  assert.equal(player.getActivePresetState().modules[5].settings.velocityCurve.mode, 'user',
+  assert.equal(player.getActivePresetState().modules[5].settings.velocityCurve.mode, 'middle',
     'o módulo de timbre usa a curva de velocity configurada na fábrica');
   {
     const current = JSON.parse(JSON.stringify(player.createSavedPlayerState()));
@@ -338,7 +338,7 @@ try {
     legacy.banks.A.presets[0].modules[7].settings.velocityCurve = soft;
     legacy.banks.A.presets[0].modules[0].settings.velocityCurve = soft;
     player.applySavedPlayerState(legacy);
-    assert.equal(player.bankStates.get('A').presets[0].modules[5].settings.velocityCurve.mode, 'user',
+    assert.equal(player.bankStates.get('A').presets[0].modules[5].settings.velocityCurve.mode, 'middle',
       'o módulo de timbre sem o marcador de migração recebe a curva atual de fábrica');
     assert.equal(player.bankStates.get('A').presets[0].modules[7].settings.velocityCurve.mode, 'soft',
       'o Synth antigo em Soft continua em Soft');
@@ -350,8 +350,8 @@ try {
     for (const [bank, preset] of [['A', 0], ['B', 3]]) fromV1.banks[bank].presets[preset].modules[7].settings.velocityCurve = fixed127;
     player.applySavedPlayerState(fromV1);
     for (const [bank, preset] of [['A', 0], ['B', 3]]) {
-      assert.equal(player.bankStates.get(bank).presets[preset].modules[7].settings.velocityCurve.mode, 'soft',
-        'o Fixed 127 de fábrica do Synth volta para Soft');
+      assert.equal(player.bankStates.get(bank).presets[preset].modules[7].settings.velocityCurve.mode, 'middle',
+        'o Fixed 127 de fábrica do Synth volta para Middle');
     }
     const chosenFixed = JSON.parse(JSON.stringify(current));
     chosenFixed.banks.A.presets[0].modules[7].settings.velocityCurve = fixed127;
@@ -680,10 +680,10 @@ try {
     assert.equal(player.ccMappingOptions.get('module:1').inverted, false);
     assert.equal(player.ccMappingOptions.get('module:1').minimumPercent, 20);
     assert.equal(player.ccMappingOptions.get('module:1').maximumPercent, 76.4);
-    const maximumMappedDb = -2.6;
+    const maximumMappedDb = -5.1;
     cc(46, 127);
     assert(Math.abs(player.faders.get(1).getValueDb() - maximumMappedDb) < 0.11,
-      'com o curso do fader até +6 dB, 76,4% equivale a −2,6 dB');
+      'com o curso do fader até 0 dB, 76,4% equivale a −5,1 dB');
     cc(46, 0);
     const mappedMinimumDb = player.faders.get(1).getValueDb();
     assert(mappedMinimumDb > -90 && mappedMinimumDb < maximumMappedDb,

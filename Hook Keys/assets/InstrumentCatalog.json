@@ -1,5 +1,5 @@
 {
-  "revision": 170,
+  "revision": 175,
   "defaultSettings": {
     "modules1To6": {}
   },
@@ -14,7 +14,7 @@
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
@@ -200,9 +200,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -212,7 +212,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 6.85,
@@ -225,144 +225,215 @@
           "id": "sound-36a3f0651c7f333aa5bd4c78",
           "name": "Astoria Grand Premium",
           "order": 1,
-          "color": "#d4af37",
-          "assetVersion": 1,
-          "byteSize": 594316166,
-          "sha256": "1831b95ba27a83dfcada9f9153330f205124001a8d5a598750a7cf8d927cda2f",
-          "publishedAt": "2026-12-12T06:58:10.000Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Astoria%20Grand%20Premium.sf2"
+          "section": "Grand Pianos",
+          "color": "#d80303",
+          "assetVersion": 2,
+          "byteSize": 301216978,
+          "sha256": "3401c0cb5579c0589d634d6b7a56c5bdbebbff017edf8f59059fb0632195dc5b",
+          "publishedAt": "2026-12-17T19:41:44.009Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Grand%20Pianos/Astoria%20Grand%20Premium.sf2"
         },
         {
-          "id": "sound-56b14fc2bd95efb290e71db8",
-          "name": "Clavinet C",
+          "id": "sound-31493cb266e8ff9586d67f9b",
+          "name": "Felt Grand Bz",
           "order": 2,
-          "color": "#d4af37",
-          "assetVersion": 1,
-          "byteSize": 607823332,
-          "sha256": "5b6520d8b4aee233b26983ceca2b7443198534cd31f304b717a10cdf9891775b",
-          "publishedAt": "2026-12-12T06:58:10.000Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Clavinet%20C.sf2"
-        },
-        {
-          "id": "sound-ed3a5fb4f5554d7c2b3d8ff3",
-          "name": "Felt Upright Premium",
-          "order": 3,
-          "color": "#d4af37",
-          "assetVersion": 1,
-          "byteSize": 594316166,
-          "sha256": "666131facd088184217f761a3dd00bef2baff89e6bb04d14f8da3cc4992a17ed",
-          "publishedAt": "2026-12-12T06:58:10.000Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Felt%20Upright%20Premium.sf2"
-        },
-        {
-          "id": "sound-281fd828a9c5366621127d5c",
-          "name": "Hollywood Rhodes",
-          "order": 4,
-          "color": "#d4af37",
-          "assetVersion": 1,
-          "byteSize": 607823338,
-          "sha256": "f91e1bb7979429ba9579daceefb88a6b684a4a3038de14b8e338f27bb52ab289",
-          "publishedAt": "2026-12-12T06:58:10.000Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Hollywood%20Rhodes.sf2"
-        },
-        {
-          "id": "sound-250c8b65a6f23f02ce7b99f8",
-          "name": "JD 800 Crystal RD",
-          "order": 5,
-          "color": "#d4af37",
-          "assetVersion": 1,
-          "byteSize": 607823338,
-          "sha256": "a0e90b531a9055bb7a633f24bfd33967e8a3b3cdf6e39d79e4956bf73f26448b",
-          "publishedAt": "2026-12-12T06:58:10.000Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/JD%20800%20Crystal%20RD.sf2"
+          "section": "Grand Pianos",
+          "color": "#d80303",
+          "assetVersion": 2,
+          "byteSize": 289924836,
+          "sha256": "f06e5fd4527d9ccb9021897265b1637ebbbeadc7b953b981d387efa103f86cd4",
+          "publishedAt": "2026-12-17T19:44:06.485Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Grand%20Pianos/Felt%20Grand%20Bz.sf2",
+          "moduleSettings": {
+            "modules1To6": {
+              "filterVelocityEnabled": false,
+              "velocityCeiling": 89,
+              "reverbSpace": "shimmer",
+              "reverb": {
+                "enabled": false,
+                "mod": 40,
+                "lowCutHz": 199
+              },
+              "reverbSpaces": {
+                "shimmer": {
+                  "mix": 7
+                }
+              }
+            }
+          }
         },
         {
           "id": "sound-c1b846d962e3004d92b810ca",
           "name": "La Custom C7",
-          "order": 6,
-          "color": "#d4af37",
-          "assetVersion": 1,
-          "byteSize": 607823334,
-          "sha256": "1b12ebf2dbc28b0130b96fec9e97e044ae816ce80302c36785203cfd09571a6e",
-          "publishedAt": "2026-12-12T06:58:10.000Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/La%20Custom%20C7.sf2"
+          "order": 3,
+          "section": "Grand Pianos",
+          "color": "#d80303",
+          "assetVersion": 2,
+          "byteSize": 391184926,
+          "sha256": "a8d81e3c564c37ea4c8a168fe6b6fa74f15cb17f51f877f182ccbb068716033f",
+          "publishedAt": "2026-12-17T19:42:45.512Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Grand%20Pianos/La%20Custom%20C7.sf2"
         },
         {
           "id": "sound-078418dbde670c356fd4780b",
           "name": "La Custom Cinematic",
+          "order": 4,
+          "section": "Grand Pianos",
+          "color": "#d80303",
+          "assetVersion": 2,
+          "byteSize": 395122148,
+          "sha256": "5c4815d0090da9b73bc76c6c47564137f47afd07bb323b2fdc2e3a3bf4c15156",
+          "publishedAt": "2026-12-17T19:38:52.542Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Grand%20Pianos/La%20Custom%20Cinematic.sf2"
+        },
+        {
+          "id": "sound-ed3a5fb4f5554d7c2b3d8ff3",
+          "name": "Felt Upright Premium",
+          "order": 5,
+          "section": "Upright",
+          "color": "#d60a3d",
+          "assetVersion": 2,
+          "byteSize": 288665918,
+          "sha256": "9ec2a642dc7ef86b34e81f49e2bb316775e16d5b02f0510a889de1a9374e9738",
+          "publishedAt": "2026-12-17T19:44:02.296Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Upright/Felt%20Upright%20Premium.sf2"
+        },
+        {
+          "id": "sound-281fd828a9c5366621127d5c",
+          "name": "Hollywood Rhodes",
+          "order": 6,
+          "section": "Eletric",
+          "color": "#b00c5c",
+          "assetVersion": 2,
+          "byteSize": 385391574,
+          "sha256": "f27285b525e583defba9a59764813af9d424cef763cca9090bfab993d6cf731c",
+          "publishedAt": "2026-12-17T19:39:48.096Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Eletric/Hollywood%20Rhodes.sf2"
+        },
+        {
+          "id": "sound-250c8b65a6f23f02ce7b99f8",
+          "name": "JD 800 Crystal RD",
           "order": 7,
-          "color": "#d4af37",
-          "assetVersion": 1,
-          "byteSize": 607823340,
-          "sha256": "c534751ac15032e17ef6b4189c811c6119d68349cb0234a3aa028653d6212195",
-          "publishedAt": "2026-12-12T06:58:10.000Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/La%20Custom%20Cinematic.sf2"
+          "section": "Eletric",
+          "color": "#b00c5c",
+          "assetVersion": 2,
+          "byteSize": 427044566,
+          "sha256": "2d6e73cbe1d4092d4b71a920e318c0a47d231e8b5fa12a18852a6c1829a167b1",
+          "publishedAt": "2026-12-17T19:36:16.223Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Eletric/JD%20800%20Crystal%20RD.sf2"
         },
         {
           "id": "sound-c6881992348e3c8d8d3cec15",
           "name": "La Custom Rhodes",
           "order": 8,
-          "color": "#d4af37",
-          "assetVersion": 1,
-          "byteSize": 607823338,
-          "sha256": "e6547a8e13e7a42ad615c065a59a77dffb5e63ea7f61a2672550218eba440d8d",
-          "publishedAt": "2026-12-12T06:58:10.000Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/La%20Custom%20Rhodes.sf2"
+          "section": "Eletric",
+          "color": "#b00c5c",
+          "assetVersion": 2,
+          "byteSize": 374608334,
+          "sha256": "5f9ea621c28b9e2aee7bc17900b3238eaba06ee90d3a106d96f5b066a5aaf744",
+          "publishedAt": "2026-12-17T19:39:51.216Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Eletric/La%20Custom%20Rhodes.sf2"
         },
         {
           "id": "sound-b90501f7511ca2a90955e8cb",
           "name": "MKS 20",
           "order": 9,
-          "color": "#d4af37",
-          "assetVersion": 1,
-          "byteSize": 607823328,
-          "sha256": "ecb2fccb6457693ad86b703f7ddd8fd3d761525f4ce3dde6d23edfbe5292edb6",
-          "publishedAt": "2026-12-12T06:58:10.000Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/MKS%2020.sf2"
+          "section": "Eletric",
+          "color": "#b00c5c",
+          "assetVersion": 2,
+          "byteSize": 298845788,
+          "sha256": "525522b5fd251a6d3629c1af6389cc99d3f034b31d499bbbc7b06b6c7e114ce8",
+          "publishedAt": "2026-12-17T19:40:51.992Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Eletric/MKS%2020.sf2"
         },
         {
           "id": "sound-0e3d0c061314ebfe05f5e910",
           "name": "Rhodes Amp",
           "order": 10,
-          "color": "#d4af37",
-          "assetVersion": 1,
-          "byteSize": 607823332,
-          "sha256": "47831beeffbf50239c1b7550c5e6dd52050a914b2d034843d67d7dc8c71bdc41",
-          "publishedAt": "2026-12-12T06:58:10.000Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Rhodes%20Amp.sf2"
+          "section": "Eletric",
+          "color": "#b00c5c",
+          "assetVersion": 2,
+          "byteSize": 347687828,
+          "sha256": "46f49e0f562e522c07de0e7032e389730d95b659a4e4ac180dd8a1caebdca24e",
+          "publishedAt": "2026-12-17T19:43:33.542Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Eletric/Rhodes%20Amp.sf2"
         },
         {
           "id": "sound-7d60ae336e9787bd4b67a00e",
           "name": "Rhodes Amp2",
           "order": 11,
-          "color": "#d4af37",
-          "assetVersion": 1,
-          "byteSize": 607823332,
-          "sha256": "47831beeffbf50239c1b7550c5e6dd52050a914b2d034843d67d7dc8c71bdc41",
-          "publishedAt": "2026-12-12T06:58:10.000Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Rhodes%20Amp2.sf2"
+          "section": "Eletric",
+          "color": "#b00c5c",
+          "assetVersion": 2,
+          "byteSize": 419796528,
+          "sha256": "604789af3577372f5a0a7f7a59aa73cd69f535f5161a1c786519ad95184ac80d",
+          "publishedAt": "2026-12-17T19:42:01.254Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Eletric/Rhodes%20Amp2.sf2"
         },
         {
           "id": "sound-20cc0ec9727a0cef1de11f10",
           "name": "Rhodes Classic",
           "order": 12,
-          "color": "#d4af37",
-          "assetVersion": 1,
-          "byteSize": 607823336,
-          "sha256": "5fe3de7f3a9bb3d87bcb02f12d9833af90b91cb5f13283fa68b11c021bae2536",
-          "publishedAt": "2026-12-12T06:58:10.000Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Rhodes%20Classic.sf2"
+          "section": "Eletric",
+          "color": "#b00c5c",
+          "assetVersion": 2,
+          "byteSize": 418666972,
+          "sha256": "dbb43d0c72c13fbd7a5758d063c7d35463d8e481d4822e9d9811b389cc898bbe",
+          "publishedAt": "2026-12-17T19:37:54.567Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Eletric/Rhodes%20Classic.sf2"
         },
         {
           "id": "sound-d7b4d36f97bfc05e394724bc",
           "name": "Wurlitzer 140B",
           "order": 13,
+          "section": "Eletric",
+          "color": "#b00c5c",
+          "assetVersion": 2,
+          "byteSize": 422620712,
+          "sha256": "a7fe66123a036068f58b2bab0d30861586d22ec95e22af1c87909587aedf7a7f",
+          "publishedAt": "2026-12-17T19:37:27.580Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Eletric/Wurlitzer%20140B.sf2"
+        },
+        {
+          "id": "sound-56b14fc2bd95efb290e71db8",
+          "name": "Clavinet C",
+          "order": 14,
+          "section": "Keyboard",
+          "color": "#a514c2",
+          "assetVersion": 2,
+          "byteSize": 283356232,
+          "sha256": "9e9875530b91204f27d0fc4615077fbb665aedbffbf5a56928864e4e1df87fdf",
+          "publishedAt": "2026-12-17T19:42:01.860Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Keyboard/Clavinet%20C.sf2"
+        },
+        {
+          "id": "sound-07a910391cee432af0d53c95",
+          "name": "Felt Grand Bz",
+          "order": 15,
+          "section": "Especiales",
           "color": "#d4af37",
-          "assetVersion": 1,
-          "byteSize": 607823336,
-          "sha256": "e0d2faee08bf0636ef0eb2170fc96c3a19c1ac272a667aaab007efc94162b738",
-          "publishedAt": "2026-12-12T06:58:10.000Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Wurlitzer%20140B.sf2"
+          "assetVersion": 2,
+          "byteSize": 1091449450,
+          "sha256": "a75f89be27ae5f62a77ccf923f1793b69067e80796993d37fd8cbc33f3a33e0a",
+          "publishedAt": "2026-12-17T19:40:11.208Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Especiales/Felt%20Grand%20Bz.sf2",
+          "moduleSettings": {
+            "modules1To6": {
+              "filterVelocityEnabled": false,
+              "velocityCeiling": 89,
+              "reverbSpace": "shimmer",
+              "reverb": {
+                "enabled": false,
+                "mod": 40,
+                "lowCutHz": 199
+              },
+              "reverbSpaces": {
+                "shimmer": {
+                  "mix": 7
+                }
+              }
+            }
+          }
         }
       ]
     },
@@ -371,11 +442,16 @@
       "name": "Grand Piano",
       "order": 2,
       "color": "#d80303",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
@@ -561,9 +637,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -573,7 +649,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 6.85,
@@ -831,11 +907,16 @@
       "name": "Upright",
       "order": 3,
       "color": "#d60a3d",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
@@ -1021,9 +1102,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -1033,7 +1114,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 6.85,
@@ -1135,11 +1216,16 @@
       "name": "Eletric",
       "order": 4,
       "color": "#b00c5c",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
@@ -1325,9 +1411,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -1337,7 +1423,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 6.85,
@@ -1683,11 +1769,16 @@
       "name": "Keyboard",
       "order": 5,
       "color": "#a514c2",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
@@ -1873,9 +1964,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -1885,7 +1976,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 6.85,
@@ -1977,6 +2068,11 @@
       "name": "Organ",
       "order": 6,
       "color": "#2ea9c2",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
@@ -2157,9 +2253,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -2169,7 +2265,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 6.85
@@ -2562,11 +2658,16 @@
       "name": "Strings",
       "order": 7,
       "color": "#00a6ed",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
@@ -2752,9 +2853,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -2764,7 +2865,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 6.85
@@ -3109,11 +3210,16 @@
       "name": "Guitar",
       "order": 8,
       "color": "#3a86ff",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
@@ -3299,9 +3405,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -3311,7 +3417,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 6.85
@@ -3558,11 +3664,16 @@
       "name": "Bass",
       "order": 9,
       "color": "#5e60ce",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
@@ -3748,9 +3859,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -3760,7 +3871,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 6.85
@@ -4006,11 +4117,16 @@
       "name": "Plucked",
       "order": 10,
       "color": "#00c2a8",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
@@ -4196,9 +4312,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -4208,7 +4324,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 6.85
@@ -4465,11 +4581,16 @@
       "name": "Synth",
       "order": 11,
       "color": "#8338ec",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
@@ -4655,9 +4776,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -4667,7 +4788,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 6.85
@@ -4957,6 +5078,11 @@
       "name": "Synth Pad",
       "order": 12,
       "color": "#b14aed",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
@@ -5147,9 +5273,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -5159,7 +5285,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 6.85
@@ -5924,11 +6050,16 @@
       "name": "Lead",
       "order": 13,
       "color": "#aed100",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "lfo",
           "decayMs": 25000,
@@ -6114,9 +6245,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -6126,7 +6257,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 7.05
@@ -6284,11 +6415,16 @@
       "name": "Acordeon",
       "order": 14,
       "color": "#87aa08",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "tremolo",
           "decayMs": 25000,
@@ -6474,9 +6610,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -6486,7 +6622,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 7.05
@@ -6765,11 +6901,16 @@
       "name": "Brass",
       "order": 15,
       "color": "#c14b0b",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
@@ -6955,9 +7096,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -6967,7 +7108,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 7.05,
@@ -7349,11 +7490,16 @@
       "name": "Mallets",
       "order": 16,
       "color": "#7d2308",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
@@ -7539,9 +7685,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -7551,7 +7697,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 7.05,
@@ -7902,11 +8048,16 @@
       "name": "Arpeggiator",
       "order": 17,
       "color": "#564301",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
@@ -8092,9 +8243,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -8104,7 +8255,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 7.05,
@@ -8186,6 +8337,11 @@
       "name": "Drum",
       "order": 18,
       "color": "#b11010",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
@@ -8373,9 +8529,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -8385,7 +8541,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 6.85,
@@ -8485,11 +8641,16 @@
       "name": "GM",
       "order": 19,
       "color": "#ff9f1c",
+      "group": {
+        "id": "pro",
+        "name": "Pro",
+        "color": "#8a97a8"
+      },
       "visibleModule": null,
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
@@ -8675,9 +8836,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -8687,7 +8848,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 6.85
@@ -8728,7 +8889,7 @@
       "defaultSettings": {
         "modules1To6": {
           "sustainDb": 0,
-          "gainDb": 6,
+          "gainDb": 0,
           "glideSync": false,
           "modulationMode": "user",
           "decayMs": 25000,
@@ -8914,9 +9075,9 @@
           "velocityCurve": {
             "points": [
               0,
-              16,
-              44,
-              84,
+              32,
+              64,
+              96,
               127
             ],
             "userPoints": [
@@ -8926,7 +9087,7 @@
               96,
               127
             ],
-            "mode": "soft",
+            "mode": "middle",
             "fixedValue": 100
           },
           "modulationRateHz": 6.85

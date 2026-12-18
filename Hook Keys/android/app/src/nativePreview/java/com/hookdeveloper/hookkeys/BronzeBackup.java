@@ -103,7 +103,7 @@ final class BronzeBackup {
     }
 
     static double db(double fader) { return fader <= 0 ? -90 : 36 * fader - 36; }
-    static double fader(double db) { return Math.min((36 + 6.0) / 36, Math.max(0, (db + 36) / 36)); }
+    static double fader(double db) { return Math.min(BronzeDeck.MAX_FADER, Math.max(0, (db + 36) / 36)); }
 
     static boolean isFileName(String name) {
         if (name == null || name.isEmpty() || name.equals(".") || name.equals("..")) return false;
@@ -357,8 +357,10 @@ final class BronzeBackup {
             String device = mapping.optString("device", "");
             sources.put(key, new JSONObject().put("channel", channel).put("device", device.isEmpty() ? JSONObject.NULL : device));
         }
-        options.put(key, new JSONObject().put("minimumPercent", mapping.optDouble("minimum", 0) * 100)
-            .put("maximumPercent", mapping.optDouble("maximum", 1) * 100).put("inverted", mapping.optBoolean("inverted", false)));
+        JSONObject option = new JSONObject().put("minimumPercent", mapping.optDouble("minimum", 0) * 100)
+            .put("maximumPercent", mapping.optDouble("maximum", 1) * 100).put("inverted", mapping.optBoolean("inverted", false));
+        if (mapping.optBoolean("program", false)) option.put("program", true);
+        options.put(key, option);
     }
 
     /** Swift encodes [Int: BronzeBankFaders] as [key, value, key, value]. */
@@ -868,10 +870,12 @@ final class BronzeBackup {
             if (numbers == null || !numbers.has(key)) return null;
             JSONObject option = options.optJSONObject(key), source = sources.optJSONObject(key);
             String device = source == null || source.isNull("device") ? "" : source.optString("device", "");
-            return new JSONObject().put("device", device).put("channel", source == null ? 0 : source.optInt("channel", 0))
+            JSONObject result = new JSONObject().put("device", device).put("channel", source == null ? 0 : source.optInt("channel", 0))
                 .put("controller", numbers.optInt(key)).put("minimum", (option == null ? 0 : option.optDouble("minimumPercent", 0)) / 100)
                 .put("maximum", (option == null ? 100 : option.optDouble("maximumPercent", 100)) / 100)
                 .put("inverted", option != null && option.optBoolean("inverted", false));
+            if (option != null && option.optBoolean("program", false)) result.put("program", true);
+            return result;
         }
 
         private JSONObject module(JSONObject row, int index, Map<String, String> keys, BronzeDeck deck) throws Exception {

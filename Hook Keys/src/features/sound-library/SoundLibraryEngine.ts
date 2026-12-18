@@ -4,7 +4,7 @@ import { SoundLibraryStore, type InstalledFixedSound } from './SoundLibraryStore
 import { SoundPreviewPlayer } from './SoundPreviewPlayer';
 import { androidCatalogStorage } from '../../platform/native/HookKeysNative';
 
-export type SoundInstallPhase = 'downloading' | 'verifying' | 'saving' | 'complete';
+export type SoundInstallPhase = 'downloading' | 'saving' | 'complete';
 
 export interface SoundInstallProgress {
   soundId: string;
@@ -83,10 +83,11 @@ export class SoundLibraryEngine {
     if (externalSignal?.aborted) abort();
     try {
       if (androidCatalogStorage.isAvailable()) {
+        // Keep the existing storage keys for previously downloaded instruments.
         const identity = this.store.catalogAssetIdentity(soundId,
           JSON.stringify([sound.catalogVersion, sound.sf2ObjectKey, sound.sha256, sound.byteSize]));
-        const asset = await androidCatalogStorage.download(identity, sound.sf2ObjectKey, sound.byteSize ?? 0,
-          sound.sha256?.toLowerCase() ?? '', controller.signal, (received, total) =>
+        const asset = await androidCatalogStorage.download(identity, sound.sf2ObjectKey,
+          controller.signal, (received, total) =>
             reportProgress(onProgress, soundId, 'downloading', received, total));
         const installed: InstalledFixedSound = {
           soundId, file: null, nativeAssetKey: asset.key, byteSize: asset.byteSize, sha256: asset.sha256,
@@ -105,15 +106,7 @@ export class SoundLibraryEngine {
         return installed;
       }
       const response = await this.gateway.openSoundfont(sound, controller.signal);
-      const file = await readDownload(sound, response, onProgress, controller.signal);
-      let sha256 = '';
-      if (sound.sha256) {
-        reportProgress(onProgress, soundId, 'verifying', file.size, response.byteSize);
-        sha256 = await calculateSha256(file);
-        if (sha256 !== sound.sha256.toLowerCase()) {
-          throw new Error('sound_integrity_failed');
-        }
-      }
+      const file = await readDownload(soundId, response, onProgress, controller.signal);
       if (controller.signal.aborted) {
         throw controller.signal.reason ?? new DOMException('Cancelado', 'AbortError');
       }
@@ -122,7 +115,7 @@ export class SoundLibraryEngine {
         soundId,
         file,
         byteSize: file.size,
-        sha256,
+        sha256: '',
         catalogVersion: sound.catalogVersion,
         installedAt: new Date().toISOString(),
       };
@@ -142,15 +135,12 @@ export class SoundLibraryEngine {
 }
 
 async function readDownload(
-  sound: FixedSoundDefinition,
+  soundId: string,
   response: SoundDownloadResponse,
   onProgress: SoundInstallProgressListener | undefined,
   signal: AbortSignal,
 ): Promise<Blob> {
   if (response.byteSize && response.byteSize > MAX_SOUND_FILE_BYTES) throw new Error('sound_too_large');
-  if (sound.byteSize && response.byteSize && sound.byteSize !== response.byteSize) {
-    throw new Error('sound_size_mismatch');
-  }
   if (!response.body) throw new Error('sound_download_body_missing');
 
   const reader = response.body.getReader();
@@ -181,7 +171,7 @@ async function readDownload(
       pending.push(result.value as unknown as BlobPart);
       pendingBytes += result.value.byteLength;
       if (pendingBytes >= DOWNLOAD_FLUSH_BYTES) flushPending();
-      reportProgress(onProgress, sound.id, 'downloading', receivedBytes, response.byteSize);
+      reportProgress(onProgress, soundId, 'downloading', receivedBytes, response.byteSize);
     }
   } catch (error) {
     await reader.cancel(error).catch(() => undefined);
@@ -192,18 +182,14 @@ async function readDownload(
   flushPending();
 
   if (receivedBytes === 0) throw new Error('sound_download_empty');
-  if (sound.byteSize && receivedBytes !== sound.byteSize) throw new Error('sound_size_mismatch');
   if (response.byteSize && receivedBytes !== response.byteSize) throw new Error('sound_download_incomplete');
   const file = new Blob(parts, { type: response.mimeType });
   const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
   if (header.length !== 12 || String.fromCharCode(...header.subarray(0, 4)) !== 'RIFF' ||
       String.fromCharCode(...header.subarray(8)) !== 'sfbk') throw new Error('sound_integrity_failed');
+  const riffSize = new DataView(header.buffer).getUint32(4, true) + 8;
+  if (riffSize > file.size) throw new Error('sound_download_incomplete');
   return file;
-}
-
-async function calculateSha256(file: Blob): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 function reportProgress(

@@ -822,6 +822,26 @@ final class BronzeModuleEditorView extends View {
             });
             l += pedalWidth + spacing;
         }
+        if (module < BronzeDeck.RELEASE_NOISE_MODULES) {
+            // Release Noise: the damper noise on every note off, at the timbre amplifier level.
+            // Only with Grand Piano, Upright and Premium sounds.
+            boolean available = deck.releaseNoiseAvailable(module), on = available && p.optBoolean("releaseNoise");
+            float releaseWidth = (compact ? 54 : 76) * d;
+            Control release = button("Release\nNoise\n" + (on ? "ON" : "OFF"), on ? BronzePlayerView.GREEN : BronzePlayerView.RED, false, compact ? 9 : 12,
+                l, t, l + releaseWidth, b, () -> edit("performance", v -> { if (v.optBoolean("releaseNoise")) v.remove("releaseNoise"); else v.put("releaseNoise", true); }));
+            release.enabled = available;
+            // Long press: the release noise volume (-40..+12 dB) in the knob panel.
+            release.hold = () -> BronzeKnobFocus.show(getContext(), "Release Noise", GREEN, new BronzeKnobFocus.Source() {
+                private double db() { return deck.page(module, "performance").optDouble("releaseNoiseDb", BronzeModuleSettings.PEDAL_NOISE_DEFAULT_DB); }
+                @Override public double value() { return (db() + 40) / 52; }
+                @Override public String text() { return String.format(java.util.Locale.US, "%+.0f dB", db()); }
+                @Override public void set(double normalized) {
+                    long db = Math.round(-40 + clamp01(normalized) * 52);
+                    edit("performance", v -> { if (db == BronzeModuleSettings.PEDAL_NOISE_DEFAULT_DB) v.remove("releaseNoiseDb"); else v.put("releaseNoiseDb", db); });
+                }
+            });
+            l += releaseWidth + spacing;
+        }
         float width = (r - l - (columns - 1) * spacing) / columns;
         Control velocity = add(Kind.BUTTON, l, t, l + width, b);
         velocity.style = Style.VELOCITY;
@@ -1210,9 +1230,10 @@ final class BronzeModuleEditorView extends View {
     private void buildReverb(float l, float t, float r, float b) {
         JSONObject reverb = view("reverb");
         float rowHeight = ((b - t) < 250 * d ? 30 : 44) * d, spacing = 6 * d;
-        float width = (r - l - 3 * spacing) / 4;
+        int spaces = BronzeModuleSettings.REVERB_NAMES.length;
+        float width = (r - l - (spaces - 1) * spacing) / spaces;
         int impulse = reverb.optInt("impulse");
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < spaces; i++) {
             int index = i;
             float x = l + i * (width + spacing);
             button(BronzeModuleSettings.REVERB_NAMES[i], impulse == i ? BronzePlayerView.GREEN : BronzePlayerView.GREY, impulse == i, 12,
@@ -1225,15 +1246,27 @@ final class BronzeModuleEditorView extends View {
         RectF area = effectSurface(BLUE, 0x1b3769, l, t + rowHeight + spacing, r, b);
         label("Convolution", 10, MINT, false, area.right - 90 * d, area.top, area.right, area.top + 14 * d);
         double mix = BronzeModuleSettings.reverbMix(reverb);
-        float half = (area.right - area.left - 2 * d) / 2;
-        card("Mix", BronzeModuleSettings.format("%.0f%%", mix * 100), mix, GREEN, 0, area.left, area.top + 18 * d, area.left + half, area.bottom,
+        // O Shimmer tem um cartão a mais: Mod, a ondulação do sinal do reverb.
+        boolean shimmer = impulse == BronzeModuleSettings.REVERB_SHIMMER;
+        int cards = shimmer ? 3 : 2;
+        float cell = (area.right - area.left - (cards - 1) * 2 * d) / cards;
+        card("Mix", BronzeModuleSettings.format("%.0f%%", mix * 100), mix, GREEN, 0, area.left, area.top + 18 * d, area.left + cell, area.bottom,
             n -> edit("reverb", v -> v.getJSONArray("mixes").put(v.getInt("impulse"), clamp01(n))));
+        if (shimmer) {
+            double mod = BronzeModuleSettings.reverbMod(reverb);
+            float x = area.left + cell + 2 * d;
+            card("Mod", mod <= 0 ? "Off" : BronzeModuleSettings.format("%.0f%%", mod * 100), mod, GREEN, 0, x, area.top + 18 * d, x + cell, area.bottom,
+                n -> edit("reverb", v -> {
+                    double value = clamp01(n);
+                    if (value <= 0) v.remove("modulation"); else v.put("modulation", value);
+                }));
+        }
         // Low Cut: passa-altas do reverb, 20 Hz (Off) a 1 kHz em escala logarítmica.
         double lowCut = BronzeModuleSettings.reverbLowCut(reverb);
         double span = Math.log(BronzeModuleSettings.REVERB_LOW_CUT_MAX / BronzeModuleSettings.REVERB_LOW_CUT_MIN);
         String lowCutText = lowCut <= 20.5 ? "Off" : lowCut >= 1000 ? "1.0 kHz" : BronzeModuleSettings.format("%.0f Hz", lowCut);
         card("Low Cut", lowCutText, Math.log(lowCut / BronzeModuleSettings.REVERB_LOW_CUT_MIN) / span, GREEN, 0,
-            area.left + half + 2 * d, area.top + 18 * d, area.right, area.bottom,
+            area.right - cell, area.top + 18 * d, area.right, area.bottom,
             n -> edit("reverb", v -> {
                 double hz = BronzeModuleSettings.REVERB_LOW_CUT_MIN * Math.exp(clamp01(n) * span);
                 if (hz <= 20.5) v.remove("lowCutHz"); else v.put("lowCutHz", Math.round(hz));

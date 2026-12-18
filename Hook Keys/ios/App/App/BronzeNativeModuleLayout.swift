@@ -244,13 +244,27 @@ struct BronzeModuleEnvelopeGrid: View {
                     envelope(.release, color: .orange)
                     envelope(.hold, color: .green)
                     envelope(.decay, color: .purple)
+                    // Nos quatro primeiros módulos o Sustain sobe para cá, com seu contorno.
+                    if pianoRow { envelope(.sustain, color: .cyan) }
                 }
             }
             GeometryReader { row in
-                let columns: CGFloat = index == 7 ? 3 : 4
+                let columns: CGFloat = index == 7 ? 3 : pianoRow ? 5 : 4
                 let width = max(1, (row.size.width - (columns - 1) * 2) / columns)
                 HStack(spacing: 2) {
-                    if index != 7 { envelope(.sustain, color: .cyan).frame(width: width) }
+                    if pianoRow {
+                        // Tuner (desafina -12...+12 st) e Low Cut à esquerda do Cutoff.
+                        BronzeParameterCard(title: "Tuner", text: BronzeModulePerformance.tuningText(config.tuningValue), value: Binding(
+                            get: { (config.tuningValue + 12) / 24 },
+                            set: { n in var v = config; v.setTuning(n * 24 - 12); model.setPerformance(v, moduleIndex: index) }),
+                            tint: .yellow, border: .yellow, definition: BronzeModulePerformance.tuningDefinition, step: 1.0 / 2400)
+                            .frame(width: width).accessibilityIdentifier("bronze.module.\(index).tuner")
+                        BronzeParameterCard(title: "Low Cut", text: BronzeModulePerformance.lowCutText(config.lowCut), value: Binding(
+                            get: { BronzeModulePerformance.lowCutDefinition.normalized(config.lowCut) },
+                            set: { n in var v = config; v.setLowCut(BronzeModulePerformance.lowCutDefinition.value(n)); model.setPerformance(v, moduleIndex: index) }),
+                            tint: .cyan, border: .cyan, definition: BronzeModulePerformance.lowCutDefinition)
+                            .frame(width: width).accessibilityIdentifier("bronze.module.\(index).lowCut")
+                    } else if index != 7 { envelope(.sustain, color: .cyan).frame(width: width) }
                     if index == 6 {
                         BronzeModuleModulationCard(model: model, index: index).frame(width: width * 2 + 2)
                     } else {
@@ -273,6 +287,8 @@ struct BronzeModuleEnvelopeGrid: View {
     private func envelope(_ parameter: BronzeNativeAppModel.EnvelopeParameter, color: Color) -> some View {
         BronzeEnvelopeControl(model: model, index: index, parameter: parameter, color: color)
     }
+    private var pianoRow: Bool { BronzePlayerLayout.isNormal(index) }
+    private var config: BronzeModulePerformance { model.modulePerformance[index] }
 }
 
 struct BronzeEnvelopeControl: View {
@@ -346,7 +362,19 @@ struct BronzeModulePerformanceCards: View {
     let index: Int
     let advanced: (Int) -> Void
     @State private var pedalFocus = false
+    @State private var releaseFocus = false
     private var config: BronzeModulePerformance { model.modulePerformance[index] }
+
+    // Volume do Release Noise no knob do modal: -40...+12 dB, como o Pedal Noise.
+    private var releaseVolume: Binding<Double> {
+        let range = BronzeModulePerformance.pedalNoiseRange
+        return Binding(
+            get: { ((config.releaseNoiseDb ?? BronzeModulePerformance.pedalNoiseDefaultDb) - range.lowerBound) / (range.upperBound - range.lowerBound) },
+            set: { normalized in
+                let db = (range.lowerBound + min(1, max(0, normalized)) * (range.upperBound - range.lowerBound)).rounded()
+                edit { $0.releaseNoiseDb = db == BronzeModulePerformance.pedalNoiseDefaultDb ? nil : db }
+            })
+    }
 
     // Volume do Pedal Noise no knob do modal: -40...+12 dB.
     private var pedalVolume: Binding<Double> {
@@ -360,7 +388,7 @@ struct BronzeModulePerformanceCards: View {
     }
     var body: some View {
         HStack(spacing: 4) {
-            if index < 6 {
+            if BronzePlayerLayout.isSampleModule(index) {
                 // Pedal Noise: ruído do pedal ao pisar no sustain, só com pianos.
                 let available = model.pedalNoiseAvailable(index)
                 let on = available && config.pedalNoise == true
@@ -383,6 +411,29 @@ struct BronzeModulePerformanceCards: View {
                     .accessibilityAction(named: "Volume do Pedal Noise") { pedalFocus = true }
                     .accessibilityIdentifier("bronze.module.pedalNoise")
             }
+            if BronzeReleaseNoise.module(index) {
+                // Release Noise: o barulho do abafador a cada note off, no volume do
+                // amplificador do timbre. Só com Grand Piano, Upright ou Premium.
+                let available = model.releaseNoiseAvailable(index)
+                let on = available && config.releaseNoise == true
+                Button {} label: {
+                    VStack(spacing: 1) {
+                        Text("Release").font(.bronzeUI(compact ? 9 : 12))
+                        Text("Noise").font(.bronzeUI(compact ? 9 : 12))
+                        Text(on ? "ON" : "OFF").font(.bronzeUI(compact ? 10 : 14))
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                    .buttonStyle(BronzeDeckButtonStyle(palette: on ? .green : .red))
+                    .bronzeTapHold(tap: { edit { $0.releaseNoise = $0.releaseNoise == true ? nil : true } }, hold: { releaseFocus = true })
+                    .background(BronzeKnobFocusPresenter(isPresented: $releaseFocus, value: releaseVolume, label: "Release Noise",
+                        displayValue: String(format: "%+.0f dB", config.releaseNoiseDb ?? BronzeModulePerformance.pedalNoiseDefaultDb), step: 1 / 52, tint: .green))
+                    .frame(width: compact ? 54 : 76)
+                    .disabled(!available).opacity(available ? 1 : 0.4)
+                    .accessibilityLabel("Release Noise \(on ? "ligado" : "desligado")")
+                    .accessibilityHint(available ? "Segure para ajustar o volume" : "Disponível só com Grand Piano, Upright ou Premium")
+                    .accessibilityAction(named: "Volume do Release Noise") { releaseFocus = true }
+                    .accessibilityIdentifier("bronze.module.releaseNoise")
+            }
             Button(action: { advanced(1) }) {
                 HStack(spacing: 3) {
                     Text("Velocity").foregroundStyle(.black).font(.bronzeUI(compact ? 11 : 15))
@@ -399,7 +450,7 @@ struct BronzeModulePerformanceCards: View {
                 }.padding(compact ? 4 : 12).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(LinearGradient(colors: [Color(bronzeHex: 0x7763ff), Color(bronzeHex: 0x31227c)], startPoint: .topLeading, endPoint: .bottomTrailing))
             }.buttonStyle(.plain).modifier(BronzeDeckSurface(radius: 3))
-            if index < 6 {
+            if BronzePlayerLayout.isSampleModule(index) {
                 HStack(spacing: 3) {
                     VStack(spacing: 2) {
                         HStack(spacing: 2) {

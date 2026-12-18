@@ -132,6 +132,9 @@ public final class BronzeEngine {
         int moduleIndex, float attackMs, float holdMs, float decayMs, float releaseMs, float glideMs,
         float sustainDb
     );
+    public static native boolean nativeConfigureModulePitch(
+        int moduleIndex, float tuning, int transpose, float lowCutHz
+    );
     public static native boolean nativeConfigureModuleModulation(
         int moduleIndex, int mode, float rateHz, float intensity
     );
@@ -162,7 +165,7 @@ public final class BronzeEngine {
     // Editor pages of the native host: the same runtime calls as the iOS bridge.
     public static native boolean nativeConfigureEqualizer(int moduleIndex, boolean enabled, float[] types,
         float[] frequencies, float[] gains, float[] qualities, float[] cutStages);
-    public static native boolean nativeConfigureReverb(int moduleIndex, boolean enabled, int impulse, float mix, float decay, float lowCut);
+    public static native boolean nativeConfigureReverb(int moduleIndex, boolean enabled, int impulse, float mix, float decay, float lowCut, float mod);
     public static native boolean nativeConfigureDelay(int moduleIndex, boolean enabled, boolean sync, float milliseconds,
         float beatMultiplier, float feedback, float mix);
     public static native boolean nativeConfigureSoundEffects(int moduleIndex, boolean compressorEnabled, float[] compressor,

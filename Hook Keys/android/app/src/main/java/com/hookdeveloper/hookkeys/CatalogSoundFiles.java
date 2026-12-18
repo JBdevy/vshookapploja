@@ -8,6 +8,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
@@ -50,24 +52,20 @@ final class CatalogSoundFiles {
         return new File(soundFonts, "asset-" + key + ".sf2");
     }
 
-    long availableBytes() {
+    private long availableBytes() {
         return Math.max(0L, new StatFs(filesDirectory.getAbsolutePath()).getAvailableBytes() - STORAGE_RESERVE);
     }
 
-    void start(String id, String key, String reference, long expectedBytes, String expectedHash, Callback callback) {
+    void start(String id, String key, String reference, Callback callback) {
         final File destination = file(key);
         final URI url = URI.create(reference);
         if (!"https".equals(url.getScheme()) || !HOST.equals(url.getHost()) || url.getUserInfo() != null
                 || (url.getPort() != -1 && url.getPort() != 443)) {
             throw new IllegalArgumentException("sound_catalog_url_invalid");
         }
-        if (expectedBytes < 0 || expectedBytes > MAX_SOUND_BYTES) throw new IllegalArgumentException("sound_too_large");
-        if (!expectedHash.isEmpty() && !expectedHash.matches("[a-f0-9]{64}")) {
-            throw new IllegalArgumentException("sound_integrity_failed");
-        }
         Download download = new Download();
         if (downloads.putIfAbsent(id, download) != null) throw new IllegalArgumentException("sound_download_in_progress");
-        worker.execute(() -> download(id, download, url, destination, expectedBytes, expectedHash, callback));
+        worker.execute(() -> download(id, download, url, destination, callback));
     }
 
     void cancel(String id) {
@@ -83,12 +81,10 @@ final class CatalogSoundFiles {
         worker.shutdownNow();
     }
 
-    private void download(String id, Download request, URI uri, File destination, long expectedBytes,
-                          String expectedHash, Callback callback) {
+    private void download(String id, Download request, URI uri, File destination, Callback callback) {
         File partial = null;
         try {
             checkCancellation(request);
-            if (expectedBytes > availableBytes()) throw new IOException("sound_storage_full");
             if (!soundFonts.isDirectory() && !soundFonts.mkdirs() && !soundFonts.isDirectory()) {
                 throw new IOException("sound_storage_unavailable");
             }
@@ -102,12 +98,8 @@ final class CatalogSoundFiles {
             checkCancellation(request);
             final int status = connection.getResponseCode();
             if (status != HttpURLConnection.HTTP_OK) throw new IOException("sound_download_failed:" + status);
-            final long responseBytes = connection.getContentLengthLong();
-            if (responseBytes > MAX_SOUND_BYTES) throw new IOException("sound_too_large");
-            if (expectedBytes > 0 && responseBytes > 0 && expectedBytes != responseBytes) {
-                throw new IOException("sound_size_mismatch");
-            }
-            final long total = expectedBytes > 0 ? expectedBytes : responseBytes;
+            final long total = connection.getContentLengthLong();
+            if (total > MAX_SOUND_BYTES) throw new IOException("sound_too_large");
             if (total > availableBytes()) throw new IOException("sound_storage_full");
             partial = File.createTempFile("catalog-", ".part", soundFonts);
             final MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -120,6 +112,10 @@ final class CatalogSoundFiles {
                         || header[3] != 'F' || header[8] != 's' || header[9] != 'f' || header[10] != 'b' || header[11] != 'k') {
                     throw new IOException("sound_integrity_failed");
                 }
+                final long riffSize = Integer.toUnsignedLong(ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).getInt(4)) + 8;
+                if (riffSize > MAX_SOUND_BYTES) throw new IOException("sound_too_large");
+                if (total > 0 && riffSize > total) throw new IOException("sound_download_incomplete");
+                if (total <= 0 && riffSize > availableBytes()) throw new IOException("sound_storage_full");
                 output.write(header);
                 digest.update(header);
                 received = header.length;
@@ -129,7 +125,7 @@ final class CatalogSoundFiles {
                     checkCancellation(request);
                     received += bytes;
                     if (received > MAX_SOUND_BYTES) throw new IOException("sound_too_large");
-                    if (total > 0 && received > total) throw new IOException("sound_size_mismatch");
+                    if (total > 0 && received > total) throw new IOException("sound_download_incomplete");
                     output.write(buffer, 0, bytes);
                     digest.update(buffer, 0, bytes);
                     long now = android.os.SystemClock.elapsedRealtime();
@@ -138,7 +134,7 @@ final class CatalogSoundFiles {
                         callback.progress(received, total);
                     }
                 }
-                if (total > 0 && received != total) throw new IOException("sound_download_incomplete");
+                if ((total > 0 && received != total) || received < riffSize) throw new IOException("sound_download_incomplete");
                 output.getFD().sync();
             }
             checkCancellation(request);
@@ -148,7 +144,6 @@ final class CatalogSoundFiles {
                 digestHex.append(Character.forDigit(item & 15, 16));
             }
             String sha256 = digestHex.toString();
-            if (!expectedHash.isEmpty() && !expectedHash.equals(sha256)) throw new IOException("sound_integrity_failed");
             Files.move(partial.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             callback.complete(received, sha256);
         } catch (Exception error) {

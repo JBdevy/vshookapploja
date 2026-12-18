@@ -55,6 +55,9 @@ final class BronzeLibrary {
         final boolean applyDefaults;
         final JSONObject defaults;
         final List<Sound> sounds = new ArrayList<>();
+        /** Library folder that gathers this category with others (Pro); null when it is its own folder. */
+        final String groupId, groupName;
+        final int groupColor;
 
         Category(JSONObject value, int index) {
             applyDefaults = value.optBoolean("applyModuleDefaults", false);
@@ -65,11 +68,43 @@ final class BronzeLibrary {
             order = value.optInt("order", index + 1);
             module = value.isNull("visibleModule") ? 0 : value.optInt("visibleModule", 0);
             color = color(value.optString("color"), 0xffcd7f32);
+            JSONObject group = value.optJSONObject("group");
+            groupId = group == null ? null : group.optString("id");
+            groupName = group == null ? null : group.optString("name");
+            groupColor = group == null ? color : color(group.optString("color"), color);
+        }
+    }
+
+    /** A band of the library; without a name its sounds are listed without one. */
+    static final class Section {
+        final String name;
+        final int color;
+        final List<Sound> sounds = new ArrayList<>();
+
+        Section(String name, int color) { this.name = name; this.color = color; }
+    }
+
+    /**
+     * BronzeLibraryFolder: what the library shows (Premium, Pro, Lite), with the sounds split by bands.
+     * Presentation only: every sound stays in its own catalog category.
+     */
+    static final class Folder {
+        final String id, name;
+        final int color;
+        final Set<String> categories = new HashSet<>();
+        final List<Section> sections = new ArrayList<>();
+
+        Folder(String id, String name, int color) { this.id = id; this.name = name; this.color = color; }
+
+        int count() {
+            int total = 0;
+            for (Section section : sections) total += section.sounds.size();
+            return total;
         }
     }
 
     static final class Sound {
-        final String id, name, url, hash, key, published, category;
+        final String id, name, url, key, published, category, section;
         final long bytes;
         final int order, color;
         final JSONObject defaults;
@@ -81,12 +116,13 @@ final class BronzeLibrary {
             name = value.getString("name");
             order = value.optInt("order", index + 1);
             url = value.getString("sf2Url");
-            hash = value.optString("sha256", "");
+            String hash = value.optString("sha256", "");
             bytes = value.optLong("byteSize", 0);
             published = value.optString("publishedAt", "");
             this.category = category.id;
-            color = category.color;
-            // The same identity the Capacitor plugin uses, so a file downloaded there is found here.
+            section = value.isNull("section") ? null : value.optString("section");
+            color = section == null ? category.color : color(value.optString("color"), category.color);
+            // Preserve the file keys used by earlier native builds.
             String identity = new JSONArray().put(id).put(value.optInt("assetVersion")).put(url).put(hash).put(bytes).toString();
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(identity.getBytes(StandardCharsets.UTF_8));
             StringBuilder hexadecimal = new StringBuilder(digest.length * 2);
@@ -224,20 +260,53 @@ final class BronzeLibrary {
         return result;
     }
 
+    List<Folder> folders(int module) {
+        List<Folder> result = new ArrayList<>();
+        for (Category category : categories(module)) {
+            String id = category.groupId == null ? category.id : category.groupId;
+            Folder folder = null;
+            for (Folder value : result) if (value.id.equals(id)) folder = value;
+            if (folder == null) {
+                folder = new Folder(id, category.groupName == null ? category.name : category.groupName, category.groupColor);
+                result.add(folder);
+            }
+            folder.categories.add(category.id);
+            int first = folder.sections.size();
+            for (Sound sound : category.sounds) {
+                String name = sound.section != null ? sound.section : category.groupId == null ? null : category.name;
+                Section section = null;
+                for (Section value : folder.sections.subList(first, folder.sections.size()))
+                    if (java.util.Objects.equals(value.name, name)) section = value;
+                if (section == null) {
+                    section = new Section(name, sound.color);
+                    folder.sections.add(section);
+                }
+                section.sounds.add(sound);
+            }
+        }
+        return result;
+    }
+
     Sound sound(String key) { return key == null ? null : byKey.get(key); }
 
-    /** BronzePedalNoise: only catalog Grand Piano and Upright sounds take the pedal noise. */
+    /** BronzePedalNoise / BronzeReleaseNoise: Grand Piano and Upright, and the Grand Pianos and Upright bands of Premium. */
     private static final Set<String> PEDAL_CATEGORIES = new HashSet<>(java.util.Arrays.asList("category-01", "category-02"));
     private static final Set<String> PEDAL_NAMES = new HashSet<>(java.util.Arrays.asList(
         "grand piano", "grand pianos", "upright", "upright piano", "upright pianos"));
+    private static final Set<String> PREMIUM_PIANO_SECTIONS = new HashSet<>(java.util.Arrays.asList("grand pianos", "grand piano", "upright"));
 
     boolean pedalNoise(String key) {
         Sound sound = sound(key);
         if (sound == null) return false;
         if (PEDAL_CATEGORIES.contains(sound.category)) return true;
         Category category = byCategory.get(sound.category);
-        return category != null && PEDAL_NAMES.contains(category.name.toLowerCase(java.util.Locale.ROOT));
+        String name = category == null ? "" : category.name.toLowerCase(java.util.Locale.ROOT);
+        if (PEDAL_NAMES.contains(name)) return true;
+        if (!sound.category.equals("category-20") && !name.equals("premium")) return false;
+        return sound.section != null && PREMIUM_PIANO_SECTIONS.contains(sound.section.toLowerCase(java.util.Locale.ROOT));
     }
+
+    boolean releaseNoise(String key) { return pedalNoise(key); }
 
     /**
      * selectingLibrarySound: a module that had no sound, or changes category, takes the catalog
@@ -357,11 +426,11 @@ final class BronzeLibrary {
         received = 0;
         if (downloading == null) { downloadId = null; total = 0; completed = 0; changed(); return; }
         Sound sound = downloading;
-        expected = Math.max(0, sound.bytes);
+        expected = 0;
         String id = UUID.randomUUID().toString();
         downloadId = id;
         try {
-            files.start(id, sound.key, sound.url, sound.bytes, sound.hash, new CatalogSoundFiles.Callback() {
+            files.start(id, sound.key, sound.url, new CatalogSoundFiles.Callback() {
                 @Override public void progress(long bytes, long size) {
                     main.post(() -> {
                         if (!id.equals(downloadId)) return;
@@ -400,8 +469,8 @@ final class BronzeLibrary {
     private static String failure(String reason) {
         if (reason == null) return "Não foi possível baixar o timbre. Tente novamente.";
         if (reason.equals("sound_storage_full")) return "Espaço insuficiente para baixar o timbre.";
-        if (reason.equals("sound_integrity_failed")) return "A integridade do arquivo não confere com o catálogo. Tente baixar novamente.";
-        if (reason.equals("sound_size_mismatch")) return "O tamanho do arquivo recebido não confere com o catálogo.";
+        if (reason.equals("sound_integrity_failed")) return "O arquivo recebido não é um timbre SF2 válido.";
+        if (reason.equals("sound_download_incomplete")) return "O download do timbre veio incompleto. Tente baixar novamente.";
         if (reason.startsWith("sound_download_failed:")) return "O servidor do arquivo respondeu HTTP " + reason.substring(22) + ". Tente baixar novamente.";
         if (reason.equals("sound_catalog_url_invalid")) return "Este timbre não está disponível para download.";
         return "Não foi possível baixar o timbre. Tente novamente.";

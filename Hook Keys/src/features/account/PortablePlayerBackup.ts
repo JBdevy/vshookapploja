@@ -47,14 +47,27 @@ function validatePlaylists(value: unknown): asserts value is PortablePlaylists {
   }
 }
 
+// Backup do Mac (10 módulos): o mobile lê só os módulos 1-4, o Organ e o
+// Synth. Os módulos 5-8 do Mac (posições 4, 5, 8 e 9) ficam sem timbre aqui.
+export function mobileModules<T extends Record<string, unknown>>(modules: T[]): T[] {
+  if (modules.length !== 10) return modules;
+  return modules.slice(0, 8).map((module, index) => {
+    if (index !== 4 && index !== 5) return module;
+    const { timbreId: _timbre, timbreName: _name, ...rest } = module;
+    return rest as T;
+  });
+}
+
 function validateState(value: unknown): State {
   if (!record(value) || !record(value.banks) || !Object.keys(value.banks).length) throw invalid();
   for (const [id, bank] of Object.entries(value.banks)) {
     if (!/^[A-F]$/.test(id) || !record(bank) || !Array.isArray(bank.presets) || bank.presets.length !== 16) throw invalid();
     for (const slot of bank.presets) {
-      if (!record(slot) || !Array.isArray(slot.modules) || ![0, 8].includes(slot.modules.length)
+      if (!record(slot) || !Array.isArray(slot.modules) || ![0, 8, 10].includes(slot.modules.length)
         || !slot.modules.every(record)) throw invalid();
+      slot.modules = mobileModules(slot.modules as Record<string, unknown>[]);
     }
+    if (Array.isArray(bank.masterVolumes) && bank.masterVolumes.length === 10) bank.masterVolumes = bank.masterVolumes.slice(0, 8);
   }
   if (value.effectPads !== undefined) {
     if (!record(value.effectPads)) throw invalid();

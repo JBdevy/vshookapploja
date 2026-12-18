@@ -25,6 +25,7 @@ import {
   type MidiControlChangeInput,
   type MidiNoteInput,
   type MidiPitchBendInput,
+  type MidiProgramChangeInput,
 } from '../midi/MidiInputService';
 import { createModuleFaderMarkup, formatFaderDb, MODULE_FADER_MAX_DB, MODULE_FADER_MIN_DB, ModuleFader, visualPositionToFaderDb } from './ModuleFader';
 import {
@@ -53,6 +54,9 @@ import {
 import {
   createSoundCategoryContentMarkup,
   createSoundSelectionMarkup,
+  findSoundLibraryFolder,
+  type FavoriteSummary,
+  soundLibraryFolders,
   FAVORITES_CATEGORY,
   USER_SOUNDFONT_COLOR,
   type SoundCategoryId,
@@ -81,6 +85,14 @@ import {
   DEFAULT_MODULE_MODULATION_RATE_HZ,
   createModuleSettingsMarkup,
   createModuleSettingsPageMarkup,
+  formatModuleLowCut,
+  formatModuleTuning,
+  MODULE_LOW_CUT_OFF_HZ,
+  MODULE_TUNING_RANGE,
+  moduleLowCutFromPosition,
+  moduleLowCutPosition,
+  readModuleLowCutHz,
+  readModuleTuning,
   isModuleSettingsPage,
   moduleSettingsPagePower,
   moduleSettingsPages,
@@ -160,6 +172,7 @@ import {
 import {
   createVelocityCurveMarkup,
   DEFAULT_VELOCITY_CURVE,
+  VELOCITY_CURVES,
   isVelocityCurveMode,
   readVelocityCurveSettings,
   readVelocityLimit,
@@ -209,13 +222,13 @@ import {
   type AudioBusRouting,
   type AudioOutputDevice,
 } from '../audio/AudioOutputService';
-import { androidCatalogStorage, hookKeysNative } from '../../platform/native/HookKeysNative';
+import { hookKeysNative } from '../../platform/native/HookKeysNative';
 import { backupSoundIDs, portableBackupName, readPortableBackup, restoreAvailablePresets, writePortableBackup } from '../account/PortablePlayerBackup';
 import {
   presetTransferFileName, readPresetTransfer, transferSlot, transferSlotSounds, writePresetTransfer,
   type PresetTransferKind, type TransferSlot,
 } from '../account/PresetTransfer';
-import { LibraryUnlock } from '../account/LibraryUnlock';
+import { LibraryUnlock, libraryTermsText } from '../account/LibraryUnlock';
 import { isDesktopRuntime } from '../../platform/runtime';
 import { Capacitor } from '@capacitor/core';
 import { ApiError } from '../../shared/api/ApiError';
@@ -275,7 +288,7 @@ import {
 } from './PatternPlaybackController';
 
 type LogoutCallback = () => Promise<void>;
-type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'module-solo-learn-menu' | 'sound-selection' | 'library-unlock' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm' | 'module-favorite-save';
+type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'module-solo-learn-menu' | 'sound-selection' | 'library-unlock' | 'library-terms' | 'library-blocked' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm' | 'module-favorite-save';
 type BankId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 const faderModeLabels = { default: 'Default', master: 'Master', bank2: 'Remap' } as const;
 type FaderBehaviorMode = keyof typeof faderModeLabels;
@@ -350,6 +363,8 @@ interface ModulePresetState {
   modulationInputEnabled: boolean;
   midiInputId: string | null;
   octaveShift: number;
+  // Trs: transposição em semitons (-12..+12), nos mesmos botões do Oct.
+  transposeShift: number;
   sustainInputEnabled: boolean;
   timbreId: string | null;
   timbreName: string;
@@ -471,6 +486,17 @@ interface CcMappingOptions {
   inverted: boolean;
   minimumPercent: number;
   maximumPercent: number;
+  /** Aprendido por Program Change (presets e bancos): o número salvo é o programa. */
+  program?: boolean;
+}
+
+// Presets e bancos também podem ser trocados por Program Change.
+function acceptsProgramChange(target: CcLearnTarget | null): boolean {
+  return target?.kind === 'preset' || target?.kind === 'bank';
+}
+
+function formatMidiMapping(controller: number, program: boolean | undefined): string {
+  return program ? `PC ${controller + 1}` : `CC ${controller}`;
 }
 
 const DEFAULT_CC_MAPPING_OPTIONS: Readonly<CcMappingOptions> = {
@@ -502,6 +528,7 @@ function normalizeCcMappingOptions(value: unknown): CcMappingOptions {
     inverted: record.inverted === true,
     minimumPercent: Math.min(minimumPercent, maximumPercent),
     maximumPercent: Math.max(minimumPercent, maximumPercent),
+    ...(record.program === true ? { program: true } : {}),
   };
 }
 
@@ -560,7 +587,7 @@ function formatCcLimit(target: CcLearnTarget, limitPercent: number): string {
   const ranges: Record<string, readonly [number, number]> = {
     'compressor:thresholdDb': [-60, 0], 'compressor:ratio': [1, 20], 'compressor:gainDb': [0, 24],
     'compressor:attackMs': [0.1, 100], 'compressor:releaseMs': [10, 1_000], 'compressor:mix': [0, 100],
-    'reverb:decay': [10, 100], 'reverb:dampen': [0, 100], 'reverb:size': [0, 100], 'reverb:mix': [0, 100],
+    'reverb:decay': [10, 100], 'reverb:dampen': [0, 100], 'reverb:size': [0, 100], 'reverb:mix': [0, 100], 'reverb:mod': [0, 100],
     'delay:feedback': [0, 95], 'delay:mix': [0, 100], 'delay:milliseconds': [1, 2_000],
     'rotary:slowHz': [0.2, 2], 'rotary:fastHz': [2, 10], 'rotary:rampSeconds': [0.1, 10],
     'rotary:depth': [0, 100], 'rotary:mix': [0, 100],
@@ -1074,6 +1101,7 @@ function createBankState(selectedPreset: number | null = null): BankState {
         modulationInputEnabled: true,
         midiInputId: null,
         octaveShift: 0,
+        transposeShift: 0,
         sustainInputEnabled: true,
         timbreId: null,
         timbreName: moduleEmptySoundName(moduleIndex + 1),
@@ -1157,6 +1185,7 @@ export class PlayerScreen {
     // Ao voltar, valide e recupere antes do próximo toque do músico.
     this.nativeEngineReady = false;
     void this.ensureNativeAudioReady().catch(() => undefined);
+    void this.verifyLibraryAccess();
   };
   private readonly handleModalKeydown = (event: KeyboardEvent) => this.onModalKeydown(event);
   private readonly handleDesktopPlaylistKeydown = (event: KeyboardEvent) => this.onDesktopPlaylistKeydown(event);
@@ -1200,6 +1229,8 @@ export class PlayerScreen {
   private readonly soundLibrary: SoundLibraryStore;
   private readonly soundCatalog = bundledSoundCatalog;
   private readonly libraryUnlock = new LibraryUnlock();
+  private libraryTermsLimit = 6;
+  private libraryBlockedMessage = '';
   private soundLibraryEngine: SoundLibraryEngine;
   private installedFixedSoundIds = new Set<string>();
   // Timbres que o usuário já abriu ao menos uma vez: perdem a faixa RGB e o
@@ -1208,7 +1239,6 @@ export class PlayerScreen {
   private selectedCatalogSoundId: string | null = null;
   private selectedPerformanceAsset: PerformanceAssetDefinition | null = null;
   private pendingBackupDownloads: FixedSoundDefinition[] = [];
-  private backupDownloadLimit = 0;
   private soundDownloadAbort: AbortController | null = null;
   // Downloads individuais entram numa fila única. Só o primeiro usa rede e
   // atualiza o banner; os demais aguardam sem fazer o nome do topo oscilar.
@@ -1273,6 +1303,7 @@ export class PlayerScreen {
   }, (input) => {
     this.handleMidiPitchBend(input);
   }, (input) => {
+    if (this.receiveProgramChange(input)) return;
     if (this.liveMidiEnabled && this.compatibilityMode === 2 && input.channel === 1
         && input.bankMSB === 63 && input.bankLSB === 80 && input.program >= 16 && input.program <= 31) {
       this.activateMappedPreset(this.activeBank, input.program - 15);
@@ -1324,6 +1355,8 @@ export class PlayerScreen {
   private readonly outputFaderLearnGesture = new LongPressGesture(2_000);
   private readonly metronomeFaderLearnGesture = new LongPressGesture(2_000);
   private readonly ccControlHoldGesture = new LongPressGesture();
+  // Módulos cujos botões Oct estão na página Trs (toque longo alterna).
+  private readonly transposePages = new Set<number>();
   private readonly knobCcLearnGesture = new LongPressGesture(2_000, 8);
   private readonly faderDoubleTap = new DoubleTapTracker();
   private bankClipboard: { source: BankId; bank: BankState; mappings: PresetFaderMapping[][] } | null = null;
@@ -1339,6 +1372,7 @@ export class PlayerScreen {
   private pendingCcLearn: CcLearnTarget | null = null;
   private pendingCcController: number | null = null;
   private pendingCcSource: CcSource | null = null;
+  private pendingCcProgram = false;
   private pendingCcInverted = false;
   private pendingCcMinimumPercent = 0;
   private pendingCcMaximumPercent = 100;
@@ -1753,6 +1787,7 @@ export class PlayerScreen {
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
     this.midiInput.mount();
     this.catalogReady = this.refreshSoundCatalog();
+    void this.catalogReady.then(() => this.verifyLibraryAccess());
     void this.catalogReady.catch(() => undefined);
     this.renderMetronomeState();
     this.renderBottomView();
@@ -2421,7 +2456,11 @@ export class PlayerScreen {
     if (action === 'octave-up' || action === 'octave-down') {
       const moduleNumber = Number.parseInt(actionButton.dataset.module ?? '', 10);
       if (Number.isInteger(moduleNumber)) {
-        this.shiftModuleOctave(moduleNumber, action === 'octave-up' ? 1 : -1);
+        if (this.transposePages.has(moduleNumber)) {
+          this.shiftModuleTranspose(moduleNumber, action === 'octave-up' ? 1 : -1);
+        } else {
+          this.shiftModuleOctave(moduleNumber, action === 'octave-up' ? 1 : -1);
+        }
       }
       return;
     }
@@ -2872,13 +2911,16 @@ export class PlayerScreen {
     const octaveButton = eventTarget.closest<HTMLButtonElement>('[data-action="octave-up"], [data-action="octave-down"]');
     if (octaveButton && this.root.contains(octaveButton)) {
       const moduleNumber = Number.parseInt(octaveButton.dataset.module ?? '', 10);
-      const direction = octaveButton.dataset.action === 'octave-up' ? 1 : -1;
       if (Number.isInteger(moduleNumber)) {
-        this.startCcControlLearn(
-          event,
-          octaveButton,
-          { kind: 'module-octave', moduleNumber, direction },
-        );
+        // Segurar Oct+ ou Oct- vira a página: OCT ⇄ TRS. O MIDI learn dos
+        // botões continua no menu de learn (clique direito no computador).
+        this.ccControlHoldGesture.start(event, () => {
+          this.suppressNextCcControlClick = octaveButton;
+          window.setTimeout(() => {
+            if (this.suppressNextCcControlClick === octaveButton) this.suppressNextCcControlClick = null;
+          }, 900);
+          this.toggleModuleTransposePage(moduleNumber);
+        });
       }
       return;
     }
@@ -4318,7 +4360,7 @@ export class PlayerScreen {
     this.openModal('module-favorite-save', moduleNumber, trigger);
   }
 
-  private saveModuleFavorite(moduleNumber: number): boolean {
+  private saveModuleFavorite(moduleNumber: number, customName?: string): boolean {
     const module = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!module || moduleNumber > 6) return false;
     if (!module.timbreId) {
@@ -4331,7 +4373,8 @@ export class PlayerScreen {
     }
     const saved = JSON.parse(JSON.stringify(module)) as ModulePresetState;
     saved.midiInputId = null;
-    const favoriteName = module.timbreName.trim().slice(0, 40) || 'Favorito';
+    // O nome digitado no diálogo; vazio volta para o nome original do timbre.
+    const favoriteName = (customName?.trim() || module.timbreName.trim()).slice(0, 40) || 'Favorito';
     this.moduleFavorites.push({ id: createFavoriteId(), name: favoriteName, module: saved });
     this.markPlayerStateChanged();
     this.setStatus(`${favoriteLabel(this.moduleFavorites.length - 1, favoriteName)} salvo em Favorites.`);
@@ -4391,14 +4434,18 @@ export class PlayerScreen {
     modal.querySelector('[data-user-sf2-remove-confirmation]')?.remove();
     const content = modal.querySelector<HTMLElement>('.sound-browser__content');
     if (content && content.querySelector('[data-favorites-panel]')) {
-      content.innerHTML = createSoundCategoryContentMarkup(FAVORITES_CATEGORY, [], false, new Set(), null, new Set(),
+      content.innerHTML = createSoundCategoryContentMarkup(FAVORITES_CATEGORY, this.soundCatalog.categories, false, new Set(), null, new Set(),
         this.favoriteSummaries());
     }
   }
 
-  private favoriteSummaries(): { id: string; name: string }[] {
+  private favoriteSummaries(): FavoriteSummary[] {
     // Numerados pela ordem em que foram salvos: 001 - Timbre, 002 - Timbre...
-    return this.moduleFavorites.map(({ id, name }, index) => ({ id, name: favoriteLabel(index, name) }));
+    return this.moduleFavorites.map(({ id, name, module }, index) => ({
+      id,
+      name: favoriteLabel(index, name),
+      sound: savedCatalogSound(this.soundCatalog, module.timbreId),
+    }));
   }
 
   private beginModuleConfigCopy(moduleNumber: number): void {
@@ -5274,6 +5321,7 @@ export class PlayerScreen {
     this.pendingCcController = this.ccMappings.get(key) ?? null;
     this.pendingCcSource = this.ccMappingSources.get(key) ?? null;
     const options = this.ccMappingOptions.get(key) ?? DEFAULT_CC_MAPPING_OPTIONS;
+    this.pendingCcProgram = options.program === true;
     this.pendingCcInverted = options.inverted;
     this.pendingCcMinimumPercent = options.minimumPercent;
     this.pendingCcMaximumPercent = options.maximumPercent;
@@ -5322,7 +5370,7 @@ export class PlayerScreen {
     if (controller === undefined) return 'Ainda não mapeado';
     if (isPadNoteTarget(target)) return `${formatMidiNote(controller)} · CH 10`;
     const source = this.ccMappingSources?.get(key);
-    return `CC ${controller}${source ? ` · CH ${source.channel}` : ''}`;
+    return `${formatMidiMapping(controller, this.ccMappingOptions?.get(key)?.program)}${source ? ` · CH ${source.channel}` : ''}`;
   }
 
   private ccMappingKeyForTarget(target: CcLearnTarget): string {
@@ -5334,6 +5382,39 @@ export class PlayerScreen {
     return target.kind === 'module-volume'
       ? `module-bank:${this.activeBank}:${presetNumber}:${target.moduleNumber}`
       : `remap:${this.activeBank}:${presetNumber}:${key}`;
+  }
+
+  /** Program Change: aprende no Learn de preset/banco ou troca o preset/banco mapeado. */
+  private receiveProgramChange(input: MidiProgramChangeInput): boolean {
+    const device = this.midiInput?.mappingDeviceKey?.(input.inputId) ?? input.inputId;
+    const pending = this.pendingCcLearn;
+    if (acceptsProgramChange(pending) && this.modal?.classList.contains('player-modal--cc-learn')) {
+      this.pendingCcController = input.program;
+      this.pendingCcProgram = true;
+      this.pendingCcSource = { channel: input.channel, device };
+      const label = formatMidiMapping(input.program, true);
+      const status = this.modal.querySelector<HTMLElement>('[data-cc-learn-status]');
+      if (status) {
+        status.textContent = `Último controle: ${label}. Envie outro ou toque em OK.`;
+        status.classList.add('is-complete');
+      }
+      const current = this.modal.querySelector<HTMLElement>('[data-cc-learn-current]');
+      if (current) current.textContent = `Selecionado: ${label} · CH ${input.channel}`;
+      this.modal.querySelector<HTMLButtonElement>('[data-modal-action="confirm-cc-learn"]')?.removeAttribute('disabled');
+      return true;
+    }
+    if (!this.liveMidiEnabled) return false;
+    let handled = false;
+    for (const [key, program] of this.ccMappings) {
+      if (program !== input.program || !this.ccMappingOptions?.get(key)?.program) continue;
+      const source = this.ccMappingSources?.get(key);
+      if (source && (source.channel !== input.channel || source.device !== device)) continue;
+      const bank = /^bank:([A-F])$/.exec(key);
+      if (bank && this.isBankId(bank[1])) { this.showBank(bank[1]); handled = true; continue; }
+      const preset = /^preset:([1-9]|1[0-6])$/.exec(key);
+      if (preset && !this.compatibilityMode) { this.activateMappedPreset(this.activeBank, Number(preset[1])); handled = true; }
+    }
+    return handled;
   }
 
   /** O alvo que um mapeamento comanda agora: no Remap valem só os Learn do
@@ -5407,6 +5488,7 @@ export class PlayerScreen {
       // A tela continua escutando. Cada mensagem substitui apenas a escolha
       // temporaria; o ultimo CC so e gravado quando o usuario toca em OK.
       this.pendingCcController = input.controller;
+      this.pendingCcProgram = false;
       this.pendingCcSource = { channel: input.channel, device: this.midiInput?.mappingDeviceKey?.(input.inputId) ?? input.inputId };
       const status = this.modal.querySelector<HTMLElement>('[data-cc-learn-status]');
       if (status) {
@@ -5430,7 +5512,7 @@ export class PlayerScreen {
     let padFiltersChanged = false;
     for (const [mappingKey, controller] of this.ccMappings) {
       if (mappingKey.startsWith('pad:') || mappingKey.startsWith('effect:')) continue;
-      if (controller !== input.controller) continue;
+      if (controller !== input.controller || this.ccMappingOptions?.get(mappingKey)?.program) continue;
       const source = this.ccMappingSources?.get(mappingKey);
       if (source && (source.channel !== input.channel ||
           source.device !== (this.midiInput?.mappingDeviceKey?.(input.inputId) ?? input.inputId))) continue;
@@ -5706,6 +5788,31 @@ export class PlayerScreen {
     this.setStatus(`Módulo ${moduleDisplayName(moduleNumber)}: oitava ${moduleState.octaveShift}.`);
   }
 
+  private shiftModuleTranspose(moduleNumber: number, direction: -1 | 1): void {
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    const moduleElement = this.root.querySelector<HTMLElement>(
+      `.player-module[data-module="${moduleNumber}"]`,
+    );
+    if (!moduleState || !moduleElement) return;
+    moduleState.transposeShift = Math.min(12, Math.max(-12, (moduleState.transposeShift ?? 0) + direction));
+    this.renderModuleOctaveButtons(moduleElement, moduleNumber, moduleState.octaveShift);
+    this.markPlayerStateChanged();
+    void this.syncNativeEngine();
+    this.setStatus(`Módulo ${moduleDisplayName(moduleNumber)}: transpose ${moduleState.transposeShift}.`);
+  }
+
+  private toggleModuleTransposePage(moduleNumber: number): void {
+    if (this.transposePages.has(moduleNumber)) this.transposePages.delete(moduleNumber);
+    else this.transposePages.add(moduleNumber);
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    const moduleElement = this.root.querySelector<HTMLElement>(
+      `.player-module[data-module="${moduleNumber}"]`,
+    );
+    if (moduleState && moduleElement) {
+      this.renderModuleOctaveButtons(moduleElement, moduleNumber, moduleState.octaveShift);
+    }
+  }
+
   private shiftGlobalOctave(direction: -1 | 1): void {
     this.globalOctaveShift = Math.min(3, Math.max(-3, this.globalOctaveShift + direction));
     this.renderGlobalOctaveButtons();
@@ -5848,17 +5955,29 @@ export class PlayerScreen {
   ): void {
     const upButton = requiredElement<HTMLButtonElement>(moduleElement, '[data-action="octave-up"]');
     const downButton = requiredElement<HTMLButtonElement>(moduleElement, '[data-action="octave-down"]');
+    if (this.transposePages.has(moduleNumber)) {
+      const transpose = this.getActivePresetState()?.modules[moduleNumber - 1]?.transposeShift ?? 0;
+      upButton.textContent = transpose > 0 ? `TRS + ${transpose}` : 'TRS +';
+      downButton.textContent = transpose < 0 ? `TRS - ${Math.abs(transpose)}` : 'TRS -';
+      upButton.classList.toggle('is-octave-active', transpose > 0);
+      downButton.classList.toggle('is-octave-active', transpose < 0);
+      upButton.setAttribute('aria-label',
+        `Subir um semitom no módulo ${moduleDisplayName(moduleNumber)}. Ajuste atual: ${transpose}. Segure para voltar para Oct.`);
+      downButton.setAttribute('aria-label',
+        `Descer um semitom no módulo ${moduleDisplayName(moduleNumber)}. Ajuste atual: ${transpose}. Segure para voltar para Oct.`);
+      return;
+    }
     upButton.textContent = octaveShift > 0 ? `OCT + ${octaveShift}` : 'OCT +';
     downButton.textContent = octaveShift < 0 ? `OCT - ${Math.abs(octaveShift)}` : 'OCT -';
     upButton.classList.toggle('is-octave-active', octaveShift > 0);
     downButton.classList.toggle('is-octave-active', octaveShift < 0);
     upButton.setAttribute(
       'aria-label',
-      `Subir uma oitava no módulo ${moduleDisplayName(moduleNumber)}. Ajuste atual: ${octaveShift}`,
+      `Subir uma oitava no módulo ${moduleDisplayName(moduleNumber)}. Ajuste atual: ${octaveShift}. Segure para trocar para Trs.`,
     );
     downButton.setAttribute(
       'aria-label',
-      `Descer uma oitava no módulo ${moduleDisplayName(moduleNumber)}. Ajuste atual: ${octaveShift}`,
+      `Descer uma oitava no módulo ${moduleDisplayName(moduleNumber)}. Ajuste atual: ${octaveShift}. Segure para trocar para Trs.`,
     );
   }
 
@@ -5978,6 +6097,7 @@ export class PlayerScreen {
           : 'default',
         replacement,
         this.moduleConfigPage,
+        moduleNumber <= 4,
       );
     } else if (kind === 'module-polyphony') {
       const polyphony = modulePolyphony(moduleState?.settings.polyphony, moduleNumber === 7);
@@ -6112,6 +6232,20 @@ export class PlayerScreen {
           </section>
         `;
       }
+    } else if (kind === 'library-terms') {
+      bodyMarkup = `
+        <section class="compatibility-confirmation library-terms">
+          <strong>Biblioteca desbloqueada</strong>
+          <p>${escapeMarkup(libraryTermsText(this.libraryTermsLimit))}</p>
+        </section>
+      `;
+    } else if (kind === 'library-blocked') {
+      bodyMarkup = `
+        <section class="compatibility-confirmation">
+          <strong>Biblioteca bloqueada</strong>
+          <p>${escapeMarkup(this.libraryBlockedMessage)}</p>
+        </section>
+      `;
     } else if (kind === 'compatibility-preset-learn-blocked') {
       bodyMarkup = `
         <section class="compatibility-confirmation">
@@ -6126,6 +6260,11 @@ export class PlayerScreen {
       bodyMarkup = timbre ? `
         <section class="preset-name-editor module-favorite-editor">
           <p>Salvar o timbre <b>${escapeMarkup(timbre)}</b> com toda a configuração do módulo ${moduleDisplayName(moduleNumber)} em Favorites?</p>
+          <label class="preset-name-editor__field">
+            <span>Nome do favorito</span>
+            <input type="text" maxlength="40" autocomplete="off" data-module-favorite-name-input
+              value="${escapeMarkup(timbre.slice(0, 40))}">
+          </label>
           <p>Ele entra como <b data-module-favorite-label>${escapeMarkup(favoriteLabel(this.moduleFavorites.length, timbre.trim().slice(0, 40) || 'Favorito'))}</b>.</p>
           <p>Ao escolher o favorito na biblioteca, o timbre e os ajustes voltam para o módulo. O volume, o ON/OFF e a entrada MIDI do módulo não mudam.</p>
         </section>
@@ -6271,10 +6410,11 @@ export class PlayerScreen {
         <section class="cc-learn-panel">
           <div class="cc-learn-panel__badge" aria-hidden="true">${padNoteLearn ? 'NOTE' : 'CC'}</div>
           <strong>${padNoteLearn ? 'Learn Note' : 'Learn CC'}</strong>
-          <p data-cc-learn-status>${padNoteLearn ? 'Toque a nota desejada no canal MIDI 10.' : 'Mova o controle MIDI que deseja usar.'}</p>
+          <p data-cc-learn-status>${padNoteLearn ? 'Toque a nota desejada no canal MIDI 10.'
+            : acceptsProgramChange(this.pendingCcLearn) ? 'Mova o controle MIDI ou envie um Program Change.' : 'Mova o controle MIDI que deseja usar.'}</p>
           <small data-cc-learn-current>${currentController == null ? 'Ainda não mapeado'
             : padNoteLearn ? `Mapeamento atual: ${formatMidiNote(currentController)} · CH 10`
-              : `CC ${currentController}${this.pendingCcSource ? ` · CH ${this.pendingCcSource.channel}` : ''}`}</small>
+              : `${formatMidiMapping(currentController, this.pendingCcProgram)}${this.pendingCcSource ? ` · CH ${this.pendingCcSource.channel}` : ''}`}</small>
           ${continuous ? `
             <div class="cc-learn-curve" aria-label="Curva do controle contínuo">
               <button class="${this.pendingCcInverted ? 'is-selected' : ''}" type="button"
@@ -6595,6 +6735,10 @@ export class PlayerScreen {
         `
       : kind === 'compatibility-preset-learn-blocked'
         ? `<button class="player-modal__confirm-button" type="button" data-modal-action="dismiss-compatibility-preset-block">OK</button>`
+      : kind === 'library-terms'
+        ? `<button class="player-modal__confirm-button" type="button" data-modal-action="accept-library-terms">Aceitar os termos</button>`
+      : kind === 'library-blocked'
+        ? `<button class="player-modal__confirm-button" type="button" data-modal-action="dismiss-library-blocked">OK</button>`
       : kind === 'backup-download'
         ? `
           <button class="player-modal__back-button" type="button" data-modal-action="skip-backup-download">Agora não</button>
@@ -6672,8 +6816,8 @@ export class PlayerScreen {
       'track-position': 320, 'module-polyphony': 270, 'module-power-learn-choice': 260,
       'module-solo-learn-menu': moduleNumbers.length > 6 ? 340 : 320,
       'module-voice-mode': 300, 'compatibility-mode': 280, 'compatibility-preset-learn-blocked': 240,
-      'module-config-copy-confirm': 250, 'module-favorite-save': 360, 'sound-download': 360, 'performance-download': 310,
-      'backup-download': 310, 'glide-config': 330, 'library-unlock': 300,
+      'module-config-copy-confirm': 250, 'module-favorite-save': 430, 'sound-download': 360, 'performance-download': 310,
+      'backup-download': 310, 'glide-config': 330, 'library-unlock': 300, 'library-terms': 330, 'library-blocked': 240,
     };
     if (mobilePlayer) {
       const height = editorHeights[kind];
@@ -6885,6 +7029,9 @@ export class PlayerScreen {
     } else if (kind === 'compatibility-preset-learn-blocked') {
       eyebrow.textContent = 'Modo compatibilidade';
       title.textContent = 'Learn CC bloqueado';
+    } else if (kind === 'library-terms' || kind === 'library-blocked') {
+      eyebrow.textContent = 'Biblioteca';
+      title.textContent = kind === 'library-terms' ? 'Termos de uso' : 'Acesso bloqueado';
     } else {
       eyebrow.textContent = `Banco ${this.activeBank} · Preset ${(moduleNumber ?? 0).toString().padStart(2, '0')}`;
       title.textContent = 'Nome do preset';
@@ -7522,7 +7669,7 @@ export class PlayerScreen {
         : null;
       if (kind === 'sound-selection' && modalAction === 'download-all-sounds') {
         const button = target instanceof Element ? target.closest<HTMLButtonElement>('button') : null;
-        if (button) void this.showDownloadAllConfirmation(modal, button);
+        if (button) this.showDownloadAllConfirmation(modal, button);
         return;
       }
       if (kind === 'sound-selection' && modalAction === 'cancel-all-sounds') {
@@ -7555,7 +7702,7 @@ export class PlayerScreen {
         if (downloadAllChoice === 'confirm') {
           const button = modal.querySelector<HTMLButtonElement>('[data-modal-action="download-all-sounds"]');
           confirmation?.remove();
-          if (button) void this.downloadAllOfficialSounds(modal, button);
+          if (button) this.downloadAllOfficialSounds(modal, button);
         } else {
           confirmation?.remove();
         }
@@ -7743,6 +7890,7 @@ export class PlayerScreen {
           const pendingKey = this.ccMappingKeyForTarget(this.pendingCcLearn);
           for (const [targetKey, controller] of this.ccMappings) {
             if (controller === this.pendingCcController && targetKey !== pendingKey
+                && (this.ccMappingOptions.get(targetKey)?.program === true) === this.pendingCcProgram
                 && matchingCcSources(this.ccMappingSources.get(targetKey), this.pendingCcSource)
                 && ccMappingConflictScope(targetKey) === ccMappingConflictScope(pendingKey)) {
               this.ccMappings.delete(targetKey);
@@ -7753,7 +7901,9 @@ export class PlayerScreen {
           this.ccMappings.set(pendingKey, this.pendingCcController);
           if (this.pendingCcSource) this.ccMappingSources.set(pendingKey, this.pendingCcSource);
           else this.ccMappingSources.delete(pendingKey);
-          if (isContinuousCcTarget(this.pendingCcLearn)) {
+          if (this.pendingCcProgram) {
+            this.ccMappingOptions.set(pendingKey, { ...DEFAULT_CC_MAPPING_OPTIONS, program: true });
+          } else if (isContinuousCcTarget(this.pendingCcLearn)) {
             this.ccMappingOptions.set(pendingKey, {
               inverted: this.pendingCcInverted,
               minimumPercent: this.pendingCcMinimumPercent,
@@ -7789,7 +7939,8 @@ export class PlayerScreen {
         return;
       }
       if (kind === 'module-favorite-save' && moduleNumber !== null && modalAction === 'save-module-favorite') {
-        if (this.saveModuleFavorite(moduleNumber)) this.closeModal();
+        const typed = modal.querySelector<HTMLInputElement>('[data-module-favorite-name-input]')?.value;
+        if (this.saveModuleFavorite(moduleNumber, typed)) this.closeModal();
         return;
       }
       if (kind === 'module-favorite-save' && moduleNumber !== null && modalAction === 'favorite-copy-settings') {
@@ -7826,7 +7977,7 @@ export class PlayerScreen {
       }
       if (kind === 'sound-download' && modalAction === 'download-sound' && moduleNumber !== null) {
         const button = target instanceof Element ? target.closest<HTMLButtonElement>('button') : null;
-        if (button) void this.downloadSelectedSound(modal, moduleNumber, button);
+        if (button) this.downloadSelectedSound(button);
         return;
       }
       if (kind === 'sound-download' && modalAction === 'select-installed-sound' && moduleNumber !== null) {
@@ -7859,6 +8010,12 @@ export class PlayerScreen {
       }
       if (kind === 'effect-pad' && modalAction === 'choose-effect-audio') {
         modal.querySelector<HTMLInputElement>('[data-effect-audio-file]')?.click();
+        return;
+      }
+      if ((kind === 'library-terms' && modalAction === 'accept-library-terms')
+          || (kind === 'library-blocked' && modalAction === 'dismiss-library-blocked')) {
+        if (this.modalHistory.length > 0) this.returnToPreviousModal();
+        else this.closeModal();
         return;
       }
       if (kind === 'compatibility-preset-learn-blocked'
@@ -8404,6 +8561,11 @@ export class PlayerScreen {
         this.updateModuleSustain(input, moduleNumber);
         return;
       }
+      if (kind === 'module-settings' && moduleNumber !== null && moduleNumber <= 4
+          && input.matches('[data-module-tuning], [data-module-low-cut]')) {
+        this.updateModulePitchControl(input, moduleNumber);
+        return;
+      }
       if (kind === 'module-synth' && moduleNumber === 8 && input.matches('[data-synth-parameter]')) {
         this.updateSynthParameter(input);
       } else if (pageKind() === 'module-arpeggiator' && moduleNumber !== null && input.matches('[data-pattern-kind="arpeggiator"]')) {
@@ -8428,6 +8590,11 @@ export class PlayerScreen {
         if (Number.isFinite(numerator) && Number.isFinite(denominator)) {
           this.setMetronomeSignature(numerator, denominator);
         }
+      } else if (input.matches('[data-module-favorite-name-input]') && moduleNumber !== null) {
+        const label = modal.querySelector<HTMLElement>('[data-module-favorite-label]');
+        const timbre = this.getActivePresetState()?.modules[moduleNumber - 1]?.timbreName ?? '';
+        if (label) label.textContent = favoriteLabel(this.moduleFavorites.length,
+          (input.value.trim() || timbre.trim()).slice(0, 40) || 'Favorito');
       } else if (input.matches('[data-preset-name-input]')) {
         const preview = modal.querySelector<HTMLElement>('.preset-name-editor__preview .player-preset-button__label');
         if (preview) preview.textContent = input.value || 'Preset';
@@ -8602,11 +8769,11 @@ export class PlayerScreen {
       void this.midiInput.requestAccess().then(() => this.refreshModuleMidiOptions(modal, moduleNumber));
     } else if (kind === 'sound-selection' && moduleState?.category === 'user') {
       void this.renderUserSoundfonts(modal);
+    } else if (kind === 'sound-selection') {
+      this.showCurrentLibrarySound(modal);
     } else if (kind === 'user') {
       void this.loadUserDevices(modal);
       void this.loadUserProfile(modal);
-    } else if (kind === 'backup-download') {
-      void this.prepareBackupDownloadCapacity(modal);
     }
   }
 
@@ -8747,7 +8914,7 @@ export class PlayerScreen {
       for (const ref of downloads) {
         const sound = this.soundCatalog.get(ref.slice(6));
         try {
-          if (!sound || !await hasCatalogStorageFor(sound.byteSize)) throw new Error('sem espaço');
+          if (!sound) throw new Error('Timbre indisponível.');
           message('Baixando ' + sound.name + '…');
           await this.soundLibraryEngine.install(sound.id);
           this.installedFixedSoundIds.add(sound.id);
@@ -8877,7 +9044,7 @@ export class PlayerScreen {
       const size = (ref: string) => this.soundCatalog.get(ref.slice(6))?.byteSize ?? 0;
       for (const ref of downloadable.sort((a, b) => size(a) - size(b))) {
         const sound = this.soundCatalog.get(ref.slice(6));
-        if (!sound || !await hasCatalogStorageFor(sound.byteSize)) continue;
+        if (!sound) continue;
         status('Baixando ' + sound.name + '…');
         try {
           await this.soundLibraryEngine.install(sound.id);
@@ -9489,7 +9656,9 @@ export class PlayerScreen {
           }
         } catch (error) {
           if (!(error instanceof DOMException && error.name === 'AbortError')) {
-            if (entry.source === 'batch' && error instanceof Error && error.message === 'sound_storage_full') {
+            const storageFull = error instanceof Error &&
+              (error.message === 'sound_storage_full' || error.name === 'QuotaExceededError');
+            if (entry.source === 'batch' && storageFull) {
               this.cancelSoundDownloadBatch(this.modal ?? this.root);
               this.setStatus('Armazenamento insuficiente. Os timbres já baixados foram mantidos.');
             }
@@ -9517,7 +9686,7 @@ export class PlayerScreen {
     }
   }
 
-  private async downloadAllOfficialSounds(modal: HTMLElement, button: HTMLButtonElement): Promise<void> {
+  private downloadAllOfficialSounds(modal: HTMLElement, button: HTMLButtonElement): void {
     const sounds = this.availableOfficialSounds.filter(
       (sound) => Boolean(sound.sf2ObjectKey) && !this.installedFixedSoundIds.has(sound.id),
     );
@@ -9529,13 +9698,6 @@ export class PlayerScreen {
     }
 
     const notQueued = sounds.filter((sound) => !this.activeSoundDownloads.has(sound.id));
-    const knownTotalBytes = notQueued.reduce((total, sound) => total + (sound.byteSize ?? 0), 0);
-    if (!(await hasCatalogStorageFor(knownTotalBytes || undefined))) {
-      button.textContent = 'Sem espaço';
-      this.updateSoundDownloadMessage('Armazenamento insuficiente para baixar todos os timbres restantes.');
-      return;
-    }
-
     this.soundDownloadBatchIds = new Set(sounds.map((sound) => sound.id));
     for (const sound of notQueued) {
       this.activeSoundDownloads.set(sound.id, {
@@ -9548,7 +9710,7 @@ export class PlayerScreen {
     void this.processSoundDownloadQueue();
   }
 
-  private async showDownloadAllConfirmation(modal: HTMLElement, button: HTMLButtonElement): Promise<void> {
+  private showDownloadAllConfirmation(modal: HTMLElement, button: HTMLButtonElement): void {
     const sounds = this.availableOfficialSounds.filter(
       (sound) => Boolean(sound.sf2ObjectKey) && !this.installedFixedSoundIds.has(sound.id),
     );
@@ -9560,18 +9722,6 @@ export class PlayerScreen {
 
     const toQueue = sounds.filter((sound) => !this.activeSoundDownloads.has(sound.id));
     const knownTotalBytes = toQueue.reduce((total, sound) => total + (sound.byteSize ?? 0), 0);
-    button.disabled = true;
-    const hasSpace = await hasCatalogStorageFor(knownTotalBytes || undefined);
-    if (!button.isConnected) return;
-    button.disabled = false;
-    if (!hasSpace) {
-      button.textContent = 'Sem espaço';
-      this.updateSoundDownloadMessage(
-        `Espaço insuficiente. Os ${toQueue.length} timbres que faltam na fila precisam de ${formatBytes(knownTotalBytes)}.`,
-      );
-      return;
-    }
-
     modal.querySelector('[data-download-all-confirmation]')?.remove();
     const confirmation = document.createElement('section');
     confirmation.className = 'user-sf2-remove-confirmation sound-library-download-confirmation';
@@ -9583,7 +9733,7 @@ export class PlayerScreen {
       <div>
         <small>Biblioteca Bronze Keys</small>
         <strong>Baixar todos os timbres?</strong>
-        <p>${toQueue.length} timbres serão adicionados à fila (${formatBytes(knownTotalBytes)}). O download atual continuará normalmente.</p>
+        <p>${toQueue.length} timbres serão adicionados à fila (cerca de ${formatBytes(knownTotalBytes)}). O download atual continuará normalmente.</p>
         <span>
           <button type="button" data-download-all-choice="cancel">Cancelar</button>
           <button type="button" data-download-all-choice="confirm">Baixar</button>
@@ -10126,6 +10276,7 @@ export class PlayerScreen {
       moduleState.settings,
       this.metronome.getBpm(),
       moduleNumber === 7 ? 'organ' : moduleNumber === 8 ? 'synth' : 'chorus',
+      moduleNumber <= 4,
     );
     if (page === 'eq') this.startEqSpectrum(modal, moduleNumber);
     for (const button of row.querySelectorAll<HTMLButtonElement>('[data-module-settings-page]')) {
@@ -10297,6 +10448,35 @@ export class PlayerScreen {
     input.setAttribute('aria-valuetext', label);
     const output = input.closest<HTMLElement>('.module-envelope-control')
       ?.querySelector<HTMLOutputElement>('[data-module-sustain-value]');
+    if (output) output.value = label;
+    this.markPlayerStateChanged();
+    void this.syncNativeEngine();
+  }
+
+  // Tuner e Low Cut dos módulos 1-4.
+  private updateModulePitchControl(input: HTMLInputElement, moduleNumber: number): void {
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    if (!moduleState) return;
+    const tuning = input.matches('[data-module-tuning]');
+    let progress: number;
+    let label: string;
+    if (tuning) {
+      moduleState.settings.tuning = readModuleTuning({ tuning: Number(input.value) || 0 });
+      const value = readModuleTuning(moduleState.settings);
+      progress = (value + MODULE_TUNING_RANGE) / (2 * MODULE_TUNING_RANGE);
+      label = formatModuleTuning(value);
+    } else {
+      const hz = moduleLowCutFromPosition((Number(input.value) || 0) / 1000);
+      moduleState.settings.lowCutHz = hz;
+      progress = moduleLowCutPosition(hz);
+      label = formatModuleLowCut(hz);
+    }
+    const knob = input.closest<HTMLElement>('.module-envelope-knob');
+    knob?.style.setProperty('--knob-angle', `${-135 + progress * 270}deg`);
+    knob?.style.setProperty('--knob-progress', String(progress));
+    input.setAttribute('aria-valuetext', label);
+    const output = input.closest<HTMLElement>('.module-envelope-control')
+      ?.querySelector<HTMLOutputElement>(tuning ? '[data-module-tuning-value]' : '[data-module-low-cut-value]');
     if (output) output.value = label;
     this.markPlayerStateChanged();
     void this.syncNativeEngine();
@@ -10863,6 +11043,7 @@ export class PlayerScreen {
       'reverb:dampen': [0, 100],
       'reverb:size': [0, 100],
       'reverb:mix': [0, 100],
+      'reverb:mod': [0, 100],
       'delay:feedback': [0, 95],
       'delay:mix': [0, 100],
       'delay:milliseconds': [1, 2_000],
@@ -12156,16 +12337,21 @@ export class PlayerScreen {
     category: SoundCategoryId,
   ): void {
     const categories = this.soundCategoriesForModule(moduleNumber);
-    if (category !== 'user' && category !== FAVORITES_CATEGORY && !categories.some(({ id }) => id === category)) return;
+    const folder = category === 'user' || category === FAVORITES_CATEGORY
+      ? undefined
+      : findSoundLibraryFolder(soundLibraryFolders(categories), category);
+    if (category !== 'user' && category !== FAVORITES_CATEGORY && !folder) return;
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     // Favorites is a shortcut, not where the module's timbre lives.
     if (moduleState && category !== FAVORITES_CATEGORY) {
-      moduleState.category = category;
+      // A folder such as Pro is not a catalog category: the module keeps a real one.
+      if (!folder) moduleState.category = category;
+      else if (!folder.categoryIds.includes(moduleState.category)) moduleState.category = folder.categoryIds[0] ?? category;
       this.markPlayerStateChanged();
     }
 
     for (const button of modal.querySelectorAll<HTMLButtonElement>('[data-sound-category]')) {
-      const isSelected = button.dataset.soundCategory === category;
+      const isSelected = button.dataset.soundCategory === (folder?.id ?? category);
       button.classList.toggle('is-selected', isSelected);
       button.setAttribute('aria-pressed', String(isSelected));
     }
@@ -12183,7 +12369,15 @@ export class PlayerScreen {
       );
       if (category === 'user') void this.renderUserSoundfonts(modal);
       else this.syncSoundDownloadButtons(content);
+      content.scrollTop = 0;
+      if (folder) this.showCurrentLibrarySound(content);
     }
+  }
+
+  // Com várias faixas, a pasta abre já no timbre que está no módulo.
+  private showCurrentLibrarySound(container: HTMLElement): void {
+    if (container.querySelectorAll('.fixed-sound-section').length < 2) return;
+    container.querySelector('.is-current-timbre')?.scrollIntoView?.({ block: 'center' });
   }
 
   // Clean: devolve o modulo ao estado sem timbre. O motor nativo desliga o
@@ -12217,10 +12411,11 @@ export class PlayerScreen {
     button.querySelector('.fixed-sound-new-badge')?.remove();
     const category = this.soundCatalog.get(soundId)?.category;
     if (!category) return;
-    const stillHasNewSound = (this.soundCatalog.getCategory(category)?.sounds ?? [])
-      .some((sound) => !this.seenSoundIds.has(sound.id));
+    const folder = findSoundLibraryFolder(soundLibraryFolders(this.soundCatalog.categories), category);
+    const stillHasNewSound = (folder?.sections ?? [])
+      .some(({ sounds }) => sounds.some((sound) => !this.seenSoundIds.has(sound.id)));
     if (stillHasNewSound) return;
-    const categoryButton = modal.querySelector<HTMLButtonElement>(`[data-sound-category="${category}"]`);
+    const categoryButton = modal.querySelector<HTMLButtonElement>(`[data-sound-category="${folder?.id ?? category}"]`);
     categoryButton?.classList.remove('is-new');
     categoryButton?.querySelector('.fixed-sound-new-badge')?.remove();
   }
@@ -12247,7 +12442,7 @@ export class PlayerScreen {
     moduleState.timbreName = sound.name;
     moduleState.timbreColor = sound.color;
     if (button) {
-      for (const candidate of button.parentElement?.querySelectorAll<HTMLButtonElement>('[data-fixed-sound-id]') ?? []) {
+      for (const candidate of button.closest('.fixed-sound-panel')?.querySelectorAll<HTMLButtonElement>('[data-fixed-sound-id]') ?? []) {
         const selected = candidate === button;
         candidate.classList.toggle('is-current-timbre', selected);
         candidate.setAttribute('aria-current', String(selected));
@@ -12335,16 +12530,12 @@ export class PlayerScreen {
     }
   }
 
-  private async downloadSelectedSound(_modal: HTMLElement, _moduleNumber: number, button: HTMLButtonElement): Promise<void> {
+  private downloadSelectedSound(button: HTMLButtonElement): void {
     const sound = this.selectedCatalogSoundId ? this.soundCatalog.get(this.selectedCatalogSoundId) : null;
     if (!sound) return;
     // Já está baixando (por ex. o usuário voltou e entrou de novo no mesmo
     // timbre): não começa outro download por cima.
     if (this.activeSoundDownloads.has(sound.id)) return;
-    if (!(await hasCatalogStorageFor(sound.byteSize))) {
-      this.updateSoundDownloadMessage('Armazenamento insuficiente para baixar este timbre.');
-      return;
-    }
     button.disabled = true;
     const abort = new AbortController();
     this.activeSoundDownloads.set(sound.id, {
@@ -12433,45 +12624,8 @@ export class PlayerScreen {
     }
   }
 
-  private async prepareBackupDownloadCapacity(modal: HTMLElement): Promise<void> {
-    const sounds = this.pendingBackupDownloads;
-    this.backupDownloadLimit = sounds.length;
-    const totalBytes = sounds.reduce((total, sound) => total + (sound.byteSize ?? 0), 0);
-    const unknownSizes = sounds.some((sound) => sound.byteSize === undefined);
-    const message = modal.querySelector<HTMLElement>('[data-backup-download-message]');
-    const button = modal.querySelector<HTMLButtonElement>('[data-modal-action="download-backup-sounds"]');
-    // No Tauri, a estimativa da WebView mede a cota da origem, não o espaço
-    // livre real do disco. Não limite o backup por esse número no desktop.
-    if (this.desktopRuntime) return;
-    try {
-      const available = androidCatalogStorage.isAvailable()
-        ? await androidCatalogStorage.availableBytes()
-        : await webStorageAvailableBytes();
-      if (!modal.isConnected || available === null) return;
-      if (!unknownSizes && totalBytes > available) {
-        let used = 0;
-        this.backupDownloadLimit = sounds.findIndex((sound) => {
-          const next = used + (sound.byteSize ?? 0);
-          if (next > available) return true;
-          used = next;
-          return false;
-        });
-        if (this.backupDownloadLimit < 0) this.backupDownloadLimit = sounds.length;
-        if (message) {
-          message.textContent = `Armazenamento insuficiente. O backup completo precisa de ${formatBytes(totalBytes)} e há cerca de ${formatBytes(available)} disponíveis. Deseja baixar parte do backup?`;
-        }
-        if (button) {
-          button.textContent = `Baixar parte (${this.backupDownloadLimit} de ${sounds.length})`;
-          button.disabled = this.backupDownloadLimit === 0;
-        }
-      }
-    } catch {
-      // O download ainda poderá ser tentado; o dispositivo informará se ficar sem espaço.
-    }
-  }
-
   private async downloadBackupSounds(modal: HTMLElement, button: HTMLButtonElement): Promise<void> {
-    const sounds = this.pendingBackupDownloads.slice(0, this.backupDownloadLimit || this.pendingBackupDownloads.length);
+    const sounds = this.pendingBackupDownloads;
     const message = modal.querySelector<HTMLElement>('[data-backup-download-message]');
     button.disabled = true;
     this.soundDownloadAbort?.abort();
@@ -12523,9 +12677,16 @@ export class PlayerScreen {
     submit.disabled = true;
     status.textContent = 'Validando…';
     try {
-      await this.libraryUnlock.activate(String(fields.get('email') ?? ''), String(fields.get('cpf') ?? ''));
-      if (this.modal === modal) this.returnToPreviousModal();
+      const limit = await this.libraryUnlock.activate(String(fields.get('email') ?? ''), String(fields.get('cpf') ?? ''));
+      this.libraryTermsLimit = limit ?? 6;
+      this.refreshLibraryAccess();
       this.setStatus('Biblioteca desbloqueada neste dispositivo.');
+      if (this.modal === modal) {
+        const trigger = this.modalTrigger ?? this.root;
+        this.returnToPreviousModal();
+        if (this.modal) this.openChildModal('library-terms', null, trigger);
+        else this.openModal('library-terms', null, trigger);
+      }
     } catch (error) {
       status.textContent = error instanceof Error ? error.message : 'Não foi possível validar o cadastro agora.';
     } finally {
@@ -12665,6 +12826,7 @@ export class PlayerScreen {
 
     if (event.key === 'Escape') {
       event.preventDefault();
+      if (this.currentModalKind === 'library-terms') return;
       if (this.currentModalKind === 'cc-clear-confirm' && this.modalHistory.length > 0) {
         this.leaveCcClearConfirmation();
         return;
@@ -12796,7 +12958,7 @@ export class PlayerScreen {
       return;
     }
     if (this.nativeSyncTimer !== null) return;
-    this.nativeSyncTimer = window.setTimeout(() => {
+    const run = () => {
       this.nativeSyncTimer = null;
       this.nativeSyncInFlight = true;
       void this.syncNativeEngine().finally(() => {
@@ -12805,7 +12967,19 @@ export class PlayerScreen {
         this.nativeSyncRequested = false;
         this.scheduleNativeEngineSync();
       });
-    }, NATIVE_SYNC_INTERVAL_MS);
+    };
+    // Com a tela apagada o WebView segura os timers (1 s, e depois de alguns
+    // minutos 1 minuto): um preset trocado pelo teclado só chegaria ao motor
+    // muito depois. Uma mensagem do MessageChannel não é segurada.
+    if (document.visibilityState === 'hidden' && typeof MessageChannel === 'function') {
+      this.nativeSyncTimer = -1;
+      const channel = new MessageChannel();
+      // Cancelado (clearTimeout zera o marcador): não roda.
+      channel.port1.onmessage = () => { channel.port1.close(); if (this.nativeSyncTimer === -1) run(); };
+      channel.port2.postMessage(null);
+      return;
+    }
+    this.nativeSyncTimer = window.setTimeout(run, NATIVE_SYNC_INTERVAL_MS);
   }
 
   private sendNativeMidi(inputSlot: number, status: number, data1: number, data2: number): void {
@@ -13057,6 +13231,13 @@ export class PlayerScreen {
             sustainDb: readModuleSustainDb(moduleState.settings),
           }));
         }
+        // Tuner e Low Cut existem só nos módulos 1-4; o Trs vale para todos.
+        configurationTasks.push(hookKeysNative.configureModulePitch({
+          moduleIndex,
+          tuning: moduleIndex < 4 ? readModuleTuning(moduleState.settings) : 0,
+          transpose: moduleState.transposeShift ?? 0,
+          lowCutHz: moduleIndex < 4 ? readModuleLowCutHz(moduleState.settings) : MODULE_LOW_CUT_OFF_HZ,
+        }));
         if (moduleIndex === 6 && organSettings) {
           configurationTasks.push(hookKeysNative.configureOrgan({ drawbars: organSettings.drawbars }));
         }
@@ -13238,6 +13419,28 @@ export class PlayerScreen {
     }).catch(() => { if (!cancelled()) this.nativeBankSignature = ''; });
   }
 
+  /** A downloaded library sound this device may not play now (the library is locked). */
+  private isLockedTimbre(timbreId: string): boolean {
+    if (timbreId.startsWith('user:') || this.libraryUnlock.unlocked) return false;
+    const id = timbreId.replace(/^fixed:/, '');
+    return !this.availableOfficialSounds.some(sound => sound.id === id);
+  }
+
+  /** Reloads module sounds after the library was locked or unlocked on this device. */
+  private refreshLibraryAccess(): void {
+    this.soundfontSelectionRevision += 1;
+    this.scheduleNativeEngineSync();
+  }
+
+  private async verifyLibraryAccess(): Promise<void> {
+    const message = await this.libraryUnlock.verify();
+    if (!message || !this.mounted) return;
+    this.refreshLibraryAccess();
+    this.libraryBlockedMessage = message;
+    if (this.modal) this.openChildModal('library-blocked', null, this.modalTrigger ?? this.root);
+    else this.openModal('library-blocked', null, this.root);
+  }
+
   private async syncNativeSoundfonts(revision = this.soundfontSelectionRevision): Promise<void> {
     const preset = this.getActivePresetState();
     const sourceByTimbre = new Map<string, number>();
@@ -13248,7 +13451,9 @@ export class PlayerScreen {
     for (const moduleIndex of moduleIndices) {
       if (!this.mounted || revision !== this.soundfontSelectionRevision) return;
       if (moduleIndex === 7) continue;
-      const timbreId = preset?.modules[moduleIndex]?.timbreId ?? null;
+      // A library sound of a blocked library stays in the preset but is not loaded.
+      const presetTimbre = preset?.modules[moduleIndex]?.timbreId ?? null;
+      const timbreId = presetTimbre && this.isLockedTimbre(presetTimbre) ? null : presetTimbre;
       if (!timbreId) {
         if (this.nativeLoadedTimbres[moduleIndex]) {
           await hookKeysNative.unloadSoundFont(moduleIndex).catch(() => undefined);
@@ -13759,6 +13964,7 @@ export class PlayerScreen {
               midiInputId: typeof source.midiInputId === 'string'
                 ? source.midiInputId.slice(0, 300) : null,
               octaveShift: boundedNumber(source.octaveShift, -3, 3, module.octaveShift),
+              transposeShift: Math.round(boundedNumber(source.transposeShift, -12, 12, module.transposeShift)),
               sustainInputEnabled: typeof source.sustainInputEnabled === 'boolean'
                 ? source.sustainInputEnabled : module.sustainInputEnabled,
               timbreId: moduleIndex === 7
@@ -13974,7 +14180,8 @@ function moduleEmptySoundName(moduleNumber: number): string {
 function createDefaultModuleSettings(moduleIndex = -1): Record<string, unknown> {
   const factory = moduleIndex === 6 ? moduleFactory.organ.settings : moduleIndex === 7 ? {} : moduleFactory.instrument.settings;
   // Módulos 5 e 6 voltaram a ser módulos normais: sem curva de velocity fixa.
-  const velocityCurve = { ...DEFAULT_VELOCITY_CURVE, points: [...DEFAULT_VELOCITY_CURVE.points] };
+  // Todo timbre começa com a curva Middle.
+  const velocityCurve = { ...DEFAULT_VELOCITY_CURVE, mode: 'middle' as const, points: [...VELOCITY_CURVES.middle] };
   return {
     ...MODULE_ENVELOPE_DEFAULTS,
     sustain: 100,
@@ -14111,7 +14318,7 @@ function soundDownloadErrorMessage(error: unknown): string {
   }
   if (raw === 'sound_storage_full') return 'Armazenamento insuficiente no aparelho para este timbre.';
   if (raw === 'sound_too_large') return 'O arquivo do timbre é maior que o limite do app.';
-  if (raw === 'sound_size_mismatch' || raw === 'sound_download_incomplete') {
+  if (raw === 'sound_download_incomplete') {
     return 'O download veio incompleto. Confira a conexão e tente de novo.';
   }
   if (raw === 'sound_download_empty' || raw === 'sound_download_body_missing') {
@@ -14206,6 +14413,7 @@ function readModuleFavorites(value: unknown, base: ModulePresetState | undefined
           ? source.modulationInputEnabled : fallback.modulationInputEnabled,
         midiInputId: null,
         octaveShift: boundedNumber(source.octaveShift, -3, 3, fallback.octaveShift),
+        transposeShift: Math.round(boundedNumber(source.transposeShift, -12, 12, fallback.transposeShift)),
         sustainInputEnabled: typeof source.sustainInputEnabled === 'boolean'
           ? source.sustainInputEnabled : fallback.sustainInputEnabled,
         timbreId: source.timbreId.slice(0, 200),
@@ -14222,23 +14430,6 @@ function readModuleFavorites(value: unknown, base: ModulePresetState | undefined
 function boundedNumber(value: unknown, minimum: number, maximum: number, fallback: number): number {
   const number = Number(value);
   return Number.isFinite(number) ? Math.min(maximum, Math.max(minimum, number)) : fallback;
-}
-
-async function hasCatalogStorageFor(byteSize: number | undefined): Promise<boolean> {
-  if (!androidCatalogStorage.isAvailable()) return hasStorageFor(byteSize);
-  if (!byteSize) return true;
-  try {
-    return await androidCatalogStorage.availableBytes() >= byteSize;
-  } catch {
-    // O gerenciador nativo verifica o espaço novamente antes de gravar.
-    return true;
-  }
-}
-
-async function webStorageAvailableBytes(): Promise<number | null> {
-  const estimate = await navigator.storage?.estimate?.();
-  return estimate?.quota === undefined || estimate.usage === undefined
-    ? null : Math.max(0, estimate.quota - estimate.usage);
 }
 
 async function hasStorageFor(byteSize: number | undefined): Promise<boolean> {

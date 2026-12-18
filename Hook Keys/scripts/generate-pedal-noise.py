@@ -4,7 +4,9 @@ native-engine/assets/pedal (PCM 16-bit, mono ou estéreo)."""
 import os, struct, wave
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SOURCES = [("kPedalPress", "pedal-press.wav"), ("kPedalRelease", "pedal-release.wav")]
+# release-noise.wav: Release Noise, tocado a cada note off (pianos).
+SOURCES = [("kPedalPress", "pedal-press.wav"), ("kPedalRelease", "pedal-release.wav"),
+           ("kReleaseNoise", "release-noise.wav")]
 
 def read(path):
     with wave.open(path) as w:
@@ -16,7 +18,7 @@ def read(path):
     return rate, values
 
 lines = ["// Gerado por scripts/generate-pedal-noise.py. Não edite à mão.",
-         "// Ruído do pedal de sustain: PCM 16-bit estéreo intercalado (L, R).",
+         "// Ruído do pedal de sustain e Release Noise: PCM 16-bit estéreo intercalado (L, R).",
          "#pragma once", "", "#include <cstdint>", "", "namespace hook_keys::pedal_noise_data {", ""]
 for name, file in SOURCES:
     rate, values = read(os.path.join(ROOT, "native-engine", "assets", "pedal", file))

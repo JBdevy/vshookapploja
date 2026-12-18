@@ -1,7 +1,6 @@
 import Foundation
 import Combine
 import Security
-import CryptoKit
 import StoreKit
 
 enum BronzeAPIError: LocalizedError {
@@ -44,12 +43,17 @@ enum BronzeKeychain {
 final class BronzeNativeAccount: ObservableObject {
     private static let libraryUnlockKey = BronzeSharedKeys.cpfLibraryUnlocked
     private static let libraryActivationURL = URL(string: "https://hookupdate7.up.railway.app/api/orangekey/library/activate")!
+    private static let libraryStatusURL = URL(string: "https://hookupdate7.up.railway.app/api/orangekey/library/status")!
+    static let blockedLibraryMessage = "Seu acesso à biblioteca foi bloqueado. Entre em contato com o suporte ReiVsOficial no Instagram."
     private static let libraryProductID = "BronzeKeysCompra"
     @Published private(set) var cpfLibraryUnlocked = BronzeSharedStorage.defaults.bool(forKey: libraryUnlockKey)
         || UserDefaults.standard.bool(forKey: libraryUnlockKey)
     @Published private(set) var appleLibraryUnlocked = BronzeHost.isAudioUnit
         && BronzeSharedStorage.defaults.bool(forKey: BronzeSharedKeys.appleLibraryUnlocked)
     @Published private(set) var storeOperationInProgress = false
+    /// Shown once when the server reports that this device lost library access.
+    @Published var libraryRevokedMessage: String?
+    private var verifyingLibraryAccess = false
     @Published private(set) var categories: [BronzeCatalogCategory] = []
     private var soundsByID: [String: BronzeCatalogSound] = [:]
     private var freeSoundIDs = Set<String>()
@@ -132,7 +136,9 @@ final class BronzeNativeAccount: ObservableObject {
     /// Relê a liberação feita pelo app (compra ou cadastro) enquanto o Audio Unit está aberto.
     func refreshSharedUnlock() {
         let defaults = BronzeSharedStorage.defaults
-        if defaults.bool(forKey: Self.libraryUnlockKey), !cpfLibraryUnlocked { cpfLibraryUnlocked = true }
+        // Follows the app both ways: an unlock and a block it received online.
+        let shared = defaults.bool(forKey: Self.libraryUnlockKey)
+        if shared != cpfLibraryUnlocked { cpfLibraryUnlocked = shared }
         if BronzeHost.isAudioUnit, defaults.bool(forKey: BronzeSharedKeys.appleLibraryUnlocked), !appleLibraryUnlocked {
             appleLibraryUnlocked = true
         }
@@ -186,8 +192,10 @@ final class BronzeNativeAccount: ObservableObject {
         }
     }
 
-    func unlockLibrary(email: String, cpf: String) async throws {
-        guard !cpfLibraryUnlocked else { return }
+    /// Returns the monthly unlock limit to show in the terms after a successful unlock.
+    @discardableResult
+    func unlockLibrary(email: String, cpf: String) async throws -> Int? {
+        guard !cpfLibraryUnlocked else { return nil }
         var request = URLRequest(url: Self.libraryActivationURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -205,13 +213,57 @@ final class BronzeNativeAccount: ObservableObject {
         }
         BronzeSharedStorage.defaults.set(true, forKey: Self.libraryUnlockKey)
         UserDefaults.standard.set(true, forKey: Self.libraryUnlockKey)
+        if let token = result?.accessToken, token.count == 64 {
+            BronzeSharedStorage.defaults.set(token, forKey: BronzeSharedKeys.cpfLibraryToken)
+        }
+        libraryRevokedMessage = nil
         cpfLibraryUnlocked = true
+        return result?.monthlyUnlockLimit
+    }
+
+    /// Asks the server, when online, whether this device's unlock is still valid. A client
+    /// blocked in the panel, deleted or refunded is locked again; offline nothing changes.
+    func verifyLibraryAccess() async {
+        guard !BronzeHost.isAudioUnit, cpfLibraryUnlocked, !verifyingLibraryAccess,
+              let token = BronzeSharedStorage.defaults.string(forKey: BronzeSharedKeys.cpfLibraryToken) else { return }
+        verifyingLibraryAccess = true
+        defer { verifyingLibraryAccess = false }
+        var request = URLRequest(url: Self.libraryStatusURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpShouldHandleCookies = false
+        request.httpBody = try? JSONEncoder().encode(["token": token])
+        let session = URLSession(configuration: downloadConfiguration)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (data, response) = try? await session.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let status = try? JSONDecoder().decode(LibraryStatus.self, from: data), status.ok,
+              status.active == false else { return }
+        revokeLibraryAccess(message: status.message ?? Self.blockedLibraryMessage)
+    }
+
+    private func revokeLibraryAccess(message: String) {
+        for defaults in [BronzeSharedStorage.defaults, UserDefaults.standard] {
+            defaults.set(false, forKey: Self.libraryUnlockKey)
+        }
+        BronzeSharedStorage.defaults.removeObject(forKey: BronzeSharedKeys.cpfLibraryToken)
+        cpfLibraryUnlocked = false
+        libraryRevokedMessage = message
     }
 
     private struct LibraryActivation: Decodable {
         let ok: Bool
         let libraryUnlocked: Bool?
+        let accessToken: String?
+        let monthlyUnlockLimit: Int?
         let error: String?
+    }
+
+    private struct LibraryStatus: Decodable {
+        let ok: Bool
+        let active: Bool
+        let message: String?
     }
 
     func sound(withID id: String) -> BronzeCatalogSound? {
@@ -255,11 +307,13 @@ final class BronzeNativeAccount: ObservableObject {
         defer { try? FileManager.default.removeItem(at: temporary) }
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse, http.url?.scheme == "https" else { throw BronzeAPIError.invalid }
-        guard (200..<300).contains(http.statusCode) else { throw BronzeAPIError.response(http.statusCode, "O servidor do arquivo respondeu HTTP \(http.statusCode). Tente baixar novamente.") }
+        guard http.statusCode == 200 else { throw BronzeAPIError.response(http.statusCode, "O servidor do arquivo respondeu HTTP \(http.statusCode). Tente baixar novamente.") }
         let size = try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size > 12 else { throw BronzeAPIError.response(0, "O arquivo recebido está vazio ou incompleto.") }
-        guard sound.byteSize.map({ $0 <= 0 || $0 == size }) ?? true else {
-            throw BronzeAPIError.response(0, "O tamanho do arquivo recebido não confere com o catálogo. Atualize o catálogo e tente novamente.")
+        let encoding = http.value(forHTTPHeaderField: "Content-Encoding")?.lowercased() ?? "identity"
+        let expected = http.expectedContentLength
+        guard encoding != "identity" || expected < 0 || expected == Int64(size) else {
+            throw BronzeAPIError.response(0, "O download do timbre veio incompleto.")
         }
         progress(Int64(size), Int64(size))
         let destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -267,16 +321,15 @@ final class BronzeNativeAccount: ObservableObject {
         defer { if !delivered { try? FileManager.default.removeItem(at: destination) } }
         let safeName = BronzeNativeBackup.fileName(user: sound.name).replacingOccurrences(of: ".bkbackup", with: ".sf2")
         let output = destination.appendingPathComponent(String(safeName.dropFirst(7)))
-        // Hashing/copying SF2 must not block SwiftUI while it draws audio meters.
+        // Validate and move the downloaded file off the UI thread.
         let downloaded = try await Task.detached(priority: .utility) {
             let input = try FileHandle(forReadingFrom: temporary); defer { try? input.close() }
             let header = try input.read(upToCount: 12) ?? Data()
             guard header.count == 12, String(data: header.prefix(4), encoding: .ascii) == "RIFF",
                   String(data: header.suffix(4), encoding: .ascii) == "sfbk" else { throw BronzeAPIError.response(0, "O arquivo recebido não é um timbre SF2 válido.") }
-            if let expected = sound.sha256, !expected.isEmpty {
-                try input.seek(toOffset: 0); var hash = SHA256()
-                while let data = try input.read(upToCount: 256 * 1024), !data.isEmpty { hash.update(data: data) }
-                guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == expected.lowercased() else { throw BronzeAPIError.response(0, "A integridade do arquivo não confere com o catálogo. Tente baixar novamente.") }
+            let riffSize = UInt64(header.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self)) }) + 8
+            guard riffSize <= UInt64(size) else {
+                throw BronzeAPIError.response(0, "O download do timbre veio incompleto.")
             }
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
             try FileManager.default.moveItem(at: temporary, to: output)

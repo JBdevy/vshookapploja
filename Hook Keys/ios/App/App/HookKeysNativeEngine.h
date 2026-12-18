@@ -96,6 +96,9 @@ typedef void (^HKHostTempoHandler)(double bpm);
 - (BOOL)setModuleGainDb:(float)db moduleIndex:(NSInteger)moduleIndex;
 // Limiter/Clipper do Gain do módulo, teto fixo em -0.1 dBFS.
 - (BOOL)configureGainLimiter:(NSInteger)moduleIndex enabled:(BOOL)enabled;
+// Tuner (semitons, -12..+12), Trs (semitons, -12..+12) e Low Cut (Hz, 20 = desligado).
+- (BOOL)configureModulePitch:(NSInteger)moduleIndex tuning:(float)tuning transpose:(NSInteger)transpose lowCutHz:(float)lowCutHz
+    NS_SWIFT_NAME(configureModulePitch(_:tuning:transpose:lowCutHz:));
 - (BOOL)setModuleEnabledMask:(NSInteger)mask NS_SWIFT_NAME(setModuleEnabledMask(_:));
 // values: cutoff Hz, gain dB, filter attack/decay/sustain/release/depth octaves.
 - (BOOL)configureTone:(NSInteger)moduleIndex enabled:(BOOL)enabled type:(NSInteger)type
@@ -105,7 +108,8 @@ typedef void (^HKHostTempoHandler)(double bpm);
 // routing: input (-1=all), lowNote, highNote, octave, polyphony, outputStart,
 // outputCount, mode (0 poly/1 mono/2 legato). velocity: five curve points,
 // ignoreAbove, ceiling; optional: five inputs, Pedal Noise, its dB + 60 and
-// the amplifier velocity depth in % (used while No Sens is off). Does not change ON/OFF, Solo, fader or effects.
+// the amplifier velocity depth in % (used while No Sens is off), the amplifier
+// curve (five heights, five inputs), Release Noise and its dB + 60. Does not change ON/OFF, Solo, fader or effects.
 - (BOOL)configurePerformance:(NSInteger)moduleIndex routing:(NSArray<NSNumber *> *)routing
                    velocity:(NSArray<NSNumber *> *)velocity sustain:(BOOL)sustain modulation:(BOOL)modulation
                      noSens:(BOOL)noSens dualMono:(BOOL)dualMono
@@ -181,10 +185,11 @@ typedef void (^HKHostTempoHandler)(double bpm);
                     gains:(NSArray<NSNumber *> *)gains qualities:(NSArray<NSNumber *> *)qualities
                 cutStages:(NSArray<NSNumber *> *)cutStages
     NS_SWIFT_NAME(configureEqualizer(_:enabled:types:frequencies:gains:qualities:cutStages:));
-// lowCut: passa-altas do sinal do reverb em Hz (20 = desligado).
+// lowCut: passa-altas do sinal do reverb em Hz (20 = desligado). mod: ondulação
+// do Shimmer de 0 a 1 (0 = desligada; os outros ambientes ignoram).
 - (BOOL)configureReverb:(NSInteger)moduleIndex enabled:(BOOL)enabled impulse:(NSInteger)impulse mix:(float)mix decay:(float)decay
-                 lowCut:(float)lowCut
-    NS_SWIFT_NAME(configureReverb(_:enabled:impulse:mix:decay:lowCut:));
+                 lowCut:(float)lowCut mod:(float)mod
+    NS_SWIFT_NAME(configureReverb(_:enabled:impulse:mix:decay:lowCut:mod:));
 - (BOOL)configureDelay:(NSInteger)moduleIndex enabled:(BOOL)enabled sync:(BOOL)sync
           milliseconds:(float)milliseconds beatMultiplier:(float)beatMultiplier
               feedback:(float)feedback mix:(float)mix

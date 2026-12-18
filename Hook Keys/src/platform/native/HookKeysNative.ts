@@ -91,7 +91,7 @@ export interface NativeModuleEffectsConfig {
   reverbMod: number;
   reverbSize: number;
   reverbMix: number;
-  // 0 Room 1, 1 Room 2, 2 Hall 1, 3 Hall 2.
+  // 0 Room 1, 1 Room 2, 2 Hall 1, 3 Hall 2, 4 Shimmer.
   reverbImpulse: number;
   rotaryEnabled: boolean;
   rotarySpeed: number;
@@ -120,6 +120,14 @@ export interface NativeModuleEffectsConfig {
   inputGainDb: number;
   // Limiter/Clipper logo depois do Gain, teto fixo em -0.1 dBFS.
   gainLimiterEnabled: boolean;
+}
+
+// Tuner (-12..+12 st, fino), Trs (-12..+12 st) e Low Cut (20 Hz = Off).
+export interface NativeModulePitchConfig {
+  moduleIndex: number;
+  tuning: number;
+  transpose: number;
+  lowCutHz: number;
 }
 
 export interface NativeModuleEnvelopeConfig {
@@ -226,6 +234,54 @@ interface NativeMidiPitchBendEvent {
   value: number;
 }
 
+// Junta as mensagens MIDI que chegam entre dois quadros da tela. Um controle que
+// só muda de valor fica com o último; quem cruza o meio (64) continua separado,
+// para nenhum aperto de botão ou pedal se perder. Notas e Program Change entregam
+// antes o que estava guardado, para manter a ordem (pedal antes da nota, banco
+// antes do programa).
+type QueuedMidiEvent =
+  | { kind: 'control'; detail: NativeMidiControlChangeEvent }
+  | { kind: 'pitch'; detail: NativeMidiPitchBendEvent };
+const queuedMidiEvents: QueuedMidiEvent[] = [];
+let queuedMidiFrame = 0;
+
+function flushQueuedMidi(): void {
+  if (queuedMidiFrame) {
+    cancelAnimationFrame(queuedMidiFrame);
+    queuedMidiFrame = 0;
+  }
+  const batch = queuedMidiEvents.splice(0);
+  for (const event of batch) {
+    window.dispatchEvent(new CustomEvent(
+      event.kind === 'control' ? 'hookkeys:native-midi-control-change' : 'hookkeys:native-midi-pitch-bend',
+      { detail: event.detail },
+    ));
+  }
+}
+
+function queueMidi(event: QueuedMidiEvent): void {
+  for (let i = queuedMidiEvents.length - 1; i >= 0; i -= 1) {
+    const old = queuedMidiEvents[i];
+    if (old.kind !== event.kind || old.detail.inputId !== event.detail.inputId || old.detail.channel !== event.detail.channel) continue;
+    if (event.kind === 'pitch') {
+      queuedMidiEvents[i] = event;
+      return;
+    }
+    const previous = old.detail as NativeMidiControlChangeEvent;
+    if (previous.controller !== event.detail.controller) continue;
+    if ((previous.value >= 64) === (event.detail.value >= 64)) {
+      queuedMidiEvents[i] = event;
+      return;
+    }
+    break;
+  }
+  queuedMidiEvents.push(event);
+  if (!queuedMidiFrame) queuedMidiFrame = requestAnimationFrame(() => {
+    queuedMidiFrame = 0;
+    flushQueuedMidi();
+  });
+}
+
 interface HookKeysNativePlugin {
   setMidiInputEnabled(options: { enabled: boolean }): Promise<void>;
   initialize(options: { bufferSize: number; sampleRate: number }): Promise<{ ready: boolean }>;
@@ -254,6 +310,7 @@ interface HookKeysNativePlugin {
   configureModuleEffects(options: NativeModuleEffectsConfig): Promise<void>;
   configureTranceGate(options: NativeTranceGateConfig): Promise<void>;
   configureModuleEnvelope(options: NativeModuleEnvelopeConfig): Promise<void>;
+  configureModulePitch(options: NativeModulePitchConfig): Promise<void>;
   configureModuleModulation(options: NativeModuleModulationConfig): Promise<void>;
   configureGlide(options: NativeGlideConfig): Promise<void>;
   configureVelocityLimits(options: NativeVelocityLimitsConfig): Promise<void>;
@@ -281,8 +338,7 @@ interface HookKeysNativePlugin {
   performHaptic(options: { strength: 'light' | 'medium' }): Promise<void>;
   setPresetBankAssets(options: { keys: string[]; usesOrgan: boolean }): Promise<{ missing: string[] }>;
   cancelBankUpload(): Promise<void>;
-  catalogAvailableStorage(): Promise<{ bytes: number }>;
-  downloadCatalogSound(options: { transferId: string; key: string; url: string; byteSize: number; sha256: string }):
+  downloadCatalogSound(options: { transferId: string; key: string; url: string }):
     Promise<{ byteSize: number; sha256: string }>;
   cancelCatalogDownload(options: { transferId: string }): Promise<void>;
   existingCatalogSounds(options: { keys: string[] }): Promise<{ keys: string[] }>;
@@ -339,6 +395,7 @@ class HookKeysNativeBridge {
   private readonly tranceGateKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
   private readonly moduleEffectsKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
   private readonly moduleEnvelopeKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
+  private readonly modulePitchKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
   private readonly moduleModulationKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
   private readonly glideKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
   private readonly velocityLimitKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
@@ -719,6 +776,14 @@ class HookKeysNativeBridge {
     this.moduleEnvelopeKeys[config.moduleIndex] = key;
   }
 
+  async configureModulePitch(config: NativeModulePitchConfig): Promise<void> {
+    if (!await this.initialize()) return;
+    const key = JSON.stringify(config);
+    if (this.modulePitchKeys[config.moduleIndex] === key) return;
+    await this.call('configure_module_pitch', { config }, () => plugin.configureModulePitch(config));
+    this.modulePitchKeys[config.moduleIndex] = key;
+  }
+
   async configureVelocityLimits(config: NativeVelocityLimitsConfig): Promise<void> {
     if (!await this.initialize()) return;
     if (!Number.isInteger(config.moduleIndex) || config.moduleIndex < 0 || config.moduleIndex >= 8) return;
@@ -1061,19 +1126,21 @@ class HookKeysNativeBridge {
       this.listenersPromise = import('@tauri-apps/api/event').then(async ({ listen }) => {
         await Promise.all([
           listen<NativeMidiNoteEvent>('midiNote', ({ payload }) => {
+            flushQueuedMidi();
             window.dispatchEvent(new CustomEvent('hookkeys:native-midi-note', { detail: payload }));
           }),
           listen<NativeMidiControlChangeEvent>('midiControlChange', ({ payload }) => {
-            window.dispatchEvent(new CustomEvent('hookkeys:native-midi-control-change', { detail: payload }));
+            queueMidi({ kind: 'control', detail: payload });
           }),
           listen('midiDevicesChanged', () => {
             window.dispatchEvent(new Event('hookkeys:native-midi-devices-changed'));
           }),
           listen<NativeMidiProgramChangeEvent>('midiProgramChange', ({ payload }) => {
+            flushQueuedMidi();
             window.dispatchEvent(new CustomEvent('hookkeys:native-midi-program-change', { detail: payload }));
           }),
           listen<NativeMidiPitchBendEvent>('midiPitchBend', ({ payload }) => {
-            window.dispatchEvent(new CustomEvent('hookkeys:native-midi-pitch-bend', { detail: payload }));
+            queueMidi({ kind: 'pitch', detail: payload });
           }),
         ]);
       }).catch((error) => {
@@ -1084,19 +1151,21 @@ class HookKeysNativeBridge {
     }
     this.listenersPromise = Promise.all([
       plugin.addListener('midiNote', (event) => {
+        flushQueuedMidi();
         window.dispatchEvent(new CustomEvent('hookkeys:native-midi-note', { detail: event }));
       }),
       plugin.addListener('midiControlChange', (event) => {
-        window.dispatchEvent(new CustomEvent('hookkeys:native-midi-control-change', { detail: event }));
+        queueMidi({ kind: 'control', detail: event });
       }),
       plugin.addListener('midiDevicesChanged', () => {
         window.dispatchEvent(new Event('hookkeys:native-midi-devices-changed'));
       }),
       plugin.addListener('midiProgramChange', (event) => {
+        flushQueuedMidi();
         window.dispatchEvent(new CustomEvent('hookkeys:native-midi-program-change', { detail: event }));
       }),
       plugin.addListener('midiPitchBend', (event) => {
-        window.dispatchEvent(new CustomEvent('hookkeys:native-midi-pitch-bend', { detail: event }));
+        queueMidi({ kind: 'pitch', detail: event });
       }),
     ]).then(() => undefined).catch((error) => {
       this.listenersPromise = null;
@@ -1125,6 +1194,7 @@ class HookKeysNativeBridge {
     this.tranceGateKeys.fill(null);
     this.moduleEffectsKeys.fill(null);
     this.moduleEnvelopeKeys.fill(null);
+    this.modulePitchKeys.fill(null);
     this.moduleModulationKeys.fill(null);
     this.glideKeys.fill(null);
     this.velocityLimitKeys.fill(null);
@@ -1167,10 +1237,9 @@ export const hookKeysNative = new HookKeysNativeBridge();
 
 export const androidCatalogStorage = {
   isAvailable: () => Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('HookKeysNative'),
-  availableBytes: async () => (await plugin.catalogAvailableStorage()).bytes,
   availableKeys: async (keys: string[]) => new Set((await plugin.existingCatalogSounds({ keys })).keys),
   remove: (key: string) => plugin.removeCatalogSound({ key }),
-  async download(identity: string, url: string, byteSize: number, sha256: string, signal: AbortSignal,
+  async download(identity: string, url: string, signal: AbortSignal,
       progress: (received: number, total: number | null) => void) {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
     const key = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -1182,7 +1251,7 @@ export const androidCatalogStorage = {
     try {
       if (signal.aborted) throw new DOMException('Cancelado', 'AbortError');
       signal.addEventListener('abort', cancel, { once: true });
-      const result = await plugin.downloadCatalogSound({ transferId, key, url, byteSize, sha256 });
+      const result = await plugin.downloadCatalogSound({ transferId, key, url });
       return { key, ...result };
     } catch (error) {
       if (signal.aborted) throw new DOMException('Cancelado', 'AbortError');

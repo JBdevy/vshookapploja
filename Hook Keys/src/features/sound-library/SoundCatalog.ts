@@ -10,6 +10,8 @@ export interface FixedSoundDefinition {
   name: string;
   category: SoundCategoryId;
   color: string;
+  /** Band inside the category (its R2 folder); the sound then keeps its own color. */
+  section?: string;
   sf2ObjectKey: string;
   previewObjectKey: string;
   catalogVersion: number;
@@ -25,6 +27,14 @@ export interface SoundCatalogCategory extends SoundCategoryDefinition {
   applyModuleDefaults?: boolean;
   defaultSettings: ModuleSoundSettings;
   notice?: string;
+  /** Library folder that gathers this category with others (e.g. Pro). */
+  group?: SoundCatalogGroup;
+}
+
+export interface SoundCatalogGroup {
+  id: string;
+  name: string;
+  color: string;
 }
 
 export interface PerformanceAssetDefinition {
@@ -106,11 +116,13 @@ export function validateSoundCatalog(value: unknown): SoundCatalogPayload {
       const soundId = safeId(rawSound.id);
       if (soundIds.has(soundId)) throw new Error('sound_duplicate');
       soundIds.add(soundId);
+      const section = typeof rawSound.section === 'string' && rawSound.section.trim() ? safeName(rawSound.section, 80) : null;
       return Object.freeze({
         id: soundId,
         name: safeName(rawSound.name, 120),
         category: id,
-        color: categoryColor,
+        color: section && rawSound.color ? safeColor(rawSound.color) : categoryColor,
+        ...(section ? { section } : {}),
         sf2ObjectKey: rawSound.localOnly === true ? '' : optionalAssetReference(rawSound.sf2ObjectKey, rawSound.sf2Url),
         previewObjectKey: optionalAssetReference(rawSound.previewObjectKey, rawSound.previewUrl),
         catalogVersion: positiveInteger(rawSound.assetVersion ?? rawSound.catalogVersion, revision),
@@ -130,6 +142,11 @@ export function validateSoundCatalog(value: unknown): SoundCatalogPayload {
       defaultSettings: readModuleSettings(rawCategory.defaultSettings),
       ...(typeof rawCategory.notice === 'string' && rawCategory.notice.trim()
         ? { notice: safeName(rawCategory.notice, 300) } : {}),
+      ...(isRecord(rawCategory.group) ? { group: Object.freeze({
+        id: safeId(rawCategory.group.id),
+        name: safeName(rawCategory.group.name, 80),
+        color: safeColor(rawCategory.group.color),
+      }) } : {}),
       sounds,
     });
   }).sort((left, right) => left.order - right.order);

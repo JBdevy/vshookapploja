@@ -7,8 +7,31 @@ struct BronzeLibraryUnlockView: View {
     @State private var cpf = ""
     @State private var submitting = false
     @State private var message = ""
+    /// After a successful unlock the terms replace the form until they are accepted.
+    @State private var termsLimit: Int?
+
+    static func termsText(limit: Int) -> String {
+        "Para evitar compartilhamentos, a biblioteca pode ser desbloqueada em dispositivos diferentes no máximo \(limit) vezes por mês.\n\n"
+        + "Não compartilhe sua compra: ela é única e para o seu uso. Caso sejam feitos muitos desbloqueios em um curto espaço de tempo, "
+        + "seu acesso poderá ser bloqueado e você terá que entrar em contato com o suporte ReiVsOficial no Instagram."
+    }
 
     var body: some View {
+        if let termsLimit {
+            BronzeNativeModal(title: "Biblioteca desbloqueada", canDismiss: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(Self.termsText(limit: termsLimit)).fixedSize(horizontal: false, vertical: true)
+                    Button("Aceitar os termos") { dismiss() }
+                        .buttonStyle(BronzeDeckButtonStyle(palette: .green)).frame(height: 42)
+                        .accessibilityIdentifier("bronze.library.acceptTerms")
+                }.frame(maxWidth: 440)
+            }.frame(idealWidth: 460, idealHeight: 320)
+        } else {
+            unlockForm
+        }
+    }
+
+    private var unlockForm: some View {
         BronzeNativeModal(title: "Desbloquear biblioteca", canDismiss: !submitting) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Use o e-mail e o CPF da sua compra ou cadastro.").foregroundStyle(.secondary)
@@ -40,8 +63,8 @@ struct BronzeLibraryUnlockView: View {
         Task {
             defer { submitting = false }
             do {
-                try await account.unlockLibrary(email: email, cpf: cpf)
-                dismiss()
+                let limit = try await account.unlockLibrary(email: email, cpf: cpf)
+                termsLimit = limit ?? 6
             } catch {
                 message = (error as? BronzeAPIError)?.localizedDescription ?? "Não foi possível conectar. Tente novamente."
             }
@@ -53,7 +76,7 @@ struct BronzeNativeCatalogList: View {
     @ObservedObject var model: BronzeNativeAppModel
     @ObservedObject var account: BronzeNativeAccount
     let moduleIndex: Int
-    let sounds: [BronzeCatalogSound]
+    let sections: [BronzeLibraryFolder.Section]
     let preview: (BronzeCatalogSound) -> Void
     let purchase: (BronzeCatalogSound) -> Void
     let selected: () -> Void
@@ -71,61 +94,50 @@ struct BronzeNativeCatalogList: View {
             }
         }
     }
-    var body: some View {
-        GeometryReader { geometry in
-            let height: CGFloat = geometry.size.height < 300 ? 40 : 46
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
-                    ForEach(sounds) { sound in
-                        let font = model.catalogFont(sound.id)
-                        let locked = !account.canAccess(sound)
-                        Button { openSound(sound, font: font, locked: locked) } label: {
-                            VStack(spacing: 4) {
-                                Text(sound.name).font(.bronzeUI(12)).foregroundStyle(.black).lineLimit(2)
-                                if locked {
-                                    Label("Comprar biblioteca", systemImage: "lock.fill").font(.bronzeUI(9)).lineLimit(1)
-                                } else if model.catalogDownloadID == sound.id {
-                                    ProgressView(value: model.catalogDownloadProgress.fraction).progressViewStyle(.linear).tint(.white).padding(.horizontal, 8)
-                                    Text(model.catalogDownloadInstalling ? "Salvando…" : model.catalogDownloadProgress.fraction.map { "\(Int($0 * 100))%" } ?? "Baixando…").font(.bronzeUI(9))
-                                } else {
-                                    Text(model.catalogDownloadQueued(sound.id) ? "Aguardando" : font == nil ? "Baixar" : "No dispositivo")
-                                        .font(.bronzeUI(9)).foregroundStyle(font == nil ? Color.white.opacity(0.7) : Color(bronzeHex: 0x8dffb4))
-                                }
-                            }.foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: height)
-                                .modifier(BronzeCatalogSurface(color: Color(bronzeHex: sound.color)))
-                                .modifier(BronzeDownloadCompletionHighlight(active: model.downloadedSoundID == sound.id, color: Color(bronzeHex: sound.color)))
-                                .overlay {
-                                    if !locked, let font, font.id == model.soundFont(forModule: moduleIndex)?.id {
-                                        BronzePresetHighlight().allowsHitTesting(false)
-                                    }
-                                }
-                        }.buttonStyle(.plain).accessibilityIdentifier("bronze.library.sound.\(sound.id)")
-                            .bronzeTapHold(tap: { openSound(sound, font: font, locked: locked) },
-                                           hold: { if locked { purchase(sound) } else { preview(sound) } })
-                            .disabled(locked && account.storeOperationInProgress)
-                    }
-                }
-                if sounds.isEmpty { Text("Nenhum timbre nesta categoria.").foregroundStyle(.secondary).padding(20) }
-            }.accessibilityIdentifier("bronze.library.grid")
-        }
-    }
-}
+    private var sounds: [BronzeCatalogSound] { sections.flatMap(\.sounds) }
 
-private struct BronzeDownloadCompletionHighlight: ViewModifier {
-    let active: Bool
-    let color: Color
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ViewBuilder func body(content: Content) -> some View {
-        if active {
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
-                let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.82) / 0.82
-                let pulse = reduceMotion ? 0.6 : (1 - cos(phase * .pi * 2)) / 2
-                content.brightness(pulse * 0.18)
-                    .overlay(BronzeTheme.buttonShape.stroke(.white.opacity(0.3 + pulse * 0.7), lineWidth: 1 + pulse).allowsHitTesting(false))
-                    .shadow(color: color.opacity(0.6), radius: 2 + pulse * 5)
-            }
+    private func tile(_ sound: BronzeCatalogSound, current: String?) -> BronzeTile {
+        let font = model.catalogFont(sound.id)
+        let locked = !account.canAccess(sound)
+        var tile = BronzeTile(id: sound.id, title: sound.name, color: sound.color)
+        tile.identifier = "bronze.library.sound.\(sound.id)"
+        tile.enabled = !(locked && account.storeOperationInProgress)
+        tile.highlighted = model.downloadedSoundID == sound.id
+        if locked {
+            tile.status = "🔒 Comprar biblioteca"; tile.statusColor = 0xffffffff
+        } else if model.catalogDownloadID == sound.id {
+            tile.progress = model.catalogDownloadProgress.fraction ?? 0
+            tile.status = model.catalogDownloadInstalling ? "Salvando…" : model.catalogDownloadProgress.fraction.map { "\(Int($0 * 100))%" } ?? "Baixando…"
+            tile.statusColor = 0xffffffff
         } else {
-            content
+            tile.status = model.catalogDownloadQueued(sound.id) ? "Aguardando" : font == nil ? "Baixar" : "No dispositivo"
+            tile.statusColor = font == nil ? 0xffffffb3 : 0x8dffb4ff
+        }
+        tile.current = !locked && font != nil && font?.id == current
+        return tile
+    }
+
+    var body: some View {
+        if sections.isEmpty {
+            Text("Nenhum timbre nesta categoria.").foregroundStyle(.secondary).padding(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else {
+            let current = model.soundFont(forModule: moduleIndex)?.id
+            BronzeTileGrid(
+                sections: sections.map { section in
+                    BronzeTileSection(id: section.id, name: section.name, tiles: section.sounds.map { tile($0, current: current) })
+                },
+                // Com várias faixas, abre já no timbre que está no módulo.
+                initial: sections.count > 1 ? model.catalogSound(forModule: moduleIndex)?.id : nil,
+                tap: { id in
+                    guard let sound = sounds.first(where: { $0.id == id }) else { return }
+                    openSound(sound, font: model.catalogFont(id), locked: !account.canAccess(sound))
+                },
+                hold: { id in
+                    guard let sound = sounds.first(where: { $0.id == id }) else { return }
+                    if account.canAccess(sound) { preview(sound) } else { purchase(sound) }
+                })
+                .accessibilityIdentifier("bronze.library.grid")
         }
     }
 }

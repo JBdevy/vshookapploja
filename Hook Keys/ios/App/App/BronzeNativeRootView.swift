@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct BronzeNativeRootView: View {
     @StateObject private var model: BronzeNativeAppModel
     @ObservedObject var account: BronzeNativeAccount
+    @Environment(\.scenePhase) private var scenePhase
     let phoneLandscapeLayout: BronzePhoneLandscapeLayout
     private struct LibraryTarget: Identifiable { let id: Int }
     @State private var libraryTarget: LibraryTarget?
@@ -70,6 +71,11 @@ struct BronzeNativeRootView: View {
         .task {
             model.start()
             await account.loadCatalog()
+            await account.verifyLibraryAccess()
+        }
+        // Checked again whenever the app comes back: a block applies on the next connection.
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { Task { await account.verifyLibraryAccess() } }
         }
         .task { await account.observeApplePurchases() }
         .onAppear { account.refreshSharedUnlock() }
@@ -106,6 +112,14 @@ struct BronzeNativeRootView: View {
             Button("OK") { model.controlError = nil }
         } message: {
             Text(model.controlError ?? "")
+        }
+        .alert("Biblioteca bloqueada", isPresented: Binding(
+            get: { account.libraryRevokedMessage != nil },
+            set: { if !$0 { account.libraryRevokedMessage = nil } }
+        )) {
+            Button("OK") { account.libraryRevokedMessage = nil }
+        } message: {
+            Text(account.libraryRevokedMessage ?? "")
         }
     }
 
@@ -595,7 +609,7 @@ struct BronzeNativeReverbEditor: View {
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
-                ForEach(0..<4, id: \.self) { index in
+                ForEach(BronzeReverb.names.indices, id: \.self) { index in
                     Button(BronzeReverb.names[index]) { change { $0.select(index) } }
                         .buttonStyle(BronzeDeckButtonStyle(palette: reverb.impulse == index ? .green : .grey, selected: reverb.impulse == index))
                 }
@@ -606,6 +620,11 @@ struct BronzeNativeReverbEditor: View {
                     BronzeParameterCard(title: "Mix", text: String(format: "%.0f%%", reverb.mix * 100),
                         value: Binding(get: { reverb.mix }, set: { n in change { $0.setMix(n) } }), tint: .green)
                         .modifier(BronzeConfigLearn(model: model, target: "reverb:\(moduleIndex):0"))
+                    if reverb.impulse == BronzeReverb.shimmer {
+                        BronzeParameterCard(title: "Mod", text: reverb.mod <= 0 ? "Off" : String(format: "%.0f%%", reverb.mod * 100),
+                            value: Binding(get: { reverb.mod }, set: { n in change { $0.setMod(n) } }), tint: .green)
+                            .modifier(BronzeConfigLearn(model: model, target: "reverb:\(moduleIndex):3"))
+                    }
                     BronzeParameterCard(title: "Low Cut", text: BronzeReverb.lowCutText(reverb.lowCut),
                         value: Binding(get: { BronzeReverb.lowCutDefinition.normalized(reverb.lowCut) },
                                        set: { n in change { $0.setLowCut(BronzeReverb.lowCutDefinition.value(n)) } }),
@@ -1644,7 +1663,7 @@ struct BronzeNativePresetEditor: View {
                     Button { showLearn = true } label: {
                         VStack(spacing: 3) {
                             Text("Learn CC")
-                            Text(model.controlMapping(target).map { "CC \($0.controller)" } ?? "Ainda não mapeado").font(.bronzeUI(10))
+                            Text(model.controlMapping(target).map { $0.label } ?? "Ainda não mapeado").font(.bronzeUI(10))
                         }
                     }.buttonStyle(BronzeDeckButtonStyle(palette: .bronze))
                     Button("Clean") { clearMapping = true }.buttonStyle(BronzeDeckButtonStyle(palette: .red)).frame(width: 90)
@@ -1742,8 +1761,8 @@ struct BronzeNativeSoundFontLibrary: View {
     @State private var removeUserFont: BronzeNativeAppModel.UserSoundFont?
     @State private var removeFavorite: BronzeModuleFavorite?
     @State private var selecting = false
-    private var categories: [BronzeCatalogCategory] {
-        account.categories.filter { $0.visibleModule == nil || $0.visibleModule == moduleIndex + 1 }
+    private var folders: [BronzeLibraryFolder] {
+        BronzeLibraryFolder.folders(account.categories.filter { $0.visibleModule == nil || $0.visibleModule == moduleIndex + 1 })
     }
     private var userBytes: Double { Double(model.userOnlySoundFontBytes) }
     private var allSounds: [BronzeCatalogSound] { account.availableLibraryDownloads }
@@ -1763,8 +1782,14 @@ struct BronzeNativeSoundFontLibrary: View {
     var body: some View {
         GeometryReader { geometry in
             let compact = geometry.size.height < 500
-            let chosenCategory = categories.first { $0.id == category }
-            let visibleSounds = chosenCategory?.sounds.filter { !$0.objectKey.isEmpty || model.catalogFont($0.id) != nil } ?? []
+            let folders = folders
+            let chosenFolder = folders.first { $0.id == category }
+            let sections = (chosenFolder?.sections ?? []).compactMap { section -> BronzeLibraryFolder.Section? in
+                var section = section
+                section.sounds.removeAll { $0.objectKey.isEmpty && model.catalogFont($0.id) == nil }
+                return section.sounds.isEmpty ? nil : section
+            }
+            let soundCount = sections.reduce(0) { $0 + $1.sounds.count }
             let finishedDownloads = allDownloaded
             VStack(spacing: 8) {
                 HStack(spacing: 10) {
@@ -1819,10 +1844,10 @@ struct BronzeNativeSoundFontLibrary: View {
                             categoryButton("User", id: "User", color: Self.userColor, height: compact ? 34 : 42)
                             categoryButton("Favorites", id: "Favorites", color: Self.favoritesColor, height: compact ? 34 : 42)
                             Divider().overlay(Color.gray)
-                            ForEach(Array(categories.enumerated()), id: \.element.id) { index, value in
+                            ForEach(Array(folders.enumerated()), id: \.element.id) { index, value in
                                 categoryButton("\(index + 1) - \(value.name)", id: value.id, color: value.color, height: compact ? 34 : 42)
                             }
-                            if categories.isEmpty {
+                            if folders.isEmpty {
                                 Text(account.catalogBusy ? "Carregando…" : account.message)
                                     .font(.bronzeUI(10)).foregroundStyle(.secondary)
                             }
@@ -1830,13 +1855,13 @@ struct BronzeNativeSoundFontLibrary: View {
                     }.frame(width: compact ? 125 : 200)
                     VStack(spacing: 6) {
                         HStack {
-                            Text(category == "User" || category == "Favorites" ? category : chosenCategory?.name ?? "Biblioteca").font(.bronzeUI(compact ? 16 : 22))
+                            Text(category == "User" || category == "Favorites" ? category : chosenFolder?.name ?? "Biblioteca").font(.bronzeUI(compact ? 16 : 22))
                             Spacer()
                             Text(category == "User" ? "Total - " + gigabytes(userBytes)
-                                 : category == "Favorites" ? "\(model.moduleFavorites.count) favoritos" : "\(visibleSounds.count) timbres").font(.bronzeUI(11)).foregroundStyle(.secondary)
+                                 : category == "Favorites" ? "\(model.moduleFavorites.count) favoritos" : "\(soundCount) timbres").font(.bronzeUI(11)).foregroundStyle(.secondary)
                             Button("Clean") { model.clearSoundFont(moduleIndex); dismiss() }.buttonStyle(BronzeDeckButtonStyle(palette: .red)).frame(width: 70, height: 30)
                         }
-                        if category != "User", category != "Favorites", let notice = chosenCategory?.notice {
+                        if category != "User", category != "Favorites", let notice = chosenFolder?.notice {
                             Label(notice, systemImage: "exclamationmark.triangle.fill")
                                 .font(.bronzeUI(compact ? 11 : 13)).foregroundStyle(Color(red: 1, green: 0.8, blue: 0.3))
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1845,21 +1870,21 @@ struct BronzeNativeSoundFontLibrary: View {
                                 .accessibilityIdentifier("bronze.category.notice")
                         }
                         if category == "Favorites" {
-                            ScrollView {
-                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
-                                    ForEach(model.moduleFavorites) { favorite in
-                                        Button { applyFavorite(favorite) } label: {
-                                            Text(model.favoriteLabel(favorite)).font(.bronzeUI(compact ? 11 : 14)).lineLimit(2).frame(maxWidth: .infinity).frame(height: compact ? 40 : 46)
-                                                .foregroundStyle(.black).modifier(BronzeCatalogSurface(color: Color(bronzeHex: Self.favoritesColor)))
-                                        }.buttonStyle(.plain)
-                                            .bronzeTapHold(tap: { applyFavorite(favorite) }, hold: { removeFavorite = favorite })
-                                            .accessibilityIdentifier("bronze.favorite.\(model.favoriteLabel(favorite))")
-                                    }
-                                }
-                                if model.moduleFavorites.isEmpty {
-                                    Text("Nenhum favorito salvo. Segure o Settings de um módulo (clique direito no Mac) para salvar o timbre com toda a configuração.")
-                                        .font(.bronzeUI(12)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(20)
-                                }
+                            if model.moduleFavorites.isEmpty {
+                                Text("Nenhum favorito salvo. Segure o Settings de um módulo (clique direito no Mac) para salvar o timbre com toda a configuração.")
+                                    .font(.bronzeUI(12)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(20)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            } else {
+                                BronzeTileGrid(
+                                    sections: model.favoriteSections.map { section in
+                                        BronzeTileSection(id: section.id, name: section.name, tiles: section.items.map { favorite in
+                                            var tile = BronzeTile(id: favorite.id.uuidString, title: model.favoriteLabel(favorite), color: section.color ?? Self.userColor)
+                                            tile.identifier = "bronze.favorite.\(tile.title)"
+                                            return tile
+                                        })
+                                    },
+                                    tap: { id in if let favorite = model.moduleFavorites.first(where: { $0.id.uuidString == id }) { applyFavorite(favorite) } },
+                                    hold: { id in removeFavorite = model.moduleFavorites.first { $0.id.uuidString == id } })
                             }
                         } else if category == "User" {
                             GeometryReader { grid in
@@ -1881,8 +1906,9 @@ struct BronzeNativeSoundFontLibrary: View {
                             Button { showingImporter = true } label: { HStack { Text("Add SF2"); Spacer(); Text("+").font(.bronzeUI(24)) } }
                                 .buttonStyle(BronzeDeckButtonStyle(palette: .green)).frame(height: compact ? 34 : 46)
                         } else {
-                            BronzeNativeCatalogList(model: model, account: account, moduleIndex: moduleIndex, sounds: visibleSounds,
+                            BronzeNativeCatalogList(model: model, account: account, moduleIndex: moduleIndex, sections: sections,
                                 preview: { selectedSound = $0 }, purchase: buyLibrary, selected: { selecting = true })
+                                .id(category)
                         }
                     }.padding(8).frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.22)).cornerRadius(6)
                 }.disabled(busy)
@@ -1905,20 +1931,26 @@ struct BronzeNativeSoundFontLibrary: View {
             }
         }
         .onAppear {
-            category = model.catalogSound(forModule: moduleIndex)?.categoryID
-                ?? (model.soundFont(forModule: moduleIndex) == nil ? categories.first?.id ?? "User" : "User")
+            let folders = folders
+            if let current = model.catalogSound(forModule: moduleIndex)?.categoryID {
+                category = folders.first { $0.categoryIDs.contains(current) }?.id ?? current
+            } else {
+                category = model.soundFont(forModule: moduleIndex) == nil ? folders.first?.id ?? "User" : "User"
+            }
         }
         .onChange(of: model.loadingSoundFontModule) { loading in
             if selecting && loading == nil { selecting = false; if model.controlError == nil { dismiss() } }
         }
-        .confirmationDialog("Apagar favorito?", isPresented: Binding(get: { removeFavorite != nil }, set: { if !$0 { removeFavorite = nil } }), titleVisibility: .visible) {
-            Button("Apagar", role: .destructive) { if let favorite = removeFavorite { model.removeModuleFavorite(favorite.id) }; removeFavorite = nil }
+        .confirmationDialog("Apagar favorito?", isPresented: Binding(get: { removeFavorite != nil }, set: { if !$0 { removeFavorite = nil } }), titleVisibility: .visible, presenting: removeFavorite) { favorite in
+            Button("Apagar", role: .destructive) { model.removeModuleFavorite(favorite.id); removeFavorite = nil }
             Button("Cancelar", role: .cancel) { removeFavorite = nil }
-        } message: { Text("O favorito \(removeFavorite.map { model.favoriteLabel($0) } ?? "") sai de Favorites. Os presets e o SF2 continuam como estão.") }
-        .confirmationDialog("Apagar SF2?", isPresented: Binding(get: { removeUserFont != nil }, set: { if !$0 { removeUserFont = nil } }), titleVisibility: .visible) {
-            Button("Apagar", role: .destructive) { if let font = removeUserFont { model.removeUserSoundFont(font) }; removeUserFont = nil }
+        } message: { favorite in Text("O favorito \(model.favoriteLabel(favorite)) sai de Favorites. Os presets e o SF2 continuam como estão.") }
+        .confirmationDialog("Apagar SF2?", isPresented: Binding(get: { removeUserFont != nil }, set: { if !$0 { removeUserFont = nil } }), titleVisibility: .visible, presenting: removeUserFont) { font in
+            // O sistema fecha o diálogo (e limpa removeUserFont) antes desta ação:
+            // o SF2 vem do próprio diálogo, senão nada era apagado.
+            Button("Apagar", role: .destructive) { model.removeUserSoundFont(font); removeUserFont = nil }
             Button("Cancelar", role: .cancel) { removeUserFont = nil }
-        } message: { Text("O SF2 será apagado deste dispositivo e retirado dos presets que o utilizam.") }
+        } message: { font in Text("O SF2 \(font.name) será apagado deste dispositivo e retirado dos presets que o utilizam.") }
         .confirmationDialog("Baixar biblioteca?", isPresented: $confirmDownloadAll, titleVisibility: .visible) {
             Button("Baixar tudo") { model.downloadCatalogSounds(allSounds, account: account) }
             Button("Cancelar", role: .cancel) {}

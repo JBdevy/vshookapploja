@@ -33,6 +33,8 @@ public:
   // deslizam o pitch da voz já soando. O Synth (AnalogSynthModule) já tem seu
   // próprio controle de voz e ignora isto.
   virtual void setVoiceMode(bool /*mono*/, bool /*legato*/) noexcept {}
+  // Tuner: desafina o timbre inteiro, em semitons (-12..+12), notas soando inclusive.
+  virtual void setTuning(float /*semitones*/) noexcept {}
   // Control thread; the next Note On uses it.
   virtual void setGlideBehavior(GlideBehavior) noexcept {}
   virtual void noteOff(std::uint8_t note) noexcept = 0;

@@ -964,6 +964,20 @@ public class HookKeysNativePlugin extends Plugin {
         else call.reject("O motor ainda não foi inicializado.");
     }
 
+    // Tuner, Trs e Low Cut dos módulos 1-4 (envelope e botões Oct/Trs).
+    @PluginMethod
+    public void configureModulePitch(PluginCall call) {
+        int moduleIndex = call.getInt("moduleIndex", -1);
+        if (moduleIndex < 0 || moduleIndex >= 8) {
+            call.reject("Módulo inválido.");
+            return;
+        }
+        if (BronzeEngine.nativeConfigureModulePitch(
+                moduleIndex, call.getFloat("tuning", 0.0f), call.getInt("transpose", 0),
+                call.getFloat("lowCutHz", 20.0f))) call.resolve();
+        else call.reject("O motor ainda não foi inicializado.");
+    }
+
     @PluginMethod
     public void configureModuleModulation(PluginCall call) {
         int moduleIndex = call.getInt("moduleIndex", -1);
@@ -1141,13 +1155,6 @@ public class HookKeysNativePlugin extends Plugin {
 
 
     @PluginMethod
-    public void catalogAvailableStorage(PluginCall call) {
-        JSObject result = new JSObject();
-        result.put("bytes", catalogSoundFiles.availableBytes());
-        call.resolve(result);
-    }
-
-    @PluginMethod
     public void downloadCatalogSound(PluginCall call) {
         String id = call.getString("transferId", "");
         if (!id.matches("[a-fA-F0-9-]{36}")) {
@@ -1155,8 +1162,7 @@ public class HookKeysNativePlugin extends Plugin {
             return;
         }
         try {
-            catalogSoundFiles.start(id, call.getString("key", ""), call.getString("url", ""),
-                call.getInt("byteSize", 0), call.getString("sha256", ""), new CatalogSoundFiles.Callback() {
+            catalogSoundFiles.start(id, call.getString("key", ""), call.getString("url", ""), new CatalogSoundFiles.Callback() {
                     @Override
                     public void progress(long received, long total) {
                         JSObject event = new JSObject();

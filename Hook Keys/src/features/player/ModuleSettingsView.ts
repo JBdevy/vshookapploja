@@ -215,6 +215,73 @@ export function createModuleGainCardMarkup(settings: Readonly<Record<string, unk
   `;
 }
 
+// Tuner dos módulos 1-4: desafina o timbre de -12 a +12 semitons (fino, em
+// centésimos). Nasce em 0.
+export const MODULE_TUNING_RANGE = 12;
+
+export function readModuleTuning(settings: Readonly<Record<string, unknown>>): number {
+  const value = Number(settings.tuning);
+  if (!Number.isFinite(value)) return 0;
+  return Math.round(Math.min(MODULE_TUNING_RANGE, Math.max(-MODULE_TUNING_RANGE, value)) * 100) / 100;
+}
+
+export function formatModuleTuning(value: number): string {
+  return `${value > 0 ? '+' : value < 0 ? '-' : ''}${Math.abs(value).toFixed(2)} st`;
+}
+
+export function createModuleTuningCardMarkup(settings: Readonly<Record<string, unknown>>): string {
+  const tuning = readModuleTuning(settings);
+  return `
+    <article class="module-envelope-control module-tuning-card" data-module-tuning-card>
+      <h3>Tuner</h3>
+      ${createParameterKnobMarkup((tuning + MODULE_TUNING_RANGE) / (2 * MODULE_TUNING_RANGE), `
+        <input type="range" min="${-MODULE_TUNING_RANGE}" max="${MODULE_TUNING_RANGE}" step="0.01" value="${tuning}"
+          data-module-tuning aria-label="Tuner do módulo" aria-valuetext="${formatModuleTuning(tuning)}">
+      `)}
+      <output data-module-tuning-value>${formatModuleTuning(tuning)}</output>
+    </article>
+  `;
+}
+
+// Low Cut dos módulos 1-4: corte de graves de 20 Hz (Off) a 1 kHz, logo
+// depois do Cutoff. O knob anda em escala logarítmica (0..1000).
+export const MODULE_LOW_CUT_OFF_HZ = 20;
+export const MODULE_LOW_CUT_MAX_HZ = 1_000;
+
+export function readModuleLowCutHz(settings: Readonly<Record<string, unknown>>): number {
+  const value = Number(settings.lowCutHz);
+  if (!Number.isFinite(value)) return MODULE_LOW_CUT_OFF_HZ;
+  return Math.min(MODULE_LOW_CUT_MAX_HZ, Math.max(MODULE_LOW_CUT_OFF_HZ, value));
+}
+
+export function moduleLowCutPosition(hz: number): number {
+  return Math.log(hz / MODULE_LOW_CUT_OFF_HZ) / Math.log(MODULE_LOW_CUT_MAX_HZ / MODULE_LOW_CUT_OFF_HZ);
+}
+
+export function moduleLowCutFromPosition(position: number): number {
+  const ratio = Math.min(1, Math.max(0, position));
+  return Math.round(MODULE_LOW_CUT_OFF_HZ * (MODULE_LOW_CUT_MAX_HZ / MODULE_LOW_CUT_OFF_HZ) ** ratio);
+}
+
+export function formatModuleLowCut(hz: number): string {
+  return hz <= MODULE_LOW_CUT_OFF_HZ + 0.5 ? 'Off' : `${Math.round(hz)} Hz`;
+}
+
+export function createModuleLowCutCardMarkup(settings: Readonly<Record<string, unknown>>): string {
+  const hz = readModuleLowCutHz(settings);
+  const position = moduleLowCutPosition(hz);
+  return `
+    <article class="module-envelope-control module-low-cut-card" data-module-low-cut-card>
+      <h3>Low Cut</h3>
+      ${createParameterKnobMarkup(position, `
+        <input type="range" min="0" max="1000" step="1" value="${Math.round(position * 1000)}"
+          data-module-low-cut aria-label="Low Cut do módulo" aria-valuetext="${formatModuleLowCut(hz)}">
+      `)}
+      <output data-module-low-cut-value>${formatModuleLowCut(hz)}</output>
+    </article>
+  `;
+}
+
 // Limite Velocity: a tecla tocada acima do limite não toca nota nenhuma.
 export function createVelocityLimitCardMarkup(settings: Readonly<Record<string, unknown>>): string {
   const limit = readVelocityLimit(settings.velocityLimit);
@@ -329,6 +396,7 @@ export function createModuleSettingsPageMarkup(
   settings: Readonly<Record<string, unknown>>,
   bpm: number,
   processorReplacement: ModuleProcessorReplacement = 'compressor',
+  pitchControls = false,
 ): string {
   if (page === 'general') {
     return '<div class="module-envelope-grid module-general-grid">' +
@@ -345,6 +413,29 @@ export function createModuleSettingsPageMarkup(
   if (page === 'arpeggiator') return createArpeggiatorMarkup(settings.arpeggiator);
   if (page === 'trance-gate') return createTranceGateMarkup(settings.tranceGate, bpm);
   const organ = processorReplacement === 'organ';
+  // Módulos 1-4: 5 em cima (Attack, Release, Hold, Decay, Sustain) e 5 em
+  // baixo (Tuner, Low Cut, Cutoff, Limite Velocity, Gain).
+  if (pitchControls && !organ) {
+    return `
+    <div class="module-envelope-grid module-envelope-grid--pitch" aria-label="Envelope do timbre">
+      ${ENVELOPE_CONTROLS.map(({ parameter, label }) => createEnvelopeControl(
+        parameter,
+        label,
+        readEnvelopeTime(
+          settings[parameter],
+          MODULE_ENVELOPE_LIMITS[parameter],
+          MODULE_ENVELOPE_DEFAULTS[parameter],
+        ),
+      )).join('')}
+      ${createSustainControl(settings)}
+      ${createModuleTuningCardMarkup(settings)}
+      ${createModuleLowCutCardMarkup(settings)}
+      ${createCutoffControl(readModuleCutoffFrequency(settings.cutoffHz), readFilterVelocityEnabled(settings), settings)}
+      ${createVelocityLimitCardMarkup(settings)}
+      ${createModuleGainCardMarkup(settings)}
+    </div>
+  `;
+  }
   return `
     <div class="module-envelope-grid" aria-label="Envelope do timbre">
       ${ENVELOPE_CONTROLS.map(({ parameter, label }) => createEnvelopeControl(
@@ -379,6 +470,7 @@ export function createModuleSettingsMarkup(
   audioRoute: ModuleOutputRoute,
   processorReplacement: ModuleProcessorReplacement = 'compressor',
   activePage: ModuleSettingsPage = 'envelope',
+  pitchControls = false,
 ): string {
   const pages = moduleSettingsPages(processorReplacement);
   const page = pages.includes(activePage) ? activePage : pages[0] as ModuleSettingsPage;
@@ -445,7 +537,7 @@ export function createModuleSettingsMarkup(
       </div>
 
       <div class="module-settings-workspace" data-module-settings-workspace data-page="${page}">
-        ${createModuleSettingsPageMarkup(page, settings, bpm, processorReplacement)}
+        ${createModuleSettingsPageMarkup(page, settings, bpm, processorReplacement, pitchControls)}
       </div>
       ${processorReplacement === 'organ' ? '' : `<div class="module-settings-bottom-row">
         ${createVelocityCardMarkup(settings)}

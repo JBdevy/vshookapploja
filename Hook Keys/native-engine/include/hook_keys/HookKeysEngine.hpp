@@ -34,7 +34,7 @@ public:
   // them on a worker first. Does not enter any IR/allocation lock.
   [[nodiscard]] bool setPreparedModuleConfig(std::size_t moduleIndex, ModuleConfig config) noexcept;
   // One queued command switches all MIDI gates without touching voices or effects.
-  [[nodiscard]] bool setModuleEnabledMask(std::uint8_t mask) noexcept;
+  [[nodiscard]] bool setModuleEnabledMask(std::uint16_t mask) noexcept;
   [[nodiscard]] bool prepareModuleReverb(std::size_t moduleIndex, std::uint8_t impulse, float tail = 1.0f) noexcept;
   [[nodiscard]] bool prepareModuleDelay(std::size_t moduleIndex) noexcept;
   [[nodiscard]] bool setTempoBpm(float tempoBpm) noexcept;
@@ -46,6 +46,10 @@ public:
   // compartilhado com a camada nova (hoje, o Organ). As mensagens de Note Off
   // continuam chegando à camada antiga para liberar corretamente as teclas.
   void excludeSharedModuleFromTail(std::size_t moduleIndex) noexcept;
+  // Thread de áudio. O preset que saiu continua acompanhando o pedal, sem ruído.
+  void retirePedalNoise() noexcept;
+  // Thread de áudio. Os controles já na fila (o estado do pedal) não fazem ruído.
+  void muteNextPedalNoise() noexcept { pedalNoiseMuted_ = true; }
   void clearSuspendedModule(std::size_t moduleIndex) noexcept;
 
   // Consumer side: audio callback only.
@@ -114,6 +118,13 @@ private:
   std::array<HiHatTailNotes, kModuleCount> hiHatTailNotes_{};
   std::array<bool, kModuleCount> sustainDown_{};
   std::array<PedalNoise, kModuleCount> pedalNoise_{};
+  bool pedalNoiseRetired_ = false;
+  bool pedalNoiseMuted_ = false;
+  std::array<ReleaseNoise, kModuleCount> releaseNoise_{};
+  // Velocity que chegou ao módulo (depois da curva e do Teto) em cada tecla
+  // presa: o Release Noise sai no volume que o amplificador deu à nota.
+  using NoteVelocitiesByInput = std::array<std::array<std::uint8_t, kMidiNoteCount>, kRoutableMidiInputCount>;
+  std::array<NoteVelocitiesByInput, kModuleCount> activeNoteVelocities_{};
   std::uint64_t activeNoteOrder_ = 0;
   RealtimeCommandQueue<EngineCommand, 2048> commands_{};
   std::atomic<std::uint64_t> droppedCommands_{0};

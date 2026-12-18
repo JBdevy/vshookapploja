@@ -39,11 +39,17 @@ struct BronzeBackupControls: View {
     @State private var candidate: URL?
     @State private var explanation = ""
     @State private var confirming = false
+    @State private var warningMobile = false
 
     var body: some View {
         VStack(spacing: 4) {
             HStack {
-                Button("Exportar backup") { model.backupMessage = ""; model.exportBackup() }
+                Button("Exportar backup") {
+                    model.backupMessage = ""
+                    // No Mac o backup leva os 10 módulos; iPad e Android leem só
+                    // os módulos 1-4, o Organ e o Synth.
+                    if BronzePlayerLayout.moduleIDs.count > 6 { warningMobile = true } else { model.exportBackup() }
+                }
                     .buttonStyle(BronzeDeckButtonStyle(palette: .grey))
                 Button("Importar backup") { model.backupMessage = ""; importing = true }
                     .buttonStyle(BronzeDeckButtonStyle(palette: .grey))
@@ -62,6 +68,12 @@ struct BronzeBackupControls: View {
                 do { explanation = try await model.inspectBackup(url, account: account); candidate = url; confirming = true }
                 catch { model.backupMessage = "Não foi possível ler o backup: \(error.localizedDescription)" }
             }
+        }
+        .alert("Backup no Mac", isPresented: $warningMobile) {
+            Button("Cancelar", role: .cancel) {}
+            Button("Exportar") { model.exportBackup() }
+        } message: {
+            Text("O backup salva os 10 módulos. Nas versões mobile (iPad e Android), os módulos 5, 6, 7 e 8 não serão lidos: elas usam só os módulos 1 a 4, o Organ e o Synth.")
         }
         .alert("Importar backup?", isPresented: $confirming) {
             Button("Cancelar", role: .cancel) { candidate = nil }
@@ -166,7 +178,7 @@ struct BronzeNativeMIDIPanel: View {
                         }
                     }
                     if let mapping {
-                        Text("CC \(mapping.controller) · Canal \(mapping.channel) · Dispositivo \(mapping.device)").font(.bronzeUI(12))
+                        Text("\(mapping.label) · Canal \(mapping.channel) · Dispositivo \(mapping.device)").font(.bronzeUI(12))
                         if BronzeMIDITarget.available.first(where: { $0.id == target })?.continuous == true {
                             Picker("Limite CC", selection: $minimumEnd) { Text("MÍNIMO").tag(true); Text("MÁXIMO").tag(false) }.pickerStyle(.segmented)
                             Slider(value: Binding(get: { minimumEnd ? mapping.minimum : mapping.maximum }, set: { value in
@@ -858,14 +870,25 @@ struct BronzeModuleFavoriteDialog: View {
     @ObservedObject var model: BronzeNativeAppModel
     let moduleIndex: Int
     @Environment(\.dismiss) private var dismiss
+    // Nome do favorito: nasce com o nome original do timbre.
+    @State private var name = ""
     private var soundName: String? { model.moduleSoundFonts[moduleIndex]?.name }
+    private var finalName: String {
+        let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(BronzeUserWorkspace.name(typed.isEmpty ? soundName ?? "" : typed, fallback: "Favorito").prefix(40))
+    }
     var body: some View {
-        BronzeEditDialog(title: "Salvar favorito", height: 330) {
+        BronzeEditDialog(title: "Salvar favorito", height: 400) {
             VStack(spacing: 12) {
                 if let soundName {
                     Text("Salvar o timbre \(soundName) com toda a configuração do módulo \(BronzePlayerLayout.moduleNumber(moduleIndex)) em Favorites?")
                         .font(.bronzeUI(13)).multilineTextAlignment(.center)
-                    Text("Ele entra como " + BronzeNativeAppModel.favoriteLabel(model.moduleFavorites.count, name: String(BronzeUserWorkspace.name(soundName, fallback: "Favorito").prefix(40))))
+                    TextField("Nome do favorito", text: $name)
+                        .textFieldStyle(BronzeNativeFieldStyle()).font(.bronzeUI(18))
+                        .onChange(of: name) { if $0.count > 40 { name = String($0.prefix(40)) } }
+                        .onSubmit { if model.saveModuleFavorite(moduleIndex, name: name) { dismiss() } }
+                        .accessibilityIdentifier("bronze.favorite.name")
+                    Text("Ele entra como " + BronzeNativeAppModel.favoriteLabel(model.moduleFavorites.count, name: finalName))
                         .font(.bronzeUI(15)).multilineTextAlignment(.center)
                         .accessibilityIdentifier("bronze.favorite.label")
                     Text("Ao escolher o favorito na biblioteca, o timbre e os ajustes voltam para o módulo. O volume e o ON/OFF do módulo não mudam.")
@@ -877,10 +900,11 @@ struct BronzeModuleFavoriteDialog: View {
             }
         } actions: {
             Button("Voltar") { dismiss() }.buttonStyle(BronzeConfigActionStyle(kind: .back))
-            Button("Salvar") { if model.saveModuleFavorite(moduleIndex) { dismiss() } }
+            Button("Salvar") { if model.saveModuleFavorite(moduleIndex, name: name) { dismiss() } }
                 .buttonStyle(BronzeDeckButtonStyle(palette: .green)).disabled(soundName == nil)
                 .accessibilityIdentifier("bronze.favorite.save")
         }
+        .onAppear { if name.isEmpty { name = String((soundName ?? "").prefix(40)) } }
     }
 }
 
@@ -903,7 +927,7 @@ struct BronzeMIDILearnDialog: View {
                 Text(note ? "Learn Note" : "Learn CC").font(.bronzeUI(18))
                 Text(model.midiLearnMessage).font(.bronzeUI(12)).multilineTextAlignment(.center)
                 Text(note ? model.midiLearnNoteCandidate.map { "Mapeamento: Nota \($0) · CH 10" } ?? "Ainda não mapeado"
-                    : model.midiLearnCandidate.map { "Mapeamento: CC \($0.controller) · CH \($0.channel)" } ?? "Ainda não mapeado")
+                    : model.midiLearnCandidate.map { "Mapeamento: \($0.label) · CH \($0.channel)" } ?? "Ainda não mapeado")
                     .font(.bronzeUI(11)).foregroundStyle(Color.bronzeLight)
                 if continuous {
                     Button("Inverter") { inverted.toggle() }.buttonStyle(BronzeDeckButtonStyle(palette: inverted ? .green : .grey, selected: inverted)).frame(height: 34)

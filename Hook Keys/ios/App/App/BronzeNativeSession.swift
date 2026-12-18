@@ -179,11 +179,12 @@ struct BronzeEqualizer: Codable, Equatable, Sendable {
 }
 
 struct BronzeReverb: Codable, Equatable, Sendable {
-    static let names = ["Room 1", "Room 2", "Hall 1", "Hall 2"]
+    static let names = ["Room 1", "Room 2", "Hall 1", "Hall 2", "Shimmer"]
+    static let keys = ["room1", "room2", "hall1", "hall2", "shimmer"]
     var enabled = false
     var impulse = 0
-    var mixes = [0.2, 0.2, 0.2, 0.2]
-    var decays = [1.0, 1.0, 1.0, 1.0]
+    var mixes = Array(repeating: 0.2, count: Self.names.count)
+    var decays = Array(repeating: 1.0, count: Self.names.count)
     // Low Cut do sinal do reverb em Hz; nil = 20 Hz (desligado). Opcional
     // para sessões antigas continuarem sem corte.
     var lowCutHz: Double?
@@ -191,6 +192,10 @@ struct BronzeReverb: Codable, Equatable, Sendable {
     static let lowCutDefinition = BronzeProcessorParameter("Low Cut", lowCutRange.lowerBound, lowCutRange.upperBound, lowCutRange.lowerBound, .frequency)
     static func lowCutText(_ hz: Double) -> String { hz <= lowCutRange.lowerBound + 0.5 ? "Off" : lowCutDefinition.text(hz) }
     var lowCut: Double { lowCutHz ?? Self.lowCutRange.lowerBound }
+    // Mod do Shimmer (0...1); nil = desligado. Os outros ambientes não usam.
+    var modulation: Double?
+    static let shimmer = 4
+    var mod: Double { modulation ?? 0 }
     var mix: Double { mixes[impulse] }
     var decay: Double { BronzePlayerLayout.mobile ? 1 : decays[impulse] }
 
@@ -211,16 +216,39 @@ struct BronzeReverb: Codable, Equatable, Sendable {
         lowCutHz = hz <= Self.lowCutRange.lowerBound + 0.5 ? nil : hz
     }
 
+    mutating func setMod(_ value: Double) {
+        guard value.isFinite else { return }
+        modulation = value <= 0 ? nil : min(1, value)
+    }
+
     mutating func setDecay(_ value: Double) {
         guard value.isFinite, decays.indices.contains(impulse) else { return }
         decays[impulse] = min(1, max(0.1, value))
     }
 
     func validate() throws {
-        guard (0..<4).contains(impulse), mixes.count == 4, decays.count == 4,
+        guard Self.names.indices.contains(impulse), mixes.count == Self.names.count, decays.count == Self.names.count,
               mixes.allSatisfy({ $0.isFinite && (0...1).contains($0) }),
               decays.allSatisfy({ $0.isFinite && (0.1...1).contains($0) }),
-              lowCutHz.map({ $0.isFinite && Self.lowCutRange.contains($0) }) ?? true else { throw BronzeSessionError.invalid }
+              lowCutHz.map({ $0.isFinite && Self.lowCutRange.contains($0) }) ?? true,
+              modulation.map({ $0.isFinite && (0...1).contains($0) }) ?? true else { throw BronzeSessionError.invalid }
+    }
+}
+
+extension BronzeReverb {
+    // Sessões, presets e backups salvos antes do Shimmer têm quatro ambientes.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init()
+        enabled = try values.decode(Bool.self, forKey: .enabled)
+        impulse = try values.decode(Int.self, forKey: .impulse)
+        mixes = Self.withShimmer(try values.decode([Double].self, forKey: .mixes), initial: 0.5)
+        decays = Self.withShimmer(try values.decode([Double].self, forKey: .decays), initial: 1)
+        lowCutHz = try values.decodeIfPresent(Double.self, forKey: .lowCutHz)
+        modulation = try values.decodeIfPresent(Double.self, forKey: .modulation)
+    }
+    private static func withShimmer(_ saved: [Double], initial: Double) -> [Double] {
+        saved.count == names.count - 1 ? saved + [initial] : saved
     }
 }
 
@@ -602,10 +630,36 @@ enum BronzeVelocityInputs {
     }
 }
 
-// Pedal Noise só existe em pianos acústicos (Grand Piano e Upright).
+// Release Noise: nos quatro primeiros módulos, só com pianos acústicos: Grand
+// Piano e Upright, e na Premium só as faixas Grand Pianos e Upright.
+enum BronzeReleaseNoise {
+    /// Release Noise, Tuner e Low Cut: módulos normais (Mac 1-8, iPad 1-4).
+    static func module(_ index: Int) -> Bool { BronzePlayerLayout.isNormal(index) }
+    static let premiumCategoryID = "category-20"
+    static let premiumSections: Set<String> = ["grand pianos", "grand piano", "upright"]
+    static func accepts(categoryID: String, categoryName: String, section: String?) -> Bool {
+        BronzePedalNoise.accepts(categoryID: categoryID, categoryName: categoryName, section: section)
+    }
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var fontKeys = Set<String>()
+    static func setFontKeys(_ keys: Set<String>) { lock.lock(); fontKeys = keys; lock.unlock() }
+    static func allows(fontKey: String?) -> Bool {
+        guard let fontKey else { return false }
+        lock.lock(); defer { lock.unlock() }
+        return fontKeys.contains(fontKey)
+    }
+}
+
+// Pedal Noise e Release Noise só existem em pianos acústicos: categorias
+// Grand Piano e Upright e as seções Grand Pianos e Upright da Premium.
 enum BronzePedalNoise {
     static let categoryIDs: Set<String> = ["category-01", "category-02"]
     static let categoryNames: Set<String> = ["grand piano", "grand pianos", "upright", "upright piano", "upright pianos"]
+    static func accepts(categoryID: String, categoryName: String, section: String?) -> Bool {
+        if categoryIDs.contains(categoryID) || categoryNames.contains(categoryName) { return true }
+        guard categoryID == BronzeReleaseNoise.premiumCategoryID || categoryName == "premium" else { return false }
+        return BronzeReleaseNoise.premiumSections.contains(section?.lowercased() ?? "")
+    }
     private static let lock = NSLock()
     nonisolated(unsafe) private static var fontKeys = Set<String>()
     static func setFontKeys(_ keys: Set<String>) { lock.lock(); fontKeys = keys; lock.unlock() }
@@ -645,7 +699,11 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     var pedalNoiseDb: Double?
     static let pedalNoiseRange = -40.0...12.0
     /// Level used while the module keeps no volume of its own (nil).
-    static let pedalNoiseDefaultDb = -22.0
+    static let pedalNoiseDefaultDb = -20.0
+    // Release Noise: o barulho do abafador a cada note off, no volume que o
+    // amplificador do timbre deu à nota. Mesma faixa e padrão do Pedal Noise.
+    var releaseNoise: Bool?
+    var releaseNoiseDb: Double?
     // Amp: % do amplificador que segue o velocity. 0% = toda nota no mesmo
     // volume (o antigo No Sens), 50% = linear (padrão), 100% = curva SF2.
     // nil = padrão: 0% para quem tinha No Sens ligado, 50% para os outros.
@@ -671,6 +729,34 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     }
     var velocityIgnoreAbove = 127
     var velocityCeiling = 127
+    // Trs (Oct+/Oct- segurados): transposição em semitons, -12...12. nil = 0.
+    var transpose: Int?
+    // Tuner: afinação do timbre em semitons, -12...12, sem mudar a nota. nil = 0.
+    var tuning: Double?
+    // Low Cut do módulo em Hz (passa-altas 12 dB/oitava); nil = 20 Hz, desligado.
+    var lowCutHz: Double?
+    static let transposeRange = -12...12
+    static let tuningDefinition = BronzeProcessorParameter("Tuner", -12, 12, 0, .semitones)
+    static let lowCutDefinition = BronzeProcessorParameter("Low Cut", 20, 1000, 20, .frequency)
+    static func lowCutText(_ hz: Double) -> String { hz <= 20.5 ? "Off" : lowCutDefinition.text(hz) }
+    static func tuningText(_ semitones: Double) -> String { abs(semitones) < 0.005 ? "0 st" : String(format: "%+.2f st", semitones) }
+    var transposeValue: Int { transpose ?? 0 }
+    var tuningValue: Double { tuning ?? 0 }
+    var lowCut: Double { lowCutHz ?? 20 }
+    mutating func setTranspose(_ semitones: Int) {
+        let value = min(Self.transposeRange.upperBound, max(Self.transposeRange.lowerBound, semitones))
+        transpose = value == 0 ? nil : value
+    }
+    mutating func setTuning(_ semitones: Double) {
+        guard semitones.isFinite else { return }
+        let value = (min(12, max(-12, semitones)) * 100).rounded() / 100
+        tuning = value == 0 ? nil : value
+    }
+    mutating func setLowCut(_ hz: Double) {
+        guard hz.isFinite else { return }
+        let value = min(1000, max(20, hz))
+        lowCutHz = value <= 20.5 ? nil : value.rounded()
+    }
     var modulationMode = 1
     var modulationRate = 6.85
     var modulationIntensity = 1.0
@@ -683,7 +769,7 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     func glideTime(bpm: Double) -> Double { glideSync ? (60000 / min(600, max(60, bpm.isFinite ? bpm : 120)).rounded()).rounded() : glideMs }
     static func initial(_ moduleIndex: Int) -> Self {
         var value = Self()
-        if moduleIndex < 4 || moduleIndex == 7 { value.polyphony = 64 }
+        if moduleIndex != 6 { value.polyphony = 64 }
         if moduleIndex == 6 { value.modulationMode = 4; value.noSens = true }
         return value
     }
@@ -700,11 +786,12 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
         ampMode == 3 ? Array(repeating: min(127, max(0, ampFixedValue ?? ampCurveValues.max() ?? 100)), count: 5) : ampCurveValues
     }
     var velocityValues: [Int] { engineVelocityCurve + [velocityIgnoreAbove, velocityCeiling] }
-    // Contrato do motor: alturas, Limite, Teto, posições e Pedal Noise.
-    func engineVelocityValues(pedalNoise allowed: Bool) -> [Int] {
+    // Contrato do motor: alturas, Limite, Teto, posições, Pedal Noise, Amp e Release Noise.
+    func engineVelocityValues(pedalNoise allowed: Bool, releaseNoise releaseAllowed: Bool = false) -> [Int] {
         velocityValues + (velocityMode == 3 ? BronzeVelocityInputs.grid : velocityInputs ?? BronzeVelocityInputs.grid) + [allowed && pedalNoise == true ? 1 : 0,
             Int((pedalNoiseDb ?? Self.pedalNoiseDefaultDb).rounded()) + 60, min(100, max(0, velocityDepth))]
             + engineAmpCurve + (ampMode == 3 ? BronzeVelocityInputs.grid : ampInputs ?? BronzeVelocityInputs.grid)
+            + [releaseAllowed && releaseNoise == true ? 1 : 0, Int((releaseNoiseDb ?? Self.pedalNoiseDefaultDb).rounded()) + 60]
     }
     func validate() throws {
         guard (-1...2).contains(input), (0...127).contains(lowNote), (lowNote...127).contains(highNote),
@@ -716,12 +803,16 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
               velocityFixedValue.map({ (0...127).contains($0) }) ?? true,
               BronzeVelocityInputs.valid(velocityInputs), BronzeVelocityInputs.valid(velocityUserInputs),
               pedalNoiseDb.map { $0.isFinite && Self.pedalNoiseRange.contains($0) } ?? true,
+              releaseNoiseDb.map { $0.isFinite && Self.pedalNoiseRange.contains($0) } ?? true,
               noSensDepth.map { (0...100).contains($0) } ?? true,
               ampCurve.map({ $0.count == 5 && $0.allSatisfy { (0...127).contains($0) } }) ?? true,
               ampUserCurve.map({ $0.count == 5 && $0.allSatisfy { (0...127).contains($0) } }) ?? true,
               ampMode.map({ (0...4).contains($0) }) ?? true, ampFixedValue.map({ (0...127).contains($0) }) ?? true,
               BronzeVelocityInputs.valid(ampInputs), BronzeVelocityInputs.valid(ampUserInputs),
               (0...127).contains(velocityIgnoreAbove), (1...127).contains(velocityCeiling),
+              transpose.map { Self.transposeRange.contains($0) } ?? true,
+              tuning.map { $0.isFinite && (-12...12).contains($0) } ?? true,
+              lowCutHz.map { $0.isFinite && (20...1000).contains($0) } ?? true,
               (0...4).contains(modulationMode), modulationRate.isFinite, (0.1...20).contains(modulationRate),
               modulationIntensity.isFinite, (0...1).contains(modulationIntensity),
               glideMs.isFinite, (0...5000).contains(glideMs), (0...127).contains(glideVelocityThreshold)
@@ -867,7 +958,7 @@ struct BronzeModuleSettings: Codable, Equatable, Sendable {
         module.performance?.modulationMode = index == 6 ? 4 : 0
         module.equalizer.enabled = index != 6
         module.reverb.enabled = index != 6
-        module.reverb.mixes = Array(repeating: 0.5, count: 4)
+        module.reverb.mixes = Array(repeating: 0.5, count: BronzeReverb.names.count)
         module.pulse = BronzePulse()
         module.pulse?.enabled = index != 6
         return Self(module)
@@ -879,12 +970,26 @@ struct BronzeModuleSettings: Codable, Equatable, Sendable {
     }
 }
 
-// Session and bank files store unity as 1. Keep that reference when extending the travel above 0 dB.
+// Session and bank files store unity (0 dB) as 1, the top of the travel.
 enum BronzeModuleGain {
-    static let maximumDB = 6.0
+    static let maximumDB = 0.0
     static let maximumValue = (36 + maximumDB) / 36
     static func decibels(_ value: Double) -> Double { value <= 0 ? -90 : 36 * value - 36 }
     static func value(decibels: Double) -> Double { min(maximumValue, max(0, (decibels + 36) / 36)) }
+}
+
+// O fader já foi até +6 dB: o que foi salvo acima de 0 dB abre em 0 dB.
+@propertyWrapper
+struct BronzeSavedFader: Codable, Equatable, Sendable {
+    var wrappedValue: Double
+    init(wrappedValue: Double) { self.wrappedValue = wrappedValue }
+    init(from decoder: Decoder) throws {
+        wrappedValue = min(BronzeModuleGain.maximumValue, try decoder.singleValueContainer().decode(Double.self))
+    }
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(wrappedValue)
+    }
 }
 
 struct BronzeModuleSnapshot: Codable, Equatable, Sendable {
@@ -893,7 +998,7 @@ struct BronzeModuleSnapshot: Codable, Equatable, Sendable {
     // Relative UUID/file.sf2; absolute sandbox paths change after reinstall/update.
     var soundFontKey: String?
     var enabled = false
-    var fader = 1.0
+    @BronzeSavedFader var fader = 1.0
     var envelope = BronzeEnvelope()
     var equalizer = BronzeEqualizer()
     var reverb = BronzeReverb()
@@ -913,9 +1018,13 @@ struct BronzeModuleSnapshot: Codable, Equatable, Sendable {
     }
 
     static var defaults: [Self] {
-        (0..<8).map { index in
+        (0..<BronzePlayerLayout.moduleCount).map { index in
             var module = BronzeModuleSettings.factory(index).applying(to: Self())
             if index == 7 { module.useFactorySynth() }
+            // Módulos 5-8 do Mac nascem na faixa A-1 a C7, como os outros.
+            if BronzePlayerLayout.macOnlyModuleIDs.contains(index) {
+                module.performance?.lowNote = 21; module.performance?.highNote = 108
+            }
             module.enabled = index == 6
             return module
         }
@@ -927,6 +1036,45 @@ struct BronzePresetSlot: Codable, Equatable, Sendable {
     var color = 0
     var modules: [BronzeModuleSnapshot]?
     var faderMappings: [String: BronzeCCMapping]?
+}
+
+extension BronzePresetSlot {
+    // Presets de antes do Mac com 10 módulos tinham 8 posições: as que faltam
+    // nascem vazias.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        name = try values.decodeIfPresent(String.self, forKey: .name) ?? "Empty"
+        color = try values.decodeIfPresent(Int.self, forKey: .color) ?? 0
+        modules = try values.decodeIfPresent([BronzeModuleSnapshot].self, forKey: .modules).map(BronzeModuleSnapshot.filled)
+        faderMappings = try values.decodeIfPresent([String: BronzeCCMapping].self, forKey: .faderMappings)
+    }
+}
+
+extension BronzeModuleSnapshot {
+    /// Completa listas antigas de 8 módulos até as 10 posições, com os
+    /// módulos novos desligados e na configuração de fábrica.
+    static func filled(_ modules: [Self]) -> [Self] {
+        guard modules.count < BronzePlayerLayout.moduleCount else { return rangedMacModules(modules) }
+        return rangedMacModules(modules) + defaults[modules.count...].map { module in
+            var empty = module; empty.enabled = false
+            // Mesma faixa dos outros módulos: A-1 a C7.
+            empty.performance?.lowNote = 21; empty.performance?.highNote = 108
+            return empty
+        }
+    }
+
+    /// Módulos 5-8 do Mac ainda vazios e com a faixa cheia (C-2 a G8) passam
+    /// para a faixa padrão A-1 a C7, como os outros.
+    static func rangedMacModules(_ modules: [Self]) -> [Self] {
+        var result = modules
+        for index in BronzePlayerLayout.macOnlyModuleIDs where result.indices.contains(index) {
+            let performance = result[index].performance ?? BronzeModulePerformance.initial(index)
+            guard result[index].soundFontKey == nil, performance.lowNote == 0, performance.highNote == 127 else { continue }
+            result[index].performance = performance
+            result[index].performance?.lowNote = 21; result[index].performance?.highNote = 108
+        }
+        return result
+    }
 }
 
 struct BronzeBankClipboard {
@@ -951,8 +1099,23 @@ struct BronzeOrganRotary: Codable, Equatable, Sendable {
 
 enum BronzePlayerLayout {
     static let mobile = true
+    // Posições do motor: 0-5, 8 e 9 são timbres (SF2), 6 é o Organ e 7 o Synth.
+    // O Mac mostra 8 módulos normais + Organ (9) + Synth (10); iPad e Android
+    // mostram 4 + Organ + Synth. Sessão, presets e backup guardam as 10.
+    static let moduleCount = 10
+    // BRONZE_IPAD_10: build de teste do iPad com os 10 módulos (só para ver a tela).
+    #if targetEnvironment(macCatalyst) || BRONZE_IPAD_10
+    static let moduleIDs = [0, 1, 2, 3, 4, 5, 8, 9, 6, 7]
+    #else
     static let moduleIDs = [0, 1, 2, 3, 6, 7]
-    static let normalModules = 4
+    #endif
+    static let normalModuleIDs = moduleIDs.filter { $0 != 6 && $0 != 7 }
+    /// Módulo normal visível nesta plataforma (Mac: 8, iPad: 4).
+    static func isNormal(_ index: Int) -> Bool { normalModuleIDs.contains(index) }
+    /// Posição de timbre SF2, visível ou não.
+    static func isSampleModule(_ index: Int) -> Bool { (0..<moduleCount).contains(index) && index != 6 && index != 7 }
+    /// Módulos que só o Mac lê (5 a 8 na tela do Mac).
+    static let macOnlyModuleIDs = [4, 5, 8, 9]
     static let bankCount = 4
     static let slotsPerBank = 16
     static let columns = slotsPerBank / 2
@@ -1017,7 +1180,8 @@ struct BronzeNativeSession: Codable, Equatable, Sendable {
         try workspace?.validate()
         try organRotary?.validate()
         guard presets.count == 96, (0..<6).contains(bank),
-              (0..<8).contains(selectedModule), soloModule.map({ (0..<8).contains($0) }) ?? true,
+              (0..<BronzePlayerLayout.moduleCount).contains(selectedModule),
+              soloModule.map({ (0..<BronzePlayerLayout.moduleCount).contains($0) }) ?? true,
               activePreset.map({ (0..<96).contains($0) }) ?? true,
               organDrawbars.count == 9, organDrawbars.allSatisfy({ (0...8).contains($0) }),
               tempo.isFinite, (60...300).contains(tempo), (1...5).contains(clickSound),
@@ -1039,7 +1203,7 @@ struct BronzeNativeSession: Codable, Equatable, Sendable {
     }
 
     static func validateModules(_ modules: [BronzeModuleSnapshot]) throws {
-        guard modules.count == 8 else { throw BronzeSessionError.invalid }
+        guard modules.count == BronzePlayerLayout.moduleCount else { throw BronzeSessionError.invalid }
         for (index, module) in modules.enumerated() {
             guard module.fader.isFinite, (0...BronzeModuleGain.maximumValue).contains(module.fader) else { throw BronzeSessionError.invalid }
             try module.envelope.validate()
@@ -1056,7 +1220,7 @@ struct BronzeNativeSession: Codable, Equatable, Sendable {
                 try synth.validate()
             }
             if let key = module.soundFontKey {
-                guard index < 6 else { throw BronzeSessionError.invalid }
+                guard BronzePlayerLayout.isSampleModule(index) else { throw BronzeSessionError.invalid }
                 try BronzeSessionStore.validateSoundFontKey(key)
             }
         }
@@ -1107,6 +1271,7 @@ struct BronzeSessionStore: Sendable {
         do { data = try Data(contentsOf: sessionURL) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
         var session = try JSONDecoder().decode(BronzeNativeSession.self, from: data)
+        session.modules = BronzeModuleSnapshot.filled(session.modules)
         let updatedSynth = session.updateSynthBankIfNeeded()
         try session.validate()
         session.prepareForPlayer()

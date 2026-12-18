@@ -80,6 +80,8 @@ enum BronzeSharedStorage {
 
 enum BronzeSharedKeys {
     static let cpfLibraryUnlocked = "bronze.libraryUnlocked"
+    /// Device key from the library unlock; the app checks it online to know if access was blocked.
+    static let cpfLibraryToken = "bronze.libraryAccessToken"
     /// Compra na App Store vista pelo app; o Audio Unit não consulta a loja.
     static let appleLibraryUnlocked = "bronze.appleLibraryUnlocked"
 }

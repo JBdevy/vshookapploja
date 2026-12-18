@@ -5725,6 +5725,10 @@ html[data-keyboard="open"][data-app-mode="login"] .form-footnote {
   justify-content: center;
 }
 
+.module-effect-controls--reverb.has-three {
+  grid-template-columns: repeat(3, minmax(65px, 180px));
+}
+
 .module-reverb-editor { position: relative; }
 .module-reverb-convolution-badge {
   position: absolute;
@@ -11003,6 +11007,10 @@ html[data-runtime="desktop"] :is(.module-envelope-knob, .module-effect-knob, .pl
   .module-effect-controls--reverb {
     grid-template-columns: repeat(2, minmax(65px, 140px));
     grid-template-rows: minmax(0, 1fr);
+  }
+
+  .module-effect-controls--reverb.has-three {
+    grid-template-columns: repeat(3, minmax(55px, 140px));
   }
 
   .module-reverb-editor .module-effect-knob__face {
@@ -16808,9 +16816,9 @@ html[data-runtime="native"] :is(.player-screen, .player-modal, .knob-focus) butt
 
 .player-screen .player-module__fader-handle,
 .output-fader-handle {
-  border: 0.8px solid #151516;
+  border: 0.8px solid #6b6b6b;
   border-radius: 5px;
-  background: linear-gradient(#3a3a3b, #272728, #222223);
+  background: linear-gradient(#e4e4e4, #c6c6c6, #b2b2b2);
   box-shadow: none;
 }
 
@@ -16820,11 +16828,11 @@ html[data-runtime="native"] :is(.player-screen, .player-modal, .knob-focus) butt
   position: absolute;
   top: 50%;
   left: 50%;
-  width: min(9px, calc(100% - 4px));
-  height: 2px;
+  width: min(12px, calc(100% - 4px));
+  height: 3px;
   transform: translate(-50%, -50%);
-  border-radius: 1px;
-  background: #ffba45;
+  border-radius: 2px;
+  background: #ff6a00;
 }
 
 /* Padrão único dos cards de parâmetros em todos os módulos. Mantemos os
@@ -17641,3 +17649,58 @@ html[data-runtime="native"] .player-screen .player-header .player-tempo-stepper 
   font-size: 12px;
 }
 .fixed-sound-notice::before { content: "⚠ "; }
+
+/* Faixa com o nome da categoria dentro de Premium e Pro. */
+.fixed-sound-sections,
+.fixed-sound-section {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+/* O Pro tem mais de 400 timbres: as faixas fora da tela não são desenhadas. */
+.fixed-sound-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto calc(var(--section-rows, 1) * 52px + 34px);
+}
+/* Nome numa faixa cinza gelo e, depois dele, uma linha pontilhada. */
+.sound-browser .fixed-sound-band {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  min-width: 0;
+}
+.sound-browser .fixed-sound-band span {
+  flex: 0 1 auto;
+  max-width: 60%;
+  padding: 5px 20px 5px 10px;
+  overflow: hidden;
+  color: #000;
+  border-radius: 5px 0 0 5px;
+  background: #f5821f;
+  /* Tag lying down: rounded left side, pointed right end. */
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 0 100%);
+  font-size: clamp(11px, 1.2vw, 15px);
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sound-browser .fixed-sound-band::after {
+  content: "";
+  flex: 1 1 auto;
+  border-top: 2px dotted #f5821f;
+}
+
+/* Envelope dos módulos 1-4: 5 cards em cima e 5 embaixo (Tuner, Low Cut,
+   Cutoff, Limite Velocity e Gain). */
+.module-envelope-grid.module-envelope-grid--pitch {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+.module-envelope-grid--pitch > .module-envelope-control:nth-child(-n + 5) {
+  border-color: rgba(73, 201, 255, 0.72);
+}
+.module-tuning-card { border-color: #f5c542; }
+.module-tuning-card .module-envelope-knob { --knob-accent: #f5c542; }
+.module-low-cut-card { border-color: #49c9ff; }
+.module-low-cut-card .module-envelope-knob { --knob-accent: #49c9ff; }

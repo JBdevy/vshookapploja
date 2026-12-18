@@ -216,7 +216,9 @@ struct DelayConfig final {
 
 struct ReverbConfig final {
   bool enabled = false;
-  // 0 Room 1, 1 Room 2, 2 Hall 1, 3 Hall 2. Todos são IRs reais.
+  // 0 Room 1, 1 Room 2, 2 Hall 1, 3 Hall 2, 4 Shimmer. Todos são IRs reais.
+  static constexpr std::uint8_t kImpulseCount = 5;
+  static constexpr std::uint8_t kShimmerImpulse = 4;
   std::uint8_t impulse = 0;
   // Campos legados continuam no formato dos presets antigos, mas o DSP de
   // convolução usa impulse, mix e tail. tail encurta a cauda do IR real.
@@ -224,6 +226,8 @@ struct ReverbConfig final {
   float dampen = 0.45f;
   float size = 0.50f;
   float mix = 0.20f;
+  // Mod do Shimmer: ondulação lenta só no sinal do reverb. 0 = desligado; os
+  // outros ambientes ignoram.
   float mod = 0.0f;
   // Fraction of the original convolution IR retained. 1 keeps it unchanged.
   float tail = 1.0f;
@@ -233,7 +237,7 @@ struct ReverbConfig final {
   static constexpr float kLowCutMaxHz = 1000.0f;
 
   void normalize() noexcept {
-    impulse = std::min<std::uint8_t>(impulse, 3);
+    impulse = std::min<std::uint8_t>(impulse, kImpulseCount - 1);
     decay = std::clamp(decay, 0.0f, 1.0f);
     dampen = std::clamp(dampen, 0.0f, 1.0f);
     size = std::clamp(size, 0.0f, 1.0f);
@@ -348,6 +352,11 @@ struct ModuleEffectsConfig final {
   float inputGainDb = 0.0f;
   // Limiter/Clipper logo depois do Gain, com teto fixo em -0.1 dBFS.
   bool gainLimiterEnabled = false;
+  // Low Cut do módulo (passa-altas 12 dB/oitava logo depois do Cutoff), em Hz.
+  // 20 Hz = desligado.
+  static constexpr float kLowCutOffHz = 20.0f;
+  static constexpr float kLowCutMaxHz = 1000.0f;
+  float lowCutHz = kLowCutOffHz;
   RotaryConfig rotary{};
   ChorusConfig chorus{};
   LoFiConfig loFi{};
@@ -360,6 +369,7 @@ struct ModuleEffectsConfig final {
     delay.normalize();
     reverb.normalize();
     inputGainDb = std::clamp(inputGainDb, -36.0f, 12.0f);
+    lowCutHz = std::isfinite(lowCutHz) ? std::clamp(lowCutHz, kLowCutOffHz, kLowCutMaxHz) : kLowCutOffHz;
     rotary.normalize();
     chorus.normalize();
     loFi.normalize();

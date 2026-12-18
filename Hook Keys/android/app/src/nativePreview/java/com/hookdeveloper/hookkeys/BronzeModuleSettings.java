@@ -17,10 +17,10 @@ final class BronzeModuleSettings {
     private BronzeModuleSettings() {}
 
     static final String[] KEYS = {"envelope", "equalizer", "reverb", "delay", "soundEffects", "pulse", "arpeggiator", "performance", "tone"};
-    static final String[] REVERB_NAMES = {"Room 1", "Room 2", "Hall 1", "Hall 2"};
+    static final String[] REVERB_NAMES = {"Room 1", "Room 2", "Hall 1", "Hall 2", "Shimmer"};
     static final String[] DELAY_DIVISIONS = {"1/1", "1/2", "1/4", "1/8", "1/16", "1/8 D", "1/8 T"};
     /** Pedal Noise level while the module keeps no volume of its own. */
-    static final double PEDAL_NOISE_DEFAULT_DB = -22;
+    static final double PEDAL_NOISE_DEFAULT_DB = -20;
     static final double[] DELAY_MULTIPLIERS = {4, 2, 1, 0.5, 0.25, 0.75, 1.0 / 3};
     static final String[] PULSE_DIVISIONS = {"1/4", "1/8", "1/16", "1/32", "1/4 T", "1/8 T", "1/16 T", "1/32 T"};
     static final double[] PULSE_MULTIPLIERS = {1, 0.5, 0.25, 0.125, 2.0 / 3, 1.0 / 3, 1.0 / 6, 1.0 / 12};
@@ -156,7 +156,7 @@ final class BronzeModuleSettings {
             for (String key : KEYS) result.put(key, initial(key, index));
             result.getJSONObject("equalizer").put("enabled", true);
             JSONObject reverb = result.getJSONObject("reverb");
-            reverb.put("enabled", true).put("mixes", doubles(0.5, 0.5, 0.5, 0.5));
+            reverb.put("enabled", true).put("mixes", doubles(0.5, 0.5, 0.5, 0.5, 0.5));
             result.getJSONObject("pulse").put("enabled", true);
             result.getJSONObject("performance").put("modulationMode", 0);
             if (synthPatch != null && synthPatch.length > 21) {
@@ -189,7 +189,7 @@ final class BronzeModuleSettings {
             }
             case "reverb":
                 return new JSONObject().put("enabled", false).put("impulse", 0)
-                    .put("mixes", doubles(0.2, 0.2, 0.2, 0.2)).put("decays", doubles(1, 1, 1, 1));
+                    .put("mixes", doubles(0.2, 0.2, 0.2, 0.2, 0.2)).put("decays", doubles(1, 1, 1, 1, 1));
             case "delay":
                 return new JSONObject().put("enabled", false).put("sync", false).put("division", 2)
                     .put("milliseconds", 500.0).put("feedback", 0.35).put("mix", 0.25);
@@ -247,8 +247,14 @@ final class BronzeModuleSettings {
                     }
                     return true;
                 }
-                case "reverb":
-                    return inInt(v, "impulse", 0, 3) && all(v.getJSONArray("mixes"), 4, 0, 1) && all(v.getJSONArray("decays"), 4, 0.1, 1);
+                case "reverb": {
+                    int spaces = REVERB_NAMES.length;
+                    JSONArray mixes = v.getJSONArray("mixes"), decays = v.getJSONArray("decays");
+                    // Presets salvos antes do Shimmer têm quatro ambientes.
+                    if (mixes.length() == spaces - 1) mixes.put(0.5);
+                    if (decays.length() == spaces - 1) decays.put(1.0);
+                    return inInt(v, "impulse", 0, spaces - 1) && all(mixes, spaces, 0, 1) && all(decays, spaces, 0.1, 1);
+                }
                 case "delay":
                     return inInt(v, "division", 0, DELAY_DIVISIONS.length - 1) && in(v, "milliseconds", 1, 2000)
                         && in(v, "feedback", 0, 0.95) && in(v, "mix", 0, 1);
@@ -373,7 +379,15 @@ final class BronzeModuleSettings {
     static boolean sendReverb(int index, JSONObject reverb) {
         // Mobile uses the full decay of each impulse, as on iPhone and iPad.
         return BronzeEngine.nativeConfigureReverb(index, reverb.optBoolean("enabled"), reverb.optInt("impulse"),
-            (float) reverbMix(reverb), 1, (float) reverbLowCut(reverb));
+            (float) reverbMix(reverb), 1, (float) reverbLowCut(reverb), (float) reverbMod(reverb));
+    }
+
+    static final int REVERB_SHIMMER = 4;
+
+    /** Shimmer modulation, 0 to 1; missing is off and the other spaces ignore it. */
+    static double reverbMod(JSONObject reverb) {
+        double value = reverb.optDouble("modulation", 0);
+        return Double.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
     }
 
     static final double REVERB_LOW_CUT_MIN = 20, REVERB_LOW_CUT_MAX = 1000;
@@ -452,6 +466,8 @@ final class BronzeModuleSettings {
 
     /** Set by BronzeDeck: whether a module's sound takes the pedal noise. */
     static java.util.function.IntPredicate pedalNoiseAllowed = index -> false;
+    /** Set by BronzeDeck: whether a module's sound takes the release noise. */
+    static java.util.function.IntPredicate releaseNoiseAllowed = index -> false;
 
     static final int[] VELOCITY_GRID = {0, 32, 64, 96, 127};
 
@@ -481,13 +497,15 @@ final class BronzeModuleSettings {
             p.optInt("polyphony", 64), p.optInt("outputStart"), p.optInt("outputCount", 2), p.optInt("mode")};
         int[] curve = intArray(p.optJSONArray("velocityCurve"), 0);
         int[] inputs = velocityInputs(p, "velocityInputs");
-        // Engine contract: heights, limit, ceiling, point positions and Pedal Noise.
+        // Engine contract: heights, limit, ceiling, point positions, Pedal Noise, Amp and Release Noise.
         boolean pedal = index < 6 && p.optBoolean("pedalNoise") && pedalNoiseAllowed.test(index);
+        boolean release = index < 4 && p.optBoolean("releaseNoise") && releaseNoiseAllowed.test(index);
         float[] velocity = {curve[0], curve[1], curve[2], curve[3], curve[4], p.optInt("velocityIgnoreAbove", 127), p.optInt("velocityCeiling", 127),
             inputs[0], inputs[1], inputs[2], inputs[3], inputs[4], pedal ? 1 : 0,
             (float) Math.max(0, Math.min(72, Math.round(p.optDouble("pedalNoiseDb", PEDAL_NOISE_DEFAULT_DB)) + 60)),
             (float) ampDepth(p),
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, release ? 1 : 0,
+            (float) Math.max(0, Math.min(72, Math.round(p.optDouble("releaseNoiseDb", PEDAL_NOISE_DEFAULT_DB)) + 60))};
         // Curva do amplificador (tela do No Sens): 5 alturas e 5 posições.
         int[] amp = p.has("ampCurve") ? intArray(p.optJSONArray("ampCurve"), 0) : VELOCITY_CURVES[1];
         int[] ampInputs = velocityInputs(p, "ampInputs");

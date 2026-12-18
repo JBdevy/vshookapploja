@@ -13,6 +13,8 @@ struct BronzeCatalogSound: Identifiable, Sendable {
     var previewObjectKey: String?
     var publishedAt: String?
     var color: UInt32 = 0x35d273
+    // Faixa dentro da categoria (pasta do R2); a cor é a da faixa.
+    var section: String?
     var isDrum = false
     var applyModuleDefaults = false
     var defaultsData: Data?
@@ -29,6 +31,85 @@ struct BronzeCatalogCategory: Identifiable, Sendable {
     var defaultsData: Data?
     // Aviso mostrado no topo da categoria (ex.: Premium consome mais RAM).
     var notice: String?
+    // Pasta da biblioteca que reúne esta categoria com outras (ex.: Pro).
+    var group: BronzeCatalogGroup?
+}
+
+struct BronzeCatalogGroup: Equatable, Sendable {
+    let id: String
+    let name: String
+    let color: UInt32
+}
+
+// O que a biblioteca mostra: pastas (Premium, Pro, Lite) com os timbres separados por faixas.
+// É só apresentação: cada timbre continua na sua categoria do catálogo.
+struct BronzeLibraryFolder: Identifiable, Sendable {
+    struct Section: Identifiable, Sendable {
+        let id: String
+        // Sem nome, os timbres aparecem sem faixa.
+        let name: String?
+        let color: UInt32
+        var sounds: [BronzeCatalogSound]
+    }
+    let id: String
+    let name: String
+    let color: UInt32
+    var notice: String?
+    var categoryIDs: [String] = []
+    var sections: [Section] = []
+
+    static func folders(_ categories: [BronzeCatalogCategory]) -> [BronzeLibraryFolder] {
+        var result: [BronzeLibraryFolder] = []
+        for category in categories {
+            let id = category.group?.id ?? category.id
+            let index: Int
+            if let found = result.firstIndex(where: { $0.id == id }) { index = found }
+            else {
+                index = result.count
+                result.append(BronzeLibraryFolder(id: id, name: category.group?.name ?? category.name, color: category.group?.color ?? category.color))
+            }
+            result[index].categoryIDs.append(category.id)
+            if result[index].notice == nil { result[index].notice = category.notice }
+            let groupName = category.group == nil ? nil : category.name
+            var sections: [Section] = []
+            for sound in category.sounds {
+                let name = sound.section ?? groupName
+                if let found = sections.firstIndex(where: { $0.name == name }) { sections[found].sounds.append(sound) }
+                else { sections.append(Section(id: "\(category.id)/\(name ?? "")", name: name, color: sound.color, sounds: [sound])) }
+            }
+            result[index].sections += sections
+        }
+        return result
+    }
+
+    struct FavoriteSection<Item>: Identifiable {
+        let name: String
+        // nil: timbres do usuário (SF2 próprios).
+        let color: UInt32?
+        var items: [Item]
+        var id: String { name }
+    }
+
+    // Favoritos separados pela categoria do timbre. As faixas do Premium têm a cor da
+    // categoria normal, então Grand Pianos (Premium) e Grand Piano (Pro) ficam juntos.
+    static func favorites<Item>(_ items: [Item], categories: [BronzeCatalogCategory],
+                                sound: (Item) -> BronzeCatalogSound?) -> [FavoriteSection<Item>] {
+        var result: [FavoriteSection<Item>] = []
+        for category in categories where category.sounds.contains(where: { $0.section == nil }) {
+            result.append(FavoriteSection(name: category.name, color: category.color, items: []))
+        }
+        for value in categories.flatMap(\.sounds) {
+            if let name = value.section, !result.contains(where: { $0.color == value.color || $0.name == name }) {
+                result.append(FavoriteSection(name: name, color: value.color, items: []))
+            }
+        }
+        var user = FavoriteSection<Item>(name: "User", color: nil, items: [])
+        for item in items {
+            if let value = sound(item), let index = result.firstIndex(where: { $0.color == value.color }) { result[index].items.append(item) }
+            else { user.items.append(item) }
+        }
+        return (result + [user]).filter { !$0.items.isEmpty }
+    }
 }
 
 struct BronzeCatalogInstall: Codable, Equatable, Sendable {
@@ -86,6 +167,10 @@ enum BronzeNativeCatalog {
                 }
                 var value = BronzeCatalogSound(id: soundID, name: try text(sound["name"], limit: 120), categoryID: id, objectKey: key,
                     version: try positiveInteger(sound["assetVersion"], fallback: revision), byteSize: bytes, sha256: sha, color: categoryColor)
+                if let raw = sound["section"], !(raw is NSNull) {
+                    value.section = try text(raw, limit: 80)
+                    value.color = color(sound["color"], fallback: categoryColor)
+                }
                 value.isDrum = id.lowercased() == "drum" || ["drum", "bateria"].contains(name.lowercased())
                 value.applyModuleDefaults = category["applyModuleDefaults"] as? Bool == true
                 value.legacyObjectKey = sound["legacyObjectKey"] as? String
@@ -105,6 +190,11 @@ enum BronzeNativeCatalog {
             var categoryValue = BronzeCatalogCategory(id: id, name: name, visibleModule: visible, sounds: sounds.map { $0.2 }, color: categoryColor)
             categoryValue.applyModuleDefaults = category["applyModuleDefaults"] as? Bool == true
             if let raw = category["notice"], !(raw is NSNull) { categoryValue.notice = try text(raw, limit: 300) }
+            if let raw = category["group"], !(raw is NSNull) {
+                guard let group = raw as? [String: Any] else { throw Invalid.payload }
+                categoryValue.group = BronzeCatalogGroup(id: try text(group["id"], limit: 120), name: try text(group["name"], limit: 80),
+                    color: color(group["color"], fallback: categoryColor))
+            }
             categoryValue.defaultsData = try JSONSerialization.data(withJSONObject: merge(
                 (payload["defaultSettings"] as? [String: Any])?["modules1To6"] as? [String: Any] ?? [:],
                 (category["defaultSettings"] as? [String: Any])?["modules1To6"] as? [String: Any] ?? [:]))
@@ -308,7 +398,8 @@ extension BronzeModuleSettings {
         let reverb = values["reverb"] as? [String: Any] ?? [:]
         settings.reverb.enabled = reverb["enabled"] as? Bool ?? settings.reverb.enabled
         settings.reverb.setLowCut(number(reverb, "lowCutHz", BronzeReverb.lowCutRange.lowerBound, BronzeReverb.lowCutRange))
-        let spaces = ["room1", "room2", "hall1", "hall2"]
+        settings.reverb.setMod(number(reverb, "mod", 0, 0...100) / 100)
+        let spaces = BronzeReverb.keys
         settings.reverb.impulse = spaces.firstIndex(of: values["reverbSpace"] as? String ?? "room1") ?? 0
         let savedSpaces = values["reverbSpaces"] as? [String: [String: Any]] ?? [:]
         for (index, space) in spaces.enumerated() {

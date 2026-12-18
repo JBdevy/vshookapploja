@@ -280,8 +280,8 @@ test('all eight modules inherit the same darker Synth gray theme', () => {
 });
 
 test('vertical volume faders share the CatLive Dark grip and amber position mark', () => {
-  assert.match(css, /background: linear-gradient\(#3a3a3b, #272728, #222223\)/);
-  assert.match(css, /\.output-fader-handle::before\s*\{[^}]*height: 2px;[^}]*background: #ffba45;/s);
+  assert.match(css, /background: linear-gradient\(#e4e4e4, #c6c6c6, #b2b2b2\)/);
+  assert.match(css, /\.output-fader-handle::before\s*\{[^}]*height: 3px;[^}]*background: #ff6a00;/s);
   assert.match(css, /--module-fader-handle-height: min\(40px, 42%\)/);
 });
 
@@ -384,15 +384,15 @@ test('module faders and output levels pass through -90 dB before -inf', () => {
   });
   const output = transpile('../src/features/player/OutputControls.ts', { './ModuleFader': fader });
   assert.equal(fader.MODULE_FADER_MIN_DB, -90);
-  assert.equal(fader.MODULE_FADER_MAX_DB, 6);
+  assert.equal(fader.MODULE_FADER_MAX_DB, 0);
   assert.equal(fader.formatFaderDb(-90), '−∞ dB');
   assert.equal(fader.formatFaderDb(-89.9), '-89.9 dB');
   // Rail bottom (6% safe area) is silence; the tail reaches -60 dB at 6% of travel.
   assert.equal(fader.visualPositionToFaderDb(0.06), -90);
   assert.equal(fader.visualPositionToFaderDb(0.06 + 0.06 * 0.88), -60);
   assert(fader.visualPositionToFaderDb(0.06 + 0.03 * 0.88) < -60, 'fader has room between -60 dB and silence');
-  assert.equal(Math.abs(fader.visualPositionToFaderDb(0.06 + 0.86 * 0.88)), 0);
-  assert.equal(fader.visualPositionToFaderDb(0.94), 6, 'module faders provide 6 dB of headroom');
+  assert.equal(fader.visualPositionToFaderDb(0.06 + 0.65 * 0.88), -9);
+  assert.equal(Math.abs(fader.visualPositionToFaderDb(0.94)), 0, 'module faders end at 0 dB');
 
   assert.equal(output.OUTPUT_MIN_DB, -90);
   assert.equal(output.MAX_OUTPUT_DB, 0);
@@ -669,7 +669,7 @@ test('presets usam cores claras variadas, texto preto e paleta salva no modal', 
 
 test('trocar OCT do módulo libera a nota ativa antes de aplicar a nova oitava', () => {
   const engine = readFileSync(new URL('../native-engine/src/HookKeysEngine.cpp', import.meta.url), 'utf8');
-  assert.match(engine, /const auto octaveChanged = configs_\[index\]\.octaveShift != command\.moduleConfig\.octaveShift;/);
+  assert.match(engine, /const auto octaveChanged = configs_\[index\]\.octaveShift != command\.moduleConfig\.octaveShift\s*\|\| configs_\[index\]\.transposeSemitones != command\.moduleConfig\.transposeSemitones;/);
   assert.match(engine, /\(inputRouteChanged \|\| octaveChanged \|\| arpChanged\)[\s\S]*?modules_\[index\]->allNotesOff\(\);[\s\S]*?clearActiveNoteState\(index\);/);
 });
 
@@ -754,9 +754,9 @@ test('botão Envelope do Cutoff usa fonte maior sem mudar o tamanho do card', ()
 test('the six modules share the mixer header background', () => {
   assert.match(css, /--interface-background:\s*#0f0f0f;/);
   const native = readFileSync(new URL('../ios/App/App/BronzeNativeControls.swift', import.meta.url), 'utf8');
-  assert.match(native, /static let surface = Color\(bronzeHex: 0x0F0F0F\)/);
+  assert.match(native, /static let surface = Color\(bronzeHex: modern \? 0x0A0C11 : 0x0F0F0F\)/);
   const player = readFileSync(new URL('../ios/App/App/BronzeNativePlayerView.swift', import.meta.url), 'utf8');
-  assert.match(native, /static let playerPanel = Color\(bronzeHex: 0x171717\)/);
+  assert.match(native, /static let playerPanel = Color\(bronzeHex: modern \? 0x131722 : 0x171717\)/);
   assert.equal(player.match(/\.fill\(BronzeTheme\.playerPanel\)/g)?.length, 3);
   assert.match(css, /--player-panel-background:\s*#171717;/);
   assert.match(css, /\.player-primary > :is\(\.player-top-transport, \.player-header\),\s*html\[data-runtime="native"\] \.player-screen \.player-module\s*\{[^}]*background: var\(--player-panel-background\);/);
@@ -1009,25 +1009,15 @@ test('Gain do módulo alcança -36 dB na interface e no motor', () => {
 test('desktop não bloqueia Baixar tudo pela cota estimada da WebView', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
   assert.match(player, /async function hasStorageFor\(byteSize: number \| undefined\): Promise<boolean> \{[\s\S]*?if \(isDesktopRuntime\(\)\) return true;[\s\S]*?navigator\.storage\.estimate\(\)/);
-  assert.match(player, /private async prepareBackupDownloadCapacity\([\s\S]*?if \(this\.desktopRuntime\) return;[\s\S]*?navigator\.storage\?\.estimate/);
   assert.match(player, /QuotaExceededError'[\s\S]*?isDesktopRuntime\(\)[\s\S]*?biblioteca local do desktop/);
 });
 
-test('Baixar tudo no Android usa o espaço do aparelho mesmo com cota baixa da WebView', async () => {
+test('Android verifica o espaço do aparelho com o tamanho da resposta do R2', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
-  const code = player.slice(player.indexOf('async function hasCatalogStorageFor('),
-    player.indexOf('async function webStorageAvailableBytes('));
-  const source = ts.transpileModule(code + '; hasCatalogStorageFor;', {
-    compilerOptions: { target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  let freeBytes = 51 * 1024 ** 3;
-  const hasSpace = vm.runInNewContext(source, {
-    androidCatalogStorage: { isAvailable: () => true, availableBytes: async () => freeBytes },
-    hasStorageFor() { assert.fail('O Android consultou a cota da WebView'); },
-  });
-  assert.equal(await hasSpace(28 * 1024 ** 3), true);
-  freeBytes = 20 * 1024 ** 3;
-  assert.equal(await hasSpace(28 * 1024 ** 3), false);
+  const android = readFileSync(new URL('../android/app/src/main/java/com/hookdeveloper/hookkeys/CatalogSoundFiles.java', import.meta.url), 'utf8');
+  assert.match(android, /new StatFs\(/);
+  assert.match(android, /total = connection\.getContentLengthLong\(\);[\s\S]*?total > availableBytes\(\)/);
+  assert.doesNotMatch(player, /hasCatalogStorageFor|prepareBackupDownloadCapacity/);
 });
 
 test('Organ envia Rotary, Tremolo e Pan às nove vozes em vez de ficar no LFO', () => {

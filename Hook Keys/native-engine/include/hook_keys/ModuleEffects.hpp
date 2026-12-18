@@ -169,8 +169,8 @@ private:
     // One cached Decay version per IR. Control workers replace it if Decay
     // changes; the playing version stays pinned until audio adopts the new IR.
     // Mix-only edits and selecting an unchanged cached profile never rebuild it.
-    std::array<std::atomic<ConvolutionPair*>, 4> convolvers{};
-    std::array<std::unique_ptr<ConvolutionPair>, 4> ownedConvolvers{};
+    std::array<std::atomic<ConvolutionPair*>, ReverbConfig::kImpulseCount> convolvers{};
+    std::array<std::unique_ptr<ConvolutionPair>, ReverbConfig::kImpulseCount> ownedConvolvers{};
     // Two hazard slots: one pins the playing IR, one protects acquisition.
     // Retired versions are deleted only by the control worker, never in audio.
     std::atomic<ConvolutionPair*> playing{nullptr};
@@ -190,6 +190,16 @@ private:
     std::array<float, 5> lowCutCoefficients{{1.0f, 0.0f, 0.0f, 0.0f, 0.0f}};
     std::array<std::array<float, 4>, 2> lowCutState{};
     void updateLowCut(std::size_t frames) noexcept;
+    // Mod do Shimmer: o sinal molhado passa por um atraso curto que oscila
+    // devagar, com os lados em quadratura. Com o Mod em 0 o atraso é zero e o
+    // som sai idêntico ao do IR.
+    std::array<std::vector<float>, 2> modBuffers;
+    std::size_t modWriteIndex = 0;
+    float currentModDepth = 0.0f;
+    double modSlowPhase = 0.0;
+    double modFastPhase = 0.0;
+    void resetModulation() noexcept;
+    void modulate(std::size_t frames) noexcept;
 
     void prepare(double nextSampleRate);
     bool prepareImpulse(std::uint8_t impulse, float tail = 1.0f) noexcept;
@@ -351,6 +361,11 @@ private:
   float gateReleaseCoefficient_ = 0.01f;
   float currentInputGain_ = 1.0f;
   float gainLimiterGain_ = 1.0f;
+  // Low Cut do módulo: biquad passa-altas com rampa logarítmica de ~30 ms.
+  float currentLowCutHz_ = ModuleEffectsConfig::kLowCutOffHz;
+  std::array<float, 5> lowCutCoefficients_{{1.0f, 0.0f, 0.0f, 0.0f, 0.0f}};
+  std::array<std::array<float, 4>, 2> lowCutState_{};
+  void processLowCut(float* left, float* right, std::size_t frames) noexcept;
   float lastOutputLeft_ = 0.0f;
   float lastOutputRight_ = 0.0f;
   float previousOutputLeft_ = 0.0f;

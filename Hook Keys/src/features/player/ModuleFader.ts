@@ -5,7 +5,7 @@ import { isDesktopRuntime } from '../../platform/runtime';
 // Below -60 dB the fader keeps a short tail down to -90 dB, so the last step
 // into silence (-inf) is inaudible.
 export const MODULE_FADER_MIN_DB = -90;
-export const MODULE_FADER_MAX_DB = 6;
+export const MODULE_FADER_MAX_DB = 0;
 const MIN_DB = MODULE_FADER_MIN_DB;
 const MAX_DB = MODULE_FADER_MAX_DB;
 const DEFAULT_DB = 0;
@@ -25,7 +25,6 @@ const FADER_CURVE: readonly CurvePoint[] = [
   { position: 0.18, db: -36 },
   { position: 0.37, db: -18 },
   { position: 0.65, db: -9 },
-  { position: 0.86, db: 0 },
   { position: 1, db: MAX_DB },
 ];
 
@@ -66,11 +65,6 @@ function positionToDb(position: number): number {
   const safePosition = clamp(position, 0, 1);
   const [start, end] = findCurveSegment(safePosition, 'position');
   return interpolate(safePosition, start.position, end.position, start.db, end.db);
-}
-
-// The level meter retains its 0 dBFS ceiling independently of fader headroom.
-function meterPosition(db: number): number {
-  return db < -9 ? dbToPosition(db) : interpolate(Math.min(0, db), -9, 0, 0.65, 1);
 }
 
 export function formatFaderDb(db: number): string {
@@ -209,8 +203,8 @@ export class ModuleFader {
 
   setMeterLevels(leftDb: number, rightDb: number): void {
     if (!Number.isFinite(leftDb) || !Number.isFinite(rightDb)) return;
-    const left = meterPosition(leftDb);
-    const right = meterPosition(rightDb);
+    const left = dbToPosition(leftDb);
+    const right = dbToPosition(rightDb);
     // O gradiente permanece na altura total do medidor e apenas a janela
     // visivel sobe. Escalar o gradiente inteiro comprimia amarelo/vermelho na
     // base, fazendo um sinal baixo parecer clipado. Janela e gradiente andam

@@ -39,6 +39,7 @@ HookKeysEngine::HookKeysEngine(SynthModules modules, EngineSettings settings)
   for (auto& peak : compressorOutputPeaks_) peak.store(0.0f, std::memory_order_relaxed);
   for (auto& request : compressorMeterRequests_) request.store(false, std::memory_order_relaxed);
   for (auto& noise : pedalNoise_) noise.prepare(settings_.sampleRate);
+  for (auto& noise : releaseNoise_) noise.prepare(settings_.sampleRate);
   currentModuleGains_.fill(1.0f);
   moduleGainSteps_.fill(0.0f);
   moduleGainRampFrames_.fill(0);
@@ -103,7 +104,7 @@ bool HookKeysEngine::setTempoBpm(float tempoBpm) noexcept {
   return push(EngineCommand::tempo(std::clamp(tempoBpm, 60.0f, 300.0f)));
 }
 
-bool HookKeysEngine::setModuleEnabledMask(std::uint8_t mask) noexcept {
+bool HookKeysEngine::setModuleEnabledMask(std::uint16_t mask) noexcept {
   EngineCommand command;
   command.type = CommandType::setModuleEnabledMask;
   command.moduleEnabledMask = mask;
@@ -131,6 +132,11 @@ void HookKeysEngine::excludeSharedModuleFromTail(std::size_t moduleIndex) noexce
   if (moduleIndex < kModuleCount) tailExcludedModules_[moduleIndex] = true;
 }
 
+void HookKeysEngine::retirePedalNoise() noexcept {
+  pedalNoiseRetired_ = true;
+  for (auto& noise : pedalNoise_) noise.release();
+}
+
 void HookKeysEngine::clearSuspendedModule(std::size_t moduleIndex) noexcept {
   sustainDown_[moduleIndex] = false;
   clearActiveNoteState(moduleIndex);
@@ -149,6 +155,7 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpe
 
   EngineCommand command;
   while (commands_.tryPop(command)) applyCommand(command);
+  pedalNoiseMuted_ = false;
 
   std::size_t rendered = 0;
   while (rendered < frames) {
@@ -164,7 +171,8 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpe
         continue;
       }
       if (synth->canSkipRenderingWhenIdle() && !synth->hasActiveVoices() &&
-          !effects_[index].requiresSilentProcessing() && !pedalNoise_[index].active()) {
+          !effects_[index].requiresSilentProcessing() && !pedalNoise_[index].active() &&
+          !releaseNoise_[index].active()) {
         // O relógio do fader pertence ao áudio, não às vozes. Se a rampa
         // congelar durante o silêncio, a primeira nota seguinte começa no
         // ganho antigo e faz um vai-e-volta antes de alcançar o valor salvo.
@@ -178,6 +186,7 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpe
       synth->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
       // O ruído do pedal entra antes dos efeitos: soa na mesma sala do piano.
       pedalNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
+      releaseNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
       const auto processorLevels = effects_[index].process(
           scratchLeft_.data(), scratchRight_.data(), blockFrames,
           compressorMeterRequests_[index].exchange(false, std::memory_order_acq_rel), tap);
@@ -214,6 +223,7 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
   for (auto* synth : modules_) if (synth != nullptr) synth->beginBlock();
   EngineCommand command;
   while (commands_.tryPop(command)) applyCommand(command);
+  pedalNoiseMuted_ = false;
   std::size_t rendered = 0;
   while (rendered < frames) {
     const auto blockFrames = beginArpeggiatorSlice(std::min(settings_.maximumBlockFrames, frames - rendered));
@@ -227,7 +237,8 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
         continue;
       }
       if (synth->canSkipRenderingWhenIdle() && !synth->hasActiveVoices() &&
-          !effects_[index].requiresSilentProcessing() && !pedalNoise_[index].active()) {
+          !effects_[index].requiresSilentProcessing() && !pedalNoise_[index].active() &&
+          !releaseNoise_[index].active()) {
         if (tap) tap->append(nullptr, nullptr, blockFrames);
         advanceSilentModuleGain(index, blockFrames);
         moduleLimiterGains_[index] = 1.0f;
@@ -238,6 +249,7 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
       synth->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
       // O ruído do pedal entra antes dos efeitos: soa na mesma sala do piano.
       pedalNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
+      releaseNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
       const auto processorLevels = effects_[index].process(
           scratchLeft_.data(), scratchRight_.data(), blockFrames,
           compressorMeterRequests_[index].exchange(false, std::memory_order_acq_rel), tap);
@@ -371,7 +383,7 @@ float HookKeysEngine::nextModuleGain(std::size_t index) noexcept {
       currentModuleGains_[index] = configs_[index].gainLinear;
     }
   }
-  return index < 4 ? currentModuleGains_[index] * kSampleModuleOutputTrim : currentModuleGains_[index];
+  return isSampleModule(index) ? currentModuleGains_[index] * kSampleModuleOutputTrim : currentModuleGains_[index];
 }
 
 void HookKeysEngine::advanceSilentModuleGain(
@@ -430,7 +442,10 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
       if (command.moduleIndex < kModuleCount) {
         const auto index = static_cast<std::size_t>(command.moduleIndex);
         const auto inputRouteChanged = configs_[index].midiInputSlot != command.moduleConfig.midiInputSlot;
-        const auto octaveChanged = configs_[index].octaveShift != command.moduleConfig.octaveShift;
+        // Oct e Trs mudam a nota de destino: as vozes da altura antiga não
+        // podem perder o Note Off.
+        const auto octaveChanged = configs_[index].octaveShift != command.moduleConfig.octaveShift
+            || configs_[index].transposeSemitones != command.moduleConfig.transposeSemitones;
         const auto arpChanged = configs_[index].nativeArpeggiator.enabled != command.moduleConfig.nativeArpeggiator.enabled;
         if (arpChanged || inputRouteChanged || octaveChanged) {
           const auto input = arpeggiatorInputForModule(index);
@@ -479,6 +494,9 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
           compressorOutputPeaks_[index].store(0.0f, std::memory_order_relaxed);
           compressorMeterRequests_[index].store(false, std::memory_order_release);
         }
+        // Desligar a opção (ou o módulo) cala também o ruído que ainda soava.
+        if (!command.moduleConfig.pedalNoise || !command.moduleConfig.enabled) pedalNoise_[index].release();
+        if (!command.moduleConfig.releaseNoise || !command.moduleConfig.enabled) releaseNoise_[index].release();
         configs_[index] = command.moduleConfig;
         if (arpChanged && !configs_[index].nativeArpeggiator.enabled && configs_[index].sustainInputEnabled && modules_[index]) {
           bool down = false;
@@ -508,6 +526,7 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
         if (modules_[index]) modules_[index]->setVelocityDepth(configs_[index].velocityAmpDepth);
         if (modules_[index]) modules_[index]->setAmpVelocityCurve(configs_[index].ampVelocityCurve, configs_[index].ampVelocityInputs);
         if (modules_[index]) modules_[index]->setVoiceMode(configs_[index].mono, configs_[index].legato);
+        if (modules_[index]) modules_[index]->setTuning(configs_[index].tuningSemitones);
         auto sharedEffects = configs_[index].effects;
         // Cutoff belongs to each voice, never to the sum of a polyphonic chord.
         sharedEffects.cutoff.enabled = false;
@@ -527,6 +546,10 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
     case CommandType::setModuleEnabledMask:
       for (std::size_t index = 0; index < kModuleCount; ++index) {
         configs_[index].enabled = (command.moduleEnabledMask & (1u << index)) != 0;
+        if (!configs_[index].enabled) {
+          pedalNoise_[index].release();
+          releaseNoise_[index].release();
+        }
       }
       break;
   }
@@ -595,7 +618,8 @@ void HookKeysEngine::routeMidi(const MidiMessage& message) noexcept {
         // Tira-las da contagem aqui devolve a polifonia as proximas notas.
         if (message.data2 < 64) releaseSustainedNotes(index);
         const bool down = message.data2 >= 64;
-        if (config.pedalNoise && config.enabled && down != sustainDown_[index]) {
+        if (config.pedalNoise && config.enabled && down != sustainDown_[index] &&
+            !pedalNoiseRetired_ && !pedalNoiseMuted_) {
           pedalNoise_[index].setGainDb(config.pedalNoiseDb);
           pedalNoise_[index].trigger(down);
         }
@@ -665,7 +689,8 @@ void HookKeysEngine::routeNoteOn(
         }
       }
     }
-    const auto targetNote = translatedNote(sourceNote, config.octaveShift, settings_.globalTransposeSemitones);
+    const auto targetNote = translatedNote(sourceNote, config.octaveShift,
+        static_cast<std::int8_t>(settings_.globalTransposeSemitones + config.transposeSemitones));
     // Lido antes do roubo: no Mono a nota nova tira a anterior, e o Trance Gate
     // não pode recomeçar o padrão a cada nota tocada ligada.
     const auto startsFromSilence = !moduleHasActiveNotes(index);
@@ -692,10 +717,21 @@ void HookKeysEngine::routeNoteOn(
       activeNoteOrders_[index][inputSlot][sourceNote] = ++activeNoteOrder_;
     }
     if (count < std::numeric_limits<std::uint16_t>::max()) ++count;
-    synth->noteOnWithFilterVelocity(targetNote,
-        std::min(applyVelocityCurve(velocity, config.velocityCurve, config.velocityCurveInputs), config.velocityCeiling), velocity);
+    const auto moduleVelocity =
+        std::min(applyVelocityCurve(velocity, config.velocityCurve, config.velocityCurveInputs), config.velocityCeiling);
+    activeNoteVelocities_[index][inputSlot][sourceNote] = moduleVelocity;
+    synth->noteOnWithFilterVelocity(targetNote, moduleVelocity, velocity);
     if (isGmHiHat) hiHatTailNotes_[index][targetNote] = true;
   }
+}
+
+// Ganho do amplificador do timbre para uma nota: a mesma conta do SF2
+// (TinySoundFont): curva do Amp e, com No Sens desligado, (v/127)^(2 x Amp%).
+static float releaseNoiseAmp(const ModuleConfig& config, std::uint8_t velocity) noexcept {
+  if (config.noVelocitySensitivity) return 1.0f;
+  const float mapped = mapVelocityCurve(static_cast<float>(velocity), config.ampVelocityCurve, config.ampVelocityInputs);
+  const float amp = std::max(0.0001f, mapped / 127.0f);
+  return std::pow(amp, 2.0f * std::clamp(config.velocityAmpDepth, 0.0f, 1.0f));
 }
 
 void HookKeysEngine::routeNoteOff(std::uint8_t inputSlot, std::uint8_t sourceNote) noexcept {
@@ -703,6 +739,14 @@ void HookKeysEngine::routeNoteOff(std::uint8_t inputSlot, std::uint8_t sourceNot
   for (std::size_t index = 0; index < kModuleCount; ++index) {
     const auto targetNote = activeNotes_[index][inputSlot][sourceNote];
     if (targetNote < 0) continue;
+    // Release Noise: a tecla solta toca o barulho do abafador só com o pedal de
+    // sustain solto; com ele pisado o abafador não encosta nas cordas. As notas
+    // geradas pelo arpejador não são teclas físicas.
+    if (!generatedNote && !sustainDown_[index] && configs_[index].releaseNoise &&
+        configs_[index].enabled && modules_[index] != nullptr) {
+      releaseNoise_[index].setGainDb(configs_[index].releaseNoiseDb);
+      releaseNoise_[index].trigger(releaseNoiseAmp(configs_[index], activeNoteVelocities_[index][inputSlot][sourceNote]));
+    }
     if (modules_[index] != nullptr) {
       if (generatedNote || (configs_[index].gmDrumHiHatChoke && configs_[index].drumNoteUsesZeroRelease(sourceNote))) {
         // O Gate do arpejador define o comprimento real da nota. Uma soltura
@@ -759,6 +803,8 @@ void HookKeysEngine::applyAllNotesOff() noexcept {
     // Panic deve cortar também as caudas de delay/reverb e estados dos demais
     // processadores, em vez de apenas soltar as teclas.
     if (playerHasModule(index)) effects_[index].reset();
+    pedalNoise_[index].release();
+    releaseNoise_[index].release();
     sustainDown_[index] = false;
     clearActiveNoteState(index);
   }

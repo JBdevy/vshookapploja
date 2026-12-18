@@ -8,7 +8,9 @@ extension Color {
 }
 
 extension Font {
-    static func bronzeUI(_ size: CGFloat) -> Font { .custom("JetBrainsMono-ExtraBold", fixedSize: size) }
+    static func bronzeUI(_ size: CGFloat) -> Font {
+        BronzeTheme.modern ? .system(size: size, weight: .heavy, design: .rounded) : .custom("JetBrainsMono-ExtraBold", fixedSize: size)
+    }
 }
 
 extension BronzePlayerLayout {
@@ -24,6 +26,7 @@ enum BronzeDeckPalette {
     case bronze, blue, green, red, music, yellow, purple, cyan, pink, grey, presetGrey, dark
     var colors: [Color] {
         let hex: [UInt32]
+        if BronzeTheme.modern, let modern = modernHex { return modern.map(Color.init(bronzeHex:)) }
         switch self {
         case .bronze: hex = [0xe8ad70, 0x6f3518, 0xc8874a]
         case .blue: hex = [0x174f8e, 0x061b38, 0x347bc0]
@@ -39,6 +42,23 @@ enum BronzeDeckPalette {
         case .dark: hex = [0x2c2334, 0x110b17, 0x514558]
         }
         return hex.map(Color.init(bronzeHex:))
+    }
+    /// Visual novo: topo, base e contorno de cada cor.
+    private var modernHex: [UInt32]? {
+        switch self {
+        case .bronze: return [0xf6b467, 0xb8642a, 0xffd29a]
+        case .blue: return [0x3b6fe0, 0x1a3478, 0x7fa4ff]
+        case .music: return nil
+        case .green: return [0x23b26d, 0x0d6b3f, 0x6fe0a6]
+        case .red: return [0xf0544c, 0x9a1e1a, 0xff9a92]
+        case .yellow: return [0xffd84d, 0xd08a0c, 0xfff0a0]
+        case .purple: return [0x9b6cff, 0x4b2aa8, 0xc7b0ff]
+        case .cyan: return [0x22c7d6, 0x0a6470, 0x9cf2fb]
+        case .pink: return [0xff6aa6, 0x9a1d5a, 0xffb3d1]
+        case .grey: return [0x2b3346, 0x181d29, 0x4a5570]
+        case .presetGrey: return [0x3a4052, 0x262b38, 0x4d5468]
+        case .dark: return [0x1d2230, 0x10131b, 0x343c50]
+        }
     }
 }
 
@@ -71,12 +91,13 @@ struct BronzeDeckButtonStyle: ButtonStyle {
             .padding(.horizontal, 3)
             .background {
                 LinearGradient(colors: subtleTint.map { [$0.opacity(0.20), $0.opacity(0.08)] } ?? Array(palette.colors.prefix(2)),
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                    .background(Color(bronzeHex: 0x202020)).opacity(backgroundOpacity)
+                               startPoint: BronzeTheme.modern ? .top : .topLeading, endPoint: BronzeTheme.modern ? .bottom : .bottomTrailing)
+                    .background(Color(bronzeHex: BronzeTheme.modern ? 0x151924 : 0x202020)).opacity(backgroundOpacity)
             }
             .clipShape(shape)
-            .overlay(shape.stroke(selected ? .white : (palette == .bronze ? .clear : palette.colors[2].opacity(backgroundOpacity)), lineWidth: selected ? 2 : 1).allowsHitTesting(false))
-            .overlay(shape.inset(by: 1).strokeBorder(.white.opacity(0.06), lineWidth: 1).allowsHitTesting(false))
+            .overlay(shape.stroke(selected ? .white : (palette == .bronze && !BronzeTheme.modern ? .clear
+                : palette.colors[2].opacity(backgroundOpacity * (BronzeTheme.modern ? 0.45 : 1))), lineWidth: selected ? 2 : 1).allowsHitTesting(false))
+            .overlay(shape.inset(by: 1).strokeBorder(.white.opacity(BronzeTheme.modern ? 0.10 : 0.06), lineWidth: 1).allowsHitTesting(false))
             .brightness(configuration.isPressed ? 0.15 : 0)
             .saturation(enabled ? 1 : 0).opacity(enabled ? 1 : 0.5)
     }
@@ -85,8 +106,15 @@ struct BronzeDeckButtonStyle: ButtonStyle {
 struct BronzeDeckSurface: ViewModifier {
     var radius: CGFloat = 5
     func body(content: Content) -> some View {
-        content.background(BronzeTheme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: radius))
+        if BronzeTheme.modern {
+            content.background(BronzeTheme.playerPanel)
+                .clipShape(RoundedRectangle(cornerRadius: radius + 5, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: radius + 5, style: .continuous)
+                    .strokeBorder(BronzeTheme.panelBorder, lineWidth: 1).allowsHitTesting(false))
+        } else {
+            content.background(BronzeTheme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: radius))
+        }
     }
 }
 
@@ -149,13 +177,11 @@ struct BronzeNativePlayerView<Pads: View>: View {
     @State private var pasteTarget: Int?
     @State private var confirmPaste = false
     @State private var choosingPasteTarget = false
-    private var compressForPlaylist: Bool {
-        #if targetEnvironment(macCatalyst)
-        return false
-        #else
-        return splitPlaylist
-        #endif
-    }
+    // Módulos com os botões Oct virados para Trs (segurar Oct+/Oct- vira a página).
+    @State private var transposePages: Set<Int> = []
+    // Com a playlist lateral aberta, Mac e iPad escondem os botões internos
+    // dos módulos (faixa, Oct/Trs, HLD/MOD) e compactam o cabeçalho.
+    private var compressForPlaylist: Bool { splitPlaylist }
     private let busNames = ["Playlist", "Pads", "Efects", "Click", "Módulos"]
     private let busColors: [UInt32] = [0xff3b5c, 0x35d36f, 0xa855f7, 0x24b8ff, 0xff8a1f]
 
@@ -664,7 +690,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 .buttonStyle(BronzeDeckButtonStyle(palette: .bronze, size: headerFont))
                 // Toque longo (clique direito no Mac) salva o módulo em Favorites.
                 .bronzeTapHold(tap: { openModule(index) }, hold: {
-                    if index < BronzePlayerLayout.normalModules { favoriteModule = index }
+                    if BronzePlayerLayout.isNormal(index) { favoriteModule = index }
                 })
                 .frame(height: compact ? 25 : 37)
                 .fullScreenCover(isPresented: Binding(get: { favoriteModule == index }, set: { if !$0 { favoriteModule = nil } })) {
@@ -686,7 +712,9 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 .accessibilityAction(named: "Solo") { model.toggleModuleSolo(index) }
             HStack(spacing: 4) {
                 VStack(spacing: compact ? 3 : 6) {
-                    BronzeModuleFader(value: Binding(get: { model.moduleFaders[index] }, set: { model.setModuleFader(index, value: $0) }), level: model.moduleLevels[index], label: "Volume do módulo \(BronzePlayerLayout.moduleNumber(index))")
+                    BronzeLiveContent(source: model.liveFaders[index]) { fader in
+                        BronzeModuleFader(value: Binding(get: { fader }, set: { model.setModuleFader(index, value: $0) }), level: model.moduleLevels[index], label: "Volume do módulo \(BronzePlayerLayout.moduleNumber(index))")
+                    }
                         .modifier(BronzeLearnOnHold(model: model, target: "fader:\(index)"))
                     Button(model.moduleReceivesNotes(index) ? "ON" : "OFF") { model.toggleModuleEnabled(index) }
                         .buttonStyle(BronzeDeckButtonStyle(palette: model.moduleReceivesNotes(index) ? .green : .music, size: BronzePlayerLayout.performanceButtonFontSize(compact ? 8 : 11)))
@@ -700,8 +728,8 @@ struct BronzeNativePlayerView<Pads: View>: View {
                             rangeButton(index, low: false, note: config.highNote, compact: compact)
                         }
                         modulePair {
-                            moduleAction("OCT +", active: config.octave > 0, compact: compact) { edit(index) { $0.octave = min(3, $0.octave + 1) } }
-                            moduleAction("OCT −", active: config.octave < 0, compact: compact) { edit(index) { $0.octave = max(-3, $0.octave - 1) } }
+                            pitchAction(index, up: true, config: config, compact: compact)
+                            pitchAction(index, up: false, config: config, compact: compact)
                         }
                         modulePair {
                             moduleAction("HLD", active: config.sustain, compact: compact) { edit(index) { $0.sustain.toggle() } }
@@ -731,6 +759,27 @@ struct BronzeNativePlayerView<Pads: View>: View {
 
     private func moduleAction(_ name: String, active: Bool, compact: Bool, action: @escaping () -> Void) -> some View {
         Button(name, action: action).buttonStyle(BronzeDeckButtonStyle(palette: active ? .green : (name == "HLD" || name == "MOD" ? .red : .dark), size: BronzePlayerLayout.performanceButtonFontSize(compact ? 7 : 9)))
+    }
+
+    // Oct+/Oct-: tocar muda a oitava; segurar qualquer um dos dois vira a página
+    // para Trs+/Trs- (transposição em semitons, -12...+12) e segurar de novo volta.
+    private func pitchAction(_ index: Int, up: Bool, config: BronzeModulePerformance, compact: Bool) -> some View {
+        let transpose = transposePages.contains(index)
+        let value = transpose ? config.transposeValue : config.octave
+        let active = up ? value > 0 : value < 0
+        let name = "\(transpose ? "TRS" : "OCT") \(up ? "+" : "−")\(transpose && active ? "\(abs(value))" : "")"
+        let step = {
+            edit(index) {
+                if transpose { $0.setTranspose($0.transposeValue + (up ? 1 : -1)) }
+                else { $0.octave = up ? min(3, $0.octave + 1) : max(-3, $0.octave - 1) }
+            }
+        }
+        return moduleAction(name, active: active, compact: compact, action: step)
+            .bronzeTapHold(tap: step, hold: {
+                if transposePages.contains(index) { transposePages.remove(index) } else { transposePages.insert(index) }
+            })
+            .accessibilityLabel("\(transpose ? "Transpose" : "Oitava") \(up ? "acima" : "abaixo") do módulo \(BronzePlayerLayout.moduleNumber(index)). Segure para \(transpose ? "voltar para Oct" : "trocar para Trs").")
+            .accessibilityIdentifier("bronze.module.\(index).\(transpose ? "trs" : "oct").\(up ? "up" : "down")")
     }
 
     private func rangeButton(_ index: Int, low: Bool, note: Int, compact: Bool) -> some View {
@@ -788,8 +837,12 @@ struct BronzeNativePlayerView<Pads: View>: View {
 
     private var performanceKeyboard: some View {
                 HStack(spacing: 5) {
-                    BronzeKeyboardExpressionWheel(title: "Pitch", mark: "H", value: Binding(get: { model.keyboardPitch }, set: { model.setKeyboardPitch($0) }), spring: true)
-                    BronzeKeyboardExpressionWheel(title: "Mod", mark: "K", value: Binding(get: { model.keyboardModulation }, set: { model.setKeyboardModulation($0) }), spring: false)
+                    BronzeLiveContent(source: model.livePitch) { pitch in
+                        BronzeKeyboardExpressionWheel(title: "Pitch", mark: "H", value: Binding(get: { pitch }, set: { model.setKeyboardPitch($0) }), spring: true)
+                    }
+                    BronzeLiveContent(source: model.liveModulation) { modulation in
+                        BronzeKeyboardExpressionWheel(title: "Mod", mark: "K", value: Binding(get: { modulation }, set: { model.setKeyboardModulation($0) }), spring: false)
+                    }
                     BronzeLiveContent(source: model.midiKeyboardNotes) { notes in
                         BronzePerformanceKeyboard(midiNotes: notes) { note, pressed, velocity in model.setKeyboardNote(note, pressed: pressed, velocity: velocity) }
                     }
@@ -970,9 +1023,9 @@ struct BronzeModuleFader: View {
                             Rectangle().fill(Color(bronzeHex: 0x121314)).frame(width: min(12, width * 0.22))
                                 .overlay(Rectangle().fill(.orange.opacity(0.45)).frame(width: 1))
                             RoundedRectangle(cornerRadius: 5)
-                                .fill(LinearGradient(colors: [Color(bronzeHex: 0x3a3a3b), Color(bronzeHex: 0x272728), Color(bronzeHex: 0x222223)], startPoint: .top, endPoint: .bottom))
-                                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color(bronzeHex: 0x151516), lineWidth: 0.8))
-                                .overlay(Capsule().fill(Color(bronzeHex: 0xffba45)).frame(width: min(9, max(0, handleWidth - 4)), height: 2))
+                                .fill(LinearGradient(colors: [Color(bronzeHex: 0xe4e4e4), Color(bronzeHex: 0xc6c6c6), Color(bronzeHex: 0xb2b2b2)], startPoint: .top, endPoint: .bottom))
+                                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color(bronzeHex: 0x6b6b6b), lineWidth: 0.8))
+                                .overlay(Capsule().fill(Color(bronzeHex: 0xff6a00)).frame(width: min(12, max(0, handleWidth - 4)), height: 3))
                                 .frame(width: handleWidth, height: handleHeight)
                                 .offset(y: (1 - value / BronzeModuleGain.maximumValue) * travel)
                         }.frame(width: laneWidth).frame(maxHeight: .infinity)
@@ -1082,7 +1135,7 @@ private struct BronzeMetronomeDialog: View {
     }()
     private var mappingLabel: String {
         guard let mapping = model.midiSettings.controls["click"] else { return "Não mapeado" }
-        return "CC \(mapping.controller) · CH \(mapping.channel)"
+        return "\(mapping.label) · CH \(mapping.channel)"
     }
     var body: some View {
         BronzeEditDialog(title: "Metrônomo", height: 330) {

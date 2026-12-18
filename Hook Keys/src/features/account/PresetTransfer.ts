@@ -1,3 +1,4 @@
+import { mobileModules } from './PortablePlayerBackup';
 import { BlobReader, BlobWriter, TextReader, TextWriter, ZipReader, ZipWriter, type FileEntry } from '@zip.js/zip.js';
 import type { SoundLibraryStore } from '../sound-library/SoundLibraryStore';
 
@@ -92,21 +93,21 @@ export async function readPresetTransfer(file: Blob) {
     const kind = raw.kind as PresetTransferKind;
     if (raw.presets.length !== (kind === 'bank' ? 16 : 1)) throw invalid();
     const presets: TransferSlot[] = raw.presets.map((slot) => {
-      if (!record(slot) || !Array.isArray(slot.modules) || ![0, 8].includes(slot.modules.length)
+      if (!record(slot) || !Array.isArray(slot.modules) || ![0, 8, 10].includes(slot.modules.length)
         || !slot.modules.every(record)) throw invalid();
       return {
         ...slot,
         name: typeof slot.name === 'string' ? slot.name.slice(0, 40) : 'Preset',
         colorIndex: typeof slot.colorIndex === 'number' && Number.isInteger(slot.colorIndex) ? slot.colorIndex : 0,
-        modules: slot.modules as Fields[],
+        modules: mobileModules(slot.modules as Fields[]),
       };
     });
     let bank: TransferBank | null = null;
     if (kind === 'bank') {
       const source = record(raw.bank) ? raw.bank : {};
-      const volumes = Array.isArray(source.masterVolumes) && source.masterVolumes.length === 8
+      const volumes = Array.isArray(source.masterVolumes) && [8, 10].includes(source.masterVolumes.length)
         && source.masterVolumes.every(value => typeof value === 'number' && Number.isFinite(value))
-        ? source.masterVolumes as number[] : [];
+        ? (source.masterVolumes as number[]).slice(0, 8) : [];
       bank = {
         name: typeof source.name === 'string' ? source.name.slice(0, 12) : '',
         faderMode: typeof source.faderMode === 'string' ? source.faderMode : 'default',

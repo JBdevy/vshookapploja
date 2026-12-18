@@ -52,10 +52,12 @@ public:
   }
   void renderAdd(float*, float*, std::size_t, float) noexcept override {}
   bool isVoicePoolNearlyFull() const noexcept override { return voicePoolNearlyFull; }
+  void setTuning(float semitones) noexcept override { tuning = semitones; }
 
   std::vector<Event> events;
   bool voicePoolNearlyFull = false;
   int stealCount = 0;
+  float tuning = 0.0f;
 };
 
 class StereoSignalSynth final : public hook_keys::ModuleSynth {
@@ -124,6 +126,57 @@ void testGlobalTranspose() {
   expect(engine.enqueueMidi(midi(0x90, 60, 100)), "queue note on with octave and transpose combined");
   process(engine);
   expect(synth.events.back().data1 == 74, "global transpose stacks with the module's own octave shift");
+}
+
+void testModuleTransposeAndTuning() {
+  RecordingSynth synth;
+  hook_keys::HookKeysEngine::SynthModules modules{};
+  modules[0] = &synth;
+  hook_keys::HookKeysEngine engine(modules);
+  hook_keys::ModuleConfig config;
+  config.transposeSemitones = 2;
+  expect(engine.setModuleConfig(0, config), "configure Trs +2");
+  expect(engine.enqueueMidi(midi(0x90, 60, 100)), "queue note on with Trs +2");
+  process(engine);
+  expect(synth.events.back().data1 == 62, "Trs moves the played note by semitones");
+  config.octaveShift = -1;
+  config.transposeSemitones = -3;
+  expect(engine.setModuleConfig(0, config), "Trs -3 with Oct -1 while the note is held");
+  process(engine);
+  bool cleared = false;
+  for (const auto& event : synth.events) cleared = cleared || event.type == Event::Type::allNotesOff;
+  expect(cleared, "changing Trs releases notes started at the old pitch");
+  expect(engine.enqueueMidi(midi(0x90, 60, 100)), "queue note on with Oct -1 and Trs -3");
+  process(engine);
+  expect(synth.events.back().data1 == 45, "Trs stacks with the module octave");
+  config.transposeSemitones = 40;
+  config.tuningSemitones = -0.5f;
+  expect(engine.setModuleConfig(0, config), "Tuner -0.5 and an out-of-range Trs");
+  process(engine);
+  expect(std::abs(synth.tuning + 0.5f) < 0.0001f, "Tuner reaches the synth in semitones");
+  expect(engine.enqueueMidi(midi(0x90, 60, 100)), "queue note on with clamped Trs");
+  process(engine);
+  expect(synth.events.back().data1 == 60 - 12 + 12, "Trs is clamped to +12");
+}
+
+void testModuleLowCut() {
+  const auto lowEnergy = [](float lowCutHz) {
+    hook_keys::ModuleEffects effects;
+    effects.prepare(48000.0);
+    hook_keys::ModuleEffectsConfig config;
+    config.lowCutHz = lowCutHz;
+    effects.setConfig(config, 120.0f);
+    std::array<float, 9600> left{}, right{};
+    for (std::size_t i = 0; i < left.size(); ++i)
+      left[i] = right[i] = static_cast<float>(0.5 * std::sin(2.0 * 3.141592653589793 * 50.0 * double(i) / 48000.0));
+    effects.process(left.data(), right.data(), left.size());
+    double energy = 0.0;
+    for (std::size_t i = left.size() / 2; i < left.size(); ++i) energy += double(left[i]) * left[i];
+    return energy;
+  };
+  const auto open = lowEnergy(20.0f), cut = lowEnergy(800.0f);
+  expect(open > 100.0, "Low Cut off keeps a 50 Hz tone");
+  expect(cut < open * 0.02, "Low Cut at 800 Hz removes a 50 Hz tone");
 }
 
 void testModuleDualMonoOutputRouting() {
@@ -2150,7 +2203,7 @@ void testVelocityLimits() {
   hook_keys::NativeEngineRuntime runtime(48000, 128);
   expect(runtime.setVelocityLimits(0, 90, 80), "runtime sets the velocity limits");
   expect(runtime.setModuleConfig(0, hook_keys::ModuleConfig{}), "runtime reconfigures the module");
-  expect(!runtime.setVelocityLimits(8, 90, 80), "runtime rejects an unknown module");
+  expect(!runtime.setVelocityLimits(hook_keys::kModuleCount, 90, 80), "runtime rejects an unknown module");
 }
 
 void testEqualizerProcessing() {
@@ -2254,7 +2307,7 @@ void testNativeEqualizerEditsPreserveOtherEffects() {
   invalid = module.effects.equalizer;
   invalid.bands[0].type = static_cast<hook_keys::EqBandType>(99);
   expect(!actual.setModuleEqualizer(moduleIndex, invalid), "reject unknown filter type");
-  expect(!actual.setModuleEqualizer(8, {}), "reject invalid module");
+  expect(!actual.setModuleEqualizer(hook_keys::kModuleCount, {}), "reject invalid module");
   for (int block = 0; block < 20; ++block) compare();
   expect(energy > 1.0, "native EQ comparison must contain sounding audio");
   }
@@ -2323,7 +2376,7 @@ void testNativeSoundEffectsEditsPreserveOtherEffects() {
     auto bad = module.effects.loFi;
     bad.rateHz = std::numeric_limits<float>::quiet_NaN();
     expect(!actual.setModuleSoundEffects(moduleIndex, {}, {}, bad), "reject non-finite processor without mutation");
-    expect(!actual.setModuleSoundEffects(8, {}, {}, {}), "reject invalid processor module");
+    expect(!actual.setModuleSoundEffects(hook_keys::kModuleCount, {}, {}, {}), "reject invalid processor module");
     auto invalidPulse = pulse;
     invalidPulse.beatMultiplier = std::numeric_limits<float>::quiet_NaN();
     expect(!actual.setTranceGate(moduleIndex, invalidPulse), "reject non-finite Pulse without state mutation");
@@ -2381,16 +2434,16 @@ void testNativeReverbEditsPreserveOtherEffects() {
     for (int step = 0; step < 80; ++step) {
       auto& reverb = module.effects.reverb;
       reverb.enabled = step % 20 != 0;
-      reverb.impulse = static_cast<std::uint8_t>(step / 20);
+      reverb.impulse = static_cast<std::uint8_t>(step / 20 + (step >= 60 ? 1 : 0)); // Room 1, Room 2, Hall 1, Shimmer
       reverb.mix = (step % 20) * 0.04f;
       reverb.tail = step % 20 < 10 ? 1.0f : 0.25f;
       expect(actual.setModuleReverb(moduleIndex, reverb.enabled, reverb.impulse, reverb.mix, reverb.tail),
-          "prepare all four IRs and update native mix continuously");
+          "prepare the IRs and update native mix continuously");
       expect(reference.setModuleEffects(moduleIndex, module.effects), "apply matching reference reverb");
       for (int block = 0; block < 4; ++block) compare();
     }
-    expect(!actual.setModuleReverb(8, true, 0, 0.2f), "reject invalid reverb module");
-    expect(!actual.setModuleReverb(moduleIndex, true, 4, 0.2f), "reject invalid IR");
+    expect(!actual.setModuleReverb(hook_keys::kModuleCount, true, 0, 0.2f), "reject invalid reverb module");
+    expect(!actual.setModuleReverb(moduleIndex, true, 5, 0.2f), "reject invalid IR");
     expect(!actual.setModuleReverb(moduleIndex, true, 0, std::numeric_limits<float>::quiet_NaN()),
         "reject non-finite mix without mutating state");
     expect(!actual.setModuleReverb(moduleIndex, true, 0, 0.2f, std::numeric_limits<float>::infinity()),
@@ -2398,7 +2451,7 @@ void testNativeReverbEditsPreserveOtherEffects() {
     for (int block = 0; block < 20; ++block) compare();
     for (const float mix : {-1.0f, 2.0f}) {
       module.effects.reverb.mix = std::clamp(mix, 0.0f, 1.0f);
-      expect(actual.setModuleReverb(moduleIndex, true, 3, mix, module.effects.reverb.tail), "clamp finite out-of-range mix");
+      expect(actual.setModuleReverb(moduleIndex, true, module.effects.reverb.impulse, mix, module.effects.reverb.tail), "clamp finite out-of-range mix");
       expect(reference.setModuleEffects(moduleIndex, module.effects), "reference uses clamped mix");
       compare();
     }
@@ -2422,7 +2475,7 @@ void testNativeReverbEditsPreserveOtherEffects() {
       *value = std::numeric_limits<float>::quiet_NaN();
       expect(!actual.setModuleDelay(moduleIndex, invalid), "reject each non-finite Delay parameter");
     }
-    expect(!actual.setModuleDelay(8, {}), "reject invalid Delay module");
+    expect(!actual.setModuleDelay(hook_keys::kModuleCount, {}), "reject invalid Delay module");
     for (int block = 0; block < 20; ++block) compare();
     expect(energy > 1.0, "reverb comparison contains sounding audio");
   }
@@ -2811,7 +2864,7 @@ void testReverbMixMovesWithoutBoundaryJump() {
 }
 
 void testReverbDecayShapesTheRealImpulse() {
-  for (std::uint8_t impulse = 0; impulse < 4; ++impulse) {
+  for (std::uint8_t impulse = 0; impulse < hook_keys::ReverbConfig::kImpulseCount; ++impulse) {
     const auto render = [impulse](float tail) {
       hook_keys::ModuleEffects effects;
       effects.prepare(48000);
@@ -2839,6 +2892,70 @@ void testReverbDecayShapesTheRealImpulse() {
     expect(fullEnd > 4096 && shortEnd < fullEnd * 0.3 + 2048, "Decay shortens every IR, not only its wet volume");
     expect(full == render(1), "100 percent Decay returns the unchanged original response");
   }
+}
+
+// Mod do Shimmer: 0 devolve o IR intacto, o knob só ondula o sinal do reverb
+// do Shimmer e os outros ambientes não mudam.
+void testShimmerModulation() {
+  constexpr double rate = 48000;
+  const auto render = [&](std::uint8_t impulse, float mod, float mix, bool turn = false) {
+    hook_keys::ModuleEffects effects;
+    effects.prepare(rate);
+    hook_keys::ModuleEffectsConfig config;
+    config.reverb.enabled = true;
+    config.reverb.mix = mix;
+    config.reverb.impulse = impulse;
+    config.reverb.mod = turn ? 0 : mod;
+    effects.prepareFor(config);
+    effects.setConfig(config, 120);
+    effects.reset();
+    std::vector<float> left(static_cast<std::size_t>(rate) * 6), right(left.size());
+    for (std::size_t i = 0; i < left.size(); ++i) {
+      left[i] = right[i] = 0.1f * static_cast<float>(std::sin(2 * 3.14159265358979 * 440 * static_cast<double>(i) / rate));
+    }
+    for (std::size_t at = 0; at < left.size(); at += 128) {
+      if (turn && at % 12288 == 0) {
+        config.reverb.mod = at / 12288 % 2 == 0 ? mod : 0;
+        effects.setConfig(config, 120);
+      }
+      effects.process(left.data() + at, right.data() + at, 128);
+    }
+    return std::make_pair(left, right);
+  };
+  const auto shimmer = hook_keys::ReverbConfig::kShimmerImpulse;
+  expect(render(0, 0, 1) == render(0, 1, 1), "Mod belongs to the Shimmer, not to the other spaces");
+  const auto still = render(shimmer, 0, 1), moving = render(shimmer, 1, 1);
+  const auto level = [](const std::vector<float>& values) {
+    double sum = 0;
+    for (std::size_t i = values.size() / 2; i < values.size(); ++i) sum += double(values[i]) * values[i];
+    return std::sqrt(sum / (values.size() / 2));
+  };
+  double difference = 0, stepStill = 0, stepMoving = 0, stepTurning = 0;
+  const auto turning = render(shimmer, 1, 1, true);
+  for (std::size_t i = still.first.size() / 2; i < still.first.size(); ++i) {
+    difference = std::max(difference, double(std::abs(still.first[i] - moving.first[i])));
+    stepStill = std::max(stepStill, double(std::abs(still.first[i] - still.first[i - 1])));
+    stepMoving = std::max(stepMoving, double(std::abs(moving.first[i] - moving.first[i - 1])));
+    stepTurning = std::max(stepTurning, double(std::abs(turning.first[i] - turning.first[i - 1])));
+    expect(std::isfinite(moving.first[i]) && std::isfinite(turning.second[i]), "Mod output stays finite");
+  }
+  const auto loudness = level(moving.first) / level(still.first);
+  std::cout << "Shimmer Mod: level " << loudness << " step " << stepMoving / stepStill << " turning " << stepTurning / stepStill << "\n";
+  expect(difference > level(still.first) * 0.2, "Mod changes the Shimmer audibly");
+  expect(loudness > 0.7 && loudness < 1.4, "Mod keeps the Shimmer level");
+  expect(stepMoving < stepStill * 1.6 && stepTurning < stepStill * 1.6, "Mod and its knob move without clicks");
+  const auto width = [&](const std::pair<std::vector<float>, std::vector<float>>& sound) {
+    double sum = 0;
+    for (std::size_t i = sound.first.size() / 2; i < sound.first.size(); ++i) sum += std::pow(double(sound.first[i]) - sound.second[i], 2);
+    return std::sqrt(sum);
+  };
+  expect(width(moving) > 0, "the two sides of the Mod move apart");
+  expect(render(shimmer, 1, 0).first == render(shimmer, 0, 0).first, "Mod never touches the dry sound");
+
+  hook_keys::NativeEngineRuntime runtime(48000, 128);
+  expect(runtime.setModuleReverb(0, true, shimmer, 0.5f, 1, 20, 0.6f), "runtime takes the Shimmer Mod");
+  expect(runtime.setModuleReverb(0, true, shimmer, 0.5f, 1, 20), "older calls keep the Mod");
+  expect(runtime.setModuleReverb(0, true, shimmer, 0.5f, 1, 20, 9), "Mod above the range is clamped");
 }
 
 void testReverbDecayPublicationDuringAudio() {
@@ -3385,7 +3502,7 @@ void testVelocityCurveFreePoints() {
 // Pedal Noise: pisar e soltar fazem um ruído curto, bem abaixo das notas, e
 // depois o gerador volta a ficar parado.
 void testPedalNoiseIsShortAndQuiet() {
-  // Gravações reais: o press ao pisar e o release ao soltar; volume em dB, padrão -22.
+  // Gravações reais: o press ao pisar e o release ao soltar; volume em dB, padrão -20.
   const auto render = [](float db, bool down, std::size_t frames) {
     hook_keys::PedalNoise noise;
     noise.prepare(48000.0);
@@ -3410,7 +3527,7 @@ void testPedalNoiseIsShortAndQuiet() {
   expect(peak(release) > 0.02f && peak(release) < 0.3f && !releaseActive, "releasing the pedal plays its short recording");
   expect(peak(press) > 0.02f && peak(press) < 0.3f && !pressActive, "pressing the pedal plays its recording and ends by itself");
   expect(!std::equal(release.begin(), release.end(), press.begin()), "pressing and releasing the pedal play different recordings");
-  expect(hook_keys::ModuleConfig{}.pedalNoiseDb == -22.0f, "the pedal noise volume starts at -22 dB");
+  expect(hook_keys::ModuleConfig{}.pedalNoiseDb == -20.0f, "the pedal noise volume starts at -20 dB");
   const float quieter = peak(render(-22.0f, true, 48000 * 3).first) / peak(press);
   expect(std::abs(quieter - std::pow(10.0f, -22.0f / 20.0f)) < 0.01f, "-22 dB lowers the pedal noise by 22 dB");
   expect(std::abs(peak(render(6.0f, false, 48000).first) / peak(release) - 1.995f) < 0.05f, "the pedal volume follows the dB setting");
@@ -3424,6 +3541,164 @@ void testPedalNoiseIsShortAndQuiet() {
   noise.trigger(false);
   noise.renderAdd(l.data() + 4800, r.data() + 4800, 48000);
   expect(!noise.active(), "a new pedal movement fades the previous noise and both end by themselves");
+}
+
+// Release Noise: cada tecla solta toca o barulho do abafador no volume do
+// amplificador da nota e no volume do módulo; acordes somam cópias.
+void testReleaseNoisePlaysPerNoteOff() {
+  const auto peak = [](const std::vector<float>& values) {
+    float result = 0.0f;
+    for (float value : values) result = std::max(result, std::abs(value));
+    return result;
+  };
+  const auto render = [](float db, std::vector<float> amps, std::size_t frames) {
+    hook_keys::ReleaseNoise noise;
+    noise.prepare(48000.0);
+    noise.setGainDb(db);
+    for (float amp : amps) noise.trigger(amp);
+    std::vector<float> left(frames, 0.0f), right(frames, 0.0f);
+    noise.renderAdd(left.data(), right.data(), frames);
+    return std::make_pair(left, noise.active());
+  };
+  hook_keys::ReleaseNoise idle;
+  idle.prepare(48000.0);
+  std::vector<float> l(4800, 0.0f), r(4800, 0.0f);
+  idle.renderAdd(l.data(), r.data(), l.size());
+  expect(std::all_of(l.begin(), l.end(), [](float v) { return v == 0.0f; }) && !idle.active(), "release noise is silent until a key is released");
+  const auto [full, fullActive] = render(0.0f, {1.0f}, 48000 * 3);
+  expect(peak(full) > 0.1f && peak(full) < 0.5f && !fullActive, "a note off plays the release recording and it ends by itself");
+  expect(hook_keys::ModuleConfig{}.releaseNoiseDb == -20.0f && !hook_keys::ModuleConfig{}.releaseNoise, "release noise starts off at -20 dB");
+  expect(std::abs(peak(render(-22.0f, {1.0f}, 48000 * 3).first) / peak(full) - std::pow(10.0f, -22.0f / 20.0f)) < 0.01f,
+      "the release noise volume follows the dB setting");
+  expect(std::abs(peak(render(0.0f, {0.25f}, 48000 * 3).first) / peak(full) - 0.25f) < 0.01f,
+      "a softer note gives a softer release noise (the timbre amplifier gain)");
+  expect(peak(render(0.0f, {0.0f}, 48000).first) == 0.0f && peak(render(-60.0f, {1.0f}, 48000).first) == 0.0f,
+      "no amplifier gain or -60 dB keep the release noise silent");
+  expect(std::abs(peak(render(0.0f, {1.0f, 1.0f, 1.0f}, 48000 * 3).first) / peak(full) - std::sqrt(3.0f)) < 0.03f,
+      "keys released together add their power, not three aligned copies");
+  // Sem estalo: a gravação crua começa em 0,19; a subida parte do silêncio.
+  expect(std::abs(full[0]) < 0.0001f && std::abs(full[24]) < 0.02f, "release noise starts from silence");
+  // Todas as cópias ocupadas: a reaproveitada não salta.
+  hook_keys::ReleaseNoise busy;
+  busy.prepare(48000.0);
+  std::vector<float> busyLeft(240, 0.0f), busyRight(240, 0.0f);
+  float last = 0.0f, jump = 0.0f, natural = 0.0f;
+  for (int key = 0; key < 60; ++key) {
+    busy.trigger(1.0f);
+    std::fill(busyLeft.begin(), busyLeft.end(), 0.0f);
+    std::fill(busyRight.begin(), busyRight.end(), 0.0f);
+    busy.renderAdd(busyLeft.data(), busyRight.data(), busyLeft.size());
+    jump = std::max(jump, std::abs(busyLeft[0] - last));
+    for (std::size_t i = 1; i < busyLeft.size(); ++i) natural = std::max(natural, std::abs(busyLeft[i] - busyLeft[i - 1]));
+    last = busyLeft.back();
+  }
+  expect(jump <= natural * 1.5f, "reusing a busy release noise voice does not click");
+  const auto [many, manyActive] = render(0.0f, std::vector<float>(40, 0.1f), 48000 * 3);
+  expect(peak(many) <= peak(full) * 16 * 0.1f + 0.01f && !manyActive, "many released keys reuse a bounded set of voices");
+}
+
+// Módulo mudo: só os ruídos do pedal e da tecla aparecem na saída.
+class SilentSynth final : public hook_keys::ModuleSynth {
+public:
+  void noteOn(std::uint8_t, std::uint8_t) noexcept override {}
+  void noteOff(std::uint8_t) noexcept override {}
+  void controlChange(std::uint8_t, std::uint8_t) noexcept override {}
+  void pitchBend(std::uint16_t) noexcept override {}
+  void allNotesOff() noexcept override {}
+  void renderAdd(float*, float*, std::size_t, float) noexcept override {}
+};
+
+void testReleaseNoiseNeedsTheSustainPedalUp() {
+  SilentSynth synth;
+  hook_keys::HookKeysEngine::SynthModules modules{};
+  modules[0] = &synth;
+  hook_keys::HookKeysEngine engine(modules);
+  hook_keys::ModuleConfig config;
+  config.midiInputSlot = hook_keys::kAllMidiInputs;
+  config.releaseNoise = true;
+  config.releaseNoiseDb = 0.0f;
+  expect(engine.setModuleConfig(0, config), "enable Release Noise");
+  const auto peak = [&](int blocks) {
+    std::vector<float> left(256), right(256);
+    float result = 0.0f;
+    for (int block = 0; block < blocks; ++block) {
+      engine.render(left.data(), right.data(), left.size());
+      for (float value : left) result = std::max(result, std::abs(value));
+    }
+    return result;
+  };
+  const auto send = [&](std::uint8_t status, std::uint8_t a, std::uint8_t b) { expect(engine.enqueueMidi({status, a, b, 0, 0}), "queue MIDI"); };
+  send(0x90, 60, 100);
+  expect(peak(20) == 0.0f, "a note on makes no release noise");
+  send(0x80, 60, 0);
+  expect(peak(400) > 0.05f, "a note off with the pedal up plays the release noise");
+  send(0xb0, 64, 127);
+  send(0x90, 60, 100);
+  send(0x80, 60, 0);
+  expect(peak(100) == 0.0f, "a note off with the pedal down stays silent");
+  send(0xb0, 64, 0);
+  expect(peak(100) == 0.0f, "lifting the pedal is not a key release");
+  send(0x90, 60, 100);
+  send(0x80, 60, 0);
+  expect(peak(4) > 0.02f, "the release noise returns with the pedal up");
+  config.releaseNoise = false;
+  expect(engine.setModuleConfig(0, config), "disable Release Noise");
+  (void)peak(20);
+  expect(peak(100) == 0.0f, "turning Release Noise off silences what was still ringing");
+}
+
+void testPedalNoiseStopsWhenDisabled() {
+  hook_keys::NativeEngineRuntime runtime(48000.0, 128);
+  hook_keys::ModuleConfig on;
+  on.midiInputSlot = hook_keys::kAllMidiInputs;
+  on.pedalNoise = true;
+  on.pedalNoiseDb = 0.0f;
+  auto off = on;
+  off.pedalNoise = false;
+  std::vector<float> output(256);
+  const auto peak = [&](double seconds) {
+    float result = 0.0f;
+    for (int block = 0; block < static_cast<int>(seconds * 48000.0 / 128.0); ++block) {
+      runtime.renderInterleaved(output.data(), 128, 2);
+      for (float value : output) result = std::max(result, std::abs(value));
+    }
+    return result;
+  };
+  const auto pedal = [&](bool down) { expect(runtime.sendMidi(0, 0xb0, 64, down ? 127 : 0, 0), "queue pedal"); };
+  expect(runtime.setModulePerformance(0, on) && runtime.setModuleEnabledMask(1), "enable Pedal Noise");
+  (void)peak(0.1);
+  pedal(true);
+  expect(peak(0.5) > 0.01f, "Pedal Noise plays while it is on");
+  expect(runtime.setModulePerformance(0, off), "disable Pedal Noise");
+  (void)peak(0.1);
+  expect(peak(1.0) < 0.00001f, "turning Pedal Noise off silences the recording that was playing");
+  pedal(false); pedal(true);
+  expect(peak(1.0) < 0.00001f, "a disabled Pedal Noise ignores the pedal");
+  pedal(false);
+  (void)peak(0.1);
+
+  // O preset com Pedal Noise ligado sai e entra um com ele desligado. A camada
+  // antiga segue recebendo o pedal para soltar as notas, mas sem ruído.
+  expect(runtime.setModulePerformance(0, on), "Pedal Noise is on in the first preset");
+  (void)peak(0.1);
+  expect(runtime.beginPresetTransition(true), "prepare the next preset");
+  expect(runtime.setModulePerformance(0, off) && runtime.commitPresetTransition(), "the next preset has Pedal Noise off");
+  (void)peak(0.2);
+  for (int press = 0; press < 4; ++press) {
+    pedal(true);
+    expect(peak(0.4) < 0.00001f, "the previous preset does not play its Pedal Noise");
+    pedal(false);
+    expect(peak(0.4) < 0.00001f, "the previous preset does not play its Pedal Noise on release");
+  }
+
+  // Trocar de preset com o pedal pisado não é uma pisada nova.
+  pedal(true);
+  (void)peak(0.2);
+  expect(runtime.beginPresetTransition(true), "prepare a preset with Pedal Noise");
+  expect(runtime.setModulePerformance(0, on) && runtime.commitPresetTransition(), "switch with the pedal held");
+  expect(peak(0.5) < 0.00001f, "a preset change with the pedal held makes no pedal noise");
+  pedal(false);
+  expect(peak(0.3) > 0.005f, "the current preset plays its own Pedal Noise");
 }
 
 void testBypassedModuleEffectsAreBitTransparent() {
@@ -4796,7 +5071,7 @@ void testGlidePortamentoAndVelocityGate() {
   hook_keys::NativeEngineRuntime runtime(48000, 128);
   expect(runtime.setGlideBehavior(7, portamento), "runtime configures Synth Glide");
   expect(runtime.setGlideBehavior(0, gate), "runtime configures SF2 module Glide");
-  expect(!runtime.setGlideBehavior(8, gate), "runtime rejects an unknown module");
+  expect(!runtime.setGlideBehavior(hook_keys::kModuleCount, gate), "runtime rejects an unknown module");
 
   // SF2: a velocity gate that closes Glide renders exactly like Glide off.
   const auto renderSf2 = [](float glideMs, hook_keys::GlideBehavior behavior, std::uint8_t velocity) {
@@ -5540,12 +5815,15 @@ void testNativePerformanceAndTonePreserveEffects() {
   expect(energy > 1, "tone comparison renders sounding audio");
   expect(!actual->setModuleTone(6, module.effects.cutoff, 0), "B3 rejects generic cutoff");
   expect(!actual->setModuleTone(7, {}, std::nanf("")), "tone rejects nonfinite gain");
-  expect(!actual->setModulePerformance(8, module), "performance rejects invalid module");
+  expect(!actual->setModulePerformance(hook_keys::kModuleCount, module), "performance rejects invalid module");
 }
 
 int main() {
   testVelocityCurveFreePoints();
   testPedalNoiseIsShortAndQuiet();
+  testReleaseNoisePlaysPerNoteOff();
+  testReleaseNoiseNeedsTheSustainPedalUp();
+  testPedalNoiseStopsWhenDisabled();
   testEffectDeclickKeepsTrebleClean();
   testOrganRotaryStaysLinearWhenHot();
   testCatSynthOscillatorSwitchAndAutoGlide();
@@ -5588,6 +5866,8 @@ int main() {
   testOutputBoost();
   testUnityGainAnalysisAndSmoothing();
   testGlobalTranspose();
+  testModuleTransposeAndTuning();
+  testModuleLowCut();
   testModuleDualMonoOutputRouting();
   testPerModuleOutputLimiter();
   testSampleModuleOutputTrim();
@@ -5659,6 +5939,7 @@ int main() {
   testReverbMixMovesWithoutBoundaryJump();
   testReverbImpulseSelection();
   testReverbDecayShapesTheRealImpulse();
+  testShimmerModulation();
   testReverbDecayPublicationDuringAudio();
   testRejectedReverbDecayRestoresCache();
   testTwoStageConvolverMatchesDirectConvolution();

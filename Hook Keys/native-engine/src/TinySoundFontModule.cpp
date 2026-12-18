@@ -211,6 +211,7 @@ void TinySoundFontModule::beginBlock() noexcept {
       tsf_set_no_velocity_sensitivity(active_, noVelocitySensitivity_ ? 1 : 0);
       tsf_set_velocity_depth(active_, velocityDepth_);
       tsf_set_amp_velocity_curve(active_, ampCurve_.data(), ampInputs_.data());
+      tsf_channel_set_tuning(active_, kChannel, tuning_);
     }
   }
 
@@ -368,6 +369,11 @@ void TinySoundFontModule::controlChange(std::uint8_t controller, std::uint8_t va
     if (appliedModulationMode_ != 0) value = 0;
   }
   if (active_ != nullptr) tsf_channel_midi_control(active_, kChannel, controller, value);
+}
+
+void TinySoundFontModule::setTuning(float semitones) noexcept {
+  tuning_ = std::isfinite(semitones) ? std::clamp(semitones, -12.0f, 12.0f) : 0.0f;
+  if (active_ != nullptr) tsf_channel_set_tuning(active_, kChannel, tuning_);
 }
 
 void TinySoundFontModule::pitchBend(std::uint16_t value) noexcept {

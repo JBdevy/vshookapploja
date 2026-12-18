@@ -180,6 +180,12 @@ public:
         const float cutoffTarget = std::log2(std::max(20.f, patch_[cutoff]));
         if (!(cutoffLog2_ > 0.f)) cutoffLog2_ = cutoffTarget;
         const float cutoffGlide = 1.f - std::exp(-1.f / (rate * .006f));
+        std::array<bool, 3> audible{};
+        std::array<unsigned, 3> shapes{};
+        for (unsigned i = 0; i < 3; ++i) {
+            audible[i] = !(options_ & (oscillatorOff << i)) && patch_[i * 4 + 1] > 0.f;
+            shapes[i] = unsigned(patch_[i * 4]);
+        }
         std::array<Voice*, voiceCapacity> sounding;
         unsigned count = 0;
         for (auto& voice : voices_) if (voice.active) sounding[count++] = &voice;
@@ -209,19 +215,30 @@ public:
                     ++voice.scoopAge;
                 }
                 float raw = 0;
+                const float pitch = voice.hz * scoop * vibrato / rate;
                 for (unsigned i = 0; i < 3; ++i) {
-                    const auto step = std::min(.49f, voice.hz * scoop * vibrato * ratios_[i] / rate);
-                    if (!(options_ & (oscillatorOff << i)))
-                        raw += patch_[i * 4 + 1] * wave(voice.phase[i], step, unsigned(patch_[i * 4]));
+                    const auto step = std::min(.49f, pitch * ratios_[i]);
+                    // A silent oscillator only keeps its phase moving (no click when it returns).
+                    if (audible[i]) raw += patch_[i * 4 + 1] * wave(voice.phase[i], step, shapes[i]);
                     voice.phase[i] = advance(voice.phase[i], step);
                 }
-                noiseSeed_ ^= noiseSeed_ << 13; noiseSeed_ ^= noiseSeed_ >> 17; noiseSeed_ ^= noiseSeed_ << 5;
-                raw += (float(noiseSeed_ >> 8) / 8388608.f - 1.f) * patch_[noise];
+                if (patch_[noise] > 0.f) {
+                    noiseSeed_ ^= noiseSeed_ << 13; noiseSeed_ ^= noiseSeed_ >> 17; noiseSeed_ ^= noiseSeed_ << 5;
+                    raw += (float(noiseSeed_ >> 8) / 8388608.f - 1.f) * patch_[noise];
+                }
                 raw = oscillatorGain * shape(raw / levelSum, driveAmount);
-                const float hz = std::clamp(std::exp2(cutoffLog2_ + 4.f * env * patch_[envelopeAmount] + 2.f * lfo * patch_[lfoFilter]), 20.f, rate * .41f);
-                const float angle = 3.14159265f * hz / rate;
-                const float g = std::tan(angle);
-                const float h = 1.f / (1.f + g * (g + damping));
+                // The cutoff moves smoothly (envelope, LFO, knob glide): its coefficients are
+                // refreshed every 4 samples (0.08 ms) instead of every sample. exp2 and tan
+                // were the most expensive part of each voice.
+                if (voice.coefficientCountdown == 0) {
+                    const float hz = std::clamp(std::exp2(cutoffLog2_ + 4.f * env * patch_[envelopeAmount] + 2.f * lfo * patch_[lfoFilter]), 20.f, rate * .41f);
+                    const float g = std::tan(3.14159265f * hz / rate);
+                    voice.filterG = g;
+                    voice.filterH = 1.f / (1.f + g * (g + damping));
+                    voice.coefficientCountdown = coefficientInterval;
+                }
+                --voice.coefficientCountdown;
+                const float g = voice.filterG, h = voice.filterH;
                 const float band = h * (voice.integrator1 + g * (raw - voice.integrator2));
                 const float low = voice.integrator2 + g * band;
                 voice.integrator1 = 2 * band - voice.integrator1;
@@ -276,7 +293,10 @@ private:
         unsigned scoopAge = 0, scoopHold = 0, scoopRise = 0; // curva do Glide Auto, em frames
         std::array<float,3> phase{};
         Envelope amp, filter;
+        float filterG = 0, filterH = 0;
+        unsigned coefficientCountdown = 0; // 0: compute before the next sample
     };
+    static constexpr unsigned coefficientInterval = 4;
     static constexpr unsigned screenChannel = 32;
     struct MonoKey { unsigned channel = 0, key = 0, velocity = 0; std::uint64_t order = 0; };
     double rate_;

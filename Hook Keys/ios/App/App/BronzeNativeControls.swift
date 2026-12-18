@@ -90,12 +90,17 @@ extension EnvironmentValues {
 }
 
 enum BronzeTheme {
-    static let buttonCornerRadius: CGFloat = 7
+    /// Visual novo (grafite + cartões). Para voltar ao visual clássico, troque
+    /// `modernDefault` para false (ou grave `bronze.visual.classic` = true).
+    static let modernDefault = true
+    static let modern = modernDefault && !UserDefaults.standard.bool(forKey: "bronze.visual.classic")
+    static let buttonCornerRadius: CGFloat = modern ? 9 : 7
     static let buttonShape = RoundedRectangle(cornerRadius: buttonCornerRadius, style: .continuous)
-    static let surface = Color(bronzeHex: 0x0F0F0F)
-    static let configurationField = Color(bronzeHex: 0x494949).opacity(0.76)
-    static let playerPanel = Color(bronzeHex: 0x171717)
-    static let musicBackground = Color(bronzeHex: 0x380d1b)
+    static let surface = Color(bronzeHex: modern ? 0x0A0C11 : 0x0F0F0F)
+    static let configurationField = Color(bronzeHex: modern ? 0x2B3142 : 0x494949).opacity(0.76)
+    static let playerPanel = Color(bronzeHex: modern ? 0x131722 : 0x171717)
+    static let panelBorder = Color(bronzeHex: 0x262C3B)
+    static let musicBackground = Color(bronzeHex: modern ? 0x2A1430 : 0x380d1b)
 }
 
 /// Fills the screen behind safe areas and rounded device corners without a frame.

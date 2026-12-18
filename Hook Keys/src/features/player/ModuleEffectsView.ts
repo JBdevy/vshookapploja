@@ -32,9 +32,10 @@ export interface ModuleReverbSettings {
   enabled: boolean;
   decay: number;
   dampen: number;
-  // Valores legados preservados para importar presets anteriores. O motor de
-  // convolução usa apenas o IR selecionado e o Mix.
+  // Ondulação do Shimmer (0 a 100); os outros ambientes ignoram.
   mod: number;
+  // Valores legados preservados para importar presets anteriores. O motor de
+  // convolução usa o IR selecionado, o Mix, o Decay e o Mod.
   size: number;
   mix: number;
 }
@@ -231,12 +232,13 @@ export const REVERB_SPACES = {
   room2: { label: 'Room 2', impulse: 1 },
   hall1: { label: 'Hall 1', impulse: 2 },
   hall2: { label: 'Hall 2', impulse: 3 },
+  shimmer: { label: 'Shimmer', impulse: 4 },
 } as const;
 
 export type ReverbSpace = keyof typeof REVERB_SPACES;
 
 export function isReverbSpace(value: string | undefined): value is ReverbSpace {
-  return value === 'room1' || value === 'room2' || value === 'hall1' || value === 'hall2';
+  return value !== undefined && Object.prototype.hasOwnProperty.call(REVERB_SPACES, value);
 }
 
 export function readReverbSpace(value: unknown): ReverbSpace {
@@ -271,9 +273,11 @@ export function createModuleReverbMarkup(settings: Readonly<Record<string, unkno
   const space = readReverbSpace(settings.reverbSpace);
   const mix = readReverbSpaceMix(settings, space);
   const decay = readReverbSpaceDecay(settings, space);
+  const mod = readModuleReverbSettings(settings.reverb).mod;
   const controls: EffectControlDefinition[] = [
     ...(mobilePlayer ? [] : [control('decay', 'Decay', 10, 100, 1, decay, `${Math.round(decay)}%`)]),
     control('mix', 'Mix', 0, 100, 1, mix, `${Math.round(mix)}%`),
+    ...(space === 'shimmer' ? [control('mod', 'Mod', 0, 100, 1, mod, `${Math.round(mod)}%`)] : []),
   ];
   return `
     <div class="module-reverb-page">
@@ -286,7 +290,7 @@ export function createModuleReverbMarkup(settings: Readonly<Record<string, unkno
       </div>
       <section class="module-effect-editor module-reverb-editor" data-module-effect-editor="reverb">
         <span class="module-reverb-convolution-badge">Convolution</span>
-        <div class="module-effect-controls module-effect-controls--reverb">
+        <div class="module-effect-controls module-effect-controls--reverb${controls.length > 2 ? ' has-three' : ''}">
           ${controls.map((item) => createEffectKnob('reverb', item)).join('')}
         </div>
       </section>

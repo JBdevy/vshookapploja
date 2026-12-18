@@ -14,7 +14,7 @@ export const DEFAULT_VELOCITY_CURVE: VelocityCurveSettings = {
   fixedValue: 100,
 };
 
-const VELOCITY_CURVES: Record<Exclude<VelocityCurveMode, 'user'>, VelocityCurveSettings['points']> = {
+export const VELOCITY_CURVES: Record<Exclude<VelocityCurveMode, 'user'>, VelocityCurveSettings['points']> = {
   soft: [0, 16, 44, 84, 127],
   middle: [0, 32, 64, 96, 127],
   hard: [0, 52, 84, 108, 127],

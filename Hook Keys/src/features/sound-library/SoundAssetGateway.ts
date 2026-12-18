@@ -40,8 +40,9 @@ export class HttpSoundAssetGateway implements SoundAssetGateway {
   ): Promise<SoundDownloadResponse> {
     const url = downloadUrl(sound.sf2ObjectKey);
     const response = await fetch(url, { method: 'GET', signal, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
-    if (!response.ok) throw new Error(`sound_download_failed:${response.status}`);
-    const rawSize = Number(response.headers.get('content-length'));
+    if (response.status !== 200) throw new Error(`sound_download_failed:${response.status}`);
+    const encoding = response.headers.get('content-encoding');
+    const rawSize = !encoding || encoding === 'identity' ? Number(response.headers.get('content-length')) : 0;
     return {
       body: response.body,
       byteSize: Number.isSafeInteger(rawSize) && rawSize > 0 ? rawSize : null,

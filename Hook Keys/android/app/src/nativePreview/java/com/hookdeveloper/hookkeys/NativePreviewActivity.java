@@ -62,6 +62,7 @@ public final class NativePreviewActivity extends Activity implements BronzeDeck.
         editor.setVisibility(View.GONE);
         library = new BronzeLibrary(this, files);
         deck.pedalNoiseSounds = library::pedalNoise;
+        deck.releaseNoiseSounds = library::releaseNoise;
         library.addListener(new BronzeLibrary.Listener() {
             @Override public void libraryChanged() { deck.resendPedalNoise(); }
             @Override public void libraryProgress() {}

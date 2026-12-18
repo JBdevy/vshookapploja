@@ -131,7 +131,24 @@ enum BronzeBankFaderMode: String, Codable, CaseIterable {
 
 struct BronzeBankFaders: Codable, Equatable, Sendable {
     var mode: BronzeBankFaderMode = .standard
-    var volumes = Array(repeating: 1.0, count: 8)
+    var volumes = Array(repeating: 1.0, count: BronzePlayerLayout.moduleCount)
+
+    init(mode: BronzeBankFaderMode = .standard, volumes: [Double] = Array(repeating: 1.0, count: BronzePlayerLayout.moduleCount)) {
+        self.mode = mode; self.volumes = Self.filled(volumes)
+    }
+
+    // Bancos salvos com 8 faders ganham as posições dos módulos novos em 0 dB.
+    static func filled(_ volumes: [Double]) -> [Double] {
+        volumes.count < BronzePlayerLayout.moduleCount
+            ? volumes + Array(repeating: 1.0, count: BronzePlayerLayout.moduleCount - volumes.count) : volumes
+    }
+
+    // Volumes salvos quando o fader ia até +6 dB abrem em 0 dB.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        mode = try values.decode(BronzeBankFaderMode.self, forKey: .mode)
+        volumes = Self.filled(try values.decode([Double].self, forKey: .volumes).map { min(BronzeModuleGain.maximumValue, $0) })
+    }
 
     func playbackModules(_ modules: [BronzeModuleSnapshot]) -> [BronzeModuleSnapshot] {
         guard mode.sharesVolumes, volumes.count == modules.count else { return modules }
@@ -234,7 +251,7 @@ struct BronzeUserWorkspace: Codable, Equatable, Sendable {
 
     func validate() throws {
         for (bank, faders) in bankFaders ?? [:] {
-            guard (0..<6).contains(bank), faders.volumes.count == 8,
+            guard (0..<6).contains(bank), faders.volumes.count == BronzePlayerLayout.moduleCount,
                   faders.volumes.allSatisfy({ $0.isFinite && (0...BronzeModuleGain.maximumValue).contains($0) }) else { throw BronzeSessionError.invalid }
         }
         if let presetBankNames {
@@ -342,9 +359,18 @@ struct BronzeCCMapping: Codable, Equatable, Sendable {
     var minimum = 0.0
     var maximum = 1.0
     var inverted = false
+    /// Learned from a Program Change (presets and banks): `controller` then holds the program number.
+    var program: Bool? = nil
     func matches(device inputDevice: String, channel inputChannel: Int, controller inputCC: Int) -> Bool {
-        controller == inputCC && (channel == 0 || channel == inputChannel) && (device.isEmpty || device == inputDevice)
+        program != true && controller == inputCC && (channel == 0 || channel == inputChannel) && (device.isEmpty || device == inputDevice)
     }
+    func matchesProgram(device inputDevice: String, channel inputChannel: Int, program inputProgram: Int) -> Bool {
+        program == true && controller == inputProgram && (channel == 0 || channel == inputChannel) && (device.isEmpty || device == inputDevice)
+    }
+    /// "CC 21" or "PC 5" (Program Change numbers are shown from 1, like the keyboards).
+    var label: String { program == true ? "PC \(controller + 1)" : "CC \(controller)" }
+    /// Targets that may be learned from a Program Change.
+    static func acceptsProgram(_ target: String) -> Bool { target.hasPrefix("preset-slot:") || target.hasPrefix("bank:") }
     func normalized(_ value: Int) -> Double {
         let n = Double(min(127, max(0, value))) / 127
         return minimum + (inverted ? 1 - n : n) * (maximum - minimum)
@@ -451,7 +477,7 @@ struct BronzeMIDITarget: Identifiable, Equatable {
             Self(id: "tap", name: "Tap Tempo"), Self(id: "click", name: "Metrônomo ON/OFF"), Self(id: "transport", name: "Play / Stop"),
             Self(id: "padLow", name: "Pads · Low", continuous: true), Self(id: "padHigh", name: "Pads · High", continuous: true)]
         for bus in 0..<5 { result.append(Self(id: "output:\(bus)", name: "Volume · \(["Playlist", "Pads", "Effects", "Metrônomo", "Módulos"][bus])", continuous: true)) }
-        for module in mobile ? BronzePlayerLayout.moduleIDs : Array(0..<8) {
+        for module in mobile ? BronzePlayerLayout.moduleIDs : Array(0..<BronzePlayerLayout.moduleCount) {
             let prefix = "Módulo \(mobile ? BronzePlayerLayout.moduleNumber(module) : module + 1) · "
             for (key, title, continuous) in [("fader", "Volume", true), ("on", "ON/OFF", false), ("solo", "Solo", false)] {
                 result.append(Self(id: "\(key):\(module)", name: prefix + title, continuous: continuous))
@@ -475,6 +501,7 @@ struct BronzeMIDITarget: Identifiable, Equatable {
                 result.append(Self(id: "reverb:\(module):\(parameter)", name: prefix + "Reverb · \(parameter == 0 ? "Mix" : "Decay")", continuous: true))
             }
             result.append(Self(id: "reverb:\(module):2", name: prefix + "Reverb · Low Cut", continuous: true))
+            result.append(Self(id: "reverb:\(module):3", name: prefix + "Reverb · Mod (Shimmer)", continuous: true))
             for parameter in 0..<3 {
                 result.append(Self(id: "delay:\(module):\(parameter)", name: prefix + "Delay · \(["Tempo", "Feedback", "Mix"][parameter])", continuous: true))
             }
@@ -483,7 +510,7 @@ struct BronzeMIDITarget: Identifiable, Equatable {
                     result.append(Self(id: "fx:\(module):\(kind.rawValue):\(parameter)", name: prefix + kind.rawValue + " · " + spec.name, continuous: true))
                 }
             }
-            for parameter in BronzeToneParameter.allCases where module < 6 || parameter == .gain {
+            for parameter in BronzeToneParameter.allCases where BronzePlayerLayout.isSampleModule(module) || parameter == .gain {
                 result.append(Self(id: "tone:\(module):\(parameter.index)", name: prefix + "Filter · " + parameter.rawValue, continuous: true))
             }
             for effect in ["eqOn", "reverbOn", "delayOn", "chorusOn", "pulseOn"] + (module == 6 ? [] : ["compressorOn", "vibesOn", "arpOn"]) {

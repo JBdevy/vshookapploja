@@ -59,7 +59,7 @@ test('mobile and desktop share the same filtered library and reject selecting a 
   assert.match(player, /const categories = this\.soundCatalog\.categoriesForModule\(moduleNumber\);/);
   assert.match(player, /if \(this\.libraryUnlock\.unlocked\) return categories/);
   assert.match(player, /sounds: demo \? \[demo\] : \[\]/);
-  assert.match(player, /const categories = this\.soundCategoriesForModule\(moduleNumber\);\s*if \(category !== 'user' && category !== FAVORITES_CATEGORY && !categories\.some/);
+  assert.match(player, /const categories = this\.soundCategoriesForModule\(moduleNumber\);[\s\S]{0,120}findSoundLibraryFolder\(soundLibraryFolders\(categories\), category\);\s*if \(category !== 'user' && category !== FAVORITES_CATEGORY && !folder\) return;/);
 });
 
 test('successful validation persists only the local entitlement and does not call the backend again', async () => {
@@ -86,6 +86,41 @@ test('successful validation persists only the local entitlement and does not cal
   assert.equal(reopened.unlocked, true);
   await reopened.activate('', '');
   assert.equal(requests.length, 1);
+});
+
+test('the device key is checked online and a blocked library is locked again', async () => {
+  const storage = new Map();
+  const requests = [];
+  let status = { ok: true, active: true };
+  let offline = false;
+  class HttpClient {
+    async request(path, options) {
+      requests.push({ path, ...options });
+      if (path.endsWith('/activate')) return { ok: true, libraryUnlocked: true, accessToken: 'a'.repeat(64), monthlyUnlockLimit: 6 };
+      if (offline) throw new Error('offline');
+      return status;
+    }
+  }
+  const { LibraryUnlock, libraryTermsText } = load('../src/features/account/LibraryUnlock.ts', { '../../shared/api/HttpClient': { HttpClient } }, {
+    localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
+  });
+  const library = new LibraryUnlock();
+  assert.equal(await library.verify(), null, 'nothing to check before an unlock');
+  assert.equal(await library.activate('musician@example.test', '52998224725'), 6);
+  assert.equal(storage.get('bronze.libraryAccessToken'), 'a'.repeat(64));
+  assert.match(libraryTermsText(6), /no máximo 6 vezes por mês.*ReiVsOficial no Instagram/s);
+  assert.equal(await library.verify(), null);
+  assert.equal(JSON.stringify(requests.at(-1).body), JSON.stringify({ token: 'a'.repeat(64) }));
+  offline = true;
+  assert.equal(await library.verify(), null, 'offline keeps the unlock');
+  assert.equal(library.unlocked, true);
+  offline = false;
+  status = { ok: true, active: false, reason: 'blocked', message: 'Seu acesso à biblioteca foi bloqueado. Entre em contato com o suporte ReiVsOficial no Instagram.' };
+  assert.match(await library.verify(), /ReiVsOficial/);
+  assert.equal(library.unlocked, false);
+  assert.equal(storage.has('bronze.libraryUnlocked'), false);
+  assert.equal(storage.has('bronze.libraryAccessToken'), false);
+  assert.equal(new LibraryUnlock().unlocked, false, 'the lock survives reopening the app');
 });
 
 test('private R2 object keys and legacy URLs are both accepted by the catalog', () => {
@@ -179,4 +214,98 @@ test('a biblioteca instalada mostra todos os timbres desde a primeira abertura o
     const actual = bundledSoundCatalog.getCategory(id);
     assert.deepEqual(Array.from(actual.sounds, sound => sound.id).sort(), sounds.map(sound => sound.id).sort());
   }
+});
+
+test('a biblioteca Premium inclui os novos SF2 nos caminhos do R2', () => {
+  const data = JSON.parse(readFileSync(new URL('../assets/InstrumentCatalog.json', import.meta.url), 'utf8'));
+  const premium = new catalog.SoundCatalog(data).getCategory('category-20');
+  assert.equal(premium.sounds.length, 15);
+  for (const sound of premium.sounds) {
+    assert.equal(new Date(sound.publishedAt).toISOString(), sound.publishedAt);
+    assert.equal(decodeURIComponent(new URL(sound.sf2ObjectKey).pathname), `/20-Premium/${sound.section}/${sound.name}.sf2`);
+  }
+});
+
+test('a biblioteca tem as pastas Premium, Pro e Lite, com faixas e a cor de cada categoria', () => {
+  const data = JSON.parse(readFileSync(new URL('../assets/InstrumentCatalog.json', import.meta.url), 'utf8'));
+  const library = new catalog.SoundCatalog(data);
+  const view = load('../src/features/player/SoundSelectionView.ts');
+  const folders = view.soundLibraryFolders(library.categories);
+  assert.deepEqual(Array.from(folders, ({ name }) => name), ['Premium', 'Pro', 'Lite']);
+  const [premium, pro, lite] = folders;
+  const color = name => library.categories.find(entry => entry.name === name).color;
+  assert.deepEqual(Array.from(premium.sections, ({ name }) => name), ['Grand Pianos', 'Upright', 'Eletric', 'Keyboard', 'Especiales']);
+  assert.deepEqual(Array.from(premium.sections.slice(0, 4), entry => entry.color), ['Grand Piano', 'Upright', 'Eletric', 'Keyboard'].map(color));
+  const normal = library.categories.filter(entry => !['Premium', 'Lite'].includes(entry.name));
+  assert.deepEqual(Array.from(pro.sections, ({ name }) => name), Array.from(normal, ({ name }) => name));
+  for (const section of [...premium.sections, ...pro.sections]) assert(section.sounds.every(sound => sound.color === section.color));
+  assert.deepEqual(Array.from(lite.sections, ({ name }) => name), [null]);
+  const shown = folders.flatMap(folder => folder.sections.flatMap(section => section.sounds));
+  assert.equal(shown.length, library.sounds.length);
+  // O módulo guarda a categoria do catálogo; a biblioteca abre na pasta que a contém.
+  const markup = view.createSoundSelectionMarkup('category-03', library.categories);
+  assert.match(markup, /is-selected[^>]*data-sound-category="pro"/);
+  assert.equal(markup.match(/class="fixed-sound-band"/g).length, normal.length);
+  assert.doesNotMatch(view.createSoundCategoryContentMarkup(lite.id, library.categories), /fixed-sound-band/);
+
+  // Favorites usa as mesmas faixas; Premium e Pro da mesma categoria ficam juntos.
+  const pick = (folder, name) => folder.sections.find(section => section.name === name).sounds[0];
+  const favorites = [
+    { id: 'a', name: '001 - Meu SF2', sound: null },
+    { id: 'b', name: '002 - Rhodes', sound: pick(pro, 'Eletric') },
+    { id: 'c', name: '003 - Premium', sound: pick(premium, 'Grand Pianos') },
+    { id: 'd', name: '004 - Grand', sound: pick(pro, 'Grand Piano') },
+    { id: 'e', name: '005 - Especial', sound: pick(premium, 'Especiales') },
+  ];
+  const groups = view.favoriteSections(favorites, library.categories);
+  assert.deepEqual(Array.from(groups, group => [group.name, Array.from(group.favorites, ({ id }) => id).join('')].join(':')),
+    ['Grand Piano:cd', 'Eletric:b', 'Especiales:e', 'User:a']);
+  const favoritesMarkup = view.createSoundCategoryContentMarkup('favorites', library.categories, false, new Set(), null, new Set(), favorites);
+  assert.equal(favoritesMarkup.match(/class="fixed-sound-band"/g).length, 4);
+});
+
+test('baixar novamente aceita outro tamanho e conteúdo no mesmo caminho do R2', async () => {
+  const records = new Map();
+  const requests = [];
+  const progress = [];
+  const sound = {
+    id: 'premium',
+    sf2ObjectKey: 'https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Premium.sf2',
+    catalogVersion: 1,
+    byteSize: 16,
+    sha256: 'a'.repeat(64),
+  };
+  const { SoundLibraryEngine } = load('../src/features/sound-library/SoundLibraryEngine.ts', {
+    './SoundPreviewPlayer': { SoundPreviewPlayer: class {} },
+    '../../platform/native/HookKeysNative': { androidCatalogStorage: { isAvailable: () => false } },
+  }, { AbortController, Blob, DOMException });
+  const store = {
+    getFixed: async id => records.get(id),
+    installFixed: async record => records.set(record.soundId, record),
+    removeFixed: async id => records.delete(id),
+  };
+  let payloadBytes = 20;
+  const engine = new SoundLibraryEngine({ get: () => sound }, store, {
+    async openSoundfont(definition) {
+      requests.push(definition.sf2ObjectKey);
+      const file = Buffer.alloc(payloadBytes);
+      file.write('RIFF');
+      file.writeUInt32LE(Math.max(24, payloadBytes) - 8, 4);
+      file.write('sfbk', 8);
+      return { body: new Blob([file]).stream(), byteSize: payloadBytes === 24 ? payloadBytes : null, mimeType: 'application/octet-stream' };
+    },
+  });
+
+  await assert.rejects(engine.install(sound.id), /sound_download_incomplete/);
+  assert.equal(records.size, 0);
+  payloadBytes = 24;
+  const first = await engine.install(sound.id, event => progress.push(event));
+  assert.equal(first.byteSize, 24);
+  assert.equal(progress.at(-1).totalBytes, 24);
+
+  await engine.remove(sound.id);
+  payloadBytes = 32;
+  const second = await engine.install(sound.id);
+  assert.equal(second.byteSize, 32);
+  assert.deepEqual(requests, Array(3).fill(sound.sf2ObjectKey));
 });

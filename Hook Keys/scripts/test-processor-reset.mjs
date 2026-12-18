@@ -189,7 +189,7 @@ goToPage(leadModal, 'envelope');
 leadModal.querySelector('[data-reset-processor="envelope"]').click();
 leadModal.querySelector('[data-processor-reset-choice="confirm"]').click();
 assert.deepEqual(settingsOf(), lead, 'Reset recupera o padrão de Lead do timbre selecionado');
-assert.equal(module.settings.gainDb, 6);
+assert.equal(module.settings.gainDb, 0);
 assert.equal(module.volumeDb, -9);
 assert.equal(module.settings.outputRoute, 'mono:1');
 
@@ -198,7 +198,7 @@ assert.deepEqual(settingsOf(), piano, 'escolher GM em um módulo com Lead aplica
 module.settings.releaseMs = 420;
 player.confirmModuleReset(1);
 assert.deepEqual(settingsOf(), piano, 'Reset de GM recupera o mesmo padrão de Grand Piano');
-assert.equal(module.settings.gainDb, 6);
+assert.equal(module.settings.gainDb, 0);
 
 const expectDrumFactory = (name) => {
   const settings = module.settings;

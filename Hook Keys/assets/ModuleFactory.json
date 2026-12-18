@@ -273,7 +273,7 @@
           127
         ],
         "fixedValue": 100,
-        "mode": "user"
+        "mode": "middle"
       },
       "cutoffFilterType": "lowpass2",
       "modulationRateHz": 6.85,

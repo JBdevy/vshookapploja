@@ -492,7 +492,7 @@ public:
     config.gmDrumHiHatChoke = gmDrumHiHatChoke;
     config.drumZeroReleaseNoteMasks = {drumZeroReleaseMask0, drumZeroReleaseMask1,
                                       drumZeroReleaseMask2, drumZeroReleaseMask3};
-    config.gainLinear = volumeDb <= -90.0f ? 0.0f : std::pow(10.0f, volumeDb / 20.0f);
+    config.gainLinear = volumeDb <= -90.0f ? 0.0f : std::pow(10.0f, std::min(0.0f, volumeDb) / 20.0f);
     config.polyphony = static_cast<std::uint16_t>(std::clamp(polyphony, 1, 128));
     config.velocityCurve = {
         static_cast<std::uint8_t>(std::clamp(velocityCurve0, 0, 127)),
@@ -515,7 +515,7 @@ public:
     return activeRuntime_.load(std::memory_order_acquire);
   }
 
-  bool setModuleEnabledMask(std::uint8_t mask) noexcept {
+  bool setModuleEnabledMask(std::uint16_t mask) noexcept {
     auto* runtime = activeRuntime_.load(std::memory_order_acquire);
     return runtime != nullptr && runtime->setModuleEnabledMask(mask);
   }
@@ -598,7 +598,7 @@ public:
                           compressorReleaseMs, compressorGainDb, compressorMix};
     effects.delay = {delayMix > 0.0001f, delaySync, delayMs, delayBeatMultiplier, delayFeedback, delayMix};
     effects.reverb = {reverbMix > 0.0001f,
-                      static_cast<std::uint8_t>(std::clamp(reverbImpulse, 0, 3)),
+                      static_cast<std::uint8_t>(std::clamp<int>(reverbImpulse, 0, hook_keys::ReverbConfig::kImpulseCount - 1)),
                       reverbDecay, reverbDampen, reverbSize, reverbMix, reverbMod};
   // Web Decay is the retained fraction of the selected convolution impulse.
   effects.reverb.tail = std::isfinite(reverbDecay) ? std::clamp(reverbDecay, 0.1f, 1.0f) : 1.0f;
@@ -621,6 +621,13 @@ public:
     auto* runtime = activeRuntime_.load(std::memory_order_acquire);
     return runtime != nullptr && runtime->setModuleEnvelope(
         moduleIndex, attackMs, holdMs, decayMs, releaseMs, glideMs, sustainDb);
+  }
+
+  // Tuner (-12..+12 st), Trs (-12..+12) e Low Cut dos módulos 1-4.
+  bool configureModulePitch(
+      std::size_t moduleIndex, float tuning, int transpose, float lowCutHz) noexcept {
+    auto* runtime = activeRuntime_.load(std::memory_order_acquire);
+    return runtime != nullptr && runtime->setModulePitch(moduleIndex, tuning, transpose, lowCutHz);
   }
 
   bool configureVelocityLimits(std::size_t moduleIndex, std::uint8_t ignoreAbove, std::uint8_t ceiling,
@@ -952,7 +959,11 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeOutputChannels(JNIEnv*, jclas
 
 extern "C" JNIEXPORT jfloatArray JNICALL
 Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeModuleMeterLevels(JNIEnv* env, jclass) {
-  const auto peaks = gEngine.consumeModulePeaks();
+  // O Android usa os módulos 0-7: o formato do array (16 valores de módulo
+  // antes do master) continua o mesmo mesmo com o motor de 10 posições.
+  const auto allPeaks = gEngine.consumeModulePeaks();
+  std::array<float, 16> peaks{};
+  std::copy_n(allPeaks.begin(), peaks.size(), peaks.begin());
   const auto master = gEngine.consumeMasterPeaks();
   const auto tracks = gEngine.consumeTrackPeaks();
   const auto click = gEngine.consumeMetronomePeaks();
@@ -1334,6 +1345,14 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModuleEnvelope(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModulePitch(
+    JNIEnv*, jclass, jint moduleIndex, jfloat tuning, jint transpose, jfloat lowCutHz) {
+  if (moduleIndex < 0) return JNI_FALSE;
+  return gEngine.configureModulePitch(static_cast<std::size_t>(moduleIndex), tuning,
+             static_cast<int>(transpose), lowCutHz) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureVelocityLimits(
     JNIEnv*, jclass, jint moduleIndex, jint ignoreAbove, jint ceiling,
     jint oscillator1Limit, jint oscillator2Limit, jint oscillator3Limit) {
@@ -1487,12 +1506,12 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureEqualizer(
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureReverb(
-    JNIEnv*, jclass, jint moduleIndex, jboolean enabled, jint impulse, jfloat mix, jfloat decay, jfloat lowCut) {
+    JNIEnv*, jclass, jint moduleIndex, jboolean enabled, jint impulse, jfloat mix, jfloat decay, jfloat lowCut, jfloat mod) {
   auto* runtime = gEngine.activeRuntime();
-  // lowCut: passa-altas do sinal do reverb em Hz (20 = desligado).
-  return runtime != nullptr && moduleIndex >= 0 && moduleIndex < 8 && impulse >= 0 && impulse < 4 && std::isfinite(lowCut) &&
+  // lowCut: passa-altas do sinal do reverb em Hz (20 = desligado). mod: Shimmer.
+  return runtime != nullptr && moduleIndex >= 0 && moduleIndex < 8 && impulse >= 0 && impulse < hook_keys::ReverbConfig::kImpulseCount && std::isfinite(lowCut) && std::isfinite(mod) &&
       runtime->setModuleReverb(static_cast<std::size_t>(moduleIndex), enabled == JNI_TRUE,
-          static_cast<std::uint8_t>(impulse), mix, decay, std::max(20.0f, lowCut)) ? JNI_TRUE : JNI_FALSE;
+          static_cast<std::uint8_t>(impulse), mix, decay, std::max(20.0f, lowCut), std::max(0.0f, mod)) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -1562,10 +1581,11 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigurePerformance(
   auto* runtime = gEngine.activeRuntime();
   // velocity: 5 alturas, Limite, Teto; opcionais: 5 posições livres, Pedal Noise, o volume dele (dB + 60)
   // e a % do amplificador que segue o velocity com o No Sens desligado.
-  // Por fim, a curva do amplificador: 5 alturas e 5 posições.
-  std::array<float, 8> route{}; std::array<float, 25> curve{}; std::size_t curveCount = 0;
+  // Depois, a curva do amplificador (5 alturas e 5 posições) e por fim o Release
+  // Noise e o volume dele (dB + 60).
+  std::array<float, 8> route{}; std::array<float, 27> curve{}; std::size_t curveCount = 0;
   if (runtime == nullptr || moduleIndex < 0 || moduleIndex >= 8 || !readArray(env, routing, route) ||
-      !readArrayOf(env, velocity, curve, curveCount, {7, 12, 13, 14, 15, 25})) return JNI_FALSE;
+      !readArrayOf(env, velocity, curve, curveCount, {7, 12, 13, 14, 15, 25, 27})) return JNI_FALSE;
   const std::array<int, 8> lower{-1, 0, 0, -3, 1, 0, 1, 0}, upper{2, 127, 127, 3, 128, 31, 2, 2};
   for (std::size_t index = 0; index < lower.size(); ++index) {
     if (route[index] < lower[index] || route[index] > upper[index] || std::floor(route[index]) != route[index]) return JNI_FALSE;
@@ -1589,10 +1609,12 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigurePerformance(
   config.pedalNoise = curveCount >= 13 && curve[12] > 0;
   if (curveCount >= 14) config.pedalNoiseDb = std::min(72.0f, curve[13]) - 60.0f;
   if (curveCount >= 15) config.velocityAmpDepth = std::min(100.0f, curve[14]) / 100.0f;
-  if (curveCount == 25) for (std::size_t index = 0; index < 5; ++index) {
+  if (curveCount >= 25) for (std::size_t index = 0; index < 5; ++index) {
     config.ampVelocityCurve[index] = static_cast<std::uint8_t>(curve[15 + index]);
     config.ampVelocityInputs[index] = static_cast<std::uint8_t>(curve[20 + index]);
   }
+  config.releaseNoise = curveCount == 27 && curve[25] > 0;
+  if (curveCount == 27) config.releaseNoiseDb = std::min(72.0f, curve[26]) - 60.0f;
   return runtime->setModulePerformance(static_cast<std::size_t>(moduleIndex), config) ? JNI_TRUE : JNI_FALSE;
 }
 

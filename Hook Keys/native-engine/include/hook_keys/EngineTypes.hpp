@@ -14,17 +14,24 @@
 
 namespace hook_keys {
 
-inline constexpr std::size_t kModuleCount = 8;
+// Dez posições: 0-5, 8 e 9 são módulos de timbre (SF2); 6 é o Organ e 7 o
+// Synth. iPad e Android usam 0-3, 6 e 7; o Mac usa as dez (8 normais + 2).
+inline constexpr std::size_t kModuleCount = 10;
+inline constexpr std::size_t kOrganModule = 6;
+inline constexpr std::size_t kSynthModule = 7;
+inline constexpr bool isSampleModule(std::size_t index) noexcept {
+  return index < kModuleCount && index != kOrganModule && index != kSynthModule;
+}
 inline constexpr bool playerHasModule(std::size_t index) noexcept {
-#if defined(__ANDROID__) || defined(HOOK_KEYS_TEST_MOBILE) || (defined(__APPLE__) && (TARGET_OS_IOS || TARGET_OS_MACCATALYST))
-  return index < 4 || index == 6 || index == 7;
+#if defined(__ANDROID__) || defined(HOOK_KEYS_TEST_MOBILE) || (defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_MACCATALYST && !defined(BRONZE_IPAD_10))
+  return index < 4 || index == kOrganModule || index == kSynthModule;
 #else
   return index < kModuleCount;
 #endif
 }
 
 inline constexpr std::uint16_t defaultModulePolyphony(std::size_t index) noexcept {
-  return index < 4 || index == 7 ? 64 : 128;
+  return index == kOrganModule ? 128 : 64;
 }
 
 inline constexpr std::size_t kMidiInputCount = 3;
@@ -64,6 +71,10 @@ struct ModuleConfig final {
   std::uint8_t highNote = 127;
   std::uint8_t midiInputSlot = 0;
   std::int8_t octaveShift = 0;
+  // Trs: transposição do módulo em semitons (-12..+12), somada ao Oct.
+  std::int8_t transposeSemitones = 0;
+  // Tuner: afinação do timbre em semitons (-12..+12), sem mudar a nota tocada.
+  float tuningSemitones = 0.0f;
   std::uint8_t outputChannelStart = 0;
   std::uint8_t outputChannelCount = 2;
   // Quando ativo, a soma mono integral L+R, sem compensação de ganho, vai para
@@ -75,7 +86,11 @@ struct ModuleConfig final {
   std::array<std::uint8_t, 5> velocityCurveInputs{0, 32, 64, 96, 127};
   // Pedal Noise: ruído mecânico ao pisar/soltar o sustain (só pianos).
   bool pedalNoise = false;
-  float pedalNoiseDb = -22.0f; // volume do Pedal Noise, -60..+12 dB (padrão -22)
+  float pedalNoiseDb = -20.0f; // volume do Pedal Noise, -60..+12 dB (padrão -20)
+  // Release Noise: o barulho do abafador a cada note off (só pianos), no
+  // volume do amplificador do timbre para aquela nota.
+  bool releaseNoise = false;
+  float releaseNoiseDb = -20.0f; // volume do Release Noise, -60..+12 dB (padrão -20)
   // Limite Velocity: a key struck harder than this plays no note at all.
   std::uint8_t velocityIgnoreAbove = 127;
   // Velocity limiter: the curve output never goes above this value.
@@ -114,6 +129,8 @@ struct ModuleConfig final {
       midiInputSlot = std::min<std::uint8_t>(midiInputSlot, static_cast<std::uint8_t>(kMidiInputCount - 1));
     }
     octaveShift = std::clamp<std::int8_t>(octaveShift, -3, 3);
+    transposeSemitones = std::clamp<std::int8_t>(transposeSemitones, -12, 12);
+    tuningSemitones = std::isfinite(tuningSemitones) ? std::clamp(tuningSemitones, -12.0f, 12.0f) : 0.0f;
     outputChannelStart = std::min<std::uint8_t>(outputChannelStart, 31);
     outputChannelCount = outputChannelCount == 1 ? 1 : 2;
     for (auto& point : velocityCurve) point = std::min<std::uint8_t>(point, 127);
@@ -158,7 +175,7 @@ enum class CommandType : std::uint8_t {
 struct EngineCommand final {
   CommandType type = CommandType::midi;
   std::uint8_t moduleIndex = 0;
-  std::uint8_t moduleEnabledMask = 0;
+  std::uint16_t moduleEnabledMask = 0;
   MidiMessage midi{};
   ModuleConfig moduleConfig{};
   float tempoBpm = 120.0f;

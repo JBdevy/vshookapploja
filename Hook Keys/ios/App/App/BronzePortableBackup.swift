@@ -15,13 +15,13 @@ struct BronzePortableBackup {
         for (index, name) in ["output:music", "output:pads", "output:effects", "metronome:volume", "output:master"].enumerated() {
             keys["output:\(index)"] = name
         }
-        for module in 0..<8 {
+        for module in 0..<BronzePlayerLayout.moduleCount {
             let n = module + 1, prefix = "module-control:\(n):"
             keys["fader:\(module)"] = "module:\(n)"
             keys["on:\(module)"] = "power:\(n)"
             keys["solo:\(module)"] = "solo:\(n)"
             for (group, names) in [("env", ["attackMs","releaseMs","holdMs","decayMs"]),
-                                    ("reverb", ["reverb:mix","reverb:decay","reverb:lowCutHz"]),
+                                    ("reverb", ["reverb:mix","reverb:decay","reverb:lowCutHz","reverb:mod"]),
                                     ("delay", ["delay:milliseconds","delay:feedback","delay:mix"])] {
                 for (i, key) in names.enumerated() { keys["\(group):\(module):\(i)"] = prefix + key }
             }
@@ -62,10 +62,16 @@ struct BronzePortableBackup {
     let playlistLibrary: PlaylistLibrary?
     /// "preset" or "bank" for an Export preset/banco file; nil for a full backup.
     let transferKind: String?
+    /// Módulos que esta plataforma lê: no iPad os módulos 5-8 do Mac (posições
+    /// 4, 5, 8 e 9) são ignorados, inclusive os timbres deles.
+    static func readableModules(_ row: Object) -> [Object] {
+        (row["modules"] as? [Object] ?? []).enumerated()
+            .filter { BronzePlayerLayout.moduleIDs.contains($0.offset) }.map(\.element)
+    }
     var soundIDs: Set<String> {
         Set(banks.values.flatMap { bank in
             (bank["presets"] as? [Object] ?? []).flatMap { slot in
-                (slot["modules"] as? [Object] ?? []).compactMap { $0["timbreId"] as? String }
+                Self.readableModules(slot).compactMap { $0["timbreId"] as? String }
             }
         }.filter { $0.hasPrefix("fixed:") || $0.hasPrefix("user:") })
     }
@@ -94,7 +100,7 @@ struct BronzePortableBackup {
             // One preset or one bank. It reads as bank "A" so the asset and timbre code is shared.
             guard let kind = manifest["kind"] as? String, let rows = manifest["presets"] as? [Object],
                   (kind == "preset" && rows.count == 1) || (kind == "bank" && rows.count == 16),
-                  rows.allSatisfy({ ($0["modules"] as? [Object]).map { $0.isEmpty || $0.count == 8 } == true }),
+                  rows.allSatisfy({ ($0["modules"] as? [Object]).map { $0.isEmpty || $0.count == 8 || $0.count == BronzePlayerLayout.moduleCount } == true }),
                   assets.keys.allSatisfy({ $0.hasPrefix("user:") }) else { throw BronzeSessionError.invalid }
             var bank = manifest["bank"] as? Object ?? [:]
             bank["presets"] = rows
@@ -105,7 +111,7 @@ struct BronzePortableBackup {
                   !backupBanks.isEmpty, Set(backupBanks.keys).isSubset(of: Self.bankIDs) else { throw BronzeSessionError.invalid }
             for bank in backupBanks.values {
                 guard let slots = bank["presets"] as? [Object], slots.count == 16,
-                      slots.allSatisfy({ ($0["modules"] as? [Object]).map { $0.isEmpty || $0.count == 8 } == true }) else { throw BronzeSessionError.invalid }
+                      slots.allSatisfy({ ($0["modules"] as? [Object]).map { $0.isEmpty || $0.count == 8 || $0.count == BronzePlayerLayout.moduleCount } == true }) else { throw BronzeSessionError.invalid }
             }
             state = backupState; banks = backupBanks; transferKind = nil
         }
@@ -158,6 +164,7 @@ struct BronzePortableBackup {
                 mappingSources[key] = ["channel": mapping.channel, "device": mapping.device.isEmpty ? NSNull() as Any : mapping.device]
             }
             mappingOptions[key] = ["minimumPercent": mapping.minimum * 100, "maximumPercent": mapping.maximum * 100, "inverted": mapping.inverted]
+            if mapping.program == true { mappingOptions[key]?["program"] = true }
         }
         let midi = workspace.midi ?? BronzeMIDISettings()
         for (target, mapping) in midi.controls {
@@ -188,7 +195,7 @@ struct BronzePortableBackup {
                 var row: Object = ["name": slot.name, "colorIndex": slot.color, "modules": modules]
                 if let mappings = slot.faderMappings {
                     row["appleFaders"] = try json(mappings)
-                    for number in 0..<8 {
+                    for number in 0..<BronzePlayerLayout.moduleCount {
                         if let mapping = mappings["fader:\(number)"] { addMapping(mapping, at: "module-bank:\(id):\(s + 1):\(number + 1)") }
                     }
                     for (target, mapping) in mappings {
@@ -469,14 +476,14 @@ extension BronzePortableBackup {
     static func portableModule(_ module: BronzeModuleSnapshot, index: Int) -> Object {
         let p = module.performance ?? .initial(index)
         let env = module.envelope, reverb = module.reverb, delay = module.delay
-        let spaces = ["room1", "room2", "hall1", "hall2"], curves = ["soft","middle","hard","fixed","user"]
+        let spaces = BronzeReverb.keys, curves = ["soft","middle","hard","fixed","user"]
         var settings: Object = [
             "attackMs": env.attackMs, "holdMs": env.holdMs, "decayMs": env.decayMs, "sustainDb": env.sustainDb, "releaseMs": env.releaseMs,
             "eqEnabled": module.equalizer.enabled, "eqBands": module.equalizer.bands.map { band -> Object in
                 ["type": ["low-cut","low-shelf","band","high-shelf","high-cut"][band.type], "frequency": band.frequency,
                  "q": band.quality, "gain": band.gain, "cutStages": band.cutStages]
             },
-            "reverbSpace": spaces[reverb.impulse], "reverb": ["enabled": reverb.enabled, "mix": reverb.mixes[reverb.impulse] * 100, "lowCutHz": reverb.lowCut],
+            "reverbSpace": spaces[reverb.impulse], "reverb": ["enabled": reverb.enabled, "mix": reverb.mixes[reverb.impulse] * 100, "lowCutHz": reverb.lowCut, "mod": reverb.mod * 100],
             "reverbSpaces": Dictionary(uniqueKeysWithValues: spaces.enumerated().map { ($1, ["mix": reverb.mixes[$0]*100, "decay": reverb.decays[$0]*100]) }),
             "delay": ["enabled": delay.enabled, "sync": delay.sync, "division": BronzeDelay.divisions[delay.division],
                       "milliseconds": delay.milliseconds, "feedback": delay.feedback * 100, "mix": delay.mix * 100],
@@ -561,7 +568,7 @@ extension BronzePortableBackup {
         p.octave = row["octaveShift"] as? Int ?? 0; p.sustain = row["sustainInputEnabled"] as? Bool ?? true
         p.modulation = row["modulationInputEnabled"] as? Bool ?? true
         m.performance = p
-        m.soundFontKey = (row["timbreId"] as? String).flatMap { keys[$0] }
+        m.soundFontKey = BronzePlayerLayout.moduleIDs.contains(index) ? (row["timbreId"] as? String).flatMap { keys[$0] } : nil
         return m
     }
 
@@ -591,7 +598,8 @@ extension BronzePortableBackup {
             let option = options[key], source = sources[key]
             return BronzeCCMapping(device: source?["device"] as? String ?? "", channel: source?["channel"] as? Int ?? 0,
                 controller: cc, minimum: (option?["minimumPercent"] as? Double ?? 0)/100,
-                maximum: (option?["maximumPercent"] as? Double ?? 100)/100, inverted: option?["inverted"] as? Bool ?? false)
+                maximum: (option?["maximumPercent"] as? Double ?? 100)/100, inverted: option?["inverted"] as? Bool ?? false,
+                program: option?["program"] as? Bool == true ? true : nil)
         }
         var midi = try state["appleMidi"].map { try Self.decode(BronzeMIDISettings.self, $0) } ?? ws.midi ?? BronzeMIDISettings()
         if let mode = state["presetCompatibilityMode"] as? Int { midi.mode = BronzeCompatibilityMode(rawValue: mode) ?? .off }
@@ -619,12 +627,13 @@ extension BronzePortableBackup {
             if names[b].isEmpty { names[b] = id }
             let mode = BronzeBankFaderMode(stored: bank["faderMode"] as? String ?? "") ?? .standard
             let volumes = bank["masterVolumes"] as? [Double] ?? []
-            faders[b] = BronzeBankFaders(mode: mode, volumes: volumes.count == 8 ? volumes.map(Self.fader) : Array(repeating: 1, count: 8))
+            faders[b] = BronzeBankFaders(mode: mode, volumes: volumes.count == 8 || volumes.count == BronzePlayerLayout.moduleCount
+                ? volumes.map(Self.fader) : Array(repeating: 1, count: BronzePlayerLayout.moduleCount))
             for (s, row) in rows.enumerated() {
                 let position = b * 16 + s
                 let modules = row["modules"] as? [Object] ?? []
                 let name = String((row["name"] as? String ?? "Empty").prefix(40))
-                let missing = modules.compactMap { $0["timbreId"] as? String }.contains {
+                let missing = Self.readableModules(row).compactMap { $0["timbreId"] as? String }.contains {
                     ($0.hasPrefix("user:") || $0.hasPrefix("fixed:")) && soundKeys[$0] == nil
                 }
                 if missing {
@@ -633,12 +642,12 @@ extension BronzePortableBackup {
                 }
                 var slotMappings = try row["appleFaders"].map { try Self.decode([String: BronzeCCMapping].self, $0) } ?? [:]
                 if numbers != nil {
-                    for n in 0..<8 { slotMappings["fader:\(n)"] = mapping("module-bank:\(id):\(s + 1):\(n + 1)") }
+                    for n in 0..<BronzePlayerLayout.moduleCount { slotMappings["fader:\(n)"] = mapping("module-bank:\(id):\(s + 1):\(n + 1)") }
                     for (target, key) in Self.remapKeys { slotMappings[target] = mapping("remap:\(id):\(s + 1):\(key)") }
                 }
                 result.presets[position] = try BronzePresetSlot(name: name.isEmpty ? "Empty" : name,
                     color: min(15, max(0, row["colorIndex"] as? Int ?? 0)),
-                    modules: modules.isEmpty ? nil : modules.enumerated().map { try module($1, index: $0, keys: soundKeys) },
+                    modules: modules.isEmpty ? nil : BronzeModuleSnapshot.filled(modules.enumerated().map { try module($1, index: $0, keys: soundKeys) }),
                     faderMappings: slotMappings.isEmpty ? nil : slotMappings)
             }
         }
@@ -781,7 +790,7 @@ extension BronzePortableBackup {
 
     static func rowSounds(_ row: Object) -> [String] {
         var seen = Set<String>()
-        return (row["modules"] as? [Object] ?? []).compactMap { $0["timbreId"] as? String }
+        return readableModules(row).compactMap { $0["timbreId"] as? String }
             .filter { ($0.hasPrefix("fixed:") || $0.hasPrefix("user:")) && seen.insert($0).inserted }
     }
 
@@ -792,7 +801,7 @@ extension BronzePortableBackup {
         var slot = BronzePresetSlot()
         slot.name = name.isEmpty ? "Preset" : name
         slot.color = min(15, max(0, row["colorIndex"] as? Int ?? 0))
-        slot.modules = modules.isEmpty ? nil : try modules.enumerated().map { try module($1, index: $0, keys: soundKeys) }
+        slot.modules = modules.isEmpty ? nil : BronzeModuleSnapshot.filled(try modules.enumerated().map { try module($1, index: $0, keys: soundKeys) })
         return slot
     }
 }

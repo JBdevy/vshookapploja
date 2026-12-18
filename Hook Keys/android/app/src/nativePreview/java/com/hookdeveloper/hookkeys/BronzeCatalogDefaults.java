@@ -20,7 +20,7 @@ final class BronzeCatalogDefaults {
     private static final List<String> FILTERS = Arrays.asList("lowpass2", "lowpass4", "highpass2", "highpass4");
     private static final List<String> BANDS = Arrays.asList("low-cut", "low-shelf", "band", "high-shelf", "high-cut");
     private static final List<String> ARP_MODES = Arrays.asList("up", "down", "up-down", "played", "random");
-    private static final List<String> SPACES = Arrays.asList("room1", "room2", "hall1", "hall2");
+    private static final List<String> SPACES = Arrays.asList("room1", "room2", "hall1", "hall2", "shimmer");
     private static final List<String> DELAY_DIVISIONS = Arrays.asList(BronzeModuleSettings.DELAY_DIVISIONS);
     private static final List<String> PULSE_DIVISIONS = Arrays.asList(BronzeModuleSettings.PULSE_DIVISIONS);
 
@@ -221,6 +221,8 @@ final class BronzeCatalogDefaults {
         reverb.put("enabled", bool(reverbValues, "enabled", reverb.optBoolean("enabled")));
         double lowCut = number(reverbValues, "lowCutHz", 20, 20, 1000);
         if (lowCut <= 20.5) reverb.remove("lowCutHz"); else reverb.put("lowCutHz", lowCut);
+        double mod = number(reverbValues, "mod", 0, 0, 100) / 100;
+        if (mod <= 0) reverb.remove("modulation"); else reverb.put("modulation", mod);
         reverb.put("impulse", index(SPACES, string(values, "reverbSpace", "room1"), 0));
         JSONObject spaces = values.optJSONObject("reverbSpaces");
         JSONArray decays = new JSONArray(), mixes = new JSONArray();

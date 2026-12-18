@@ -10,6 +10,7 @@ const impulses = [
   ['room2', 'Room 2.wav'],
   ['hall1', 'Hall 1.wav'],
   ['hall2', 'Hall 2.wav'],
+  ['shimmer', 'Shimmer.wav'],
   ['rotaryOff', 'Rotary Off.wav'],
   ['rotaryOn', 'Rotary On.wav'],
 ];

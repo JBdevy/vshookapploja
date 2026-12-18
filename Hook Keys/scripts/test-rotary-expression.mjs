@@ -204,8 +204,8 @@ test('clicking one of the four convolution IRs replaces the reverb page without 
     screen.selectReverbSpace(modal, 1, 'hall1');
     assert.equal(modal.querySelectorAll('.module-reverb-page').length, 1,
       `still a single reverb page after click ${click + 1}`);
-    assert.equal(modal.querySelectorAll('.module-reverb-spaces button').length, 4,
-      `still exactly Room 1/Room 2/Hall 1/Hall 2 after click ${click + 1}, not multiplying`);
+    assert.equal(modal.querySelectorAll('.module-reverb-spaces button').length, 5,
+      `still exactly Room 1/Room 2/Hall 1/Hall 2/Shimmer after click ${click + 1}, not multiplying`);
   }
   window.close();
 });

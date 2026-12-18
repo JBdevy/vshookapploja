@@ -17,6 +17,14 @@
 namespace hook_keys {
 
 namespace {
+// Posição com TinySoundFontModule próprio: todas menos o Synth.
+constexpr bool hasSoundFontSlot(std::size_t index) noexcept {
+  return index < kModuleCount && index != kSynthModule && playerHasModule(index);
+}
+} // namespace
+
+
+namespace {
 constexpr float kMasterLimiterCeiling = 0.97723722096f; // -0.2 dBFS
 constexpr float kMasterLimiterReleaseSeconds = 0.08f;
 // Os pads contínuos tocam uma única nota por vez. Reservar as mesmas 1024
@@ -245,7 +253,7 @@ void NativeEngineRuntime::setPadOutput(
 std::unique_ptr<NativeEngineRuntime::PresetLayer> NativeEngineRuntime::createPresetLayer() {
   auto layer = std::make_unique<PresetLayer>();
   for (std::size_t index = 0; index < layer->modules.size(); ++index) {
-    if (!playerHasModule(index)) continue;
+    if (!hasSoundFontSlot(index)) continue;
     // O limite publico de polifonia conta notas musicais, enquanto uma nota SF2
     // em camadas acende varias vozes de regiao la dentro. A folga interna e o
     // que mantem o roubo FIFO do motor como autoridade.
@@ -342,7 +350,7 @@ bool NativeEngineRuntime::loadSoundFont(
   std::scoped_lock soundLock(soundFontMutex_);
   PresetLayer* layer;
   { std::scoped_lock configLock(configMutex_); layer = controlLayer_; }
-  if (moduleIndex >= layer->modules.size() || !playerHasModule(moduleIndex) || utf8Path == nullptr || *utf8Path == '\0') return false;
+  if (!hasSoundFontSlot(moduleIndex) || utf8Path == nullptr || *utf8Path == '\0') return false;
   const std::string path(utf8Path);
   try {
     std::shared_ptr<ProgressiveSamples> pages;
@@ -419,8 +427,7 @@ void NativeEngineRuntime::updateSampleDemandLocked() noexcept {
 bool NativeEngineRuntime::cloneSoundFont(
     std::size_t sourceModuleIndex, std::size_t targetModuleIndex) noexcept {
   std::scoped_lock lock(configMutex_, soundFontMutex_);
-  const auto copied = sourceModuleIndex < controlLayer_->modules.size() && targetModuleIndex < controlLayer_->modules.size() &&
-      playerHasModule(sourceModuleIndex) && playerHasModule(targetModuleIndex) &&
+  const auto copied = hasSoundFontSlot(sourceModuleIndex) && hasSoundFontSlot(targetModuleIndex) &&
       sourceModuleIndex != targetModuleIndex &&
       controlLayer_->modules[targetModuleIndex]->copySoundFontFrom(*controlLayer_->modules[sourceModuleIndex]);
   if (copied) {
@@ -452,7 +459,7 @@ void NativeEngineRuntime::enqueueCurrentExpression(PresetLayer* layer) noexcept 
 
 void NativeEngineRuntime::unloadSoundFont(std::size_t moduleIndex) noexcept {
   std::scoped_lock lock(configMutex_, soundFontMutex_);
-  if (moduleIndex < controlLayer_->modules.size() && playerHasModule(moduleIndex)) {
+  if (hasSoundFontSlot(moduleIndex)) {
     controlLayer_->modules[moduleIndex]->unload();
     currentSoundFontPaths_[moduleIndex].clear();
     controlLayer_->pendingSamples[moduleIndex].reset();
@@ -540,12 +547,17 @@ bool NativeEngineRuntime::setModuleConfig(std::size_t moduleIndex, ModuleConfig 
   // Effects and the velocity limits arrive through their own commands.
   config.effects = controlLayer_->configs[moduleIndex].effects;
   config.nativeArpeggiator = controlLayer_->configs[moduleIndex].nativeArpeggiator;
-  // Pontos livres e Pedal Noise chegam pela performance.
+  // Pontos livres, Pedal Noise e Release Noise chegam pela performance.
   config.velocityCurveInputs = controlLayer_->configs[moduleIndex].velocityCurveInputs;
   config.pedalNoise = controlLayer_->configs[moduleIndex].pedalNoise;
   config.pedalNoiseDb = controlLayer_->configs[moduleIndex].pedalNoiseDb;
+  config.releaseNoise = controlLayer_->configs[moduleIndex].releaseNoise;
+  config.releaseNoiseDb = controlLayer_->configs[moduleIndex].releaseNoiseDb;
   config.velocityIgnoreAbove = controlLayer_->configs[moduleIndex].velocityIgnoreAbove;
   config.velocityCeiling = controlLayer_->configs[moduleIndex].velocityCeiling;
+  // Tuner e Trs chegam por setModulePitch.
+  config.tuningSemitones = controlLayer_->configs[moduleIndex].tuningSemitones;
+  config.transposeSemitones = controlLayer_->configs[moduleIndex].transposeSemitones;
   if (moduleIndex == 6) {
     config.noVelocitySensitivity = true;
     config.velocityIgnoreAbove = 127;
@@ -561,7 +573,8 @@ bool NativeEngineRuntime::setModuleConfig(std::size_t moduleIndex, ModuleConfig 
 bool NativeEngineRuntime::setModuleGainDb(std::size_t moduleIndex, float db) noexcept {
   if (moduleIndex >= kModuleCount) return false;
   std::scoped_lock lock(configMutex_);
-  const float safeDb = std::isfinite(db) ? std::clamp(db, -90.0f, 6.0f) : 0.0f;
+  // O fader dos módulos vai até 0 dB.
+  const float safeDb = std::isfinite(db) ? std::clamp(db, -90.0f, 0.0f) : 0.0f;
   controlLayer_->configs[moduleIndex].gainLinear = safeDb <= -90.0f
       ? 0.0f : std::pow(10.0f, safeDb / 20.0f);
   return controlLayer_->engine->setPreparedModuleConfig(moduleIndex, controlLayer_->configs[moduleIndex]);
@@ -595,6 +608,8 @@ bool NativeEngineRuntime::setModuleEffects(
   effects.tranceGate = controlLayer_->configs[moduleIndex].effects.tranceGate;
   // O Limiter do Gain chega pelo seu próprio comando.
   effects.gainLimiterEnabled = controlLayer_->configs[moduleIndex].effects.gainLimiterEnabled;
+  // O Low Cut do módulo chega por setModulePitch.
+  effects.lowCutHz = controlLayer_->configs[moduleIndex].effects.lowCutHz;
   controlLayer_->configs[moduleIndex].effects = effects;
   return controlLayer_->engine->setModuleConfig(moduleIndex, controlLayer_->configs[moduleIndex]);
 }
@@ -607,12 +622,16 @@ bool NativeEngineRuntime::setModulePerformance(std::size_t moduleIndex, ModuleCo
   config.nativeArpeggiator = previous.nativeArpeggiator;
   config.enabled = previous.enabled;
   config.gainLinear = previous.gainLinear;
+  config.tuningSemitones = previous.tuningSemitones;
+  config.transposeSemitones = previous.transposeSemitones;
   if (moduleIndex == 6) {
     config.noVelocitySensitivity = true;
     config.velocityIgnoreAbove = 127; config.velocityCeiling = 127;
     config.mono = false; config.legato = false;
     config.pedalNoise = false;
   }
+  // Release Noise só existe nos quatro primeiros módulos.
+  if (moduleIndex >= 4) config.releaseNoise = false;
   config.normalize();
   if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, config)) return false;
   controlLayer_->configs[moduleIndex] = config;
@@ -674,7 +693,23 @@ bool NativeEngineRuntime::setModuleGainLimiter(std::size_t moduleIndex, bool ena
   return true;
 }
 
-bool NativeEngineRuntime::setModuleEnabledMask(std::uint8_t mask) noexcept {
+bool NativeEngineRuntime::setModulePitch(std::size_t moduleIndex, float tuningSemitones, int transposeSemitones,
+    float lowCutHz) noexcept {
+  if (moduleIndex >= kModuleCount || !std::isfinite(tuningSemitones) || !std::isfinite(lowCutHz)) return false;
+  std::scoped_lock lock(configMutex_);
+  auto next = controlLayer_->configs[moduleIndex];
+  next.tuningSemitones = std::clamp(tuningSemitones, -12.0f, 12.0f);
+  next.transposeSemitones = static_cast<std::int8_t>(std::clamp(transposeSemitones, -12, 12));
+  next.effects.lowCutHz = std::clamp(lowCutHz, ModuleEffectsConfig::kLowCutOffHz, ModuleEffectsConfig::kLowCutMaxHz);
+  if (next.tuningSemitones == controlLayer_->configs[moduleIndex].tuningSemitones
+      && next.transposeSemitones == controlLayer_->configs[moduleIndex].transposeSemitones
+      && next.effects.lowCutHz == controlLayer_->configs[moduleIndex].effects.lowCutHz) return true;
+  if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, next)) return false;
+  controlLayer_->configs[moduleIndex] = next;
+  return true;
+}
+
+bool NativeEngineRuntime::setModuleEnabledMask(std::uint16_t mask) noexcept {
   std::scoped_lock lock(configMutex_);
   if (!controlLayer_->engine->setModuleEnabledMask(mask)) return false;
   for (std::size_t index = 0; index < kModuleCount; ++index) {
@@ -685,8 +720,8 @@ bool NativeEngineRuntime::setModuleEnabledMask(std::uint8_t mask) noexcept {
 }
 
 bool NativeEngineRuntime::setModuleReverb(std::size_t moduleIndex, bool enabled,
-    std::uint8_t impulse, float mix, float tail, float lowCutHz) noexcept {
-  if (moduleIndex >= kModuleCount || impulse > 3 || !std::isfinite(mix) || !std::isfinite(tail)) return false;
+    std::uint8_t impulse, float mix, float tail, float lowCutHz, float mod) noexcept {
+  if (moduleIndex >= kModuleCount || impulse >= ReverbConfig::kImpulseCount || !std::isfinite(mix) || !std::isfinite(tail)) return false;
   tail = std::clamp(tail, 0.1f, 1.0f);
   // Pin the layer on the control thread, but release configMutex_ while the
   // FFT/IR is built. Faders, EQ and meters need not wait for that preparation.
@@ -705,6 +740,7 @@ bool NativeEngineRuntime::setModuleReverb(std::size_t moduleIndex, bool enabled,
     next.effects.reverb.tail = tail;
     // lowCutHz < 0 mantém o Low Cut atual (chamadas antigas não o enviam).
     if (lowCutHz >= 0.0f) next.effects.reverb.lowCutHz = lowCutHz;
+    if (mod >= 0.0f) next.effects.reverb.mod = mod; // < 0 mantém o atual
     next.effects.reverb.normalize();
     if (layer->engine->setPreparedModuleConfig(moduleIndex, next)) {
       layer->configs[moduleIndex] = next;
@@ -807,7 +843,7 @@ bool NativeEngineRuntime::setModuleEnvelope(
     controlLayer_->synthConfig = config;
     return true;
   }
-  if (moduleIndex >= controlLayer_->modules.size() || !playerHasModule(moduleIndex)) return false;
+  if (!hasSoundFontSlot(moduleIndex)) return false;
   // A configured release is a duration, including the 300 ms shown by the UI.
   if (moduleIndex == 6) {
     organModule_->setVolumeEnvelope(attackMs, holdMs, decayMs, releaseMs, sustainDb);
@@ -829,7 +865,7 @@ bool NativeEngineRuntime::setSynthConfig(CatSynthSettings config) noexcept {
 bool NativeEngineRuntime::setModuleModulationMode(
     std::size_t moduleIndex, std::uint8_t mode, float rateHz, float intensity) noexcept {
   std::scoped_lock lock(configMutex_);
-  if (moduleIndex == kModuleCount - 1) {
+  if (moduleIndex == kSynthModule) {
     // CatSynth routes the modulation wheel to vibrato internally.
     return true;
   }
@@ -844,7 +880,7 @@ bool NativeEngineRuntime::setModuleModulationMode(
     organModule_->setModulationMode(mode, rateHz, intensity);
     return true;
   }
-  if (moduleIndex >= controlLayer_->modules.size() || !playerHasModule(moduleIndex)) return false;
+  if (!hasSoundFontSlot(moduleIndex)) return false;
   controlLayer_->modules[moduleIndex]->setModulationMode(mode, rateHz, intensity);
   return true;
 }
@@ -852,7 +888,7 @@ bool NativeEngineRuntime::setModuleModulationMode(
 bool NativeEngineRuntime::setGlideBehavior(std::size_t moduleIndex, GlideBehavior behavior) noexcept {
   std::scoped_lock lock(configMutex_);
   behavior.velocityThreshold = std::min<std::uint8_t>(behavior.velocityThreshold, 127);
-  if (moduleIndex == kModuleCount - 1) {
+  if (moduleIndex == kSynthModule) {
     controlLayer_->synth->setGlideBehavior(behavior);
     return true;
   }
@@ -860,7 +896,7 @@ bool NativeEngineRuntime::setGlideBehavior(std::size_t moduleIndex, GlideBehavio
     organModule_->setGlideBehavior({});
     return true;
   }
-  if (moduleIndex >= controlLayer_->modules.size() || !playerHasModule(moduleIndex)) return false;
+  if (!hasSoundFontSlot(moduleIndex)) return false;
   controlLayer_->modules[moduleIndex]->setGlideBehavior(behavior);
   return true;
 }
@@ -939,12 +975,17 @@ void NativeEngineRuntime::processRuntimeCommands() noexcept {
         // na camada antiga e na nova avançava as mesmas nove vozes duas vezes
         // por callback, dobrando o custo e produzindo som picotado na troca.
         renderLayer_->engine->excludeSharedModuleFromTail(6);
+        // O preset antigo ainda recebe o pedal para soltar as notas presas,
+        // mas o ruído do pedal é só do preset atual.
+        renderLayer_->engine->retirePedalNoise();
         organHandoffPending_ = organModule_->sounding() || std::any_of(organLastFrame_.begin(), organLastFrame_.end(),
             [](float sample) { return std::abs(sample) > 0.000001f; });
         organHandoffRemaining_ = 0;
         tailLayers_[tailLayerCount_++] = renderLayer_;
       }
       renderLayer_ = command.layer;
+      // Repetir o estado do pedal abaixo não é uma pisada: não faz ruído.
+      renderLayer_->engine->muteNextPedalNoise();
       // A physically held pedal/wheel also applies to NEW notes, without
       // copying voices or synth parameters from the previous preset.
       for (std::size_t slot = 0; slot < liveExpression_.size(); ++slot) {
@@ -1587,14 +1628,14 @@ std::array<float, 2> NativeEngineRuntime::renderMetronomeSample() noexcept {
 }
 
 HookKeysEngine::SynthModules NativeEngineRuntime::modulePointers(
-    const std::array<std::unique_ptr<TinySoundFontModule>, kModuleCount - 1>& modules,
+    const std::array<std::unique_ptr<TinySoundFontModule>, kModuleCount>& modules,
     CatSynthModule* synth) noexcept {
   HookKeysEngine::SynthModules pointers{};
   for (std::size_t index = 0; index < modules.size(); ++index) pointers[index] = modules[index].get();
   // Módulo 7 (índice 6) é o Organ, não o TinySoundFontModule avulso do
   // array: uma instância só, compartilhada por todas as camadas de preset.
   pointers[6] = organModule_.get();
-  pointers[kModuleCount - 1] = synth;
+  pointers[kSynthModule] = synth;
   return pointers;
 }
 
