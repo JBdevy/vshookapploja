@@ -6097,7 +6097,7 @@ export class PlayerScreen {
           : 'default',
         replacement,
         this.moduleConfigPage,
-        moduleNumber <= 4,
+        moduleNumber !== null && moduleNumber <= 4,
       );
     } else if (kind === 'module-polyphony') {
       const polyphony = modulePolyphony(moduleState?.settings.polyphony, moduleNumber === 7);

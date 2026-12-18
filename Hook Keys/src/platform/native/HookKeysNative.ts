@@ -262,6 +262,7 @@ function flushQueuedMidi(): void {
 function queueMidi(event: QueuedMidiEvent): void {
   for (let i = queuedMidiEvents.length - 1; i >= 0; i -= 1) {
     const old = queuedMidiEvents[i];
+    if (!old) continue;
     if (old.kind !== event.kind || old.detail.inputId !== event.detail.inputId || old.detail.channel !== event.detail.channel) continue;
     if (event.kind === 'pitch') {
       queuedMidiEvents[i] = event;
