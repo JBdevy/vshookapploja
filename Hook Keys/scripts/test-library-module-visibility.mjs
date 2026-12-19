@@ -54,12 +54,19 @@ test('invalid module restrictions cannot silently become visible in every module
   }
 });
 
-test('mobile and desktop share the same filtered library and reject selecting a hidden category', () => {
+test('mobile and desktop share the same filtered library and show locked sounds with a lock', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
   assert.match(player, /const categories = this\.soundCatalog\.categoriesForModule\(moduleNumber\);/);
   assert.match(player, /if \(this\.libraryUnlock\.unlocked\) return categories/);
   assert.match(player, /sounds: demo \? \[demo\] : \[\]/);
-  assert.match(player, /const categories = this\.soundCategoriesForModule\(moduleNumber\);[\s\S]{0,120}findSoundLibraryFolder\(soundLibraryFolders\(categories\), category\);\s*if \(category !== 'user' && category !== FAVORITES_CATEGORY && !folder\) return;/);
+  // A lista mostra a biblioteca inteira (igual ao iPad); o que está bloqueado vem com cadeado.
+  assert.match(player, /const categories = this\.soundCatalog\.categoriesForModule\(moduleNumber\);[\s\S]{0,120}findSoundLibraryFolder\(soundLibraryFolders\(categories\), category\);\s*if \(category !== 'user' && category !== FAVORITES_CATEGORY && !folder\) return;/);
+  assert.match(player, /this\.lockedLibrarySoundIds\(moduleNumber\),\n\s*\);\n\s*} else if \(kind === 'library-unlock'\)/);
+  // Tocar num timbre bloqueado abre o desbloqueio, nunca o download nem a seleção.
+  assert.match(player, /if \(this\.isLockedLibrarySound\(soundId\)\) \{\n\s*this\.openChildModal\('library-unlock', null, fixedSoundButton\);\n\s*return;/);
+  const view = readFileSync(new URL('../src/features/player/SoundSelectionView.ts', import.meta.url), 'utf8');
+  assert.match(view, /class="is-locked"[^>]*data-fixed-sound-locked/);
+  assert.match(view, /🔒 Desbloquear biblioteca/);
 });
 
 test('successful validation persists only the local entitlement and does not call the backend again', async () => {

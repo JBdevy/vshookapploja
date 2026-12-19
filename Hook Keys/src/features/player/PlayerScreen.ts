@@ -2339,6 +2339,19 @@ export class PlayerScreen {
     });
   }
 
+  /** Timbres da biblioteca que aparecem com cadeado enquanto ela está bloqueada. */
+  private lockedLibrarySoundIds(moduleNumber: number | null): Set<string> {
+    if (this.libraryUnlock.unlocked) return new Set();
+    const allowed = new Set(this.soundCategoriesForModule(moduleNumber).flatMap(category => category.sounds.map(sound => sound.id)));
+    return new Set(this.soundCatalog.categoriesForModule(moduleNumber)
+      .flatMap(category => category.sounds.map(sound => sound.id))
+      .filter(id => !allowed.has(id)));
+  }
+
+  private isLockedLibrarySound(soundId: string): boolean {
+    return !this.libraryUnlock.unlocked && !this.availableOfficialSounds.some(sound => sound.id === soundId);
+  }
+
   // Mesmo com a biblioteca bloqueada, o cabeçalho mostra quantos timbres ela tem.
   private get libraryTotalSounds(): number {
     return this.soundCatalog.categoriesForModule(null).reduce((total, category) => total + category.sounds.length, 0);
@@ -3487,6 +3500,7 @@ export class PlayerScreen {
       fixedSound
       && fixedSoundId
       && this.installedFixedSoundIds.has(fixedSoundId)
+      && !this.isLockedLibrarySound(fixedSoundId)
       && this.modal
       && this.currentModalKind === 'sound-selection'
     ) {
@@ -6115,7 +6129,8 @@ export class PlayerScreen {
       : this.effectPadStates.get(this.activeEffectBank)?.[moduleNumber - 1] ?? null;
     let bodyMarkup = '';
     if (kind === 'sound-selection') {
-      const allowedCategories = this.soundCategoriesForModule(moduleNumber);
+      // A lista mostra a biblioteca inteira; os bloqueados vêm com cadeado.
+      const allowedCategories = this.soundCatalog.categoriesForModule(moduleNumber);
       bodyMarkup = createSoundSelectionMarkup(
         moduleState && (moduleState.category === 'user' || allowedCategories.some(({ id }) => id === moduleState.category))
           ? moduleState.category
@@ -6126,6 +6141,7 @@ export class PlayerScreen {
         moduleState?.timbreId ?? null,
         this.seenSoundIds,
         this.favoriteSummaries(),
+        this.lockedLibrarySoundIds(moduleNumber),
       );
     } else if (kind === 'library-unlock') {
       bodyMarkup = `
@@ -7751,6 +7767,10 @@ export class PlayerScreen {
         }
         const soundId = fixedSoundButton.dataset.fixedSoundId;
         if (!soundId) return;
+        if (this.isLockedLibrarySound(soundId)) {
+          this.openChildModal('library-unlock', null, fixedSoundButton);
+          return;
+        }
         if (this.recentManualDownloadSoundId && this.recentManualDownloadSoundId !== soundId) {
           this.recentManualDownloadSoundId = null;
           this.syncSoundDownloadButtons(modal);
@@ -8593,7 +8613,7 @@ export class PlayerScreen {
           ? event.target.closest<HTMLButtonElement>('button[data-fixed-sound-id]')
           : null;
         const soundId = button?.dataset.fixedSoundId;
-        if (!button || !soundId || !this.installedFixedSoundIds.has(soundId)) return;
+        if (!button || !soundId || !this.installedFixedSoundIds.has(soundId) || this.isLockedLibrarySound(soundId)) return;
         if (event.pointerType === 'mouse' && event.button !== 0) return;
         if (!this.desktopRuntime) {
           this.fixedSoundHoldGesture.start(event, () => {
@@ -9743,6 +9763,7 @@ export class PlayerScreen {
   private syncSoundDownloadButtons(container: ParentNode = this.root): void {
     for (const button of container.querySelectorAll<HTMLButtonElement>('[data-fixed-sound-id]')) {
       const soundId = button.dataset.fixedSoundId ?? '';
+      if (button.hasAttribute('data-fixed-sound-locked')) continue;
       const entry = this.activeSoundDownloads.get(soundId);
       const downloading = entry?.state === 'downloading';
       const queued = entry?.state === 'queued';
@@ -12634,7 +12655,7 @@ export class PlayerScreen {
     moduleNumber: number,
     category: SoundCategoryId,
   ): void {
-    const categories = this.soundCategoriesForModule(moduleNumber);
+    const categories = this.soundCatalog.categoriesForModule(moduleNumber);
     const folder = category === 'user' || category === FAVORITES_CATEGORY
       ? undefined
       : findSoundLibraryFolder(soundLibraryFolders(categories), category);
@@ -12664,6 +12685,7 @@ export class PlayerScreen {
         moduleState?.timbreId ?? null,
         this.seenSoundIds,
         this.favoriteSummaries(),
+        this.lockedLibrarySoundIds(moduleNumber),
       );
       if (category === 'user') void this.renderUserSoundfonts(modal);
       else this.syncSoundDownloadButtons(content);

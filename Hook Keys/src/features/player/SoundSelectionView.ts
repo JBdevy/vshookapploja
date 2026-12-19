@@ -141,6 +141,7 @@ export function createSoundSelectionMarkup(
   selectedTimbreId: string | null = null,
   seenSoundIds: ReadonlySet<string> = new Set(),
   favorites: readonly FavoriteSummary[] = [],
+  lockedSoundIds: ReadonlySet<string> = new Set(),
 ): string {
   const folders = soundLibraryFolders(categories);
   const activeCategory = selectedCategory === 'user' || selectedCategory === FAVORITES_CATEGORY
@@ -172,7 +173,7 @@ export function createSoundSelectionMarkup(
         ${categoryButtons || '<p class="sound-browser__empty">Nenhuma categoria de fábrica disponível para este módulo.</p>'}
       </nav>
       <div class="sound-browser__content">
-        ${activeCategory ? createSoundCategoryContentMarkup(activeCategory, categories, useTabletKeyboard, installedSoundIds, selectedTimbreId, seenSoundIds, favorites) : createEmptyCatalogMarkup()}
+        ${activeCategory ? createSoundCategoryContentMarkup(activeCategory, categories, useTabletKeyboard, installedSoundIds, selectedTimbreId, seenSoundIds, favorites, lockedSoundIds) : createEmptyCatalogMarkup()}
       </div>
     </section>
   `;
@@ -186,6 +187,7 @@ export function createSoundCategoryContentMarkup(
   selectedTimbreId: string | null = null,
   seenSoundIds: ReadonlySet<string> = new Set(),
   favorites: readonly FavoriteSummary[] = [],
+  lockedSoundIds: ReadonlySet<string> = new Set(),
 ): string {
   if (categoryId === FAVORITES_CATEGORY) return createFavoritesMarkup(favorites, categories);
   if (categoryId !== 'user') {
@@ -209,6 +211,14 @@ export function createSoundCategoryContentMarkup(
         ${section.name ? `<h4 class="fixed-sound-band"><span>${escapeMarkup(section.name)}</span></h4>` : ''}
         <div class="fixed-sound-grid">
           ${section.sounds.map((sound) => {
+            // Biblioteca bloqueada: o timbre aparece com cadeado (igual ao iPad) e o toque abre o desbloqueio.
+            if (lockedSoundIds.has(sound.id)) {
+              return `
+              <button class="is-locked" type="button" data-fixed-sound-id="${escapeMarkup(sound.id)}" data-fixed-sound-locked style="${soundButtonStyle(sound.color)}" aria-label="${escapeMarkup(sound.name)}. Bloqueado: desbloqueie a biblioteca">
+                <span>${escapeMarkup(sound.name)}</span><small>🔒 Desbloquear biblioteca</small>
+              </button>
+            `;
+            }
             const installed = installedSoundIds.has(sound.id);
             const selected = selectedTimbreId === `fixed:${sound.id}`;
             const isNew = !seenSoundIds.has(sound.id);

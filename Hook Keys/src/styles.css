@@ -9904,6 +9904,11 @@ html[data-runtime="desktop"] :is(.module-envelope-knob, .module-effect-knob, .pl
   color: #8dffb4;
 }
 
+/* Biblioteca bloqueada: igual ao iPad, status branco com cadeado. */
+.fixed-sound-grid button.is-locked small {
+  color: #fff;
+}
+
 /* Selo do favorito: de qual pasta o timbre vem (Especiales, Premium, Pro, Lite ou User). */
 .fixed-sound-grid button small.favorite-origin {
   display: inline-block;
@@ -16442,6 +16447,17 @@ html[data-runtime="desktop"] .player-screen--tablet.is-tracks-split .player-outp
   :root:not([data-runtime="desktop"]) .player-screen--cellular .player-output-mini-meter {
     flex: 0 0 auto;
     height: clamp(20px, min(3.4vw, 6.2vh), 26px);
+  }
+
+  /* BPM igual ao iPhone compacto: número 19 e "BPM" 9 no botão de 57. */
+  :root:not([data-runtime="desktop"]) .player-screen--cellular .player-tempo-button strong {
+    font-size: 19px;
+    line-height: 1;
+  }
+
+  :root:not([data-runtime="desktop"]) .player-screen--cellular .player-tempo-button span {
+    font-size: 9px;
+    line-height: 1.1;
   }
 
   /* Config do Organ no celular: título em cima, botões 2x2 à esquerda e Rate
