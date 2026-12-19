@@ -730,6 +730,7 @@ private struct AudioQuantizeCanvasHost: UIViewRepresentable {
         view.left = viewport.left; view.pixelsPerSecond = viewport.pixelsPerSecond
         view.editCursor = editCursor; view.playhead = playhead
         view.changeMarkers = changeMarkers; view.seek = seek
+        view.undo = undo; view.redo = redo
         view.changeViewport = { left, scale in
             var next = viewport; next.left = left; next.pixelsPerSecond = scale
             if next != viewport { viewport = next }
@@ -756,6 +757,8 @@ final class AudioQuantizeCanvas: UIView, UIGestureRecognizerDelegate {
     var changeMarkers: (([Double]) -> Void)?
     var changeViewport: ((Double, Double) -> Void)?
     var seek: ((Double) -> Void)?
+    var undo: (() -> Void)?
+    var redo: (() -> Void)?
     private let ruler: CGFloat = 22
     /// A finger is wider than a pointer.
     private let reach: CGFloat = 14
@@ -778,7 +781,11 @@ final class AudioQuantizeCanvas: UIView, UIGestureRecognizerDelegate {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
         pan.maximumNumberOfTouches = 1
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
-        for gesture in [tap, doubleTap, pan, pinch] as [UIGestureRecognizer] {
+        // Roda do mouse/trackpad: zoom no ponteiro; de lado, ou com ⇧, rola (como no Mac).
+        let wheel = UIPanGestureRecognizer(target: self, action: #selector(wheeled(_:)))
+        wheel.allowedScrollTypesMask = .all
+        wheel.allowedTouchTypes = []
+        for gesture in [tap, doubleTap, pan, pinch, wheel] as [UIGestureRecognizer] {
             gesture.delegate = self
             addGestureRecognizer(gesture)
         }
@@ -922,8 +929,47 @@ final class AudioQuantizeCanvas: UIView, UIGestureRecognizerDelegate {
 
     private func inRegion(_ time: Double) -> Bool { regions.contains { $0.contains(time) } }
 
-    /// A tap places the edit cursor, shared with the grid.
+    /// O teclado físico fala com o quantize depois de tocar nele: ⌘Z / ⇧⌘Z como no Mac.
+    private func claimKeyboard() {
+        IpadPanelKeyboard.shared.focus(self) { [weak self] event in
+            guard let self, self.window != nil, let key = IpadUndoKey(event) else { return false }
+            if !event.isRepeat, self.dragging == nil { if key == .redo { self.redo?() } else { self.undo?() } }
+            return true
+        }
+    }
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        if superview == nil { IpadPanelKeyboard.shared.release(self) }
+    }
+    private var wheelLast = CGPoint.zero
+    @objc private func wheeled(_ gesture: UIPanGestureRecognizer) {
+        let moved = gesture.translation(in: self)
+        if gesture.state == .began { wheelLast = .zero }
+        let delta = CGPoint(x: moved.x - wheelLast.x, y: moved.y - wheelLast.y)
+        wheelLast = moved
+        guard gesture.state == .began || gesture.state == .changed else { return }
+        let sideways = abs(delta.x) > abs(delta.y)
+        if sideways || gesture.modifierFlags.contains(.shift) {
+            left -= Double(sideways ? delta.x : delta.y) / pixelsPerSecond
+            changeViewport?(left, pixelsPerSecond); setNeedsDisplay()
+            return
+        }
+        let anchor = gesture.location(in: self).x, anchorTime = time(anchor)
+        pixelsPerSecond = min(AudioQuantizeViewport.zoomRange.upperBound,
+                              max(AudioQuantizeViewport.zoomRange.lowerBound, pixelsPerSecond * exp(Double(delta.y) * 0.01)))
+        left = anchorTime - Double(anchor) / pixelsPerSecond
+        changeViewport?(left, pixelsPerSecond); setNeedsDisplay()
+    }
+
+    /// A tap places the edit cursor, shared with the grid. ⌥-toque num marcador apaga, como no Mac.
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        claimKeyboard()
+        let point = gesture.location(in: self)
+        if gesture.modifierFlags.contains(.alternate), editable, point.y >= ruler, let index = marker(near: point) {
+            var next = markers; next.remove(at: index)
+            markers = next; changeMarkers?(next); setNeedsDisplay()
+            return
+        }
         let value = max(0, time(gesture.location(in: self).x))
         seek?(value)
         shownCursor = value; setNeedsDisplay()
@@ -931,7 +977,7 @@ final class AudioQuantizeCanvas: UIView, UIGestureRecognizerDelegate {
 
     @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
         let point = gesture.location(in: self)
-        guard editable, point.y >= ruler else { return }
+        guard editable, point.y >= ruler, !gesture.modifierFlags.contains(.alternate) else { return }
         var next = markers
         if let index = marker(near: point) { next.remove(at: index) }
         else if inRegion(time(point.x)) { next.append(time(point.x)); next.sort() }
@@ -943,6 +989,7 @@ final class AudioQuantizeCanvas: UIView, UIGestureRecognizerDelegate {
         let point = gesture.location(in: self), moved = gesture.translation(in: self)
         switch gesture.state {
         case .began:
+            claimKeyboard()
             let start = CGPoint(x: point.x - moved.x, y: point.y - moved.y)
             if editable, start.y >= ruler, let index = marker(near: start) { dragging = index }
             else { panStart = left }

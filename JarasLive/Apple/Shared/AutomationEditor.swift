@@ -658,7 +658,27 @@ final class IpadAutomationCurveView: UIView, UIContextMenuInteractionDelegate, I
     override var keyCommands: [UIKeyCommand]? {
         [UIKeyCommand(input: "\u{8}", modifierFlags: [], action: #selector(removePoint)),
          UIKeyCommand(input: "c", modifierFlags: .command, action: #selector(copyRange)),
-         UIKeyCommand(input: "v", modifierFlags: .command, action: #selector(pasteRange))]
+         UIKeyCommand(input: "v", modifierFlags: .command, action: #selector(pasteRange)),
+         UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(cancelEdit)),
+         UIKeyCommand(input: "z", modifierFlags: .command, action: #selector(undoEdit)),
+         UIKeyCommand(input: "z", modifierFlags: [.command, .shift], action: #selector(redoEdit))]
+    }
+    // O modal da automação desliga o teclado do workspace; ⌘Z / ⇧⌘Z desfazem aqui, como no Mac.
+    @objc private func undoEdit() { guard dragOriginal == nil else { return }; show?.undo() }
+    @objc private func redoEdit() { guard dragOriginal == nil else { return }; show?.redo() }
+    /// Esc como no Mac: desfaz o arrasto em andamento; sem arrasto, limpa seleção e faixa.
+    @objc private func cancelEdit() {
+        let dragging = dragOriginal != nil || rangeStart != nil
+        if let original = dragOriginal { envelope = original; dragOriginal = nil }
+        if dragging {
+            rangeStart = nil; range = nil
+            for gesture in gestureRecognizers ?? [] where gesture is UIPanGestureRecognizer && gesture.state != .possible {
+                gesture.isEnabled = false; gesture.isEnabled = true
+            }
+        } else {
+            selected = nil; range = nil
+        }
+        setNeedsDisplay()
     }
     @objc private func removePoint() {
         guard let selected else { return }

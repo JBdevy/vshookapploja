@@ -488,7 +488,7 @@ import Combine
             }
         } else if let id = regionActions {
             IpadCompactModal {
-                IpadRegionActions(show: show, id: id, close: { regionActions = nil })
+                IpadRegionActions(show: show, id: id, close: { regionActions = nil }).ipadModalUndoKeyboard(show)
             }
         } else if let selectionTempoRequest {
             IpadCompactModal(preferredSize: CGSize(width: 350, height: 180)) {
@@ -549,7 +549,7 @@ import Combine
             IpadCompactModal { CreateTrackEditor(show: show, close: { addingTrack = false }) }
         } else if let region = regionLoops?.clip {
             IpadCompactModal(preferredSize: CGSize(width: 680, height: 510)) {
-                MultiLoopsEditor(show: show, regionID: region, close: { regionLoops = nil })
+                MultiLoopsEditor(show: show, regionID: region, close: { regionLoops = nil }).ipadModalUndoKeyboard(show)
             }
         } else if let clip = itemMenu?.clip {
             if itemMenuAction == nil {
@@ -618,6 +618,7 @@ import Combine
     @State private var selected: String?
     @State private var libraryVisible = true
     @State private var libraryWidth = 310.0
+    @State private var removingEffect: String?
     private var settings: NativeFXSettings { show.clipFXSettings(clip) }
     private var effects: [String] { settings.clipEffectKeys }
     private var targetName: String { FXModelLookup.clip(clip, in: show.snapshot.project)?.name ?? "—" }
@@ -637,10 +638,14 @@ import Combine
                                 HStack(spacing: 3) {
                                     Button("By") { show.toggleClipFXBypass(clip, effect: effect) }
                                         .frame(width: 36, height: 38).background(settings.isEnabled(effect) ? Color.white.opacity(0.12) : Color.red)
-                                    Button { selected = effect } label: {
-                                        Text(LocalizedStringKey(settings.kind(of: effect)))
-                                            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading).contentShape(Rectangle())
-                                    }
+                                    // Como a lista do Mac: ⌥-toque liga/desliga o bypass, clique direito
+                                    // (ou segurar) pergunta se remove e ⌥-clique direito remove direto.
+                                    Text(LocalizedStringKey(settings.kind(of: effect)))
+                                        .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading).contentShape(Rectangle())
+                                        .overlay(IpadTapHoldTouchSurface(tap: { selected = effect },
+                                            hold: { removingEffect = effect },
+                                            optionTap: { show.toggleClipFXBypass(clip, effect: effect) },
+                                            optionHold: { show.removeClipFX(clip, effect: effect) }))
                                     Image(systemName: "line.3.horizontal")
                                         .foregroundStyle(JarasTheme.secondary)
                                         .frame(width: 28, height: 38).contentShape(Rectangle())
@@ -681,8 +686,17 @@ import Combine
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }.padding(14)
         }.background(JarasTheme.panel).foregroundStyle(JarasTheme.text)
+            .ipadModalUndoKeyboard(show)
             .onAppear { selected = effects.first }
             .onChange(of: effects) { values in if !values.contains(selected ?? "") { selected = values.first } }
+            .confirmationDialog(Text(verbatim: removingEffect.map { settings.kind(of: $0) } ?? ""),
+                isPresented: Binding(get: { removingEffect != nil }, set: { if !$0 { removingEffect = nil } }), titleVisibility: .visible) {
+                Button("Remove", role: .destructive) {
+                    if let effect = removingEffect { show.removeClipFX(clip, effect: effect) }
+                    removingEffect = nil
+                }
+                Button("Cancel", role: .cancel) { removingEffect = nil }
+            }
     }
 }
 

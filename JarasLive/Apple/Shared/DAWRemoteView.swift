@@ -106,7 +106,7 @@ struct PhoneRemoteHomeView: View {
             else {
                 VStack(spacing: 24) {
                     Spacer()
-                    Image("CatLiveSplash").resizable().scaledToFit().frame(width: 180, height: 180)
+                    Image(CatLiveSeasonalLogo.imageName()).resizable().scaledToFit().frame(width: 180, height: 180)
                     Text("Remote").font(.jarasTitle2.bold()).foregroundStyle(JarasTheme.green)
                     Text("Control or follow your PC’s session.").multilineTextAlignment(.center).foregroundStyle(JarasTheme.secondary)
                     Button { entering = true } label: {
@@ -1151,6 +1151,7 @@ struct IpadTapHoldTouchSurface: UIViewRepresentable {
     let hold: (() -> Void)?
     var shiftTap: (() -> Void)? = nil
     var optionTap: (() -> Void)? = nil
+    var optionHold: (() -> Void)? = nil
     @Environment(\.isEnabled) private var enabled
     func makeUIView(context: Context) -> IpadTapHoldControl { IpadTapHoldControl() }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: IpadTapHoldControl, context: Context) -> CGSize? {
@@ -1158,7 +1159,7 @@ struct IpadTapHoldTouchSurface: UIViewRepresentable {
     }
     func updateUIView(_ view: IpadTapHoldControl, context: Context) {
         view.tapAction = tap; view.holdAction = hold; view.shiftTapAction = shiftTap
-        view.optionTapAction = optionTap; view.isEnabled = enabled
+        view.optionTapAction = optionTap; view.optionHoldAction = optionHold; view.isEnabled = enabled
     }
 }
 final class IpadTapHoldControl: UIButton {
@@ -1173,6 +1174,8 @@ final class IpadTapHoldControl: UIButton {
     }
     var shiftTapAction: (() -> Void)?
     var optionTapAction: (() -> Void)?
+    /// ⌥ + clique direito: ação direta, sem o menu (como no Mac).
+    var optionHoldAction: (() -> Void)?
     private var pressModifiers: UIKeyModifierFlags = []
     private var suppressTapAfterHold = false
     private lazy var hold: UILongPressGestureRecognizer = {
@@ -1198,7 +1201,8 @@ final class IpadTapHoldControl: UIButton {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     @objc private func secondaryPressed() {
         guard isEnabled else { return }
-        suppressTapAfterHold = true; isHighlighted = false; holdAction?()
+        suppressTapAfterHold = true; isHighlighted = false
+        if secondary.modifierFlags.contains(.alternate), let optionHoldAction { optionHoldAction() } else { holdAction?() }
     }
     override var isHighlighted: Bool {
         didSet { backgroundColor = isHighlighted ? UIColor.white.withAlphaComponent(0.12) : .clear }
@@ -1744,7 +1748,9 @@ private struct IpadSongProgress: UIViewRepresentable {
     @State private var settingsOpen = false
     @State private var remotePatch: RemoteOutputPatchRequest?
     @State private var search = ""
-    @FocusState private var searchFocused: Bool
+    // Campo UIKit: no iPadOS 16 o TextField do SwiftUI não entrega ↑/↓/Tab ao app.
+    @State private var searchFocused = false
+    @State private var searchHighlight: UUID?
     @State private var keyboardVisible = false
     @AppStorage("jaras.setlist.allRegionsOrder") private var allRegionsOrder = 0
     @State private var expandedRegions: Set<UUID> = []
@@ -2333,10 +2339,19 @@ private struct IpadSongProgress: UIViewRepresentable {
         if ControlMappings.shared.editing == nil, LibraryKeyboardTarget.handleHardwareArrow(event) { return true }
         guard event.phase == .down, let show = localShow else { return false }
         if ControlMappings.shared.editing != nil { return ControlMappings.shared.handleHardwareKey(event) }
+        // Com o MIDI Preview em uso, Delete, ⌘A, ⌘C, ⌘X, ⌘V e Esc editam as notas.
+        if IpadMIDIPreviewKeyboard.shared.handle(event) { return true }
+        if IpadPanelKeyboard.shared.handle(event) { return true }
         let flags = event.modifiers
         if (flags.isEmpty && [48, 125, 126].contains(event.keyCode) ||
             (flags == .command || flags == .control) && event.keyCode == 9),
            LibraryKeyboardTarget.dispatch(Int(event.keyCode)) { return true }
+        // Shift + setas rolam a timeline, como no Mac: ↑/↓ na vertical (72 pt) e ←/→ na horizontal.
+        if flags == .shift, [123, 124, 125, 126].contains(event.keyCode) {
+            if event.keyCode == 125 || event.keyCode == 126 { trackScrolling.pointerScroll(event.keyCode == 125 ? 72 : -72) }
+            else { trackScrolling.requestArrowScroll(event.keyCode == 124 ? 1 : -1) }
+            return true
+        }
         let command = flags == .command || flags == .control
         let shiftCommand = flags == [.command, .shift] || flags == [.control, .shift]
         if command || shiftCommand {
@@ -2420,6 +2435,21 @@ private struct IpadSongProgress: UIViewRepresentable {
             return true
         }
         if ControlMappings.shared.handleHardwareKey(event) { return true }
+        // ⌘↑/⌘↓ trocam a playlist e Tab abre a busca do setlist, como no Mac.
+        if mainSetlistVisible, event.keyCode == 125 || event.keyCode == 126,
+           flags == .command || flags == .control || flags == [.command, .control] {
+            if !event.isRepeat { performRemoteMIDI(event.keyCode == 125 ? .playlistDown : .playlistUp) }
+            return true
+        }
+        if IpadFaderKeyboard.shared.handle(event) { return true }
+        if local, flags.isEmpty, event.keyCode == 123 || event.keyCode == 124, trackScrolling.selectionScope == .grid {
+            trackScrolling.requestCursorStep(event.keyCode == 124 ? 1 : -1)
+            return true
+        }
+        if mainSetlistVisible, flags.isEmpty, event.keyCode == 48 {
+            if !event.isRepeat { searchFocused = true }
+            return true
+        }
         if flags.isEmpty, event.keyCode == 125 || event.keyCode == 126,
            mainSetlistVisible || !mixerCollapsed && !visibleTracks.isEmpty {
             let direction = event.keyCode == 125 ? 1 : -1
@@ -5034,6 +5064,28 @@ private struct IpadSongProgress: UIViewRepresentable {
         return selectedSetlistEntries.contains(id) || (selectedSetlistEntries.isEmpty && id == state.focusedRegion)
     }
 
+    /// Regiões que a busca do setlist mostra, na ordem da lista.
+    private var setlistSearchResults: [DAWRemoteState.Region] {
+        setlistRowsCache.entries(in: state, expanded: expandedRegions, query: search,
+            order: local && state.selectedPlaylist == nil ? allRegionsOrder : nil).compactMap { entry in
+            if case .region(let row) = entry { return row.region }; return nil
+        }
+    }
+    /// ↑/↓ na busca destacam o resultado, como no popover do Mac.
+    private func moveSetlistSearchHighlight(_ delta: Int) {
+        let results = setlistSearchResults
+        guard !results.isEmpty else { searchHighlight = nil; return }
+        let current = results.firstIndex { $0.id == searchHighlight }
+        searchHighlight = results[current.map { min(results.count - 1, max(0, $0 + delta)) } ?? (delta > 0 ? 0 : results.count - 1)].id
+    }
+    /// Enter escolhe o destacado (ou o primeiro) e fecha a busca.
+    private func chooseSetlistSearchResult() {
+        let results = setlistSearchResults
+        guard let region = results.first(where: { $0.id == searchHighlight }) ?? results.first else { return }
+        if let parent = region.parentRegion { expandedRegions.insert(parent) }
+        search = ""; searchHighlight = nil; searchFocused = false
+        selectSetlistEntry(region.id)
+    }
     private func selectSetlistEntry(_ id: UUID, fromRow: Bool = false) {
         smkNavigation.selectSongs(); localShow?.smkNavigation.selectSongs()
         nativeKeyboardBrowsing = false
@@ -5109,7 +5161,9 @@ private struct IpadSongProgress: UIViewRepresentable {
             }
             }
             HStack(spacing: 6) {
-                TextField("Pesquisar músicas", text: $search).textFieldStyle(.roundedBorder).focused($searchFocused)
+                IpadSetlistSearchField(text: $search, focused: $searchFocused, placeholder: "Pesquisar músicas",
+                    move: moveSetlistSearchHighlight, choose: chooseSetlistSearchResult)
+                    .frame(height: 30)
                 if local || UIDevice.current.userInterfaceIdiom == .pad { autoButton(wide: false) }
                 if let addBlock {
                     Button {
@@ -5160,6 +5214,8 @@ private struct IpadSongProgress: UIViewRepresentable {
                                         progress: min(1, max(0, (state.position - region.start) / max(0.001, region.end - region.start))),
                                         queueProgress: min(1, max(0, ((state.playbackEnd ?? state.position) - state.position) / max(0.001, (state.playbackEnd ?? state.position) - (state.queueStartedAt ?? state.position)))))
                                 }.buttonStyle(RemoteFullAreaButtonStyle())
+                                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(red: 36/255, green: 111/255, blue: 199/255), lineWidth: 2)
+                                        .opacity(searchHighlight == region.id ? 1 : 0).allowsHitTesting(false))
                                     .modifier(NativeRegionDrawerGesture(enabled: row.hasDrawer,
                                         expanded: expandedRegions.contains(region.id),
                                         change: { setDrawer(region.id, expanded: $0) }))
@@ -5218,6 +5274,8 @@ private struct IpadSongProgress: UIViewRepresentable {
                 .onAppear {
                     if let id = state.focusedRegion { scroll.scrollTo(id) }
                 }
+                .onChange(of: searchHighlight) { id in if let id { scroll.scrollTo(id) } }
+                .onChange(of: search) { _ in searchHighlight = nil }
                 .onChange(of: state.focusedRegion) { id in
                     if id == tappedSetlistRegion { tappedSetlistRegion = nil; return }
                     if let id { scroll.scrollTo(id) }
@@ -5325,6 +5383,122 @@ private struct IpadSongProgress: UIViewRepresentable {
 
 /// Only the visible Edit grip starts a native Setlist reorder. Song presses
 /// and long presses keep their normal selection and context-menu behavior.
+/// Fader selecionado no mixer: ←/→ fazem o ajuste fino, como o slider focado no Mac.
+@MainActor final class IpadFaderKeyboard {
+    static let shared = IpadFaderKeyboard()
+    private var owner: UUID?
+    private var nudge: ((Int) -> Void)?
+    func select(_ id: UUID, nudge: @escaping (Int) -> Void) { owner = id; self.nudge = nudge }
+    func release(_ id: UUID) { if owner == id { owner = nil; nudge = nil } }
+    func handle(_ event: HardwareKeyboardEvent) -> Bool {
+        guard event.phase == .down, event.modifiers.isEmpty, event.keyCode == 123 || event.keyCode == 124,
+              let nudge else { return false }
+        nudge(event.keyCode == 124 ? 1 : -1)
+        return true
+    }
+}
+/// ⌘Z / ⇧⌘Z (ou Ctrl) vindos do teclado físico.
+enum IpadUndoKey {
+    case undo, redo
+    init?(_ event: HardwareKeyboardEvent) {
+        guard event.phase == .down, event.keyCode == 6 else { return nil }
+        let flags = event.modifiers
+        if flags == .command || flags == .control { self = .undo }
+        else if flags == [.command, .shift] || flags == [.control, .shift] { self = .redo }
+        else { return nil }
+    }
+}
+
+/// Painel do workspace tocado por último (ex.: quantize): recebe o teclado antes da timeline.
+@MainActor final class IpadPanelKeyboard {
+    static let shared = IpadPanelKeyboard()
+    private weak var owner: AnyObject?
+    private var handler: ((HardwareKeyboardEvent) -> Bool)?
+    func focus(_ owner: AnyObject, handler: @escaping (HardwareKeyboardEvent) -> Bool) {
+        self.owner = owner; self.handler = handler
+        IpadMIDIPreviewKeyboard.shared.focused = false
+    }
+    func release(_ owner: AnyObject) { if self.owner === owner { self.owner = nil; handler = nil } }
+    func releaseAll() { owner = nil; handler = nil }
+    func handle(_ event: HardwareKeyboardEvent) -> Bool {
+        guard owner != nil, let handler else { return false }
+        return handler(event)
+    }
+}
+
+/// Modais que desligam o teclado do workspace (FX do item, Multi Loops, região):
+/// ⌘Z / ⇧⌘Z continuam desfazendo, como em qualquer janela do Mac.
+struct IpadModalUndoKeyboard: ViewModifier {
+    let show: ShowController
+    func body(content: Content) -> some View {
+        content.background(IpadHardwareKeyboard(onKey: { [weak show] event in
+            guard let key = IpadUndoKey(event) else { return false }
+            if !event.isRepeat { if key == .redo { show?.redo() } else { show?.undo() } }
+            return true
+        }).allowsHitTesting(false))
+    }
+}
+extension View {
+    func ipadModalUndoKeyboard(_ show: ShowController) -> some View { modifier(IpadModalUndoKeyboard(show: show)) }
+}
+/// Busca do setlist com ↑/↓ (destacar), Enter (escolher) e Tab (fechar), como no Mac.
+private struct IpadSetlistSearchField: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var focused: Bool
+    let placeholder: String
+    let move: (Int) -> Void
+    let choose: () -> Void
+    final class Field: UITextField {
+        var move: ((Int) -> Void)?
+        var close: (() -> Void)?
+        override var keyCommands: [UIKeyCommand]? {
+            let commands = [UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(up)),
+                            UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(down)),
+                            UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(tab))]
+            commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
+            return commands
+        }
+        @objc private func up() { move?(-1) }
+        @objc private func down() { move?(1) }
+        @objc private func tab() { close?() }
+    }
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: IpadSetlistSearchField
+        init(_ parent: IpadSetlistSearchField) { self.parent = parent }
+        @objc func changed(_ field: UITextField) { parent.text = field.text ?? "" }
+        func textFieldDidBeginEditing(_ field: UITextField) { if !parent.focused { parent.focused = true } }
+        func textFieldDidEndEditing(_ field: UITextField) { if parent.focused { parent.focused = false } }
+        func textFieldShouldReturn(_ field: UITextField) -> Bool { parent.choose(); return false }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context: Context) -> Field {
+        let field = Field()
+        field.borderStyle = .roundedRect
+        field.placeholder = JarasLocalization.string(placeholder)
+        field.returnKeyType = .search
+        field.autocorrectionType = .no
+        field.clearButtonMode = .whileEditing
+        field.delegate = context.coordinator
+        field.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return field
+    }
+    func updateUIView(_ field: Field, context: Context) {
+        context.coordinator.parent = self
+        if field.text != text { field.text = text }
+        field.move = move
+        field.close = { [weak field] in field?.resignFirstResponder() }
+        if focused != field.isFirstResponder {
+            let focus = focused
+            DispatchQueue.main.async { [weak field] in
+                guard let field, focus != field.isFirstResponder else { return }
+                if focus { field.becomeFirstResponder() } else { field.resignFirstResponder() }
+            }
+        }
+    }
+}
+
 private struct NativeSetlistDragHandle: ViewModifier {
     let enabled: Bool
     let provider: () -> NSItemProvider
@@ -6163,6 +6337,8 @@ private struct RemoteNativeTimeline: View, Equatable {
     var openRegionActions: ((UUID) -> Void)? = nil
     var detectSelectionBPM: ((TimelineAreaSelection.Range) -> Void)? = nil
     @State private var selectedRegionID: UUID?
+    /// Regiões marcadas com ⇧/⌘-toque, como no Mac (espelho de `selectedTimelineRegions`).
+    @State private var selectedRegionIDs: Set<UUID> = []
     @State private var headerDeletion: (project: UUID, song: UUID, id: UUID, region: Bool)?
     @State private var renamingTimelineHeader: UUID?
     var openItemMenu: ((UUID) -> Void)? = nil
@@ -6456,9 +6632,19 @@ private struct RemoteNativeTimeline: View, Equatable {
                 scrolling.manualGridScroll = nil; scrolling.pointerEditing = false; cancelPointer(); cancelItemMix()
                 if local { scrolling.zoomControl.flushZoom() }
             }
+            .onChange(of: scrolling.cursorStepRequest) { request in
+            guard local, let show = localShow, let width = drawableTimelineWidth, width > 1 else { return }
+            let transport = show.snapshot.transport
+            show.send(.editSeek, value: max(0, (transport.editPosition ?? transport.position) + Double(request.direction) * 10 * viewport.span / Double(width)))
+        }
+        .onChange(of: scrolling.arrowScrollRequest) { request in
+                guard local, let width = drawableTimelineWidth, width > 1 else { return }
+                pauseScrollFollowing()
+                panViewport(pixels: Double(-request.direction) * 72, width: Double(width))
+            }
             .onChange(of: scrolling.pointerReset) { _ in
                 cancelPointer(); cancelItemMix()
-                selectedRegionID = nil
+                selectedRegionID = nil; selectedRegionIDs = []
                 rulerSelectionAnchor = nil; rulerSelectionEnd = nil
             }
             .onChange(of: state.project) { _ in
@@ -7266,6 +7452,24 @@ private struct RemoteNativeTimeline: View, Equatable {
             UIAction(title: action.title, attributes: action.destructive ? .destructive : []) { _ in action.action() }
         })
     }
+    /// Toque na região como o clique do Mac: ⇧ estende, ⌘ alterna e ⌥ pede para apagar.
+    private func tapRegionHeader(_ part: Part) {
+        pauseFollowing()
+        let flags = scrolling.modifiers
+        guard let show = localShow else { selectedRegionID = part.id; return }
+        if flags.contains(.option) {
+            if editorEnabled, show.canControl(), !show.timelineRegionsLocked { requestHeaderDeletion(part.id, region: true) }
+            return
+        }
+        show.selectTimelineRegion(part.id, extending: flags.contains(.shift),
+                                  toggling: flags.contains(.command) || flags.contains(.control))
+        selectedRegionIDs = show.selectedTimelineRegions
+        selectedRegionID = show.selectedTimelineRegion
+    }
+    private func clearRegionHeaderSelection() {
+        selectedRegionID = nil; selectedRegionIDs = []
+        localShow?.clearTimelineRegionSelection()
+    }
     private func nativeRegionHeader(_ part: Part, song: Song, width: Double, lane: Int) -> some View {
         let left = max(start, part.startTime), right = min(end, part.endTime)
         return
@@ -7274,10 +7478,11 @@ private struct RemoteNativeTimeline: View, Equatable {
                         .frame(width: max(0, (right - left) / span * width), height: RemoteNativeGridMetrics.regionHeight(local: local), alignment: .leading)
                         .background(Color(hex: part.color ?? 0x705264))
                         .clipShape(RoundedRectangle(cornerRadius: TimelineHeaderBands.regionCornerRadius))
-                        .overlay(IpadRegionHeaderGesture(singleTap: { pauseFollowing(); selectedRegionID = part.id },
+                        .overlay(IpadRegionHeaderGesture(singleTap: { tapRegionHeader(part) },
                             accessibilityTitle: part.name, moved: { translation in
                             // Use original document coordinates throughout the gesture.
-                            guard localShow?.timelineRegionsLocked == false,
+                            // Com ⌥ o toque apaga, então o arrasto não move (como no Mac).
+                            guard !scrolling.modifiers.contains(.option), localShow?.timelineRegionsLocked == false,
                                   let original = localShow?.current?.parts.first(where: { $0.id == part.id }) else { return }
                             pauseFollowing()
                             regionDrag = IpadRegionMovePreview(id: part.id, start: regionDestination(part.id, original: original.startTime, translation: translation, width: width))
@@ -7287,7 +7492,7 @@ private struct RemoteNativeTimeline: View, Equatable {
                                 show.moveRegion(move.id, start: move.start)
                             }
                         }, contextMenu: { systemHeaderMenu { nativeRegionActions(part, song: song) } }))
-                        .overlay(RoundedRectangle(cornerRadius: 2.5).strokeBorder(selectedRegionID == part.id ? JarasTheme.green : .clear, lineWidth: 2).allowsHitTesting(false))
+                        .overlay(RoundedRectangle(cornerRadius: 2.5).strokeBorder(selectedRegionID == part.id || selectedRegionIDs.contains(part.id) ? JarasTheme.green : .clear, lineWidth: 2).allowsHitTesting(false))
                         .overlay(alignment: .trailing) {
                             if selectedRegionID == part.id && (right - left) / span * width >= 48 {
                                 Menu { headerMenuButtons(nativeRegionActions(part, song: song)) } label: { timelineHeaderMenuIcon.foregroundStyle(.black) }
@@ -7298,7 +7503,7 @@ private struct RemoteNativeTimeline: View, Equatable {
     }
     private func regionLane(width: CGFloat, song: Song?) -> some View {
         ZStack(alignment: .topLeading) {
-            (local ? JarasTheme.panel : JarasTheme.display).contentShape(Rectangle()).onTapGesture { if local { pauseFollowing(); selectedRegionID = nil } }
+            (local ? JarasTheme.panel : JarasTheme.display).contentShape(Rectangle()).onTapGesture { if local { pauseFollowing(); clearRegionHeaderSelection() } }
             if local, let song {
                 let content = nativeContent
                 ForEach((content?.regions(from: start, through: end) ?? []).filter { $0.startTime < end && $0.endTime > start }) { part in
@@ -7484,7 +7689,7 @@ private struct RemoteNativeTimeline: View, Equatable {
             let x = min(width - (glowing ? 3 : 2), max(0, (time - start) / span * width))
             let displayColor = remoteColor(color)
             ZStack(alignment: .topLeading) {
-            Color.clear.contentShape(Rectangle()).onTapGesture { pauseFollowing(); selectedRegionID = nil }
+            Color.clear.contentShape(Rectangle()).onTapGesture { pauseFollowing(); clearRegionHeaderSelection() }
                 if glowing {
                     let trailWidth = min(x, 38)
                     Rectangle().fill(displayColor.opacity(0.16))
@@ -8630,8 +8835,20 @@ struct RemoteNativeSlider: View {
     @State private var lastSentAt = 0.0
     @State private var draftTrack: UUID?
     @State private var faderSelected = false
+    @State private var faderKeyboard = UUID()
     @State private var pointerOver = false
     private var displayed: Double { draftTrack == trackID && (editing || pending) ? draft : value }
+    private func selectFader(_ selected: Bool) {
+        faderSelected = selected
+        if selected { registerFaderKeyboard() } else { IpadFaderKeyboard.shared.release(faderKeyboard) }
+    }
+    private func registerFaderKeyboard() {
+        let step = range.upperBound > 1 ? 0.5 : 0.05
+        let current = displayed
+        IpadFaderKeyboard.shared.select(faderKeyboard) { direction in
+            commit(min(range.upperBound, max(range.lowerBound, current + Double(direction) * step)))
+        }
+    }
     private func commit(_ next: Double) {
         draftTrack = trackID
         draft = next; editing = false
@@ -8703,7 +8920,7 @@ struct RemoteNativeSlider: View {
                     nativeFader: mixerFader && locksScrolling,
                     thumbPosition: mixerFader ? inset + fraction * travel : nil,
                     thumbHitRadius: usesConsoleFace ? max(12, inset) : 12,
-                    selectionChanged: mixerFader ? { faderSelected = $0 } : nil,
+                    selectionChanged: mixerFader ? { selectFader($0) } : nil,
                     changed: { update($0, width: geometry.size.width) },
                     ended: { commit(value(at: $0, width: geometry.size.width)) },
                     reset: { commit(resetValue) }))
@@ -8726,6 +8943,8 @@ struct RemoteNativeSlider: View {
             .onChange(of: value) { confirmed in
                 if !editing, abs(confirmed - draft) <= 0.000001 { pending = false }
             }
+            .onChange(of: displayed) { _ in if faderSelected { registerFaderKeyboard() } }
+            .onDisappear { IpadFaderKeyboard.shared.release(faderKeyboard) }
             .task(id: commitID) {
                 guard pending else { return }
                 do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
@@ -8989,12 +9208,14 @@ private struct IpadTrackMixButton: UIViewRepresentable {
     let face: CGSize
     let action: () -> Void
     var optionAction: (() -> Void)? = nil
+    var commandAction: (() -> Void)? = nil
 
     func makeUIView(context: Context) -> Control { Control() }
 
     func updateUIView(_ button: Control, context: Context) {
         button.action = action
         button.optionAction = optionAction
+        button.commandAction = commandAction
         button.isEnabled = isEnabled
         button.faceSize = face
         button.face.font = .systemFont(ofSize: min(15, 10 * face.width / 26), weight: .semibold)
@@ -9011,6 +9232,7 @@ private struct IpadTrackMixButton: UIViewRepresentable {
         var faceSize = CGSize.zero
         var action: (() -> Void)?
         var optionAction: (() -> Void)?
+        var commandAction: (() -> Void)?
         init() {
             super.init(frame: .zero)
             face.textAlignment = .center
@@ -9029,6 +9251,7 @@ private struct IpadTrackMixButton: UIViewRepresentable {
         }
         @objc private func pressed(_ sender: UIButton, forEvent event: UIEvent?) {
             if event?.modifierFlags.contains(.alternate) == true, let optionAction { optionAction() }
+            else if event?.modifierFlags.contains(.command) == true, let commandAction { commandAction() }
             else { action?() }
         }
     }
@@ -10345,7 +10568,9 @@ private struct RemoteNativeMixerRow: View, Equatable {
         let action = { send(mute ? .mute : .solo, 0) }
         if local {
             IpadTrackMixButton(mute: mute, active: active, color: color, face: CGSize(width: faceWidth, height: faceHeight), action: action,
-                optionAction: localShow.map { show in { show.setTrackSwitchExclusively(mute ? .mute : .solo, target: track.id) } })
+                optionAction: localShow.map { show in { show.setTrackSwitchExclusively(mute ? .mute : .solo, target: track.id) } },
+                // ⌘-toque: limpa Solo/Mute de todas as pistas, como o ⌘-clique no Mac.
+                commandAction: localShow.map { show in { show.sendMixerControl(mute ? .mute : .solo, target: track.id, clearAll: true) } })
                 .frame(width: faceWidth + 6, height: hitHeight)
                 .layoutPriority(1)
                 .anchorPreference(key: IpadTrackControlsBoundsKey.self, value: .bounds) { [$0] }
@@ -10715,8 +10940,15 @@ private struct IpadTimelineEditingBar: View {
 
 @MainActor private final class RemoteTrackScrollController: NSObject, ObservableObject {
     enum SelectionScope { case grid, tracks, setlist }
-    @Published var selectionScope: SelectionScope = .grid
-    @Published var itemSelection = TimelinePointerSelection()
+    @Published var selectionScope: SelectionScope = .grid { didSet { releaseMIDIPreviewKeyboard() } }
+    @Published var itemSelection = TimelinePointerSelection() { didSet { releaseMIDIPreviewKeyboard() } }
+    /// Mexer na timeline, nas faixas ou no setlist devolve o teclado ao workspace.
+    private func releaseMIDIPreviewKeyboard() {
+        #if os(iOS)
+        IpadMIDIPreviewKeyboard.shared.focused = false
+        IpadPanelKeyboard.shared.releaseAll()
+        #endif
+    }
     @Published var itemMove: IpadNativeItemMove?
     // Gain and pan previews leave the timeline geometry and other panels intact.
     let itemMixChanges = CurrentValueSubject<IpadNativeItemMix?, Never>(nil)
@@ -10725,6 +10957,17 @@ private struct IpadTimelineEditingBar: View {
         set { if itemMixChanges.value != newValue { itemMixChanges.send(newValue) } }
     }
     @Published var pointerReset = UUID()
+    /// Shift + ←/→ (como no Mac): o teclado mora no workspace e a timeline rola o viewport.
+    struct ArrowScrollRequest: Equatable { var serial = 0; var direction = 0 }
+    @Published private(set) var arrowScrollRequest = ArrowScrollRequest()
+    /// ←/→ com o grid ativo andam o cursor de edição 10 pixels, como no Mac e no Windows.
+    @Published private(set) var cursorStepRequest = ArrowScrollRequest()
+    func requestCursorStep(_ direction: Int) {
+        cursorStepRequest = ArrowScrollRequest(serial: cursorStepRequest.serial &+ 1, direction: direction)
+    }
+    func requestArrowScroll(_ direction: Int) {
+        arrowScrollRequest = ArrowScrollRequest(serial: arrowScrollRequest.serial &+ 1, direction: direction)
+    }
     var pointerEditing = false
     var modifiers: HardwareKeyboardModifiers = []
     var selectedItem: UUID? {

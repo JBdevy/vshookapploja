@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import GameController
+#endif
 
 struct MultiLoopsEditor: View {
     @ObservedObject var show: ShowController
@@ -233,7 +236,8 @@ struct MultiLoopsEditor: View {
             #if os(macOS)
             .overlay(MultiLoopSelectionClick { shift, additive in selectTrack(id, extending: shift, additive: additive) })
             #else
-            .onTapGesture { selectTrack(id, additive: true) }
+            // ⇧ com teclado físico seleciona o intervalo, como o ⇧-clique no Mac.
+            .onTapGesture { let shift = Self.shiftPressed; selectTrack(id, extending: shift, additive: !shift) }
             #endif
             .jarasHelp(name)
             Slider(value: Binding(get: { min(ceiling, rule.gain) }, set: { setGain($0, from: id) }),
@@ -259,6 +263,12 @@ struct MultiLoopsEditor: View {
         for i in next.tracks.indices where targets.contains(next.tracks[i].id) { edit(&next.tracks[i]) }
         draft = next
     }
+    #if os(iOS)
+    private static var shiftPressed: Bool {
+        let keys = GCKeyboard.coalesced?.keyboardInput
+        return keys?.button(forKeyCode: .leftShift)?.isPressed == true || keys?.button(forKeyCode: .rightShift)?.isPressed == true
+    }
+    #endif
     private func selectTrack(_ id: UUID, extending: Bool = false, additive: Bool = false) {
         gainDrag = nil
         trackSelection.select(id, ordered: [MultiLoopTrack.masterID] + availableTracks.map(\.id), extending: extending, additive: additive)

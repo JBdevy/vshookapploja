@@ -2648,6 +2648,55 @@ class MIDIPianoCanvas: NSView {
 #endif
 
 #if os(iOS)
+/// Teclado físico no MIDI Preview do iPad: os mesmos atalhos da janela do editor MIDI no Mac
+/// (Delete, ⌘A, ⌘C, ⌘X, ⌘V e Esc). O workspace consulta antes da timeline.
+@MainActor final class IpadMIDIPreviewKeyboard {
+    static let shared = IpadMIDIPreviewKeyboard()
+    struct Target {
+        let owner: UUID
+        let hasSelection: Bool
+        let delete: () -> Void
+        let selectAll: () -> Void
+        let copy: (_ cut: Bool) -> Void
+        let paste: () -> Bool
+        let cancel: () -> Bool
+    }
+    private(set) var target: Target?
+    /// O último toque foi no MIDI Preview; um toque na timeline devolve o teclado a ela.
+    var focused = false
+    func register(_ next: Target) { target = next }
+    func unregister(_ owner: UUID) { if target?.owner == owner { target = nil; focused = false } }
+    func handle(_ event: HardwareKeyboardEvent) -> Bool {
+        guard event.phase == .down, focused, let target else { return false }
+        let flags = event.modifiers
+        let command = flags == .command || flags == .control
+        if flags.isEmpty, event.keyCode == 51 || event.keyCode == 117, target.hasSelection {
+            if !event.isRepeat { target.delete() }
+            return true
+        }
+        if flags.isEmpty, event.keyCode == 53 { return target.cancel() }
+        guard command else { return false }
+        switch event.keyCode {
+        case 0: target.selectAll(); return true                      // ⌘A
+        case 8 where target.hasSelection, 7 where target.hasSelection:                         // ⌘C / ⌘X
+            if !event.isRepeat { target.copy(event.keyCode == 7) }
+            return true
+        case 9 where MIDINoteClipboard.hasNotes:          // ⌘V
+            return event.isRepeat || target.paste()
+        default: return false
+        }
+    }
+}
+
+private struct IpadMIDIPreviewKeyboardProbe: UIViewRepresentable {
+    let target: IpadMIDIPreviewKeyboard.Target
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView(); view.isUserInteractionEnabled = false; return view
+    }
+    func updateUIView(_ view: UIView, context: Context) { IpadMIDIPreviewKeyboard.shared.register(target) }
+    static func dismantleUIView(_ view: UIView, coordinator: ()) {}
+}
+
 private struct MIDIPreviewInput: View {
     let controls: MIDIPreviewEditorControls
     let clip: AudioClip?
@@ -2660,9 +2709,45 @@ private struct MIDIPreviewInput: View {
     let click: (CGPoint, UIKeyModifierFlags) -> Void
 
     @State private var gesture: NoteDrag?
+    @State private var dragCancelled = false
+    @State private var keyboardOwner = UUID()
     @State private var panOffset = CGSize.zero
     @State private var pressedKey: (pitch: Int, track: UUID?)?
     private func rowTop(_ pitch: Int) -> CGFloat { ruler + (Double(127 - pitch) - topPitch) * controls.height }
+    private var keyboardTarget: IpadMIDIPreviewKeyboard.Target {
+        IpadMIDIPreviewKeyboard.Target(owner: keyboardOwner, hasSelection: clip?.midi != nil && !controls.selected.isEmpty,
+            delete: {
+                guard let midi = clip?.midi else { return }
+                let next = midi.notes.filter { !(controls.selected.contains($0.id) && (controls.filter == 0 || $0.channel == controls.filter)) }
+                controls.select([])
+                if next != midi.notes { controls.commit(next) }
+            }, selectAll: {
+                controls.select(Set(notes.map(\.id)))
+            }, copy: { cut in
+                guard let midi = clip?.midi else { return }
+                let chosen = notes.filter { controls.selected.contains($0.id) }
+                guard !chosen.isEmpty else { return }
+                MIDINoteClipboard.copy(chosen)
+                if cut {
+                    let ids = Set(chosen.map(\.id))
+                    controls.commit(midi.notes.filter { !ids.contains($0.id) })
+                    controls.select([])
+                }
+            }, paste: {
+                guard let clip, let midi = clip.midi else { return false }
+                let time = min(max(cursor, clip.startTime), clip.startTime + clip.duration)
+                let added = MIDINoteClipboard.paste(at: max(0, midi.grid.snap(sourceBeat(at: time), bypass: !controls.snapEnabled)))
+                guard !added.isEmpty else { return false }
+                controls.commit(midi.notes + added)
+                controls.select(Set(added.filter { controls.filter == 0 || $0.channel == controls.filter }.map(\.id)))
+                return true
+            }, cancel: {
+                // Esc desfaz o arrasto em andamento, como no Mac.
+                guard gesture != nil else { return false }
+                gesture = nil; dragCancelled = true
+                return true
+            })
+    }
     private func keyPitch(at point: CGPoint) -> Int {
         MIDIPianoKeyboard.pitch(at: point, row: pitch(at: point.y), keyHeight: controls.height, width: 40, rowTop: rowTop)
     }
@@ -2718,6 +2803,7 @@ private struct MIDIPreviewInput: View {
         return notes.last { noteRect($0).contains(location) }
     }
     private func tap(_ location: CGPoint, count: Int, flags: UIKeyModifierFlags) {
+        IpadPanelKeyboard.shared.releaseAll(); IpadMIDIPreviewKeyboard.shared.focused = true
         if location.x < keys, location.y >= ruler {
             // A tap plays a short note; a held drag keeps playing (see drag).
             let pitch = keyPitch(at: location)
@@ -2745,6 +2831,8 @@ private struct MIDIPreviewInput: View {
         controls.select([note.id])
     }
     private func drag(from start: CGPoint, to location: CGPoint, flags: UIKeyModifierFlags) {
+        if !IpadMIDIPreviewKeyboard.shared.focused { IpadPanelKeyboard.shared.releaseAll(); IpadMIDIPreviewKeyboard.shared.focused = true }
+        if dragCancelled { return }
         if start.x < keys, start.y >= ruler {
             pressKey(keyPitch(at: CGPoint(x: min(max(location.x, 0), 39), y: location.y)))
             return
@@ -2857,6 +2945,7 @@ private struct MIDIPreviewInput: View {
                 pressKey(nil)
                 if committed, let gesture, gesture.draft != gesture.original { controls.commit(gesture.draft) }
                 gesture = nil
+                dragCancelled = false
                 panOffset = .zero
             }, zoom: { factor, location in
                 let next = min(MIDIPianoLimits.zoom.upperBound, max(MIDIPianoLimits.zoom.lowerBound, controls.zoom * factor))
@@ -2864,6 +2953,8 @@ private struct MIDIPreviewInput: View {
             }, menu: noteMenu)
         }
         .onChange(of: clip?.id) { _ in gesture = nil; panOffset = .zero }
+        .background(IpadMIDIPreviewKeyboardProbe(target: keyboardTarget))
+        .onDisappear { IpadMIDIPreviewKeyboard.shared.unregister(keyboardOwner) }
         .onDrop(of: [UTType(exportedAs: LibraryMIDIChord.transferType)], isTargeted: nil) { providers in
             guard clip != nil, let provider = providers.first else { return false }
             let insert = controls.insertChord

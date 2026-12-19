@@ -16,7 +16,7 @@ import GameController
         #else
         let keys = GCKeyboard.coalesced?.keyboardInput
         let exclusive = keys?.button(forKeyCode: .leftAlt)?.isPressed == true || keys?.button(forKeyCode: .rightAlt)?.isPressed == true
-        let clear = false
+        let clear = target != nil && (keys?.button(forKeyCode: .leftGUI)?.isPressed == true || keys?.button(forKeyCode: .rightGUI)?.isPressed == true)
         #endif
         if exclusive, let target, command == .solo || command == .mute {
             setTrackSwitchExclusively(command, target: target)
@@ -8422,6 +8422,7 @@ private struct FooterMixerControl: View {
     var matteThumb = false
     #if os(iOS)
     @State private var faderSelected = false
+    @State private var faderKeyboard = UUID()
     #endif
     @State private var pointerPosition: Double?
     private var position: Double { pan ? value : (value <= 0 ? -60 : min(12, max(-60, 20 * log10(value)))) }
@@ -8454,6 +8455,13 @@ private struct FooterMixerControl: View {
         #endif
     }
     #if os(iOS)
+    /// ←/→ com o fader selecionado: ±0,5 dB, como no Mac.
+    private func registerFaderKeyboard(_ position: Double) {
+        IpadFaderKeyboard.shared.select(faderKeyboard) { direction in
+            let next = min(12, max(-60, position + Double(direction) * 0.5))
+            show.sendMixerControl(.volume, target: track, value: gain(next))
+        }
+    }
     private func touchFader(position: Double) -> some View {
         GeometryReader { geometry in
             let inset: CGFloat = matteThumb ? MixerConsoleFaderGeometry.inset(geometry.size.height, vertical: true) : 8
@@ -8485,7 +8493,10 @@ private struct FooterMixerControl: View {
                     RemoteSliderTouchInput(locksScrolling: true, trackID: track, axis: .vertical,
                     selectionScope: show.current?.id, nativeFader: true, thumbPosition: thumbY,
                     thumbHitRadius: matteThumb ? max(12, MixerConsoleFaderGeometry.gripLength(geometry.size.height, vertical: true) / 2) : 12,
-                    selectionChanged: { faderSelected = $0 },
+                    selectionChanged: { selected in
+                        faderSelected = selected
+                        if selected { registerFaderKeyboard(position) } else { IpadFaderKeyboard.shared.release(faderKeyboard) }
+                    },
                     changed: { y in
                         let next = positionAt(y)
                         pointerPosition = next
@@ -8497,6 +8508,8 @@ private struct FooterMixerControl: View {
                     .frame(width: matteThumb ? 28 : geometry.size.width)
                 }
         }
+        .onChange(of: position) { next in if faderSelected { registerFaderKeyboard(next) } }
+        .onDisappear { IpadFaderKeyboard.shared.release(faderKeyboard) }
     }
     #endif
 }
