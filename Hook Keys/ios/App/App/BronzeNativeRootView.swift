@@ -169,18 +169,23 @@ struct BronzeNativeRootView: View {
             Text(model.selectedModule == 6 ? "Organ" : model.selectedModule == 7 ? BronzeSynth.displayName : model.moduleSoundFonts[model.selectedModule]?.name ?? "Módulo \(model.selectedModule + 1)")
                 .font(.bronzeUI(compact ? 12 : 17)).lineLimit(1).frame(height: compact ? 16 : 24)
             BronzeModuleRoutingHeader(model: model, index: model.selectedModule)
-            HStack(spacing: 2) {
-                if model.selectedModule == 7 { moduleTab("Geral", page: .general, color: .bronze) }
-                else { moduleTab("Envelope", page: .envelope, color: .bronze) }
-                moduleTab("EQ", page: .equalizer, color: .cyan)
-                if model.selectedModule != 6 { moduleTab("Compressor", page: .processor(.compressor), color: .yellow) }
-                moduleTab("Chorus", page: .processor(.chorus), color: .purple)
-                if model.selectedModule != 6 { moduleTab("Vibes", page: .processor(.vibes), color: .bronze) }
-                moduleTab("Reverb", page: .reverb, color: .green)
-                moduleTab("Delay", page: .delay, color: .purple)
-                if model.selectedModule != 6 { moduleTab("Arpeggiator", page: .arpeggiator, color: .pink) }
-                moduleTab("Pulse", page: .pulse, color: .red)
-            }.frame(height: compact ? 28 : 34)
+            // 12 páginas não cabem lado a lado: a barra rola na horizontal e os botões só
+            // esticam quando sobra largura. Ela é uma view própria: rolar não redesenha a tela toda.
+            BronzeScrollingTabBar(selectedID: String(describing: modulePage)) {
+                if model.selectedModule == 7 { moduleTab("Geral", page: .general, color: .bronze, compact: compact) }
+                else { moduleTab("Envelope", page: .envelope, color: .bronze, compact: compact) }
+                moduleTab("EQ", page: .equalizer, color: .cyan, compact: compact)
+                if model.selectedModule != 6 { moduleTab("Compressor", page: .processor(.compressor), color: .yellow, compact: compact) }
+                moduleTab("Chorus", page: .processor(.chorus), color: .purple, compact: compact)
+                moduleTab("Wah", page: .processor(.wah), color: .pink, compact: compact)
+                moduleTab("Phaser", page: .processor(.phaser), color: .blue, compact: compact)
+                moduleTab("Amp", page: .processor(.amp), color: .red, compact: compact)
+                if model.selectedModule != 6 { moduleTab("Vibes", page: .processor(.vibes), color: .bronze, compact: compact) }
+                moduleTab("Reverb", page: .reverb, color: .green, compact: compact)
+                moduleTab("Delay", page: .delay, color: .purple, compact: compact)
+                if model.selectedModule != 6 { moduleTab("Arpeggiator", page: .arpeggiator, color: .pink, compact: compact) }
+                moduleTab("Pulse", page: .pulse, color: .red, compact: compact)
+            }.frame(height: (compact ? 28 : 34) + 6)
             GeometryReader { workspace in
             Group {
             switch modulePage {
@@ -197,7 +202,7 @@ struct BronzeNativeRootView: View {
                 if model.selectedModule == 7 { BronzeNativeSynthEditor(model: model) }
                 else { envelopeEditor }
             case .processor(let kind):
-                if model.selectedModule != 6 || kind == .chorus {
+                if model.selectedModule != 6 || kind.allowedOnOrgan {
                     BronzeNativeProcessorEditor(model: model, moduleIndex: model.selectedModule, kind: kind)
                         .id("\(model.selectedModule)-\(kind.rawValue)")
                 } else { envelopeEditor }
@@ -244,10 +249,11 @@ struct BronzeNativeRootView: View {
             }
     }
 
-    private func moduleTab(_ label: String, page: ModulePage, color: BronzeDeckPalette) -> some View {
+    private func moduleTab(_ label: String, page: ModulePage, color: BronzeDeckPalette, compact: Bool) -> some View {
         Button(label) { modulePage = page }
             .buttonStyle(BronzeConfigTabStyle(palette: color, selected: modulePage == page))
-            .frame(maxWidth: .infinity)
+            .frame(minWidth: compact ? 74 : 96, maxWidth: .infinity, maxHeight: .infinity)
+            .id(String(describing: page))
     }
 
     private var modulePageEnabled: Bool? {
@@ -620,6 +626,10 @@ struct BronzeNativeReverbEditor: View {
                     BronzeParameterCard(title: "Mix", text: String(format: "%.0f%%", reverb.mix * 100),
                         value: Binding(get: { reverb.mix }, set: { n in change { $0.setMix(n) } }), tint: .green)
                         .modifier(BronzeConfigLearn(model: model, target: "reverb:\(moduleIndex):0"))
+                    // Time: quanto da cauda do IR fica (10-100%), por ambiente.
+                    BronzeParameterCard(title: "Time", text: String(format: "%.0f%%", reverb.decay * 100),
+                        value: Binding(get: { (reverb.decay - 0.1) / 0.9 }, set: { n in change { $0.setDecay(0.1 + n * 0.9) } }), tint: .green, step: 1.0 / 90)
+                        .modifier(BronzeConfigLearn(model: model, target: "reverb:\(moduleIndex):1"))
                     if reverb.impulse == BronzeReverb.shimmer {
                         BronzeParameterCard(title: "Mod", text: reverb.mod <= 0 ? "Off" : String(format: "%.0f%%", reverb.mod * 100),
                             value: Binding(get: { reverb.mod }, set: { n in change { $0.setMod(n) } }), tint: .green)
@@ -1314,13 +1324,19 @@ struct BronzeNativeProcessorEditor: View {
             }
             VStack(spacing: 2) {
                 HStack(spacing: 2) {
-                    ForEach(kind == .compressor ? [0, 1, 4] : [0, 1, 2], id: \.self) { index in control(index) }
+                    ForEach(kind == .compressor ? [0, 1, 4] : Array(kind.parameters.indices), id: \.self) { index in control(index) }
                 }
                 if kind == .compressor { HStack(spacing: 2) { ForEach([2, 3, 5], id: \.self) { index in control(index) } } }
             }
-        }.modifier(BronzeEffectSurface(tint: kind == .chorus ? .purple : .clear, fill: kind == .chorus ? 0x291d41 : 0x403629))
+        }.modifier(BronzeEffectSurface(tint: surfaceTint, fill: surfaceFill))
             .onAppear { if kind == .compressor { model.compressorMeterModule = moduleIndex } }
             .onDisappear { if kind == .compressor { model.compressorMeterModule = nil } }
+    }
+    private var surfaceTint: Color {
+        switch kind { case .chorus: return .purple; case .wah: return .pink; case .phaser: return .blue; case .amp: return .red; default: return .clear }
+    }
+    private var surfaceFill: UInt32 {
+        switch kind { case .chorus: return 0x291d41; case .wah: return 0x3a1a2c; case .phaser: return 0x16233f; case .amp: return 0x3b1a14; default: return 0x403629 }
     }
     private func compressorMeter(_ title: String, index: Int) -> some View {
         BronzeLiveContent(source: model.compressorLevels[index]) { level in
@@ -1333,7 +1349,7 @@ struct BronzeNativeProcessorEditor: View {
     }
     private func control(_ index: Int) -> some View {
         let parameter = kind.parameters[index]
-        let color: Color = kind == .compressor ? [.pink, .orange, .cyan, .purple, .green, .yellow][index] : [.pink, .yellow, .purple][index]
+        let color: Color = kind == .compressor ? [.pink, .orange, .cyan, .purple, .green, .yellow][index] : [.pink, .yellow, .purple, .cyan, .green][index % 5]
         return VStack(spacing: 3) {
             BronzeParameterCard(title: kind == .vibes && index == 2 ? "Noise" : parameter.name,
                 text: parameter.text(settings.values[index]), value: Binding(get: { parameter.normalized(settings.values[index]) },
@@ -1748,7 +1764,9 @@ struct BronzeNativeSoundFontLibrary: View {
     }
 
     private static let userColor: UInt32 = 0x7254bb
-    private static let favoritesColor: UInt32 = 0xd9a441
+    // Botões das pastas: Favorites amarelo e User azul (os SF2 do User continuam roxos).
+    private static let favoritesColor: UInt32 = 0xf2c230
+    private static let userFolderColor: UInt32 = 0x2f7ce6
     @ObservedObject var model: BronzeNativeAppModel
     @ObservedObject var account: BronzeNativeAccount
     let moduleIndex: Int
@@ -1797,7 +1815,8 @@ struct BronzeNativeSoundFontLibrary: View {
                     Spacer()
                     VStack(spacing: 2) {
                         Text("Total - " + gigabytes(totalBytes)).font(.bronzeUI(compact ? 14 : 19))
-                        Text("\(allSounds.count) timbres").font(.bronzeUI(compact ? 10 : 13)).foregroundStyle(Color.bronzeLight)
+                        // Mesmo bloqueada, mostra quantos timbres a biblioteca tem.
+                        Text("\(account.libraryTotalSounds) timbres").font(.bronzeUI(compact ? 10 : 13)).foregroundStyle(Color.bronzeLight)
                     }.accessibilityElement(children: .combine).accessibilityIdentifier("bronze.library.total")
                     Spacer()
                     if !account.libraryUnlocked {
@@ -1841,11 +1860,11 @@ struct BronzeNativeSoundFontLibrary: View {
                 HStack(alignment: .top, spacing: compact ? 6 : 12) {
                     ScrollView {
                         VStack(spacing: 5) {
-                            categoryButton("User", id: "User", color: Self.userColor, height: compact ? 34 : 42)
+                            categoryButton("User", id: "User", color: Self.userFolderColor, height: compact ? 34 : 42)
                             categoryButton("Favorites", id: "Favorites", color: Self.favoritesColor, height: compact ? 34 : 42)
                             Divider().overlay(Color.gray)
-                            ForEach(Array(folders.enumerated()), id: \.element.id) { index, value in
-                                categoryButton("\(index + 1) - \(value.name)", id: value.id, color: value.color, height: compact ? 34 : 42)
+                            ForEach(folders) { value in
+                                categoryButton(value.name, id: value.id, color: value.color, height: compact ? 34 : 42)
                             }
                             if folders.isEmpty {
                                 Text(account.catalogBusy ? "Carregando…" : account.message)
@@ -1880,6 +1899,8 @@ struct BronzeNativeSoundFontLibrary: View {
                                         BronzeTileSection(id: section.id, name: section.name, tiles: section.items.map { favorite in
                                             var tile = BronzeTile(id: favorite.id.uuidString, title: model.favoriteLabel(favorite), color: section.color ?? Self.userColor)
                                             tile.identifier = "bronze.favorite.\(tile.title)"
+                                            tile.status = model.favoriteOrigin(favorite)
+                                            tile.statusBadge = true
                                             return tile
                                         })
                                     },
@@ -1932,8 +1953,10 @@ struct BronzeNativeSoundFontLibrary: View {
         }
         .onAppear {
             let folders = folders
-            if let current = model.catalogSound(forModule: moduleIndex)?.categoryID {
-                category = folders.first { $0.categoryIDs.contains(current) }?.id ?? current
+            if let sound = model.catalogSound(forModule: moduleIndex) {
+                // Abre na pasta que mostra o timbre (o Especiales divide a categoria com o Premium).
+                category = folders.first { $0.sections.contains { $0.sounds.contains { $0.id == sound.id } } }?.id
+                    ?? folders.first { $0.categoryIDs.contains(sound.categoryID) }?.id ?? sound.categoryID
             } else {
                 category = model.soundFont(forModule: moduleIndex) == nil ? folders.first?.id ?? "User" : "User"
             }
@@ -1997,5 +2020,58 @@ struct BronzeNativeSoundFontLibrary: View {
             .overlay(BronzeTheme.buttonShape.strokeBorder(category == id ? .white : .clear, lineWidth: 2).allowsHitTesting(false))
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+}
+
+// Barra de abas que rola de lado, com a barrinha laranja que mostra onde ela está.
+private struct BronzeScrollingTabBar<Tabs: View>: View {
+    let selectedID: String
+    let tabs: Tabs
+    @State private var tabsFrame: CGRect = .zero
+
+    init(selectedID: String, @ViewBuilder tabs: () -> Tabs) {
+        self.selectedID = selectedID
+        self.tabs = tabs()
+    }
+
+    var body: some View {
+        GeometryReader { bar in
+            VStack(spacing: 3) {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 2) { tabs }
+                            .frame(minWidth: bar.size.width, maxHeight: .infinity)
+                            .background(GeometryReader { content in
+                                let frame = content.frame(in: .named("moduleTabs"))
+                                Color.clear
+                                    .onAppear { tabsFrame = frame }
+                                    .onChange(of: frame) { tabsFrame = $0 }
+                            })
+                    }
+                    .coordinateSpace(name: "moduleTabs")
+                    .onAppear { proxy.scrollTo(selectedID, anchor: .center) }
+                    .onChange(of: selectedID) { id in
+                        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+                    }
+                }.frame(maxHeight: .infinity)
+                moduleTabsIndicator(width: bar.size.width)
+            }
+        }
+    }
+
+    private func moduleTabsIndicator(width: CGFloat) -> some View {
+        let content = max(tabsFrame.width, 1)
+        let ratio = min(1, width / content)
+        let travel = content - width
+        let progress = travel > 0 ? min(1, max(0, -tabsFrame.minX / travel)) : 0
+        return ZStack(alignment: .leading) {
+            Capsule().fill(Color.bronze.opacity(0.18))
+            Capsule().fill(Color.bronzeLight)
+                .frame(width: width * ratio)
+                .offset(x: progress * width * (1 - ratio))
+        }
+        .frame(width: width, height: 3)
+        .opacity(ratio < 0.999 ? 1 : 0)
+        .allowsHitTesting(false)
     }
 }

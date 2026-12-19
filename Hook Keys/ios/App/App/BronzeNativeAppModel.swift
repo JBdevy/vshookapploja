@@ -393,13 +393,21 @@ final class BronzeNativeAppModel: ObservableObject {
 
     /// Favorites split by the category of their timbre, in the order they were saved.
     var favoriteSections: [BronzeLibraryFolder.FavoriteSection<BronzeModuleFavorite>] {
-        BronzeLibraryFolder.favorites(moduleFavorites, categories: account.categories) { favorite in
-            guard let key = favorite.module.soundFontKey else { return nil }
-            if let id = catalogIDsByFontKey[key] { return account.sound(withID: id) }
-            // A library timbre that was deleted from the device is still found by its name.
-            guard soundFontsByKey[key] == nil else { return nil }
-            return account.categories.lazy.flatMap(\.sounds).first { $0.name == favorite.name }
-        }
+        BronzeLibraryFolder.favorites(moduleFavorites, categories: account.categories) { favoriteSound($0) }
+    }
+
+    /// Selo do favorito: a pasta de onde o timbre vem, ou User para um SF2 próprio.
+    func favoriteOrigin(_ favorite: BronzeModuleFavorite) -> String {
+        guard let sound = favoriteSound(favorite) else { return "User" }
+        return BronzeLibraryFolder.folderName(of: sound, in: account.categories) ?? "User"
+    }
+
+    private func favoriteSound(_ favorite: BronzeModuleFavorite) -> BronzeCatalogSound? {
+        guard let key = favorite.module.soundFontKey else { return nil }
+        if let id = catalogIDsByFontKey[key] { return account.sound(withID: id) }
+        // A library timbre that was deleted from the device is still found by its name.
+        guard soundFontsByKey[key] == nil else { return nil }
+        return account.categories.lazy.flatMap(\.sounds).first { $0.name == favorite.name }
     }
 
     /// Saves the module's timbre and all of its settings in Favorites. Only the
@@ -1577,7 +1585,11 @@ final class BronzeNativeAppModel: ObservableObject {
             compressorEnabled: effects.compressor.enabled, compressor: effects.compressor.values.map { NSNumber(value: $0) },
             chorusEnabled: effects.chorus.enabled, chorus: effects.chorus.values.map { NSNumber(value: $0) },
             vibesEnabled: effects.vibes.enabled, vibes: effects.vibes.values.map { NSNumber(value: $0) },
-            vinylEnabled: effects.vibes.vinylEnabled)
+            vinylEnabled: effects.vibes.vinylEnabled) &&
+        engine.configureStompEffects(moduleIndex,
+            wahEnabled: effects.wah.enabled, wah: effects.wah.values.map { NSNumber(value: $0) },
+            phaserEnabled: effects.phaser.enabled, phaser: effects.phaser.values.map { NSNumber(value: $0) },
+            ampEnabled: effects.amp.enabled, amp: effects.amp.values.map { NSNumber(value: $0) })
     }
 
     @discardableResult
@@ -1843,6 +1855,8 @@ final class BronzeNativeAppModel: ObservableObject {
                 if self.loopPlaying && self.selectedLoop?.id == id && sourceID == id {
                     self.loopPosition = position
                     if ended {
+                        // Música terminou: a barra de progresso volta ao começo.
+                        self.loopPosition = 0
                         self.loopPlaying = false
                         self.applyMetronome(restart: false)
                         self.advanceUserTrack()
@@ -2086,7 +2100,8 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     func savePlaylist(_ id: UUID?, name: String, loop: Bool, trackIDs: Set<UUID>) {
-        guard !importingMedia, !loadingLoop, id != BronzeUserWorkspace.libraryPlaylistID else { return }
+        guard !importingMedia, !loadingLoop, id != BronzeUserWorkspace.libraryPlaylistID,
+              id != BronzeUserWorkspace.myRecordPlaylistID else { return }
         let library = workspace.allLibraryTracks
         let old = workspace.playlist(id)
         var next = old ?? BronzeUserPlaylist(name: "Playlist")
@@ -2120,7 +2135,7 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     func deletePlaylist(_ id: UUID) {
-        guard !importingMedia, !loadingLoop else { return }
+        guard !importingMedia, !loadingLoop, id != BronzeUserWorkspace.myRecordPlaylistID else { return }
         if selectedLoop?.playlistID == id { stopSelectedTrack() }
         workspace.libraryTracks = workspace.allLibraryTracks
         workspace.playlists.removeAll { $0.id == id }
@@ -2134,6 +2149,128 @@ final class BronzeNativeAppModel: ObservableObject {
         workspace.libraryTracks = workspace.allLibraryTracks
         workspace.playlists[list].tracks.removeAll { $0.id == id }
         if workspace.selectedTrack == id { workspace.selectedTrack = nil }
+    }
+
+    // MARK: Rec
+
+    struct PendingRecording: Identifiable { let key: String; var id: String { key } }
+    @Published private(set) var recording = false
+    @Published var recordingToName: PendingRecording?
+    struct RecordingExport: Identifiable { let url: URL; let origin: UUID; var id: String { url.path } }
+    @Published var recordingExport: RecordingExport?
+    @Published private(set) var recordingExportBusy: UUID?
+    private var recordingKey: String?
+    private var recordingWatch: Timer?
+
+    var recordSources: Int { workspace.recordSources ?? 31 }
+
+    func setRecordSource(_ bit: Int, enabled: Bool) {
+        let next = enabled ? recordSources | bit : recordSources & ~bit
+        guard next != 0, !recording else { return }
+        workspace.recordSources = next == 31 ? nil : next
+    }
+
+    var nextRecordingName: String {
+        let used = (workspace.playlist(BronzeUserWorkspace.myRecordPlaylistID)?.tracks ?? []).compactMap { track -> Int? in
+            let parts = track.name.lowercased().replacingOccurrences(of: " ", with: "").split(separator: "-")
+            guard parts.count == 2, parts[0] == "rec" else { return nil }
+            return Int(parts[1])
+        }
+        return String(format: "Rec - %03d", (used.max() ?? 0) + 1)
+    }
+
+    func startRecording() {
+        guard BronzeRecordingSupport.available, !recording, recordingToName == nil, persistenceAvailable else { return }
+        do {
+            let store = try BronzeUserMediaStore(session: BronzeSessionStore.applicationStore())
+            let key = UUID().uuidString + "/Recording.wav"
+            let url = try store.url(key)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard engine.startRecording(path: url.path, sources: recordSources) else {
+                store.discardImport(key)
+                controlError = "Não foi possível iniciar a gravação. Confira se o áudio está ativo."
+                return
+            }
+            recordingKey = key
+            recording = true
+            // O motor pode reiniciar o áudio (troca de interface); a gravação
+            // termina sozinha e o arquivo fica fechado. Aqui só se percebe isso.
+            recordingWatch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                guard let self, self.recording, !self.engine.isRecording() else { return }
+                self.finishRecording(seconds: nil)
+            }
+        } catch {
+            controlError = "Não foi possível iniciar a gravação: \(error.localizedDescription)"
+        }
+    }
+
+    func stopRecording() {
+        guard recording else { return }
+        finishRecording(seconds: engine.stopRecording())
+    }
+
+    private func finishRecording(seconds: Double?) {
+        recordingWatch?.invalidate(); recordingWatch = nil
+        recording = false
+        guard let key = recordingKey else { return }
+        recordingKey = nil
+        let store = try? BronzeUserMediaStore(session: BronzeSessionStore.applicationStore())
+        let size = (try? store?.url(key).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard (seconds ?? 0) >= 0, size > 44 else {
+            store?.discardImport(key)
+            controlError = "A gravação falhou e não foi salva."
+            return
+        }
+        recordingToName = PendingRecording(key: key)
+    }
+
+    func saveRecording(_ pending: PendingRecording, name: String) {
+        recordingToName = nil
+        workspace.ensureMyRecord()
+        guard let index = workspace.playlists.firstIndex(where: { $0.id == BronzeUserWorkspace.myRecordPlaylistID }) else { return }
+        let track = BronzeUserTrack(name: BronzeUserWorkspace.name(String(name.prefix(80)), fallback: nextRecordingName), key: pending.key)
+        workspace.playlists[index].tracks.append(track)
+        saveSessionNow()
+    }
+
+    func deleteRecording(_ id: UUID) {
+        guard let list = workspace.playlist(BronzeUserWorkspace.myRecordPlaylistID),
+              let track = list.tracks.first(where: { $0.id == id }), !loadingLoop, !importingMedia else { return }
+        removeTrack(id, playlistID: list.id)
+        if let store = try? BronzeUserMediaStore(session: BronzeSessionStore.applicationStore()) { store.discardImport(track.key) }
+        saveSessionNow()
+    }
+
+    /// origin: a linha da lista que pediu; só ela abre o seletor de pasta.
+    func exportRecording(_ id: UUID, mp3: Bool, origin: UUID) {
+        guard recordingExportBusy == nil, recordingExport == nil, let track = workspace.playlist(BronzeUserWorkspace.myRecordPlaylistID)?.tracks.first(where: { $0.id == id }),
+              let source = try? BronzeUserMediaStore(session: BronzeSessionStore.applicationStore()).url(track.key) else { return }
+        let safe = track.name.components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>")).joined(separator: "-")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let destination = folder.appendingPathComponent(safe).appendingPathExtension(mp3 ? "mp3" : "wav")
+        recordingExportBusy = origin
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var ok = (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil
+            if ok {
+                ok = mp3 ? HookKeysNativeEngine.encodeMP3(fromWav: source.path, to: destination.path)
+                    : (try? FileManager.default.copyItem(at: source, to: destination)) != nil
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.recordingExportBusy = nil
+                if ok { self.recordingExport = RecordingExport(url: destination, origin: origin) }
+                else {
+                    try? FileManager.default.removeItem(at: folder)
+                    self.controlError = "Não foi possível exportar a gravação."
+                }
+            }
+        }
+    }
+
+    func finishRecordingExport() {
+        // A pasta temporária foi criada só para a exportação.
+        if let url = recordingExport?.url { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        recordingExport = nil
     }
 
     private func stopSelectedTrack() {
@@ -2169,6 +2306,7 @@ final class BronzeNativeAppModel: ObservableObject {
 
     func importTracks(_ urls: [URL], playlistID: UUID) {
         guard !importingMedia, !isApplyingSnapshot, workspace.playlist(playlistID) != nil,
+              playlistID != BronzeUserWorkspace.myRecordPlaylistID,
               urls.count <= 2000 else { return }
         guard workspace.allLibraryTracks.count + urls.count <= 10000 else {
             controlError = "Limite de 10000 músicas na biblioteca."; return
@@ -3510,8 +3648,9 @@ final class BronzeNativeAppModel: ObservableObject {
         case "delayOn": var e = moduleDelays[module]; e.enabled.toggle(); setDelay(e, moduleIndex: module)
         case "pulseOn": var e = modulePulses[module]; e.enabled.toggle(); setPulse(e, moduleIndex: module)
         case "arpOn": var e = moduleArpeggiators[module]; e.enabled.toggle(); setArpeggiator(e, moduleIndex: module)
-        case "chorusOn", "compressorOn", "vibesOn":
-            let kind: BronzeProcessorKind = parts[0] == "chorusOn" ? .chorus : parts[0] == "vibesOn" ? .vibes : .compressor
+        case "chorusOn", "compressorOn", "vibesOn", "wahOn", "phaserOn", "ampOn":
+            let kind: BronzeProcessorKind = parts[0] == "chorusOn" ? .chorus : parts[0] == "vibesOn" ? .vibes
+                : parts[0] == "wahOn" ? .wah : parts[0] == "phaserOn" ? .phaser : parts[0] == "ampOn" ? .amp : .compressor
             var e = moduleSoundEffects[module]; e[kind].enabled.toggle(); setSoundEffects(e, moduleIndex: module)
         default: break
         }

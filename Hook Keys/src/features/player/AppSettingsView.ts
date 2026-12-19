@@ -1,4 +1,5 @@
 import { mobilePlayer } from './PlayerLayout';
+import { phoneAppearance } from './Appearance';
 import type { MidiInputDevice } from '../midi/MidiInputService';
 import type { PerformanceKeyboardStyle, PlayerBottomView } from './PerformanceKeyboard';
 import { createAudioRouteOptions, type AudioBusRouting, type AudioOutputDevice } from '../audio/AudioOutputService';
@@ -62,6 +63,7 @@ export function createAppSettingsMarkup(
   liteMode: boolean = false,
   showLiteMode: boolean = true,
   libraryUnlocked: boolean = false,
+  showRecordSettings: boolean = false,
 ): string {
   return `
     <section class="app-settings-panel app-settings-panel--main" aria-label="Settings do aplicativo">
@@ -74,6 +76,11 @@ export function createAppSettingsMarkup(
         <strong>Dispositivo de áudio</strong>
         <small>Placa de áudio, buffer e canais de saída</small>
       </button>
+
+      ${showRecordSettings ? `<button class="app-settings-navigation-card" type="button" data-settings-page="record">
+        <strong>Config Rec</strong>
+        <small>O que entra na gravação do botão REC</small>
+      </button>` : ''}
 
       <label class="app-settings-field">
         <span>Modo de compatibilidade</span>
@@ -93,9 +100,14 @@ export function createAppSettingsMarkup(
         <i aria-hidden="true"></i>
       </label>
 
-      <button class="app-settings-navigation-card" type="button" data-settings-page="background">
+      ${phoneAppearance() ? '' : `<button class="app-settings-navigation-card" type="button" data-settings-page="background">
         <strong>Background</strong>
         <small>Cor do fundo da interface</small>
+      </button>`}
+
+      <button class="app-settings-navigation-card" type="button" data-settings-page="modules">
+        <strong>Background Módulos</strong>
+        <small>Cor do fundo dos módulos</small>
       </button>
 
       <button class="app-settings-navigation-card" type="button" data-settings-page="fader">

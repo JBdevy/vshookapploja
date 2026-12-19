@@ -280,7 +280,7 @@ expect(reverb.mixes == session.modules[0].reverb.mixes, "Decay does not alter Mi
 reverb.setDecay(.infinity)
 expect(reverb.decays[2] == 0.65, "non-finite legacy Decay is ignored")
 reverb.setDecay(0)
-expect(reverb.decays[2] == 0.1 && reverb.decay == 1, "legacy Decay is preserved and the player uses the full impulse response")
+expect(reverb.decays[2] == 0.1 && reverb.decay == 0.1, "Time clamps to 10% and the player uses the selected tail")
 reverb.setDecay(2)
 expect(reverb.decay == 1, "longest tail preserves the original IR")
 invalid = session
@@ -528,22 +528,27 @@ for category in bundledCategories {
     expect(actual != nil && Set(actual!.sounds.map(\.id)) == expectedIDs, "every bundled sound is available offline")
 }
 let libraryFolders = BronzeLibraryFolder.folders(instrumentLibrary)
-expect(libraryFolders.map(\.name) == ["Premium", "Pro", "Lite"], "library shows the three folders")
-expect(libraryFolders[0].sections.map(\.name) == ["Grand Pianos", "Upright", "Eletric", "Keyboard", "Especiales"], "Premium follows its R2 folders")
+expect(libraryFolders.map(\.name) == ["Pro", "Premium", "Lite", "Especiales"], "library shows Pro, Premium, Lite and Especiales")
+expect(libraryFolders.map(\.color) == [0x484848, 0x484848, 0x484848, 0xcd7f32], "folders are dark gray and Especiales is bronze")
+expect(libraryFolders[1].sections.map(\.name) == ["Grand Pianos", "Upright", "Eletric", "Keyboard", "Bass", "Mallet"], "Premium follows its R2 folders")
+expect(libraryFolders[3].sections.map(\.name) == [nil] && libraryFolders[3].sections[0].sounds.allSatisfy { $0.section == "Especiales" },
+       "Especiales has no bands")
 let normalCategories = instrumentLibrary.filter { !["Premium", "Lite"].contains($0.name) }
-expect(libraryFolders[1].sections.map(\.name) == normalCategories.map(\.name), "Pro separates the normal categories")
-expect(libraryFolders[1].sections.map(\.color) == normalCategories.map(\.color), "each band keeps its category color")
-expect(zip(libraryFolders[0].sections, ["Grand Piano", "Upright", "Eletric", "Keyboard"]).allSatisfy { section, name in
+expect(libraryFolders[0].sections.map(\.name) == normalCategories.map(\.name), "Pro separates the normal categories")
+expect(libraryFolders[0].sections.map(\.color) == normalCategories.map(\.color), "each band keeps its category color")
+expect(zip(libraryFolders[1].sections, ["Grand Piano", "Upright", "Eletric", "Keyboard"]).allSatisfy { section, name in
     let color = instrumentLibrary.first { $0.name == name }!.color
     return section.color == color && section.sounds.allSatisfy { $0.color == color }
 }, "Premium sounds use the color of the normal category")
 expect(libraryFolders[2].sections.map(\.name) == [nil], "Lite has no bands")
 expect(libraryFolders.flatMap { $0.sections.flatMap(\.sounds) }.count == instrumentLibrary.flatMap(\.sounds).count, "no sound is lost in the folders")
-let favoriteSounds: [BronzeCatalogSound?] = [nil, libraryFolders[1].sections[2].sounds[0], libraryFolders[0].sections[0].sounds[0],
-    libraryFolders[1].sections[0].sounds[0], libraryFolders[0].sections[4].sounds[0]]
+let favoriteSounds: [BronzeCatalogSound?] = [nil, libraryFolders[0].sections[2].sounds[0], libraryFolders[1].sections[0].sounds[0],
+    libraryFolders[0].sections[0].sounds[0], libraryFolders[3].sections[0].sounds[0]]
 let favoriteGroups = BronzeLibraryFolder.favorites(Array(favoriteSounds.indices), categories: instrumentLibrary) { favoriteSounds[$0] }
 expect(favoriteGroups.map(\.name) == ["Grand Piano", "Eletric", "Especiales", "User"], "favorites use the category bands")
 expect(favoriteGroups.map(\.items) == [[2, 3], [1], [4], [0]], "Premium and Pro favorites of one category stay together")
+expect(favoriteSounds.compactMap { $0 }.map { BronzeLibraryFolder.folderName(of: $0, in: instrumentLibrary) } == ["Pro", "Premium", "Pro", "Especiales"],
+       "favorites show the folder badge")
 var kitEnvelope = BronzeEnvelope(attackMs: 123, releaseMs: 810)
 kitEnvelope.selectSound(drum: true)
 expect(kitEnvelope.releaseMs == 25_000 && kitEnvelope.attackMs == 123, "selecting a kit changes only release")
@@ -893,6 +898,19 @@ let returnedCategory = differentCategory.selectingLibrarySound(
     key: "lead.sf2", sound: leadSound, previousSound: accordeonSound, moduleIndex: 0)
 expect(returnedCategory.envelope.releaseMs == 50 && returnedCategory.performance?.glideMs == 8,
        "a category visited earlier gets factory settings again when entered from a different category")
+// Felt Grand Bz e os timbres da Especiales têm ajustes próprios: mesmo vindo de outro timbre
+// do Premium, o cutoff do velocity vem desligado; e voltar a um timbre comum reaplica o padrão.
+let premiumSounds = librarySounds("Premium")
+let plainPremium = premiumSounds.first { !$0.hasOwnDefaults }!
+let feltGrand = premiumSounds.first { $0.name == "Felt Grand Bz" && $0.hasOwnDefaults }!
+let onPlainPremium = BronzeModuleSnapshot().selectingLibrarySound(key: "plain.sf2", sound: plainPremium, previousSound: nil, moduleIndex: 0)
+expect(onPlainPremium.tone?.velocityEnabled == true, "Premium starts with the velocity cutoff on")
+let onFelt = onPlainPremium.selectingLibrarySound(key: "felt.sf2", sound: feltGrand, previousSound: plainPremium, moduleIndex: 0)
+expect(onFelt.tone?.velocityEnabled == false, "Felt Grand Bz comes with the velocity cutoff off even from another Premium sound")
+let backToPlain = onFelt.selectingLibrarySound(key: "plain.sf2", sound: plainPremium, previousSound: feltGrand, moduleIndex: 0)
+expect(backToPlain.tone?.velocityEnabled == true, "leaving Felt Grand Bz restores the Premium defaults")
+expect(premiumSounds.filter { $0.section == "Especiales" }.allSatisfy { $0.nativeDefaults(moduleIndex: 0).tone?.velocityEnabled == false },
+       "Especiales sounds come with the velocity cutoff off")
 print("NATIVE_CATALOG_DEFAULTS_OK")
 
 // Velocity editor memories remain optional for older sessions and validate independently.
@@ -1120,7 +1138,7 @@ expect(detailed.tone?[.cutoff] == 4000 && detailed.tone?[.attack] == 120 && deta
 expect(detailed.tone?.velocityMode == 4 && detailed.tone?.engineVelocity.last == 127, "filter velocity curve maps to principal cutoff")
 expect((detailed.tone?.engineVelocity.first ?? 0) > 0, "velocity floor maps logarithmically above 20 Hz")
 expect(detailed.delay.division == 5 && detailed.delay.feedback == 0.42, "delay dotted division and feedback imported")
-expect(detailed.reverb.decays[detailed.reverb.impulse] == 0.45 && detailed.reverb.decay == 1 && detailed.reverb.mix == 0.27, "reverb imports legacy values and plays the full impulse with the stored mix")
+expect(detailed.reverb.decays[detailed.reverb.impulse] == 0.45 && detailed.reverb.decay == 0.45 && detailed.reverb.mix == 0.27, "reverb imports Time and Mix from the backend")
 expect(detailed.arpeggiator?.mode == 4 && detailed.arpeggiator?.octaves == 3, "arpeggiator defaults imported")
 expect(detailed.pulse?.steps == 21845 && detailed.pulse?.length == 8, "pulse mask imported")
 expect(detailed.performance?.portamento == true && detailed.performance?.mode == 1, "portamento defaults select mono")

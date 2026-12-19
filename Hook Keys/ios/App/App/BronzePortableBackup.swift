@@ -25,9 +25,9 @@ struct BronzePortableBackup {
                                     ("delay", ["delay:milliseconds","delay:feedback","delay:mix"])] {
                 for (i, key) in names.enumerated() { keys["\(group):\(module):\(i)"] = prefix + key }
             }
-            for (kind, effect, params) in [(BronzeProcessorKind.compressor,"compressor",["thresholdDb","ratio","attackMs","releaseMs","gainDb","mix"]),
-                                            (.chorus,"chorus",["rateHz","depth","mix"]), (.vibes,"lofi",["rateHz","amountSemitones","noiseDb"])] {
-                for (i, key) in params.enumerated() { keys["fx:\(module):\(kind.rawValue):\(i)"] = prefix + effect + ":" + key }
+            for kind in BronzeProcessorKind.allCases {
+                let effect = kind.webKey
+                for (i, key) in kind.webParameters.enumerated() { keys["fx:\(module):\(kind.rawValue):\(i)"] = prefix + effect + ":" + key }
             }
             for key in ["gate", "swing"] { keys["arp:\(module):\(key)"] = prefix + "arpeggiator:" + key }
             for (name, key) in [("Gate","gate"),("Depth","depth"),("Attack","attackMs"),("Release","releaseMs"),("Swing","swing")] {
@@ -536,12 +536,11 @@ extension BronzePortableBackup {
                 "autoFaderDivision": arp.autoFaderHalf ? "1/2" : "1/4", "autoFaderDepthDb": arp.autoFaderDepthDb] as Object
         }
         if let fx = module.soundEffects {
-            for (kind, name, params) in [(BronzeProcessorKind.compressor,"compressor",["thresholdDb","ratio","attackMs","releaseMs","gainDb","mix"]),
-                                          (.chorus,"chorus",["rateHz","depth","mix"]), (.vibes,"lofi",["rateHz","amountSemitones","noiseDb"])] {
+            for kind in BronzeProcessorKind.allCases {
                 let processor = fx[kind]
                 var dict: Object = ["enabled": processor.enabled, "vinylEnabled": processor.vinylEnabled]
-                for (i, key) in params.enumerated() { dict[key] = processor.values[i] * (["mix","depth"].contains(key) ? 100 : 1) }
-                settings[name] = dict
+                for (i, key) in kind.webParameters.enumerated() { dict[key] = processor.values[i] * (kind.parameters[i].unit == .percent ? 100 : 1) }
+                settings[kind.webKey] = dict
             }
         }
         if index == 7 {

@@ -1047,28 +1047,34 @@ try {
       const kind = 'module-settings';
       player.openModal(kind, module, master);
       const buttons = () => [...window.document.querySelectorAll('[data-module-glide-card] .module-glide-card__buttons button')].map((button) => button.textContent.trim());
-      assert.equal(JSON.stringify(buttons()), JSON.stringify(['Sync', 'Auto', 'Settings', 'No Sens']),
-        'card de Glide padrão: Sync | Auto / Config | No Sens');
-      // No Sens agora desliga o envelope do amplificador direto no motor
-      // (retroativo, nem novo Note On precisa); a curva de velocity salva
-      // sempre vai real pro motor, ligado ou não.
+      assert.equal(JSON.stringify(buttons()), JSON.stringify(['Sync', 'Auto', 'Settings', 'Amp']),
+        'card de Glide padrão: Sync | Auto / Config | Amp');
+      // Amp (antigo No Sens) abre a curva do amplificador; com 0% o volume fica
+      // igual em qualquer toque, direto no motor. A curva de velocity salva
+      // sempre vai real pro motor.
       const moduleConfig = () => calls.filter(({ command, args }) => command === 'configure_module' && args.config.moduleIndex === module - 1).at(-1).args.config;
       const curve = () => {
         const config = moduleConfig();
         return [config.velocityCurve0, config.velocityCurve1, config.velocityCurve2, config.velocityCurve3, config.velocityCurve4].join(',');
       };
-      const noSens = () => window.document.querySelector('[data-glide-no-sens]');
       await player.syncNativeEngine();
-      assert.equal(noSens().getAttribute('aria-pressed'), 'false', 'No Sens dos timbres começa desligado');
       assert.equal(curve(), '0,32,64,96,127');
+      assert.equal(moduleConfig().noVelocitySensitivity, false, 'o Amp dos timbres começa em 50%');
+      window.document.querySelector('[data-module-setting-action="open-amp"]').click();
+      assert.equal(player.currentModalKind, 'module-amp-curve', 'Amp abre a curva do amplificador');
+      const ampDepth = (value) => {
+        const input = window.document.querySelector('[data-amp-depth]');
+        input.value = String(value);
+        input.dispatchEvent(new window.Event('input', { bubbles: true }));
+      };
+      ampDepth(0);
+      await player.syncNativeEngine();
+      assert.equal(curve(), '0,32,64,96,127', 'a curva salva não muda com o Amp');
+      assert.equal(moduleConfig().noVelocitySensitivity, true, 'Amp em 0% vai direto pro motor');
+      ampDepth(50);
+      await player.syncNativeEngine();
       assert.equal(moduleConfig().noVelocitySensitivity, false);
-      noSens().click();
-      await player.syncNativeEngine();
-      assert.equal(noSens().getAttribute('aria-pressed'), 'true');
-      assert.equal(curve(), '0,32,64,96,127', 'a curva salva não muda quando o No Sens alterna');
-      assert.equal(moduleConfig().noVelocitySensitivity, true, 'No Sens alterna direto no motor');
-      noSens().click();
-      await player.syncNativeEngine();
+      player.openModal(kind, module, master);
       await player.syncNativeEngine();
       assert.equal(JSON.stringify(lastGlide(module - 1)), JSON.stringify({ moduleIndex: module - 1, portamento: false, velocityGateEnabled: false, velocityGateInverted: false, velocityThreshold: 64 }),
         'o motor começa em Auto com o limite de velocity desligado');

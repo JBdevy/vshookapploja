@@ -287,6 +287,59 @@ struct ChorusConfig final {
   }
 };
 
+// Wah: passa-banda ressonante que varre de 350 Hz a 2,4 kHz. Env 0 deixa o
+// LFO (Rate/Depth) mexer o pedal; Env 1 é auto-wah, aberto pela força da nota.
+struct WahConfig final {
+  bool enabled = false;
+  float rateHz = 1.5f;
+  float depth = 0.7f;
+  float resonance = 0.6f;
+  float envelope = 0.0f;
+  float mix = 1.0f;
+
+  void normalize() noexcept {
+    rateHz = std::clamp(rateHz, 0.05f, 8.0f);
+    depth = std::clamp(depth, 0.0f, 1.0f);
+    resonance = std::clamp(resonance, 0.0f, 1.0f);
+    envelope = std::clamp(envelope, 0.0f, 1.0f);
+    mix = std::clamp(mix, 0.0f, 1.0f);
+  }
+};
+
+// Phaser: seis all-pass de primeira ordem por lado, com os LFOs em quadratura.
+// Mix 0,5 dá os entalhes mais fundos; Feedback realça os picos.
+struct PhaserConfig final {
+  bool enabled = false;
+  float rateHz = 0.4f;
+  float depth = 0.7f;
+  float feedback = 0.5f;
+  float mix = 0.5f;
+
+  void normalize() noexcept {
+    rateHz = std::clamp(rateHz, 0.05f, 8.0f);
+    depth = std::clamp(depth, 0.0f, 1.0f);
+    feedback = std::clamp(feedback, 0.0f, 0.9f);
+    mix = std::clamp(mix, 0.0f, 1.0f);
+  }
+};
+
+// Amp: pré-ganho (Drive 0..1 = 0..36 dB) numa saturação assimétrica, Tone
+// (passa-baixas de 800 Hz a 12,8 kHz) e Level de saída em dB.
+struct AmpConfig final {
+  bool enabled = false;
+  float drive = 0.35f;
+  float tone = 0.5f;
+  float levelDb = 0.0f;
+  float mix = 1.0f;
+
+  void normalize() noexcept {
+    drive = std::clamp(drive, 0.0f, 1.0f);
+    tone = std::clamp(tone, 0.0f, 1.0f);
+    levelDb = std::clamp(levelDb, -24.0f, 12.0f);
+    mix = std::clamp(mix, 0.0f, 1.0f);
+  }
+};
+
 // Vibes: oscilação contínua de afinação. O Amount vai de zero (bypass) até
 // um semitom; o Rate controla a velocidade da ida e volta.
 struct LoFiConfig final {
@@ -359,6 +412,9 @@ struct ModuleEffectsConfig final {
   float lowCutHz = kLowCutOffHz;
   RotaryConfig rotary{};
   ChorusConfig chorus{};
+  WahConfig wah{};
+  PhaserConfig phaser{};
+  AmpConfig amp{};
   LoFiConfig loFi{};
   AutoFaderConfig autoFader{};
 
@@ -372,6 +428,9 @@ struct ModuleEffectsConfig final {
     lowCutHz = std::isfinite(lowCutHz) ? std::clamp(lowCutHz, kLowCutOffHz, kLowCutMaxHz) : kLowCutOffHz;
     rotary.normalize();
     chorus.normalize();
+    wah.normalize();
+    phaser.normalize();
+    amp.normalize();
     loFi.normalize();
     autoFader.normalize();
     tranceGate.normalize();

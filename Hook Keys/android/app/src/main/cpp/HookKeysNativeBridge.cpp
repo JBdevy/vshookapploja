@@ -1,5 +1,6 @@
 #include "hook_keys/NativeEngineRuntime.hpp"
 #include "AndroidTrackDecoder.hpp"
+#include <lame.h>
 
 #include <aaudio/AAudio.h>
 #include <android/log.h>
@@ -15,6 +16,7 @@
 #include <memory>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -321,6 +323,21 @@ public:
       runtime = runtime_;
     }
     return runtime ? runtime->consumeMasterPeaks() : std::array<float, 2>{};
+  }
+
+  bool startRecording(const std::string& path, int sources) {
+    std::scoped_lock lock(controlMutex_);
+    return runtime_ && sources > 0 && runtime_->startRecording(path.c_str(), static_cast<std::uint32_t>(sources));
+  }
+
+  double stopRecording() {
+    std::scoped_lock lock(controlMutex_);
+    return runtime_ ? runtime_->stopRecording() : -1.0;
+  }
+
+  bool recording() {
+    std::scoped_lock lock(controlMutex_);
+    return runtime_ && runtime_->recording();
   }
 
   double loadTrack(int id, const std::string& path) {
@@ -630,6 +647,11 @@ public:
     return runtime != nullptr && runtime->setModulePitch(moduleIndex, tuning, transpose, lowCutHz);
   }
 
+  bool configureModuleAmp(std::size_t moduleIndex, float depth, const std::array<std::uint8_t, 5>& curve) noexcept {
+    auto* runtime = activeRuntime_.load(std::memory_order_acquire);
+    return runtime != nullptr && runtime->setModuleAmp(moduleIndex, depth, curve);
+  }
+
   bool configureModuleNoise(std::size_t moduleIndex, bool pedal, float pedalDb, bool release, float releaseDb) noexcept {
     auto* runtime = activeRuntime_.load(std::memory_order_acquire);
     return runtime != nullptr && runtime->setModuleNoise(moduleIndex, pedal, pedalDb, release, releaseDb);
@@ -930,6 +952,82 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeAudioDiagnostics(JNIEnv* env,
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeAudioOutputReady(JNIEnv*, jclass) {
   return gEngine.audioOutputReady() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeStartRecording(JNIEnv* env, jclass, jstring path, jint sources) {
+  return gEngine.startRecording(javaString(env, path), sources);
+}
+
+extern "C" JNIEXPORT jdouble JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeStopRecording(JNIEnv*, jclass) {
+  return gEngine.stopRecording();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeIsRecording(JNIEnv*, jclass) {
+  return gEngine.recording();
+}
+
+// O WAV do Rec é sempre PCM 24-bit estéreo com cabeçalho de 44 bytes.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeEncodeMp3(JNIEnv* env, jclass, jstring wavPath, jstring mp3Path) {
+  const auto source = javaString(env, wavPath), destination = javaString(env, mp3Path);
+  std::FILE* input = std::fopen(source.c_str(), "rb");
+  if (!input) return false;
+  unsigned char header[44];
+  bool ok = std::fread(header, 1, sizeof(header), input) == sizeof(header) &&
+      std::memcmp(header, "RIFF", 4) == 0 && std::memcmp(header + 8, "WAVE", 4) == 0 &&
+      header[22] == 2 && header[34] == 24;
+  const int rate = ok ? static_cast<int>(header[24] | (header[25] << 8) | (header[26] << 16) | (header[27] << 24)) : 0;
+  lame_t encoder = ok ? lame_init() : nullptr;
+  std::FILE* output = nullptr;
+  if (encoder) {
+    lame_set_in_samplerate(encoder, rate);
+    lame_set_out_samplerate(encoder, rate == 32000 || rate == 44100 ? rate : 48000);
+    lame_set_num_channels(encoder, 2);
+    lame_set_VBR(encoder, vbr_off);
+    lame_set_brate(encoder, 320);
+    lame_set_quality(encoder, 0);
+    lame_set_mode(encoder, JOINT_STEREO);
+    lame_set_bWriteVbrTag(encoder, 1);
+    lame_set_write_id3tag_automatic(encoder, 0);
+    ok = lame_init_params(encoder) >= 0 && (output = std::fopen(destination.c_str(), "wb")) != nullptr;
+  } else ok = false;
+  constexpr std::size_t kFrames = 4096;
+  std::vector<unsigned char> pcm(kFrames * 6);
+  std::vector<float> left(kFrames), right(kFrames);
+  std::vector<unsigned char> encoded(16384 + kFrames * 2);
+  const auto sample = [](const unsigned char* p) {
+    std::int32_t value = p[0] | (p[1] << 8) | (p[2] << 16);
+    if (value & 0x800000) value -= 0x1000000;
+    return static_cast<float>(value) / 8388608.0f;
+  };
+  while (ok) {
+    const auto frames = std::fread(pcm.data(), 6, kFrames, input);
+    if (frames == 0) break;
+    for (std::size_t i = 0; i < frames; ++i) {
+      left[i] = sample(&pcm[i * 6]);
+      right[i] = sample(&pcm[i * 6 + 3]);
+    }
+    const int bytes = lame_encode_buffer_ieee_float(encoder, left.data(), right.data(), static_cast<int>(frames),
+        encoded.data(), static_cast<int>(encoded.size()));
+    ok = bytes >= 0 && std::fwrite(encoded.data(), 1, bytes, output) == static_cast<std::size_t>(bytes);
+  }
+  if (ok) {
+    const int bytes = lame_encode_flush(encoder, encoded.data(), static_cast<int>(encoded.size()));
+    ok = bytes >= 0 && std::fwrite(encoded.data(), 1, bytes, output) == static_cast<std::size_t>(bytes);
+  }
+  if (ok) {
+    const auto bytes = lame_get_lametag_frame(encoder, encoded.data(), encoded.size());
+    ok = bytes > 0 && bytes <= encoded.size() && std::fseek(output, 0, SEEK_SET) == 0 &&
+        std::fwrite(encoded.data(), 1, bytes, output) == bytes;
+  }
+  if (output && std::fclose(output) != 0) ok = false;
+  if (encoder) lame_close(encoder);
+  std::fclose(input);
+  if (!ok) std::remove(destination.c_str());
+  return ok;
 }
 
 extern "C" JNIEXPORT jdouble JNICALL
@@ -1357,6 +1455,21 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModulePitch(
              static_cast<int>(transpose), lowCutHz) ? JNI_TRUE : JNI_FALSE;
 }
 
+// Amp: % do amplificador (0..100) e as 5 alturas da curva dele (0..127).
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModuleAmp(
+    JNIEnv* env, jclass, jint moduleIndex, jfloat depthPercent, jintArray curve) {
+  if (moduleIndex < 0 || curve == nullptr || env->GetArrayLength(curve) != 5) return JNI_FALSE;
+  jint values[5] = {};
+  env->GetIntArrayRegion(curve, 0, 5, values);
+  std::array<std::uint8_t, 5> points{};
+  for (std::size_t index = 0; index < points.size(); ++index) {
+    points[index] = static_cast<std::uint8_t>(std::clamp<jint>(values[index], 0, 127));
+  }
+  return gEngine.configureModuleAmp(static_cast<std::size_t>(moduleIndex),
+             std::clamp(depthPercent, 0.0f, 100.0f) / 100.0f, points) ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModuleNoise(
     JNIEnv*, jclass, jint moduleIndex, jboolean pedal, jfloat pedalDb, jboolean release, jfloat releaseDb) {
@@ -1552,6 +1665,22 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureSoundEffects(
       {compressorEnabled == JNI_TRUE, c[0], c[1], c[2], c[3], c[4], c[5]},
       {chorusEnabled == JNI_TRUE, h[0], h[1], h[2]},
       {vibesEnabled == JNI_TRUE, v[0], v[1], vinylEnabled == JNI_TRUE, v[2]}) ? JNI_TRUE : JNI_FALSE;
+}
+
+// Wah [rate, depth, resonance, envelope, mix], Phaser [rate, depth, feedback, mix],
+// Amp [drive, tone, levelDb, mix].
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureStompEffects(
+    JNIEnv* env, jclass, jint moduleIndex, jboolean wahEnabled, jfloatArray wah,
+    jboolean phaserEnabled, jfloatArray phaser, jboolean ampEnabled, jfloatArray amp) {
+  auto* runtime = gEngine.activeRuntime();
+  std::array<float, 5> w{}; std::array<float, 4> p{}, a{};
+  if (runtime == nullptr || moduleIndex < 0 || moduleIndex >= 8 || !readArray(env, wah, w) ||
+      !readArray(env, phaser, p) || !readArray(env, amp, a)) return JNI_FALSE;
+  return runtime->setModuleStompEffects(static_cast<std::size_t>(moduleIndex),
+      {wahEnabled == JNI_TRUE, w[0], w[1], w[2], w[3], w[4]},
+      {phaserEnabled == JNI_TRUE, p[0], p[1], p[2], p[3]},
+      {ampEnabled == JNI_TRUE, a[0], a[1], a[2], a[3]}) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

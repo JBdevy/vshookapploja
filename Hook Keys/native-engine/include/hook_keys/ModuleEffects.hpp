@@ -23,7 +23,7 @@ class ModuleEffects final {
 public:
   ModuleEffects() = default;
 
-  // Call before starting audio. Rotary, Chorus, Vibes and the Organ cabinet are
+  // Call before starting audio. Rotary, Chorus, Wah, Phaser, Amp, Vibes and the Organ cabinet are
   // allocated here; Delay and Reverb wait for prepareFor().
   void prepare(double sampleRate, bool organModule = false);
   // Control thread, before a configuration reaches setConfig(): allocates the
@@ -316,6 +316,72 @@ private:
     void process(const ChorusConfig& config, float* left, float* right, std::size_t frames) noexcept;
   };
 
+  struct Wah final {
+    double sampleRate = 48000.0;
+    float controlSmoothing = 0.0f;
+    float envelopeAttack = 0.0f;
+    float envelopeRelease = 0.0f;
+    bool initialized = false;
+    float currentDepth = 0.0f;
+    float currentResonance = 0.0f;
+    float currentEnvelope = 0.0f;
+    float currentMix = 0.0f;
+    float follower = 0.0f;
+    float position = 0.5f;
+    float g = 0.0f;
+    float k = 1.0f;
+    std::size_t coefficientCountdown = 0;
+    double phase = 0.0;
+    std::array<float, 2> ic1{};
+    std::array<float, 2> ic2{};
+
+    void prepare(double nextSampleRate);
+    void reset() noexcept;
+    void process(const WahConfig& config, float* left, float* right, std::size_t frames) noexcept;
+  };
+
+  struct Phaser final {
+    static constexpr std::size_t kStages = 6;
+    double sampleRate = 48000.0;
+    float controlSmoothing = 0.0f;
+    bool initialized = false;
+    float currentDepth = 0.0f;
+    float currentFeedback = 0.0f;
+    float currentMix = 0.0f;
+    std::array<float, 2> coefficient{};
+    std::array<float, 2> feedbackSample{};
+    std::array<std::array<float, kStages>, 2> state{};
+    std::size_t coefficientCountdown = 0;
+    double phase = 0.0;
+
+    void prepare(double nextSampleRate);
+    void reset() noexcept;
+    void process(const PhaserConfig& config, float* left, float* right, std::size_t frames) noexcept;
+  };
+
+  struct Amp final {
+    double sampleRate = 48000.0;
+    float controlSmoothing = 0.0f;
+    bool initialized = false;
+    float currentDrive = 0.0f;
+    float currentTone = 0.0f;
+    float currentLevel = 1.0f;
+    float currentMix = 0.0f;
+    float gain = 1.0f;
+    float makeup = 1.0f;
+    float toneCoefficient = 1.0f;
+    std::size_t coefficientCountdown = 0;
+    std::array<float, 2> inputHighPass{};
+    std::array<float, 2> inputPrevious{};
+    std::array<float, 2> toneLowPass{};
+    std::array<float, 2> dcInput{};
+    std::array<float, 2> dcOutput{};
+
+    void prepare(double nextSampleRate);
+    void reset() noexcept;
+    void process(const AmpConfig& config, float* left, float* right, std::size_t frames) noexcept;
+  };
+
   struct LoFi final {
     double sampleRate = 48000.0;
     std::array<std::vector<float>, 2> buffers;
@@ -350,6 +416,9 @@ private:
   Cabinet cabinet_{};
   RotarySpeaker rotary_{};
   Chorus chorus_{};
+  Wah wah_{};
+  Phaser phaser_{};
+  Amp amp_{};
   LoFi loFi_{};
   // Auto Fader: fase da onda que abaixa e devolve o volume no tempo do BPM.
   double autoFaderPhase_ = 0.0;

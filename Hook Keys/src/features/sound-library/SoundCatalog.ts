@@ -12,6 +12,8 @@ export interface FixedSoundDefinition {
   color: string;
   /** Band inside the category (its R2 folder); the sound then keeps its own color. */
   section?: string;
+  /** Folder of its own in the library (e.g. Especiales, after Lite), listed without bands. */
+  folder?: SoundCatalogGroup;
   sf2ObjectKey: string;
   previewObjectKey: string;
   catalogVersion: number;
@@ -123,6 +125,11 @@ export function validateSoundCatalog(value: unknown): SoundCatalogPayload {
         category: id,
         color: section && rawSound.color ? safeColor(rawSound.color) : categoryColor,
         ...(section ? { section } : {}),
+        ...(isRecord(rawSound.folder) ? { folder: Object.freeze({
+          id: safeId(rawSound.folder.id),
+          name: safeName(rawSound.folder.name, 80),
+          color: safeColor(rawSound.folder.color),
+        }) } : {}),
         sf2ObjectKey: rawSound.localOnly === true ? '' : optionalAssetReference(rawSound.sf2ObjectKey, rawSound.sf2Url),
         previewObjectKey: optionalAssetReference(rawSound.previewObjectKey, rawSound.previewUrl),
         catalogVersion: positiveInteger(rawSound.assetVersion ?? rawSound.catalogVersion, revision),

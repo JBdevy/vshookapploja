@@ -184,13 +184,14 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpe
       std::fill_n(scratchLeft_.data(), blockFrames, 0.0f);
       std::fill_n(scratchRight_.data(), blockFrames, 0.0f);
       synth->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
-      // O ruído do pedal entra antes dos efeitos: soa na mesma sala do piano.
-      pedalNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
-      releaseNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
       const auto processorLevels = effects_[index].process(
           scratchLeft_.data(), scratchRight_.data(), blockFrames,
           compressorMeterRequests_[index].exchange(false, std::memory_order_acq_rel), tap);
       publishProcessorLevels(index, processorLevels);
+      // Pedal Noise e Release Noise entram depois dos efeitos do Settings (EQ,
+      // Amp/drive, Compressor, Chorus, Reverb...): nenhum efeito mexe neles.
+      pedalNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
+      releaseNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
       float leftPeak = 0.0f;
       float rightPeak = 0.0f;
       for (std::size_t frame = 0; frame < blockFrames; ++frame) {
@@ -247,13 +248,14 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
       std::fill_n(scratchLeft_.data(), blockFrames, 0.0f);
       std::fill_n(scratchRight_.data(), blockFrames, 0.0f);
       synth->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
-      // O ruído do pedal entra antes dos efeitos: soa na mesma sala do piano.
-      pedalNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
-      releaseNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
       const auto processorLevels = effects_[index].process(
           scratchLeft_.data(), scratchRight_.data(), blockFrames,
           compressorMeterRequests_[index].exchange(false, std::memory_order_acq_rel), tap);
       publishProcessorLevels(index, processorLevels);
+      // Pedal Noise e Release Noise entram depois dos efeitos do Settings (EQ,
+      // Amp/drive, Compressor, Chorus, Reverb...): nenhum efeito mexe neles.
+      pedalNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
+      releaseNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
       const auto first = static_cast<std::size_t>(config.outputChannelStart);
       const bool stereo = config.outputChannelCount == 2 && first + 1 < channels;
       auto* moduleOutput = index == 6 && organOutput ? organOutput : output;
@@ -278,6 +280,10 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
         leftPeak = std::max(leftPeak, std::abs(sampleLeft));
         rightPeak = std::max(rightPeak, std::abs(sampleRight));
         routeSignal(moduleOutput + (rendered + frame) * channels, sampleLeft, sampleRight);
+        if (recordTap_) {
+          recordTap_[(rendered + frame) * 2] += sampleLeft;
+          recordTap_[(rendered + frame) * 2 + 1] += sampleRight;
+        }
         scratchLeft_[frame] = sampleLeft;
         scratchRight_[frame] = sampleRight;
       }
@@ -725,8 +731,9 @@ void HookKeysEngine::routeNoteOn(
   }
 }
 
-// Ganho do amplificador do timbre para uma nota: a mesma conta do SF2
-// (TinySoundFont): curva do Amp e, com No Sens desligado, (v/127)^(2 x Amp%).
+// Volume do Release Noise para uma nota: o velocity guardado já passou pela
+// curva de Velocity; aqui entra o Amp da tecla (curva do Amp e, com a
+// sensibilidade ligada, (v/127)^(2 x Amp%)), a mesma conta do volume da nota.
 static float releaseNoiseAmp(const ModuleConfig& config, std::uint8_t velocity) noexcept {
   if (config.noVelocitySensitivity) return 1.0f;
   const float mapped = mapVelocityCurve(static_cast<float>(velocity), config.ampVelocityCurve, config.ampVelocityInputs);

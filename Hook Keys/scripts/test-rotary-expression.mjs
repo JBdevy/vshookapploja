@@ -74,6 +74,7 @@ test('Rotary and Chorus stack below Compressor, and the compressor has no previe
   './TranceGateView': { createTranceGateMarkup: () => '', readTranceGateSettings: () => ({ enabled: false }) },
     './ParameterKnobView': load('../src/features/player/ParameterKnobView.ts'),
     './GlideView': glide,
+    './ModuleNoiseAmp': { createModuleNoiseButtonsMarkup: () => '' },
     '../audio/AudioOutputService': { createAudioRouteOptions: () => '' },
     './VelocityCurveView': { createVelocityCardMarkup: () => '', readVelocityLimit: () => 127 },
   });

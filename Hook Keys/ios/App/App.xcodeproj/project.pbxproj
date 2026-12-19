@@ -108,6 +108,44 @@
 		F10000000000000000000215 /* InstrumentCatalog.json in Resources */ = {isa = PBXBuildFile; fileRef = B4C200000000000000000001 /* InstrumentCatalog.json */; };
 		F10000000000000000000216 /* CatSynth.json in Resources */ = {isa = PBXBuildFile; fileRef = B4C20000000000000000000B /* CatSynth.json */; };
 		F10000000000000000000217 /* ModuleFactory.json in Resources */ = {isa = PBXBuildFile; fileRef = B4C20000000000000000000C /* ModuleFactory.json */; };
+		B10000000000000000001000 /* bitstream.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001000 /* bitstream.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000002000 /* bitstream.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001000 /* bitstream.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000001001 /* encoder.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001001 /* encoder.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000002001 /* encoder.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001001 /* encoder.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000001002 /* fft.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001002 /* fft.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000002002 /* fft.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001002 /* fft.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000001003 /* gain_analysis.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001003 /* gain_analysis.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000002003 /* gain_analysis.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001003 /* gain_analysis.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000001004 /* id3tag.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001004 /* id3tag.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000002004 /* id3tag.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001004 /* id3tag.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000001005 /* lame.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001005 /* lame.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000002005 /* lame.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001005 /* lame.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000001006 /* newmdct.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001006 /* newmdct.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000002006 /* newmdct.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001006 /* newmdct.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000001007 /* presets.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001007 /* presets.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000002007 /* presets.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001007 /* presets.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000001008 /* psymodel.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001008 /* psymodel.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000002008 /* psymodel.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001008 /* psymodel.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000001009 /* quantize.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001009 /* quantize.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000002009 /* quantize.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001009 /* quantize.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B1000000000000000000100A /* quantize_pvt.c in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000100A /* quantize_pvt.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B1000000000000000000200A /* quantize_pvt.c in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000100A /* quantize_pvt.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B1000000000000000000100B /* reservoir.c in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000100B /* reservoir.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B1000000000000000000200B /* reservoir.c in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000100B /* reservoir.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B1000000000000000000100C /* set_get.c in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000100C /* set_get.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B1000000000000000000200C /* set_get.c in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000100C /* set_get.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B1000000000000000000100D /* tables.c in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000100D /* tables.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B1000000000000000000200D /* tables.c in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000100D /* tables.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B1000000000000000000100E /* takehiro.c in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000100E /* takehiro.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B1000000000000000000200E /* takehiro.c in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000100E /* takehiro.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B1000000000000000000100F /* util.c in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000100F /* util.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B1000000000000000000200F /* util.c in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000100F /* util.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000001010 /* vbrquantize.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001010 /* vbrquantize.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000002010 /* vbrquantize.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001010 /* vbrquantize.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000001011 /* VbrTag.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001011 /* VbrTag.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000002011 /* VbrTag.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001011 /* VbrTag.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000001012 /* version.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001012 /* version.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
+		B10000000000000000002012 /* version.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000001012 /* version.c */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -w -I\"$(SRCROOT)/../../native-engine/third_party/lame\""; }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -178,6 +216,25 @@
 		F20000000000000000000201 /* BronzeKeysAUHostApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeKeysAUHostApp.swift; sourceTree = "<group>"; };
 		F20000000000000000000202 /* BronzeKeysAUHost-Mac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "BronzeKeysAUHost-Mac.entitlements"; sourceTree = "<group>"; };
 		F20000000000000000000203 /* Bronze Keys AU.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Bronze Keys AU.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		B20000000000000000001000 /* bitstream.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = bitstream.c; path = "../../native-engine/third_party/lame/bitstream.c"; sourceTree = SOURCE_ROOT; };
+		B20000000000000000001001 /* encoder.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = encoder.c; path = "../../native-engine/third_party/lame/encoder.c"; sourceTree = SOURCE_ROOT; };
+		B20000000000000000001002 /* fft.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = fft.c; path = "../../native-engine/third_party/lame/fft.c"; sourceTree = SOURCE_ROOT; };
+		B20000000000000000001003 /* gain_analysis.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = gain_analysis.c; path = "../../native-engine/third_party/lame/gain_analysis.c"; sourceTree = SOURCE_ROOT; };
+		B20000000000000000001004 /* id3tag.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = id3tag.c; path = "../../native-engine/third_party/lame/id3tag.c"; sourceTree = SOURCE_ROOT; };
+		B20000000000000000001005 /* lame.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = lame.c; path = "../../native-engine/third_party/lame/lame.c"; sourceTree = SOURCE_ROOT; };
+		B20000000000000000001006 /* newmdct.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = newmdct.c; path = "../../native-engine/third_party/lame/newmdct.c"; sourceTree = SOURCE_ROOT; };
+		B20000000000000000001007 /* presets.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = presets.c; path = "../../native-engine/third_party/lame/presets.c"; sourceTree = SOURCE_ROOT; };
+		B20000000000000000001008 /* psymodel.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = psymodel.c; path = "../../native-engine/third_party/lame/psymodel.c"; sourceTree = SOURCE_ROOT; };
+		B20000000000000000001009 /* quantize.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = quantize.c; path = "../../native-engine/third_party/lame/quantize.c"; sourceTree = SOURCE_ROOT; };
+		B2000000000000000000100A /* quantize_pvt.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = quantize_pvt.c; path = "../../native-engine/third_party/lame/quantize_pvt.c"; sourceTree = SOURCE_ROOT; };
+		B2000000000000000000100B /* reservoir.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = reservoir.c; path = "../../native-engine/third_party/lame/reservoir.c"; sourceTree = SOURCE_ROOT; };
+		B2000000000000000000100C /* set_get.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = set_get.c; path = "../../native-engine/third_party/lame/set_get.c"; sourceTree = SOURCE_ROOT; };
+		B2000000000000000000100D /* tables.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tables.c; path = "../../native-engine/third_party/lame/tables.c"; sourceTree = SOURCE_ROOT; };
+		B2000000000000000000100E /* takehiro.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = takehiro.c; path = "../../native-engine/third_party/lame/takehiro.c"; sourceTree = SOURCE_ROOT; };
+		B2000000000000000000100F /* util.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = util.c; path = "../../native-engine/third_party/lame/util.c"; sourceTree = SOURCE_ROOT; };
+		B20000000000000000001010 /* vbrquantize.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = vbrquantize.c; path = "../../native-engine/third_party/lame/vbrquantize.c"; sourceTree = SOURCE_ROOT; };
+		B20000000000000000001011 /* VbrTag.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = VbrTag.c; path = "../../native-engine/third_party/lame/VbrTag.c"; sourceTree = SOURCE_ROOT; };
+		B20000000000000000001012 /* version.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = version.c; path = "../../native-engine/third_party/lame/version.c"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -313,6 +370,25 @@
 				A20000000000000000000018 /* FFTConvolver.cpp */,
 				A20000000000000000000019 /* TwoStageFFTConvolver.cpp */,
 				A2000000000000000000001A /* Utilities.cpp */,
+				B20000000000000000001000 /* bitstream.c */,
+				B20000000000000000001001 /* encoder.c */,
+				B20000000000000000001002 /* fft.c */,
+				B20000000000000000001003 /* gain_analysis.c */,
+				B20000000000000000001004 /* id3tag.c */,
+				B20000000000000000001005 /* lame.c */,
+				B20000000000000000001006 /* newmdct.c */,
+				B20000000000000000001007 /* presets.c */,
+				B20000000000000000001008 /* psymodel.c */,
+				B20000000000000000001009 /* quantize.c */,
+				B2000000000000000000100A /* quantize_pvt.c */,
+				B2000000000000000000100B /* reservoir.c */,
+				B2000000000000000000100C /* set_get.c */,
+				B2000000000000000000100D /* tables.c */,
+				B2000000000000000000100E /* takehiro.c */,
+				B2000000000000000000100F /* util.c */,
+				B20000000000000000001010 /* vbrquantize.c */,
+				B20000000000000000001011 /* VbrTag.c */,
+				B20000000000000000001012 /* version.c */,
 			);
 			name = "Hook Keys Engine";
 			sourceTree = "<group>";
@@ -551,6 +627,25 @@
 				A10000000000000000000007 /* TinySoundFontImplementation.cpp in Sources */,
 				A10000000000000000000008 /* TinySoundFontModule.cpp in Sources */,
 				A1000000000000000000000A /* OrganModule.cpp in Sources */,
+				B10000000000000000001000 /* bitstream.c in Sources */,
+				B10000000000000000001001 /* encoder.c in Sources */,
+				B10000000000000000001002 /* fft.c in Sources */,
+				B10000000000000000001003 /* gain_analysis.c in Sources */,
+				B10000000000000000001004 /* id3tag.c in Sources */,
+				B10000000000000000001005 /* lame.c in Sources */,
+				B10000000000000000001006 /* newmdct.c in Sources */,
+				B10000000000000000001007 /* presets.c in Sources */,
+				B10000000000000000001008 /* psymodel.c in Sources */,
+				B10000000000000000001009 /* quantize.c in Sources */,
+				B1000000000000000000100A /* quantize_pvt.c in Sources */,
+				B1000000000000000000100B /* reservoir.c in Sources */,
+				B1000000000000000000100C /* set_get.c in Sources */,
+				B1000000000000000000100D /* tables.c in Sources */,
+				B1000000000000000000100E /* takehiro.c in Sources */,
+				B1000000000000000000100F /* util.c in Sources */,
+				B10000000000000000001010 /* vbrquantize.c in Sources */,
+				B10000000000000000001011 /* VbrTag.c in Sources */,
+				B10000000000000000001012 /* version.c in Sources */,
 				A1000000000000000000000C /* AudioFFT.cpp in Sources */,
 				A1000000000000000000000D /* FFTConvolver.cpp in Sources */,
 				A1000000000000000000000E /* TwoStageFFTConvolver.cpp in Sources */,
@@ -592,6 +687,25 @@
 				F10000000000000000000111 /* TinySoundFontImplementation.cpp in Sources */,
 				F10000000000000000000112 /* TinySoundFontModule.cpp in Sources */,
 				F10000000000000000000113 /* OrganModule.cpp in Sources */,
+				B10000000000000000002000 /* bitstream.c in Sources */,
+				B10000000000000000002001 /* encoder.c in Sources */,
+				B10000000000000000002002 /* fft.c in Sources */,
+				B10000000000000000002003 /* gain_analysis.c in Sources */,
+				B10000000000000000002004 /* id3tag.c in Sources */,
+				B10000000000000000002005 /* lame.c in Sources */,
+				B10000000000000000002006 /* newmdct.c in Sources */,
+				B10000000000000000002007 /* presets.c in Sources */,
+				B10000000000000000002008 /* psymodel.c in Sources */,
+				B10000000000000000002009 /* quantize.c in Sources */,
+				B1000000000000000000200A /* quantize_pvt.c in Sources */,
+				B1000000000000000000200B /* reservoir.c in Sources */,
+				B1000000000000000000200C /* set_get.c in Sources */,
+				B1000000000000000000200D /* tables.c in Sources */,
+				B1000000000000000000200E /* takehiro.c in Sources */,
+				B1000000000000000000200F /* util.c in Sources */,
+				B10000000000000000002010 /* vbrquantize.c in Sources */,
+				B10000000000000000002011 /* VbrTag.c in Sources */,
+				B10000000000000000002012 /* version.c in Sources */,
 				F10000000000000000000114 /* AudioFFT.cpp in Sources */,
 				F10000000000000000000115 /* FFTConvolver.cpp in Sources */,
 				F10000000000000000000116 /* TwoStageFFTConvolver.cpp in Sources */,

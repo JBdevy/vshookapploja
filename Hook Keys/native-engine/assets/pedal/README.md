@@ -1,6 +1,6 @@
 # Pedal Noise
 
-`pedal-press.wav` (pisar) e `pedal-release.wav` (soltar) são embutidos no motor por
+`pedal-press.wav` (Pedal Down, pisar), `pedal-release.wav` (Pedal Up, soltar) e `release-noise.wav` (Release Noise) são embutidos no motor por
 `scripts/generate-pedal-noise.py`, que gera `native-engine/include/hook_keys/PedalNoiseData.hpp`.
 Depois de trocar um WAV (PCM 16-bit), rode o script de novo.
 

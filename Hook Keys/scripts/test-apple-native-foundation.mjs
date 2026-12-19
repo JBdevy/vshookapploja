@@ -135,7 +135,16 @@ assert.match(nativeModel, /nonisolated private static func sendDelay/,
 assert.match(engine, /runtime->setModuleDelay/);
 assert.match(engine, /runtime->setModuleSoundEffects/);
 assert.match(nativeRoot, /BronzeNativeProcessorEditor\(model: model/);
-assert.match(nativeRoot, /model.selectedModule != 6 \|\| kind == .chorus/);
+assert.match(nativeRoot, /model.selectedModule != 6 \|\| kind.allowedOnOrgan/);
+assert.match(read("ios/App/App/BronzeNativeSession.swift"), /var allowedOnOrgan: Bool \{ self != \.compressor && self != \.vibes \}/);
+assert.match(nativeRoot, /moduleTab\("Chorus"[^\n]*\n\s*moduleTab\("Wah"[^\n]*\n\s*moduleTab\("Phaser"[^\n]*\n\s*moduleTab\("Amp"/);
+assert.match(nativeRoot, /ScrollView\(\.horizontal, showsIndicators: false\)/);
+assert.match(nativeRoot, /moduleTabsIndicator\(width: bar\.size\.width\)/, 'a barra de abas mostra a barrinha de rolagem');
+assert.match(nativeRoot, /Text\("\\\(account\.libraryTotalSounds\) timbres"\)/, 'a biblioteca bloqueada mostra o total de timbres');
+assert.match(read('src/features/player/PlayerScreen.ts'), /<b>\$\{this\.libraryTotalSounds\}/, 'o Android mostra o total de timbres mesmo bloqueado');
+assert.match(read('ios/App/App/BronzeNativePlayerView.swift'), /catalogSound\(forModule: index\)\?\.color \?\? 0x7254bb/, 'o botão do timbre usa a cor do timbre');
+assert.match(read('src/features/player/PlayerScreen.ts'), /classList\.toggle\('has-sound-color'/, 'o Android pinta o botão do timbre com a cor do timbre');
+assert.match(read('src/features/player/PlayerScreen.ts'), /currentCategory === \(sound\?\.category \?\? 'user'\) && !switchesOwnDefaults/, 'o Android reaplica os ajustes próprios do timbre na mesma categoria');
 assert.match(nativeModel, /Self.sendSoundEffects\(module.soundEffects \?\? BronzeSoundEffects\(\)/);
 assert.match(nativeModel, /soundEffects: moduleSoundEffects\[index\]/);
 assert.match(nativeModel, /pendingSoundEffects\[moduleIndex\] = effects/);
@@ -152,7 +161,9 @@ assert.match(nativeModel, /Self.sendSynth\(modules\[7\].synth \?\? BronzeSynth\(
 assert.match(nativeModel, /engine\.configureCatSynth\(sound\.catPatch\.map \{ NSNumber\(value: \$0\) \}, holdMs: Float\(sound\.holdMs\), options: sound\.engineOptions\)/);
 assert.match(nativeModel, /decay: Float\(module.reverb.decay\)/);
 assert.match(nativeRoot, /\$0\.setMix\(/);
-assert.doesNotMatch(nativeRoot, /\$0\.setDecay\(/);
+// Time do reverb (cauda do IR, 10-100%) também no iPad/iPhone: pedido do usuário em 2026-12-18.
+assert.match(nativeRoot, /BronzeParameterCard\(title: "Time"/);
+assert.match(nativeRoot, /\$0\.setDecay\(0\.1 \+ n \* 0\.9\)/);
 assert.match(nativeRoot, /repetition\?\.cancel\(\)/);
 assert.match(nativeModel, /setModuleEnabledMask\(mask\)/);
 assert.match(engineHeader, /NS_SWIFT_NAME\(setModuleEnabledMask\(_:\)\)/);

@@ -280,7 +280,7 @@ test('all eight modules inherit the same darker Synth gray theme', () => {
 });
 
 test('vertical volume faders share the CatLive Dark grip and amber position mark', () => {
-  assert.match(css, /background: linear-gradient\(color-mix\(in srgb, var\(--fader-handle-color, #c6c6c6\) 70%, #fff\)/);
+  assert.match(css, /background: linear-gradient\(color-mix\(in srgb, var\(--fader-handle-color, #111111\) 70%, #fff\)/);
   assert.match(css, /\.output-fader-handle::before\s*\{[^}]*height: 3px;[^}]*background: #ff6a00;/s);
   assert.match(css, /--module-fader-handle-height: min\(40px, 42%\)/);
 });
@@ -437,7 +437,7 @@ test('music plays inside the iOS engine with its own output', () => {
       'plugin.trackStatus', 'plugin.configureTrackOutput', 'plugin.adoptPickedAudioFile']],
     ['../ios/App/App/HookKeysNativeEngine.h', ['loadTrackId:', 'controlTrackId:', 'trackStatus', 'configureTrackOutputChannelStart:']],
     ['../ios/App/App/HookKeysNativeEngine.mm', ['ExtAudioFileOpenURL', 'kExtAudioFileProperty_ClientDataFormat', 'tracks()']],
-    ['../native-engine/src/NativeEngineRuntime.cpp', ['tracks_->render(output, frames, channels)']],
+    ['../native-engine/src/NativeEngineRuntime.cpp', ['tracks_->render(output, frames, channels,']],
   ]) {
     const source = readFileSync(new URL(path, import.meta.url), 'utf8');
     for (const marker of markers) assert(source.includes(marker), `${path}: ${marker}`);
@@ -702,10 +702,13 @@ test('Config do Bronze B3 remove controles sem função e mantém Envelope, Mod 
     'os quatro botões do Mod do Organ usam a altura maior');
   assert.match(css, /\.module-envelope-grid > \.module-mod-card--organ > div\[data-module-modulation-modes="4"\] button \{[^}]*font-size: clamp\(9px, \.95vw, 12px\);/s,
     'os nomes dos quatro modos do Organ usam fonte maior');
-  assert.match(settings, /processorReplacement === 'organ' \? '' : `<div class="module-settings-bottom-row">/,
+  assert.match(settings, /processorReplacement === 'organ' \? '' : `<div class="module-settings-bottom-row\$\{noise \? ' has-noise' : ''\}">/,
     'o Organ não deve renderizar os cards inferiores de Velocity e Glide');
-  assert.match(settings, /processorReplacement === 'organ'\s*\? \['envelope', 'eq', 'chorus', 'reverb', 'delay'\]/,
-    'o Bronze B3 não mostra a aba Compressor');
+  assert.match(settings, /processorReplacement === 'organ'\s*\? \['envelope', 'eq', 'chorus', 'wah', 'phaser', 'amp', 'reverb', 'delay'\]/,
+    'o Bronze B3 não mostra a aba Compressor, mas tem Wah, Phaser e Amp');
+  assert.match(settings, /data-module-settings-scrollbar/, 'a barra de abas tem a barrinha de rolagem');
+  assert.match(settings, /'compressor', 'chorus', 'wah', 'phaser', 'amp', 'lofi', 'reverb', 'delay'\]/,
+    'Wah, Phaser e Amp ficam à direita do Chorus');
   assert.match(settings, /if \(processorReplacement !== 'organ'\) pages\.push\('arpeggiator'\);/,
     'o Bronze B3 não mostra a aba Arpeggiator');
   assert.match(player, /const noSens = moduleIndex === 6 \? true/);
@@ -757,7 +760,8 @@ test('the six modules share the mixer header background', () => {
   assert.match(native, /static let surface = Color\(bronzeHex: modern \? 0x0A0C11 : 0x0F0F0F\)/);
   const player = readFileSync(new URL('../ios/App/App/BronzeNativePlayerView.swift', import.meta.url), 'utf8');
   assert.match(native, /static let playerPanel = Color\(bronzeHex: modern \? 0x131722 : 0x171717\)/);
-  assert.equal(player.match(/\.fill\(BronzeTheme\.playerPanel\)/g)?.length, 3);
+  assert.equal(player.match(/\.fill\(BronzeTheme\.playerPanel\)/g)?.length, 2);
+  assert.match(player, /BronzeModulePanelFill\(radius:/);
   assert.match(css, /--player-panel-background:\s*#171717;/);
   assert.match(css, /\.player-primary > :is\(\.player-top-transport, \.player-header\),\s*html\[data-runtime="native"\] \.player-screen \.player-module\s*\{[^}]*background: var\(--player-panel-background\);/);
   assert.match(css, /\.player-screen\s*\{[^}]*background:\s*var\(--interface-background\);/s);
@@ -893,7 +897,7 @@ test('os parâmetros são editáveis e o timbre só fecha depois de carregar', (
 
 });
 
-test('Reverb oferece Mix nos apps, preserva Decay no desktop e usa quatro IRs', () => {
+test('Reverb oferece Mix e Time (cauda do IR) em todos os apps e usa os IRs reais', () => {
   const knob = transpile('../src/features/player/ParameterKnobView.ts');
   const renderEffects = mobilePlayer => transpile('../src/features/player/ModuleEffectsView.ts', {
     './ParameterKnobView': knob,
@@ -902,7 +906,9 @@ test('Reverb oferece Mix nos apps, preserva Decay no desktop e usa quatro IRs', 
   const effects = renderEffects(false);
   const mobileMarkup = renderEffects(true).createModuleReverbMarkup({});
   assert.match(mobileMarkup, /data-module-effect-control="mix"/);
-  assert.doesNotMatch(mobileMarkup, /data-module-effect-control="decay"/);
+  // Time (decay) também no celular e no tablet: pedido do usuário em 2026-12-18.
+  assert.match(mobileMarkup, /data-module-effect-control="decay"/);
+  assert.match(mobileMarkup, />Time</);
   const markup = effects.createModuleReverbMarkup({
     reverbSpace: 'hall1',
     reverb: { enabled: true, decay: 7.3, dampen: 41, mod: 17, size: 84, mix: 39 },
@@ -1104,7 +1110,7 @@ test('efeitos removem descontinuidade ao alterar Reverb, Compressor e outros par
 test('card do Glide: botões compactos no Synth e título acompanha Glide ou Portamento', () => {
   const glide = readFileSync(new URL('../src/features/player/GlideView.ts', import.meta.url), 'utf8');
   const settings = readFileSync(new URL('../src/features/player/ModuleSettingsView.ts', import.meta.url), 'utf8');
-  assert.match(glide, /<div class="module-glide-card__buttons"[\s\S]*?No Sens<\/button>\s*<\/div>\s*\$\{glideDialMarkup\(settings, bpm, ownerAttribute, mode === 'portamento' \? 'Portamento' : 'Glide'\)\}/);
+  assert.match(glide, /<div class="module-glide-card__buttons"[\s\S]*?>Amp<\/button>'\}\s*<\/div>\s*\$\{glideDialMarkup\(settings, bpm, ownerAttribute, mode === 'portamento' \? 'Portamento' : 'Glide'\)\}/);
   assert.match(glide, /mode === 'portamento' \? 'Portamento' : 'Auto'/);
   assert.match(glide, /function glideDialMarkup[\s\S]*?<div class="module-glide-card__dial">\s*<strong>\$\{label\}<\/strong>/);
   assert.match(css, /\.module-glide-card__buttons \{\s*display: grid;\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);\s*grid-template-rows: repeat\(2, minmax\(0, 1fr\)\);/);

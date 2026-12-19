@@ -1,6 +1,6 @@
 import { mobilePlayer, moduleNumbers, moduleIndices, presetColumns as PRESETS_PER_ROW, presetCount as PRESET_COUNT } from './PlayerLayout';
 import type { HookKeysAccount } from '../auth/types';
-import { applyAppearance, createAppearanceMarkup, setAppearanceColor, type AppearanceTarget } from './Appearance';
+import { appearanceTitle, applyAppearance, createAppearanceMarkup, setAppearanceColor, type AppearanceTarget } from './Appearance';
 import {
   createGlideCardMarkup,
   createGlideVelocityMarkup,
@@ -150,6 +150,9 @@ import {
   readReverbSpaceDecay,
   REVERB_SPACES,
   createModuleChorusMarkup,
+  createModuleWahMarkup,
+  createModulePhaserMarkup,
+  createModuleAmpMarkup,
   createModuleLoFiMarkup,
   createModuleRotaryMarkup,
   createModuleEnvFilterMarkup,
@@ -162,6 +165,9 @@ import {
   readModuleReverbSettings,
   FACTORY_MODULE_REVERB,
   readModuleChorusSettings,
+  readModuleWahSettings,
+  readModulePhaserSettings,
+  readModuleAmpSettings,
   readModuleLoFiSettings,
   readModuleRotarySettings,
   readModuleCutoffEnvelopeSettings,
@@ -183,7 +189,23 @@ import {
   velocityCurvePreset,
   velocityFromClientY,
   type VelocityCurveMode,
+  type VelocityCurveSettings,
 } from './VelocityCurveView';
+import {
+  createAmpDepthMarkup,
+  createModuleNoiseButtonsMarkup,
+  formatNoiseDb,
+  isModuleNoiseKind,
+  moduleNoiseEngineConfig,
+  NOISE_DB_MAX,
+  NOISE_DB_MIN,
+  noiseAcceptsSound,
+  readAmpCurve,
+  readAmpDepth,
+  setAmpDepth,
+  setModuleNoiseDb,
+  toggleModuleNoise,
+} from './ModuleNoiseAmp';
 import {
   createOutputKnobMarkup,
   createMetronomeKnobMarkup,
@@ -224,6 +246,14 @@ import {
   type AudioOutputDevice,
 } from '../audio/AudioOutputService';
 import { hookKeysNative } from '../../platform/native/HookKeysNative';
+import {
+  RecordingController,
+  createRecordConfigMarkup,
+  deleteRecording,
+  exportRecording,
+  recordingAvailable,
+  setRecordSource,
+} from '../tracks/RecordingController';
 import { backupSoundIDs, portableBackupName, readPortableBackup, restoreAvailablePresets, writePortableBackup } from '../account/PortablePlayerBackup';
 import {
   presetTransferFileName, readPresetTransfer, transferSlot, transferSlotSounds, writePresetTransfer,
@@ -289,7 +319,7 @@ import {
 } from './PatternPlaybackController';
 
 type LogoutCallback = () => Promise<void>;
-type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'module-solo-learn-menu' | 'sound-selection' | 'library-unlock' | 'library-terms' | 'library-blocked' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm' | 'module-favorite-save' | 'appearance-background' | 'appearance-fader';
+type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-wah' | 'module-phaser' | 'module-amp' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'module-solo-learn-menu' | 'sound-selection' | 'library-unlock' | 'library-terms' | 'library-blocked' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm' | 'module-favorite-save' | 'appearance-background' | 'appearance-fader' | 'appearance-modules' | 'app-settings-record' | 'module-amp-curve';
 type BankId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 const faderModeLabels = { default: 'Default', master: 'Master', bank2: 'Remap' } as const;
 type FaderBehaviorMode = keyof typeof faderModeLabels;
@@ -593,6 +623,9 @@ function formatCcLimit(target: CcLearnTarget, limitPercent: number): string {
     'rotary:slowHz': [0.2, 2], 'rotary:fastHz': [2, 10], 'rotary:rampSeconds': [0.1, 10],
     'rotary:depth': [0, 100], 'rotary:mix': [0, 100],
     'chorus:rateHz': [0.05, 8], 'chorus:depth': [0, 100], 'chorus:mix': [0, 100],
+    'wah:rateHz': [0.05, 8], 'wah:depth': [0, 100], 'wah:resonance': [0, 100], 'wah:envelope': [0, 100], 'wah:mix': [0, 100],
+    'phaser:rateHz': [0.05, 8], 'phaser:depth': [0, 100], 'phaser:feedback': [0, 90], 'phaser:mix': [0, 100],
+    'amp:drive': [0, 100], 'amp:tone': [0, 100], 'amp:levelDb': [-24, 12], 'amp:mix': [0, 100],
     'lofi:rateHz': [0.05, 8], 'lofi:amountSemitones': [0, 1], 'lofi:noiseDb': [-36, 0],
     'cutoffEnvelope:attackMs': [0, 5_000], 'cutoffEnvelope:decayMs': [0, 5_000],
     'cutoffEnvelope:sustain': [0, 100], 'cutoffEnvelope:releaseMs': [0, 5_000],
@@ -792,7 +825,7 @@ function isCcMappingKey(value: string): boolean {
   if (/^module:[1-8]$/.test(value)) return true;
   if (/^module-control:7:rotary:(slowHz|fastHz|rampSeconds|depth|mix|toggle|speed:(brake|slow|fast))$/.test(value)) return true;
   if (/^module-control:7:organ:drawbar:[0-8]$/.test(value)) return true;
-  if (/^module-control:[1-8]:(attackMs|releaseMs|holdMs|decayMs|cutoff|(compressor|reverb|delay|chorus|lofi|cutoffEnvelope):[A-Za-z]+|synth:(?:cat[0-9]+|holdMs)|arpeggiator:(octaves|gate|swing))$/.test(value)) return true;
+  if (/^module-control:[1-8]:(attackMs|releaseMs|holdMs|decayMs|cutoff|(compressor|reverb|delay|chorus|wah|phaser|amp|lofi|cutoffEnvelope):[A-Za-z]+|synth:(?:cat[0-9]+|holdMs)|arpeggiator:(octaves|gate|swing))$/.test(value)) return true;
   if (/^octave:[1-8]:(up|down)$/.test(value)) return true;
   if (/^power:[1-8]$/.test(value)) return true;
   if (/^solo:[1-8]$/.test(value)) return true;
@@ -1158,6 +1191,22 @@ export function isCellularPlayerViewport(width: number, height: number, desktopR
   return !desktopRuntime && Math.min(width, height) <= 520;
 }
 
+type CurveSettingKey = 'velocityCurve' | 'filterVelocityCurve' | 'ampCurve';
+
+// Velocity, Velocity do filtro e a curva do Amp usam o mesmo editor.
+function curveSettingKey(kind: ModalKind | null): CurveSettingKey {
+  return kind === 'module-filter-velocity' ? 'filterVelocityCurve' : kind === 'module-amp-curve' ? 'ampCurve' : 'velocityCurve';
+}
+
+function readCurveSetting(key: CurveSettingKey, value: unknown): VelocityCurveSettings {
+  return key === 'filterVelocityCurve' ? readFilterVelocityCurve(value)
+    : key === 'ampCurve' ? readAmpCurve(value) : readVelocityCurveSettings(value);
+}
+
+function appearanceTarget(kind: ModalKind): AppearanceTarget {
+  return kind === 'appearance-background' ? 'background' : kind === 'appearance-modules' ? 'modules' : 'fader';
+}
+
 export class PlayerScreen {
   private readonly instanceId = ++playerScreenSequence;
   private readonly desktopRuntime = isDesktopRuntime();
@@ -1205,6 +1254,7 @@ export class PlayerScreen {
   private splitTracksController: TracksPanelController | null = null;
   private outputFaderController: OutputFaderPanelController | null = null;
   private trackTransport: TrackTransportController | null = null;
+  private recordingController: RecordingController | null = null;
   private tracksAutoEnabled = false;
   private loopPlaylistSelected = false;
   private loopClickEnabled = true;
@@ -1321,6 +1371,7 @@ export class PlayerScreen {
   private suppressNextModuleConfigClick = false;
   private suppressNextNoteRangeClick = false;
   private suppressNextModuleModulationClick: HTMLButtonElement | null = null;
+  private suppressNextNoiseClick: HTMLButtonElement | null = null;
   private presetHoldGesture: PresetHoldGesture | null = null;
   private tracksHoldGesture: TracksHoldGesture | null = null;
   private capturedTracksPointer: { button: HTMLButtonElement; pointerId: number } | null = null;
@@ -1534,7 +1585,7 @@ export class PlayerScreen {
                 type="button"
                 data-action="open-app-settings"
                 aria-label="Settings do aplicativo"
-              ><svg class="player-header-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Z"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4.9a7.5 7.5 0 0 0-2.6-1.5L14 2.4h-4l-.4 2.5a7.5 7.5 0 0 0-2.6 1.5l-2.4-.9-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-.9a7.5 7.5 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 2.6-1.5l2.4.9 2-3.4-2-1.6Z"/></svg></button>`;
+              ><svg class="player-header-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.88 4.60 L10.32 1.94 L13.68 1.94 L14.12 4.60 L15.73 5.27 L17.92 3.70 L20.30 6.08 L18.73 8.27 L19.40 9.88 L22.06 10.32 L22.06 13.68 L19.40 14.12 L18.73 15.73 L20.30 17.92 L17.92 20.30 L15.73 18.73 L14.12 19.40 L13.68 22.06 L10.32 22.06 L9.88 19.40 L8.27 18.73 L6.08 20.30 L3.70 17.92 L5.27 15.73 L4.60 14.12 L1.94 13.68 L1.94 10.32 L4.60 9.88 L5.27 8.27 L3.70 6.08 L6.08 3.70 L8.27 5.27Z"/><circle cx="12" cy="12" r="3.2"/></svg></button>`;
 
     this.root.innerHTML = `
       <main class="app-screen player-screen player-screen--tablet${this.cellularLayout ? ' player-screen--cellular' : ''} is-bank-view" data-player-screen="${this.instanceId}">
@@ -1786,6 +1837,12 @@ export class PlayerScreen {
     );
     this.trackTransport.setLoopClickEnabled(this.loopClickEnabled);
     this.trackTransport.mount();
+    if (recordingAvailable(this.cellularLayout)) {
+      this.recordingController = new RecordingController(this.root, this.trackLibrary,
+        () => this.refreshTrackPanels(), (message) => this.setStatus(message));
+      this.recordingController.mount();
+      void this.trackLibrary.ensureMyRecord().then(() => this.refreshTrackPanels()).catch(() => {});
+    }
     if (this.desktopRuntime) {
       document.addEventListener('keydown', this.handleDesktopPlaylistKeydown);
     }
@@ -2206,6 +2263,8 @@ export class PlayerScreen {
     this.metronome.destroy();
     this.playerState.destroy();
     this.playerBackup.destroy();
+    this.recordingController?.destroy();
+    this.recordingController = null;
     this.trackTransport?.destroy();
     this.trackTransport = null;
     for (const key of [...this.effectPadAudio.keys()]) this.disposeEffectPadAudio(key);
@@ -2278,6 +2337,11 @@ export class PlayerScreen {
       const demo = category.sounds.find(sound => sound.sf2ObjectKey) ?? category.sounds[0];
       return { ...category, sounds: demo ? [demo] : [] };
     });
+  }
+
+  // Mesmo com a biblioteca bloqueada, o cabeçalho mostra quantos timbres ela tem.
+  private get libraryTotalSounds(): number {
+    return this.soundCatalog.categoriesForModule(null).reduce((total, category) => total + category.sounds.length, 0);
   }
 
   private get availableOfficialSounds(): readonly FixedSoundDefinition[] {
@@ -2808,14 +2872,12 @@ export class PlayerScreen {
     modal: HTMLElement,
     moduleNumber: number,
     mode: VelocityCurveMode,
-    settingKey: 'velocityCurve' | 'filterVelocityCurve' = 'velocityCurve',
+    settingKey: CurveSettingKey = 'velocityCurve',
   ): void {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     const editor = modal.querySelector<HTMLElement>('.velocity-curve-editor');
     if (!editor) return;
-    const current = settingKey === 'filterVelocityCurve'
-      ? readFilterVelocityCurve(moduleState?.settings[settingKey])
-      : readVelocityCurveSettings(moduleState?.settings[settingKey]);
+    const current = readCurveSetting(settingKey, moduleState?.settings[settingKey]);
     const next = velocityCurvePreset(mode, current);
     updateVelocityCurveMarkup(editor, next);
     if (!moduleState) return;
@@ -2829,15 +2891,13 @@ export class PlayerScreen {
     pointIndex: number,
     clientY: number,
     persist: boolean,
-    settingKey: 'velocityCurve' | 'filterVelocityCurve' = 'velocityCurve',
+    settingKey: CurveSettingKey = 'velocityCurve',
   ): void {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     const editor = modal.querySelector<HTMLElement>('.velocity-curve-editor');
     const plot = modal.querySelector<HTMLElement>('[data-velocity-curve-plot]');
     if (!moduleState || !editor || !plot || pointIndex < 0 || pointIndex > 4) return;
-    const current = settingKey === 'filterVelocityCurve'
-      ? readFilterVelocityCurve(moduleState.settings[settingKey])
-      : readVelocityCurveSettings(moduleState.settings[settingKey]);
+    const current = readCurveSetting(settingKey, moduleState.settings[settingKey]);
     if (current.mode === 'fixed') {
       // Fixed: arrastar qualquer ponto move a linha inteira, sem sair do Fixed.
       this.setFixedModuleVelocity(modal, moduleNumber, velocityFromClientY(plot, clientY), settingKey);
@@ -2857,14 +2917,12 @@ export class PlayerScreen {
     modal: HTMLElement,
     moduleNumber: number,
     value: number,
-    settingKey: 'velocityCurve' | 'filterVelocityCurve' = 'velocityCurve',
+    settingKey: CurveSettingKey = 'velocityCurve',
   ): void {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     const editor = modal.querySelector<HTMLElement>('.velocity-curve-editor');
     if (!moduleState || !editor) return;
-    const current = settingKey === 'filterVelocityCurve'
-      ? readFilterVelocityCurve(moduleState.settings[settingKey])
-      : readVelocityCurveSettings(moduleState.settings[settingKey]);
+    const current = readCurveSetting(settingKey, moduleState.settings[settingKey]);
     if (current.mode !== 'fixed' || editor.dataset.velocityMode !== 'fixed') return;
     const fixed = Math.round(Math.min(127, Math.max(0, value)));
     const next = {
@@ -3667,6 +3725,8 @@ export class PlayerScreen {
         onTrackSelected: (track) => this.selectTrack(track),
         onVisibleTracksChanged: (tracks) => this.updateVisibleTrackSequence(tracks),
         onTracksDeleting: (tracks) => this.deleteStoredTracks(tracks),
+        onRecordingExport: (track, format) => exportRecording(track, format),
+        onRecordingDelete: (track) => this.deleteRecordingTrack(track),
       },
     );
     this.splitTracksController.mount();
@@ -4614,6 +4674,15 @@ export class PlayerScreen {
           // Sem timbre, o botão mostra só um + (o nome continua no aria-label).
           soundLabel.textContent = moduleState.timbreId ? displayedTimbreName : '+';
           soundLabel.classList.toggle('is-empty', !moduleState.timbreId);
+          // Com timbre, o botão fica na mesma cor do timbre dentro da biblioteca.
+          const timbreColor = moduleState.timbreId
+            ? savedCatalogSound(this.soundCatalog, moduleState.timbreId)?.color
+              ?? moduleState.timbreColor
+              ?? (moduleState.timbreId.startsWith('user:') ? USER_SOUNDFONT_COLOR : null)
+            : null;
+          soundButton.classList.toggle('has-sound-color', Boolean(timbreColor));
+          if (timbreColor) soundButton.style.setProperty('--module-sound-color', timbreColor);
+          else soundButton.style.removeProperty('--module-sound-color');
           soundButton.setAttribute(
             'aria-label',
             `Escolher timbre do módulo ${moduleDisplayName(moduleNumber)}. Atual: ${displayedTimbreName}`,
@@ -6032,7 +6101,7 @@ export class PlayerScreen {
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
     modal.setAttribute('aria-labelledby', titleId);
-    const moduleKinds: readonly ModalKind[] = ['sound-selection', 'sound-download', 'module-settings', 'module-polyphony', 'module-velocity', 'module-filter-velocity', 'module-env-filter', 'module-arpeggiator', 'module-trance-gate', 'module-synth', 'module-eq', 'module-compressor', 'module-reverb', 'module-delay', 'module-rotary', 'module-chorus', 'module-lofi', 'module-organ', 'module-favorite-save'];
+    const moduleKinds: readonly ModalKind[] = ['sound-selection', 'sound-download', 'module-settings', 'module-polyphony', 'module-velocity', 'module-amp-curve', 'module-filter-velocity', 'module-env-filter', 'module-arpeggiator', 'module-trance-gate', 'module-synth', 'module-eq', 'module-compressor', 'module-reverb', 'module-delay', 'module-rotary', 'module-chorus', 'module-lofi', 'module-organ', 'module-favorite-save'];
     const moduleState = !moduleKinds.includes(kind) || moduleNumber === null
       ? null
       : this.ensureActivePresetState()?.modules[moduleNumber - 1] ?? null;
@@ -6113,6 +6182,7 @@ export class PlayerScreen {
         replacement,
         this.moduleConfigPage,
         moduleNumber !== null && moduleNumber <= 4,
+        moduleNumber !== null && moduleNumber <= 4 ? this.moduleNoiseAvailability(moduleNumber) : null,
       );
     } else if (kind === 'module-polyphony') {
       const polyphony = modulePolyphony(moduleState?.settings.polyphony, moduleNumber === 7);
@@ -6125,6 +6195,12 @@ export class PlayerScreen {
           <p>Escolha entre 1 e 128 vozes simultâneas para este módulo.</p>
         </section>
       `;
+    } else if (kind === 'module-amp-curve') {
+      const ampSettings = moduleState?.settings ?? {};
+      bodyMarkup = createVelocityCurveMarkup(
+        { velocityCurve: readAmpCurve(ampSettings.ampCurve) },
+        { side: createAmpDepthMarkup(readAmpDepth(ampSettings)), variant: 'amp' },
+      );
     } else if (kind === 'module-velocity') {
       bodyMarkup = createVelocityCurveMarkup(moduleState?.settings ?? {}, moduleNumber !== null && moduleNumber <= 7
         ? { ceiling: readVelocityLimit(moduleState?.settings.velocityCeiling) } : {});
@@ -6194,6 +6270,12 @@ export class PlayerScreen {
       bodyMarkup = createModuleRotaryMarkup(moduleState?.settings ?? {});
     } else if (kind === 'module-chorus') {
       bodyMarkup = createModuleChorusMarkup(moduleState?.settings ?? {});
+    } else if (kind === 'module-wah') {
+      bodyMarkup = createModuleWahMarkup(moduleState?.settings ?? {});
+    } else if (kind === 'module-phaser') {
+      bodyMarkup = createModulePhaserMarkup(moduleState?.settings ?? {});
+    } else if (kind === 'module-amp') {
+      bodyMarkup = createModuleAmpMarkup(moduleState?.settings ?? {});
     } else if (kind === 'module-lofi') {
       bodyMarkup = createModuleLoFiMarkup(moduleState?.settings ?? {});
     } else if (kind === 'module-reverb') {
@@ -6213,9 +6295,12 @@ export class PlayerScreen {
         this.liteMode,
         !this.desktopRuntime,
         this.libraryUnlock.unlocked,
+        recordingAvailable(this.cellularLayout),
       );
-    } else if (kind === 'appearance-background' || kind === 'appearance-fader') {
-      bodyMarkup = createAppearanceMarkup(kind === 'appearance-background' ? 'background' : 'fader');
+    } else if (kind === 'app-settings-record') {
+      bodyMarkup = createRecordConfigMarkup();
+    } else if (kind === 'appearance-background' || kind === 'appearance-fader' || kind === 'appearance-modules') {
+      bodyMarkup = createAppearanceMarkup(appearanceTarget(kind));
     } else if (kind === 'app-settings-midi') {
       bodyMarkup = createMidiSettingsMarkup(this.midiInput.getInputDevices(), this.selectedMidiInputIds);
     } else if (kind === 'app-settings-audio') {
@@ -6693,6 +6778,9 @@ export class PlayerScreen {
           : kind === 'module-delay' ? 'delay'
             : kind === 'module-rotary' ? 'rotary'
               : kind === 'module-chorus' ? 'chorus'
+                : kind === 'module-wah' ? 'wah'
+                : kind === 'module-phaser' ? 'phaser'
+                : kind === 'module-amp' ? 'amp'
                 : kind === 'module-lofi' ? 'lofi'
                 : kind === 'module-env-filter' ? 'cutoffEnvelope' : null;
     const patternKind = kind === 'module-arpeggiator' ? 'arpeggiator'
@@ -6713,6 +6801,9 @@ export class PlayerScreen {
               ? readModuleRotarySettings(moduleState?.settings.rotary).enabled
               : processorKind === 'chorus'
                 ? readModuleChorusSettings(moduleState?.settings.chorus).enabled
+                : processorKind === 'wah' ? readModuleWahSettings(moduleState?.settings.wah).enabled
+                : processorKind === 'phaser' ? readModulePhaserSettings(moduleState?.settings.phaser).enabled
+                : processorKind === 'amp' ? readModuleAmpSettings(moduleState?.settings.amp).enabled
                 : processorKind === 'lofi'
                   ? readModuleLoFiSettings(moduleState?.settings.lofi).enabled
                 : processorKind === 'cutoffEnvelope'
@@ -6856,7 +6947,7 @@ export class PlayerScreen {
                   0,
                 ),
               )}</span>
-              <b>${this.availableOfficialSounds.length} ${this.availableOfficialSounds.length === 1 ? 'timbre' : 'timbres'}</b>
+              <b>${this.libraryTotalSounds} ${this.libraryTotalSounds === 1 ? 'timbre' : 'timbres'}</b>
             </span>
             ${(() => {
               const downloadable = this.availableOfficialSounds.filter((sound) => Boolean(sound.sf2ObjectKey));
@@ -6914,6 +7005,11 @@ export class PlayerScreen {
         ? moduleState.timbreName
         : 'Timbre';
       title.textContent = 'Velocity';
+    } else if (kind === 'module-amp-curve') {
+      eyebrow.textContent = moduleState?.timbreId && moduleState.timbreName !== 'Sem timbre'
+        ? moduleState.timbreName
+        : 'Timbre';
+      title.textContent = 'Amp';
     } else if (kind === 'glide-config') {
       eyebrow.textContent = moduleNumber === 8 ? SYNTH_NAME : `Módulo ${moduleDisplayName(moduleNumber ?? 0).padStart(2, '0')}`;
       title.textContent = 'Glide · Velocity';
@@ -6942,7 +7038,7 @@ export class PlayerScreen {
         ? moduleState.timbreName
         : 'Timbre';
       title.textContent = 'EQ';
-    } else if (kind === 'module-compressor' || kind === 'module-reverb' || kind === 'module-delay' || kind === 'module-rotary' || kind === 'module-chorus' || kind === 'module-lofi') {
+    } else if (kind === 'module-compressor' || kind === 'module-reverb' || kind === 'module-delay' || kind === 'module-rotary' || kind === 'module-chorus' || kind === 'module-wah' || kind === 'module-phaser' || kind === 'module-amp' || kind === 'module-lofi') {
       eyebrow.textContent = moduleState?.timbreId && moduleState.timbreName !== 'Sem timbre'
         ? moduleState.timbreName
         : 'Timbre';
@@ -6951,6 +7047,9 @@ export class PlayerScreen {
         : kind === 'module-reverb' ? 'Reverb'
           : kind === 'module-rotary' ? 'Rotary Speaker'
             : kind === 'module-chorus' ? 'Chorus'
+              : kind === 'module-wah' ? 'Wah'
+              : kind === 'module-phaser' ? 'Phaser'
+              : kind === 'module-amp' ? 'Amp'
               : kind === 'module-lofi' ? 'Vibes' : 'Delay';
     } else if (kind === 'module-organ') {
       eyebrow.textContent = `Módulo ${moduleDisplayName(moduleNumber ?? 0).padStart(2, '0')}`;
@@ -6977,9 +7076,12 @@ export class PlayerScreen {
     } else if (kind === 'app-settings') {
       eyebrow.textContent = 'Bronze Keys';
       title.textContent = 'Settings';
-    } else if (kind === 'appearance-background' || kind === 'appearance-fader') {
+    } else if (kind === 'appearance-background' || kind === 'appearance-fader' || kind === 'appearance-modules') {
       eyebrow.textContent = 'Settings';
-      title.textContent = kind === 'appearance-background' ? 'Background' : 'Fader';
+      title.textContent = appearanceTitle(appearanceTarget(kind));
+    } else if (kind === 'app-settings-record') {
+      eyebrow.textContent = 'Settings';
+      title.textContent = 'Config Rec';
     } else if (kind === 'app-settings-midi') {
       eyebrow.textContent = 'Settings';
       title.textContent = 'Dispositivos MIDI';
@@ -7120,6 +7222,21 @@ export class PlayerScreen {
       }
       if ((kind === 'module-settings' || kind === 'module-synth' || kind === 'module-voice-mode')
           && moduleNumber !== null && target instanceof Element) {
+        const noiseButton = kind === 'module-settings' ? target.closest<HTMLButtonElement>('[data-module-noise]') : null;
+        const noiseKind = noiseButton?.dataset.moduleNoise;
+        if (noiseButton && isModuleNoiseKind(noiseKind)) {
+          if (this.suppressNextNoiseClick === noiseButton) {
+            this.suppressNextNoiseClick = null;
+            return;
+          }
+          const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+          if (!moduleState || noiseButton.disabled) return;
+          toggleModuleNoise(moduleState.settings, noiseKind);
+          this.renderModuleNoiseButtons(modal, moduleNumber);
+          this.markPlayerStateChanged();
+          this.scheduleNativeEngineSync();
+          return;
+        }
         const noSens = target.closest<HTMLButtonElement>('[data-glide-no-sens]');
         if (noSens) {
           this.updateGlideSettings(moduleNumber, (settings) => {
@@ -7279,13 +7396,15 @@ export class PlayerScreen {
         if (page === 'library' && !this.libraryUnlock.unlocked) this.openChildModal('library-unlock', null, settingsPageButton);
         if (page === 'background') this.openChildModal('appearance-background', null, settingsPageButton);
         if (page === 'fader') this.openChildModal('appearance-fader', null, settingsPageButton);
+        if (page === 'modules') this.openChildModal('appearance-modules', null, settingsPageButton);
+        if (page === 'record') this.openChildModal('app-settings-record', null, settingsPageButton);
         return;
       }
       const appearanceButton = target instanceof Element
         ? target.closest<HTMLButtonElement>('[data-appearance-color]')
         : null;
-      if ((kind === 'appearance-background' || kind === 'appearance-fader') && appearanceButton) {
-        this.chooseAppearanceColor(modal, kind === 'appearance-background' ? 'background' : 'fader', appearanceButton.dataset.appearanceColor ?? '');
+      if ((kind === 'appearance-background' || kind === 'appearance-fader' || kind === 'appearance-modules') && appearanceButton) {
+        this.chooseAppearanceColor(modal, appearanceTarget(kind), appearanceButton.dataset.appearanceColor ?? '');
         return;
       }
       const keyboardMidiButton = target instanceof Element
@@ -7351,6 +7470,7 @@ export class PlayerScreen {
             : moduleSettingAction === 'open-delay' ? 'module-delay'
               : moduleSettingAction === 'open-polyphony' ? 'module-polyphony'
                 : moduleSettingAction === 'open-velocity' ? 'module-velocity'
+                : moduleSettingAction === 'open-amp' ? 'module-amp-curve'
                   : moduleSettingAction === 'open-filter-velocity' ? 'module-filter-velocity' : null;
         const button = childKind && target instanceof Element
           ? target.closest<HTMLButtonElement>('button[data-module-setting-action]')
@@ -7437,11 +7557,11 @@ export class PlayerScreen {
       const velocityModeButton = target instanceof Element
         ? target.closest<HTMLButtonElement>('[data-velocity-mode-option]')
         : null;
-      if ((kind === 'module-velocity' || kind === 'module-filter-velocity') && moduleNumber !== null && velocityModeButton) {
+      if ((kind === 'module-velocity' || kind === 'module-filter-velocity' || kind === 'module-amp-curve') && moduleNumber !== null && velocityModeButton) {
         const mode = velocityModeButton.dataset.velocityModeOption;
         if (isVelocityCurveMode(mode)) this.selectModuleVelocityMode(
           modal, moduleNumber, mode,
-          kind === 'module-filter-velocity' ? 'filterVelocityCurve' : 'velocityCurve',
+          curveSettingKey(kind),
         );
         return;
       }
@@ -7450,7 +7570,7 @@ export class PlayerScreen {
         : null;
       if (
         moduleNumber !== null
-        && (pageKind() === 'module-eq' || pageKind() === 'module-compressor' || pageKind() === 'module-reverb' || pageKind() === 'module-delay' || pageKind() === 'module-rotary' || pageKind() === 'module-chorus' || pageKind() === 'module-lofi' || pageKind() === 'module-arpeggiator' || pageKind() === 'module-trance-gate' || pageKind() === 'module-env-filter' || kind === 'module-organ')
+        && (pageKind() === 'module-eq' || pageKind() === 'module-compressor' || pageKind() === 'module-reverb' || pageKind() === 'module-delay' || pageKind() === 'module-rotary' || pageKind() === 'module-chorus' || pageKind() === 'module-wah' || pageKind() === 'module-phaser' || pageKind() === 'module-amp' || pageKind() === 'module-lofi' || pageKind() === 'module-arpeggiator' || pageKind() === 'module-trance-gate' || pageKind() === 'module-env-filter' || kind === 'module-organ')
         && effectPowerButton
       ) {
         this.toggleModuleEffectPower(effectPowerButton, moduleNumber);
@@ -8229,8 +8349,8 @@ export class PlayerScreen {
         this.toggleFilterVelocity(modal, moduleNumber);
       });
     }
-    if ((kind === 'module-velocity' || kind === 'module-filter-velocity') && moduleNumber !== null) {
-      const velocitySettingKey = kind === 'module-filter-velocity' ? 'filterVelocityCurve' : 'velocityCurve';
+    if ((kind === 'module-velocity' || kind === 'module-filter-velocity' || kind === 'module-amp-curve') && moduleNumber !== null) {
+      const velocitySettingKey = curveSettingKey(kind);
       for (const button of modal.querySelectorAll<HTMLButtonElement>('[data-velocity-mode-option]')) {
         button.addEventListener('click', (event) => {
           event.stopPropagation();
@@ -8373,6 +8493,21 @@ export class PlayerScreen {
           if (input) this.showKnobFocus(input);
         });
       });
+      modal.addEventListener('pointerdown', (event) => {
+        const button = event.target instanceof Element
+          ? event.target.closest<HTMLButtonElement>('[data-module-noise]') : null;
+        const noiseKind = button?.dataset.moduleNoise;
+        if (!button || button.disabled || !isModuleNoiseKind(noiseKind) || (event.pointerType === 'mouse' && event.button !== 0)) return;
+        // Segurar Pedal Noise ou Release Noise abre o volume dele, como no iPad.
+        this.moduleModulationIntensityHoldGesture.start(event, () => {
+          this.suppressNextNoiseClick = button;
+          window.setTimeout(() => {
+            if (this.suppressNextNoiseClick === button) this.suppressNextNoiseClick = null;
+          }, 900);
+          const input = modal.querySelector<HTMLInputElement>(`[data-module-noise-volume="${noiseKind}"]`);
+          if (input) this.showKnobFocus(input);
+        });
+      });
       modal.addEventListener('pointermove', (event) => this.moduleModulationIntensityHoldGesture.move(event));
       modal.addEventListener('pointerup', (event) => this.moduleModulationIntensityHoldGesture.end(event));
       modal.addEventListener('pointercancel', (event) => this.moduleModulationIntensityHoldGesture.end(event));
@@ -8498,6 +8633,15 @@ export class PlayerScreen {
     });
     modal.addEventListener('change', (event) => {
       const input = event.target;
+      if (kind === 'app-settings-record' && input instanceof HTMLInputElement && input.dataset.recordSource) {
+        // Pelo menos uma fonte fica ligada; gravando, nada muda.
+        if (this.recordingController?.recording) { input.checked = !input.checked; return; }
+        const sources = setRecordSource(Number(input.dataset.recordSource), input.checked);
+        for (const box of modal.querySelectorAll<HTMLInputElement>('[data-record-source]')) {
+          box.checked = (sources & Number(box.dataset.recordSource)) !== 0;
+        }
+        return;
+      }
       if (kind === 'module-synth' && moduleNumber === 8 && input instanceof HTMLInputElement && input.checked && input.dataset.synthOption) {
         this.updateSynthParameter(input);
         return;
@@ -8529,10 +8673,10 @@ export class PlayerScreen {
         if (file) void this.restorePlayerBackup(modal, file);
         return;
       }
-      if ((kind === 'module-velocity' || kind === 'module-filter-velocity') && moduleNumber !== null && input instanceof HTMLInputElement && input.matches('[data-velocity-fixed-value]')) {
+      if ((kind === 'module-velocity' || kind === 'module-filter-velocity' || kind === 'module-amp-curve') && moduleNumber !== null && input instanceof HTMLInputElement && input.matches('[data-velocity-fixed-value]')) {
         this.setFixedModuleVelocity(
           modal, moduleNumber, Number(input.value),
-          kind === 'module-filter-velocity' ? 'filterVelocityCurve' : 'velocityCurve',
+          curveSettingKey(kind),
         );
         this.markPlayerStateChanged();
         return;
@@ -8550,8 +8694,8 @@ export class PlayerScreen {
     modal.addEventListener('input', (event) => {
       const input = event.target;
       if (!(input instanceof HTMLInputElement)) return;
-      if ((kind === 'appearance-background' || kind === 'appearance-fader') && input.matches('[data-appearance-custom]')) {
-        this.chooseAppearanceColor(modal, kind === 'appearance-background' ? 'background' : 'fader', input.value);
+      if ((kind === 'appearance-background' || kind === 'appearance-fader' || kind === 'appearance-modules') && input.matches('[data-appearance-custom]')) {
+        this.chooseAppearanceColor(modal, appearanceTarget(kind), input.value);
         return;
       }
       if (kind === 'cc-learn' && input.matches('[data-cc-limit]')) {
@@ -8584,6 +8728,14 @@ export class PlayerScreen {
       if (kind === 'module-settings' && moduleNumber !== null
           && input.matches('[data-module-modulation-intensity]')) {
         this.updateModuleModulationIntensity(input, moduleNumber);
+        return;
+      }
+      if (kind === 'module-settings' && moduleNumber !== null && input.matches('[data-module-noise-volume]')) {
+        this.updateModuleNoiseVolume(input, moduleNumber);
+        return;
+      }
+      if (kind === 'module-amp-curve' && moduleNumber !== null && input.matches('[data-amp-depth]')) {
+        this.updateModuleAmpDepth(modal, input, moduleNumber);
         return;
       }
       if (kind === 'module-settings' && moduleNumber !== null && input.matches('[data-module-gain]')) {
@@ -8640,10 +8792,10 @@ export class PlayerScreen {
         this.updateGlideVelocity(modal, moduleNumber, (settings) => {
           settings.glideVelocityThreshold = Number(input.value);
         });
-      } else if ((kind === 'module-velocity' || kind === 'module-filter-velocity') && moduleNumber !== null && input.matches('[data-velocity-fixed-value]')) {
+      } else if ((kind === 'module-velocity' || kind === 'module-filter-velocity' || kind === 'module-amp-curve') && moduleNumber !== null && input.matches('[data-velocity-fixed-value]')) {
         this.setFixedModuleVelocity(
           modal, moduleNumber, Number(input.value),
-          kind === 'module-filter-velocity' ? 'filterVelocityCurve' : 'velocityCurve',
+          curveSettingKey(kind),
         );
       } else if (kind === 'password-reset' && input.matches('[data-new-password], [data-confirm-new-password]')) {
         const password = modal.querySelector<HTMLInputElement>('[data-new-password]');
@@ -8657,7 +8809,7 @@ export class PlayerScreen {
       if (pageKind() === 'module-eq' && moduleNumber !== null && input.matches('[data-module-eq-q]')) {
         this.updateModuleEqQ(modal, input, moduleNumber);
       }
-      if ((pageKind() === 'module-compressor' || pageKind() === 'module-reverb' || pageKind() === 'module-delay' || pageKind() === 'module-rotary' || pageKind() === 'module-organ' || pageKind() === 'module-chorus' || pageKind() === 'module-lofi' || pageKind() === 'module-env-filter') && moduleNumber !== null && input.matches('[data-module-effect-control]')) {
+      if ((pageKind() === 'module-compressor' || pageKind() === 'module-reverb' || pageKind() === 'module-delay' || pageKind() === 'module-rotary' || pageKind() === 'module-organ' || pageKind() === 'module-chorus' || pageKind() === 'module-wah' || pageKind() === 'module-phaser' || pageKind() === 'module-amp' || pageKind() === 'module-lofi' || pageKind() === 'module-env-filter') && moduleNumber !== null && input.matches('[data-module-effect-control]')) {
         this.updateModuleEffectControl(modal, input, moduleNumber);
       }
     });
@@ -8668,6 +8820,10 @@ export class PlayerScreen {
     this.root.append(modal);
     this.modal = modal;
     if (moduleNumber !== null) this.startEqSpectrum(modal, moduleNumber);
+    // Barra de páginas com rolagem: a aba lembrada aparece já à vista.
+    modal.querySelector<HTMLElement>('.module-settings-pages [role="tablist"] button.is-selected')
+      ?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    this.bindModuleSettingsScrollbar(modal);
     if (kind === 'app-settings') {
       const selector = modal.querySelector<HTMLSelectElement>('[data-setting="compatibility-mode"]');
       if (selector) selector.value = String(this.compatibilityMode);
@@ -8717,6 +8873,8 @@ export class PlayerScreen {
           },
           onTrackSelected: (track) => this.selectTrack(track),
           onTracksDeleting: (tracks) => this.deleteStoredTracks(tracks),
+          onRecordingExport: (track, format) => exportRecording(track, format),
+          onRecordingDelete: (track) => this.deleteRecordingTrack(track),
           onAddMusicRequested: () => {
             if (!hookKeysNative.audioPicker.isAvailable()) return false;
             void this.importTracksFromNativePicker();
@@ -10245,6 +10403,53 @@ export class PlayerScreen {
     if (output) output.value = formatted;
   }
 
+  // Pedal Noise e Release Noise só existem com piano acústico no módulo.
+  private moduleNoiseAvailability(moduleNumber: number): { pedal: boolean; release: boolean } {
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    const sound = savedCatalogSound(this.soundCatalog, moduleState?.timbreId);
+    const category = sound ? this.soundCatalog.getCategory(sound.category) : null;
+    const accepted = Boolean(sound && noiseAcceptsSound(sound.category, category?.name ?? '', sound.section));
+    return { pedal: accepted, release: accepted };
+  }
+
+  private renderModuleNoiseButtons(modal: HTMLElement, moduleNumber: number): void {
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    const buttons = modal.querySelector<HTMLElement>('[data-module-noise-buttons]');
+    if (!moduleState || !buttons) return;
+    buttons.outerHTML = createModuleNoiseButtonsMarkup(moduleState.settings, this.moduleNoiseAvailability(moduleNumber));
+  }
+
+  private updateModuleNoiseVolume(input: HTMLInputElement, moduleNumber: number): void {
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    const kind = input.dataset.moduleNoiseVolume;
+    if (!moduleState || !isModuleNoiseKind(kind)) return;
+    const db = setModuleNoiseDb(moduleState.settings, kind, Number(input.value));
+    const progress = (db - NOISE_DB_MIN) / (NOISE_DB_MAX - NOISE_DB_MIN);
+    input.value = String(db);
+    input.setAttribute('aria-valuetext', formatNoiseDb(db));
+    const control = input.closest<HTMLElement>('.module-effect-knob');
+    control?.style.setProperty('--knob-angle', `${-135 + progress * 270}deg`);
+    control?.style.setProperty('--knob-progress', String(progress));
+    const output = control?.querySelector<HTMLOutputElement>('output');
+    if (output) output.value = formatNoiseDb(db);
+    this.syncKnobFocus(input);
+    this.markPlayerStateChanged();
+    this.scheduleNativeEngineSync();
+  }
+
+  private updateModuleAmpDepth(modal: HTMLElement, input: HTMLInputElement, moduleNumber: number): void {
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    if (!moduleState) return;
+    const depth = setAmpDepth(moduleState.settings, Number(input.value));
+    input.value = String(depth);
+    const output = modal.querySelector<HTMLOutputElement>('[data-amp-depth-output]');
+    if (output) output.value = `${depth}%`;
+    const help = modal.querySelector<HTMLElement>('[data-amp-depth-help]');
+    if (help) help.textContent = depth === 0 ? 'Volume igual em qualquer toque' : 'Volume segue o velocity';
+    this.markPlayerStateChanged();
+    this.scheduleNativeEngineSync();
+  }
+
   private toggleFilterVelocity(modal: HTMLElement, moduleNumber: number): void {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!moduleState) return;
@@ -10316,8 +10521,36 @@ export class PlayerScreen {
       const selected = button.dataset.moduleSettingsPage === page;
       button.classList.toggle('is-selected', selected);
       button.setAttribute('aria-selected', String(selected));
+      if (selected) button.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
     }
     this.renderModuleSettingsPagePower(modal, moduleNumber);
+  }
+
+  // Barrinha embaixo das abas: mostra que a barra rola e onde ela está.
+  private bindModuleSettingsScrollbar(modal: HTMLElement): void {
+    const tablist = modal.querySelector<HTMLElement>('.module-settings-pages > [role="tablist"]');
+    const bar = modal.querySelector<HTMLElement>('[data-module-settings-scrollbar]');
+    const thumb = bar?.querySelector<HTMLElement>('span');
+    if (!tablist || !bar || !thumb) return;
+    const update = (): void => {
+      const { scrollWidth, clientWidth, scrollLeft } = tablist;
+      const ratio = scrollWidth > 0 ? Math.min(1, clientWidth / scrollWidth) : 1;
+      bar.hidden = ratio >= 0.999;
+      const travel = scrollWidth - clientWidth;
+      const progress = travel > 0 ? Math.min(1, Math.max(0, scrollLeft / travel)) : 0;
+      thumb.style.width = `${ratio * 100}%`;
+      thumb.style.transform = `translateX(${progress * (1 / ratio - 1) * 100}%)`;
+    };
+    // Um ajuste por quadro, no máximo, para a rolagem continuar leve.
+    let frame = 0;
+    const schedule = (): void => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; update(); });
+    };
+    tablist.addEventListener('scroll', schedule, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(schedule).observe(tablist);
+    update();
+    requestAnimationFrame(update);
   }
 
   // O ON/OFF do rodapé e o Reset das abas seguem o processador aberto.
@@ -11088,6 +11321,19 @@ export class PlayerScreen {
       'chorus:rateHz': [0.05, 8],
       'chorus:depth': [0, 100],
       'chorus:mix': [0, 100],
+      'wah:rateHz': [0.05, 8],
+      'wah:depth': [0, 100],
+      'wah:resonance': [0, 100],
+      'wah:envelope': [0, 100],
+      'wah:mix': [0, 100],
+      'phaser:rateHz': [0.05, 8],
+      'phaser:depth': [0, 100],
+      'phaser:feedback': [0, 90],
+      'phaser:mix': [0, 100],
+      'amp:drive': [0, 100],
+      'amp:tone': [0, 100],
+      'amp:levelDb': [-24, 12],
+      'amp:mix': [0, 100],
       'lofi:rateHz': [0.05, 8],
       'lofi:amountSemitones': [0, 1],
       'lofi:noiseDb': [-36, 0],
@@ -11449,9 +11695,16 @@ export class PlayerScreen {
 
   private librarySoundSettings(module: ModulePresetState, moduleNumber: number, sound: FixedSoundDefinition | null): Record<string, unknown> {
     // A categoria navegada na biblioteca pode ser diferente da que está soando.
-    const currentCategory = savedCatalogSound(this.soundCatalog, module.timbreId)?.category
+    const currentSound = savedCatalogSound(this.soundCatalog, module.timbreId);
+    const currentCategory = currentSound?.category
       ?? (module.timbreId?.startsWith('user:') ? 'user' : null);
-    if (currentCategory === (sound?.category ?? 'user')) return module.settings;
+    // Na mesma categoria o módulo mantém os ajustes, a não ser que um dos timbres tenha
+    // ajustes próprios (ex.: Felt Grand Bz sem o cutoff do velocity): aí volta ao padrão do novo.
+    // drumZeroReleaseNotes belongs to the kit (the engine reads it directly), not to the module settings.
+    const ownDefaults = (item: FixedSoundDefinition | null) => Object.keys(item?.moduleSettings?.modules1To6 ?? {})
+      .some((key) => key !== 'drumZeroReleaseNotes');
+    const switchesOwnDefaults = currentSound?.id !== sound?.id && (ownDefaults(sound) || ownDefaults(currentSound));
+    if (currentCategory === (sound?.category ?? 'user') && !switchesOwnDefaults) return module.settings;
     const factory = createDefaultModuleSettings(moduleNumber - 1);
     const catalogDefaults = sound ? this.catalogModuleDefaults(sound) : this.userSoundDefaults();
     return {
@@ -11495,6 +11748,9 @@ export class PlayerScreen {
           : processor === 'reverb' ? 'Reverb'
             : processor === 'rotary' ? 'Rotary'
               : processor === 'chorus' ? 'Chorus'
+                : processor === 'wah' ? 'Wah'
+                : processor === 'phaser' ? 'Phaser'
+                : processor === 'amp' ? 'Amp'
                 : processor === 'lofi' ? 'Vibes'
                   : processor === 'cutoffEnvelope' ? 'Env-Filter' : 'Delay';
     const confirmation = document.createElement('div');
@@ -11600,6 +11856,12 @@ export class PlayerScreen {
     } else if (processor === 'chorus') {
       restore('chorus', readModuleChorusSettings,
         readModuleChorusSettings(moduleState.settings.chorus).enabled);
+    } else if (processor === 'wah') {
+      restore('wah', readModuleWahSettings, readModuleWahSettings(moduleState.settings.wah).enabled);
+    } else if (processor === 'phaser') {
+      restore('phaser', readModulePhaserSettings, readModulePhaserSettings(moduleState.settings.phaser).enabled);
+    } else if (processor === 'amp') {
+      restore('amp', readModuleAmpSettings, readModuleAmpSettings(moduleState.settings.amp).enabled);
     } else if (processor === 'lofi') {
       restore('lofi', readModuleLoFiSettings,
         readModuleLoFiSettings(moduleState.settings.lofi).enabled);
@@ -11620,6 +11882,9 @@ export class PlayerScreen {
           : processor === 'reverb' ? 'module-reverb'
             : processor === 'rotary' ? 'module-rotary'
               : processor === 'chorus' ? 'module-chorus'
+                : processor === 'wah' ? 'module-wah'
+                : processor === 'phaser' ? 'module-phaser'
+                : processor === 'amp' ? 'module-amp'
                 : processor === 'lofi' ? 'module-lofi'
                 : processor === 'cutoffEnvelope' ? 'module-env-filter' : 'module-delay',
       moduleNumber, trigger, true);
@@ -13164,7 +13429,8 @@ export class PlayerScreen {
       // então a curva de velocity continua valendo do jeito real.
       const noSens = moduleIndex === 6 ? true : synthSettings
         ? synthSettings.noVelocitySensitivity
-        : readNoVelocitySensitivity(moduleState?.settings ?? {});
+        : readAmpDepth(moduleState?.settings ?? {}) === 0;
+
       const velocityCurve = readVelocityCurveSettings(moduleState?.settings.velocityCurve);
       // Mono/Legato agora é o motor quem decide (substitui e devolve a nota
       // anterior ainda presa): não força mais a polifonia a 1, senão o
@@ -13220,6 +13486,16 @@ export class PlayerScreen {
         outputChannelCount: nativeOutputRoute.count,
         outputDualMono: this.moduleOutputMono,
       }));
+      // Pedal Noise, Release Noise e a curva/% do Amp (módulos 1 a 4, como no iPad).
+      if (moduleState && moduleIndex < 4) {
+        const noise = moduleNoiseEngineConfig(moduleState.settings, this.moduleNoiseAvailability(moduleIndex + 1));
+        configurationTasks.push(hookKeysNative.configureModuleNoise({ moduleIndex, ...noise }));
+        configurationTasks.push(hookKeysNative.configureModuleAmp({
+          moduleIndex,
+          depth: readAmpDepth(moduleState.settings),
+          curve: [...readAmpCurve(moduleState.settings.ampCurve).points],
+        }));
+      }
       if (moduleState) {
         const modulationMode = readModuleModulationMode(moduleState.settings);
         configurationTasks.push(hookKeysNative.configureModuleModulation({
@@ -13303,6 +13579,9 @@ export class PlayerScreen {
         const reverb = readModuleReverbSettings(moduleState.settings.reverb);
         const rotary = readModuleRotarySettings(moduleState.settings.rotary);
         const chorus = readModuleChorusSettings(moduleState.settings.chorus);
+        const wah = readModuleWahSettings(moduleState.settings.wah);
+        const phaser = readModulePhaserSettings(moduleState.settings.phaser);
+        const amp = readModuleAmpSettings(moduleState.settings.amp);
         const loFi = readModuleLoFiSettings(moduleState.settings.lofi);
         // O Auto Fader mora dentro dos ajustes do arpeggiator.
         const autoFader = readModuleAutoFaderSettings(moduleState.settings.arpeggiator);
@@ -13338,7 +13617,7 @@ export class PlayerScreen {
           delayBeatMultiplier: delayDivisionMultiplier(delay.division),
           delayFeedback: delay.feedback / 100,
           delayMix: delay.enabled ? delay.mix / 100 : 0,
-          reverbDecay: mobilePlayer ? 1 : readReverbSpaceDecay(moduleState.settings) / 100,
+          reverbDecay: readReverbSpaceDecay(moduleState.settings) / 100,
           reverbDampen: reverb.dampen / 100,
           reverbMod: reverb.mod / 100,
           reverbSize: reverb.size / 100,
@@ -13358,6 +13637,22 @@ export class PlayerScreen {
           chorusRateHz: chorus.rateHz,
           chorusDepth: chorus.depth / 100,
           chorusMix: chorus.mix / 100,
+          wahEnabled: wah.enabled,
+          wahRateHz: wah.rateHz,
+          wahDepth: wah.depth / 100,
+          wahResonance: wah.resonance / 100,
+          wahEnvelope: wah.envelope / 100,
+          wahMix: wah.mix / 100,
+          phaserEnabled: phaser.enabled,
+          phaserRateHz: phaser.rateHz,
+          phaserDepth: phaser.depth / 100,
+          phaserFeedback: phaser.feedback / 100,
+          phaserMix: phaser.mix / 100,
+          ampEnabled: amp.enabled,
+          ampDrive: amp.drive / 100,
+          ampTone: amp.tone / 100,
+          ampLevelDb: amp.levelDb,
+          ampMix: amp.mix / 100,
           // A ponte nativa ainda usa os nomes históricos para manter o ABI das
           // três plataformas. Eles transportam Amount, Rate e não têm Mix.
           loFiEnabled: moduleIndex !== 6 && loFi.enabled,
@@ -14035,6 +14330,16 @@ export class PlayerScreen {
     }
   }
 
+  private async refreshTrackPanels(): Promise<void> {
+    await Promise.all([this.tracksPanelController?.refreshLibrary(), this.splitTracksController?.refreshLibrary()]);
+  }
+
+  private async deleteRecordingTrack(track: LocalTrack): Promise<void> {
+    this.trackTransport?.removeTracks([track.id]);
+    await deleteRecording(this.trackLibrary, track);
+    await this.refreshTrackPanels();
+  }
+
   private async deleteStoredTracks(tracks: LocalTrack[]): Promise<void> {
     this.trackTransport?.removeTracks(tracks.map(({ id }) => id));
     if (!hookKeysNative.tracksAvailable()) return;
@@ -14183,7 +14488,8 @@ function isModuleEnvelopeParameter(value: string | undefined): value is ModuleEn
 
 function isModuleEffectKind(value: string | undefined): value is ModuleEffectKind {
   return value === 'compressor' || value === 'reverb' || value === 'delay' || value === 'rotary'
-      || value === 'chorus' || value === 'lofi' || value === 'cutoffEnvelope';
+      || value === 'chorus' || value === 'wah' || value === 'phaser' || value === 'amp'
+      || value === 'lofi' || value === 'cutoffEnvelope';
 }
 
 function isArpeggiatorModeValue(value: string | undefined): value is ArpeggiatorMode {

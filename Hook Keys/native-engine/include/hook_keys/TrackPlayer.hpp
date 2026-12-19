@@ -217,7 +217,8 @@ public:
   // Callback de áudio ----------------------------------------------------------
 
   // Soma a música nos canais da saída escolhida, depois do master do motor.
-  void render(float* output, std::size_t frames, std::size_t channels) noexcept {
+  // record (opcional): soma L/R intercalado, antes da rota, para a gravação.
+  void render(float* output, std::size_t frames, std::size_t channels, float* record = nullptr) noexcept {
     if (output == nullptr || frames == 0 || channels == 0) return;
     const auto generation = generation_.load(std::memory_order_acquire);
     const bool wantsPlay = playing_.load(std::memory_order_acquire);
@@ -275,6 +276,10 @@ public:
         destination[first + 1] += right;
       } else {
         destination[first] += (left + right) * 0.5f;
+      }
+      if (record) {
+        record[frame * 2] += left;
+        record[frame * 2 + 1] += right;
       }
       playbackPhase_ += playbackRate;
       const auto advance = static_cast<std::size_t>(playbackPhase_);

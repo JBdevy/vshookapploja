@@ -11,6 +11,10 @@ public final class BronzeEngine {
     public static void ensureLoaded() {}
 
     public static native double nativeLoadTrack(int sourceId, String path);
+    public static native boolean nativeStartRecording(String path, int sources);
+    public static native double nativeStopRecording();
+    public static native boolean nativeIsRecording();
+    public static native boolean nativeEncodeMp3(String wavPath, String mp3Path);
     public static native boolean nativeControlTrack(int sourceId, String action, double seconds, boolean flag, float rate, boolean sync);
     public static native double[] nativeTrackStatus();
     public static native boolean nativeSetTrackOutput(int start, int count, float db, boolean enabled);
@@ -138,6 +142,7 @@ public final class BronzeEngine {
     public static native boolean nativeConfigureModuleNoise(
         int moduleIndex, boolean pedal, float pedalDb, boolean release, float releaseDb
     );
+    public static native boolean nativeConfigureModuleAmp(int moduleIndex, float depthPercent, int[] curve);
     public static native boolean nativeConfigureModuleModulation(
         int moduleIndex, int mode, float rateHz, float intensity
     );
@@ -173,6 +178,8 @@ public final class BronzeEngine {
         float beatMultiplier, float feedback, float mix);
     public static native boolean nativeConfigureSoundEffects(int moduleIndex, boolean compressorEnabled, float[] compressor,
         boolean chorusEnabled, float[] chorus, boolean vibesEnabled, float[] vibes, boolean vinylEnabled);
+    public static native boolean nativeConfigureStompEffects(int moduleIndex, boolean wahEnabled, float[] wah,
+        boolean phaserEnabled, float[] phaser, boolean ampEnabled, float[] amp);
     public static native boolean nativeConfigureGainLimiter(int moduleIndex, boolean enabled);
     public static native boolean nativeConfigureTone(int moduleIndex, boolean enabled, int type, float[] values,
         float[] velocity, boolean envelopeEnabled);

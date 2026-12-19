@@ -69,6 +69,7 @@ const synthView = transpile('../src/features/player/SynthModuleView.ts', {
 });
 const settingsView = transpile('../src/features/player/ModuleSettingsView.ts', {
   './ParameterKnobView': knobView,
+  './ModuleNoiseAmp': { createModuleNoiseButtonsMarkup: () => '' },
   './GlideView': glideView,
   './ModuleEffectsView': {
     createModuleEffectCardsMarkup: () => '',
@@ -93,6 +94,7 @@ const settingsView = transpile('../src/features/player/ModuleSettingsView.ts', {
 });
 const appSettingsView = transpile('../src/features/player/AppSettingsView.ts', {
   './PlayerLayout': { mobilePlayer: true },
+  './Appearance': { phoneAppearance: () => false },
   '../audio/AudioOutputService': audioOutput,
 });
 
@@ -132,10 +134,11 @@ test('Glide Sync follows one BPM beat without pattern divisions and preserves ma
   assert.doesNotMatch(manual, /data-glide-power/, 'sem ON/OFF: 0 ms é o Glide desligado');
   assert.equal(glideView.readGlideMs({}), 0, 'módulos nascem com Glide em 0 ms');
   const order = (markup) => [...markup.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map(([, label]) => label);
-  assert.equal(JSON.stringify(order(manual)), JSON.stringify(['Sync', 'Auto', 'Settings', 'No Sens']));
+  assert.equal(JSON.stringify(order(manual)), JSON.stringify(['Sync', 'Auto', 'Settings', 'Amp']),
+    'nos timbres o antigo No Sens virou Amp, que abre a curva do amplificador');
   assert.equal(JSON.stringify(order(glideView.createGlideCardMarkup({}, 120, 'synth'))), JSON.stringify(['Sync', 'Auto', 'Settings', 'No Sens']),
-    'o card de Glide é igual nos módulos e no Synth');
-  assert.match(manual, /data-glide-no-sens aria-pressed="false"/, 'timbres nascem sem No Sens');
+    'o Synth continua com No Sens');
+  assert.match(manual, /data-module-setting-action="open-amp"/, 'Amp abre a curva do amplificador');
   assert.match(glideView.createGlideCardMarkup({}, 120, 'synth'), /data-glide-no-sens aria-pressed="true"/, 'o Synth nasce com No Sens');
   assert.match(manual, /data-glide-sync aria-pressed="false">Sync/);
   assert.match(manual, /value="450" data-glide-time/);

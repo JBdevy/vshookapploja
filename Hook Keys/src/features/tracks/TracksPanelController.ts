@@ -6,6 +6,8 @@ import {
 } from '../../shared/ui/OnScreenKeyboard';
 import {
   TrackLibraryStore,
+  MY_RECORD_PLAYLIST_ID,
+  isRecordingTrackId,
   type LocalPlaylist,
   type LocalPlaylistKind,
   type LocalTrack,
@@ -20,6 +22,14 @@ import {
   isBundledLoopTrack,
   isFixedLoopsPlaylist,
 } from './BundledLoops';
+
+// Músicas da biblioteca All: sem os loops fixos e sem as gravações do Rec.
+function isLibraryTrack(track: LocalTrack): boolean {
+  return !isBundledLoopTrack(track) && !isRecordingTrackId(track.id);
+}
+function isLockedPlaylist(id: string | null | undefined): boolean {
+  return isFixedLoopsPlaylist(id) || id === MY_RECORD_PLAYLIST_ID;
+}
 
 const BUNDLED_LOOP_CARD_CLASSES = new Map(BUNDLED_LOOP_TRACKS.map((track, index) => [
   track.id,
@@ -67,6 +77,9 @@ interface TracksPanelOptions {
   onTrackSelected?: (track: LocalTrack) => void;
   onVisibleTracksChanged?: (tracks: LocalTrack[]) => void;
   onTracksDeleting?: (tracks: LocalTrack[]) => void | Promise<void>;
+  // Rec: exportar (WAV ou MP3 320) e apagar uma gravação da My Record.
+  onRecordingExport?: (track: LocalTrack, format: 'wav' | 'mp3') => Promise<void>;
+  onRecordingDelete?: (track: LocalTrack) => Promise<void>;
 }
 
 const PLAYLIST_NAME_LIMIT = 40;
@@ -169,6 +182,8 @@ export class TracksPanelController {
   private suppressNextBackspaceClick = false;
   private reorderGesture: TrackReorderGesture | null = null;
   private suppressNextPlaylistClick = false;
+  private suppressNextTrackClick = false;
+  private managedRecordingId: string | null = null;
   private managedBlockId: string | null = null;
   private managedBlockNameDraft = '';
   private loopClickEnabled: boolean;
@@ -259,6 +274,7 @@ export class TracksPanelController {
 
     const trackButton = target.closest<HTMLButtonElement>('button[data-track-id]');
     if (trackButton) {
+      if (this.suppressNextTrackClick) { this.suppressNextTrackClick = false; return; }
       if (this.editMode && this.root.matches('.tracks-split-panel')) return;
       const track = this.tracks.find(({ id }) => id === trackButton.dataset.trackId);
       if (!track) return;
@@ -287,7 +303,18 @@ export class TracksPanelController {
 
     const action = target.closest<HTMLButtonElement>('button[data-tracks-action]')?.dataset.tracksAction;
     if (!action) return;
-    if (action === 'add-music') {
+    if (action === 'recording-cancel') {
+      this.closeEditor();
+    } else if (action === 'recording-export') {
+      this.renderRecordingExport();
+    } else if (action === 'recording-delete') {
+      this.renderRecordingDelete();
+    } else if (action === 'recording-export-wav' || action === 'recording-export-mp3') {
+      void this.runRecordingAction(action === 'recording-export-mp3' ? 'mp3' : 'wav');
+    } else if (action === 'recording-delete-confirm') {
+      void this.runRecordingAction('delete');
+    } else if (action === 'add-music') {
+      if (this.activePlaylistId === MY_RECORD_PLAYLIST_ID) return;
       const trigger = target.closest<HTMLElement>('[data-tracks-action="add-music"]');
       if (trigger && this.options.onAddMusicRequested?.(trigger)) return;
       this.root.querySelector<HTMLInputElement>('[data-tracks-file]')?.click();
@@ -411,13 +438,22 @@ export class TracksPanelController {
     const block = target instanceof Element
       ? target.closest<HTMLElement>('.track-block[data-list-item-id]')
       : null;
-    const editableButton = button && !isFixedLoopsPlaylist(button.dataset.playlistId) ? button : null;
-    const holdTarget = editableButton ?? block;
+    const editableButton = button && !isLockedPlaylist(button.dataset.playlistId) ? button : null;
+    const recording = this.activePlaylistId === MY_RECORD_PLAYLIST_ID && target instanceof Element
+      ? target.closest<HTMLButtonElement>('button[data-track-id]')
+      : null;
+    const holdTarget = editableButton ?? block ?? recording;
     if (!holdTarget) return;
     if (isDesktopRuntime()) return;
     this.clearHoldGesture();
     const timer = window.setTimeout(() => {
       this.holdGesture = null;
+      if (recording && !editableButton && !block) {
+        this.suppressNextTrackClick = true;
+        const id = recording.dataset.trackId;
+        if (id) this.openRecordingManager(id);
+        return;
+      }
       if (editableButton) {
         this.suppressNextPlaylistClick = true;
         const id = editableButton.dataset.playlistId;
@@ -446,9 +482,18 @@ export class TracksPanelController {
       if (!id) return;
       event.preventDefault();
       event.stopPropagation();
-      if (isFixedLoopsPlaylist(id)) return;
+      if (isLockedPlaylist(id)) return;
       this.clearHoldGesture();
       this.openPlaylistManager(id);
+      return;
+    }
+    const recording = this.activePlaylistId === MY_RECORD_PLAYLIST_ID
+      ? target.closest<HTMLButtonElement>('button[data-track-id]') : null;
+    if (recording?.dataset.trackId) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.clearHoldGesture();
+      this.openRecordingManager(recording.dataset.trackId);
       return;
     }
     const block = target.closest<HTMLElement>('.track-block[data-list-item-id]');
@@ -684,15 +729,17 @@ export class TracksPanelController {
       ? active.trackIds
         .map((trackId) => this.tracks.find(({ id }) => id === trackId))
         .filter((track): track is LocalTrack => Boolean(track))
-      : this.tracks.filter((track) => !isBundledLoopTrack(track));
-    this.syncDeleteAllButton(visibleTracks.length === 0 || isFixedLoopsPlaylist(this.activePlaylistId));
+      : this.tracks.filter(isLibraryTrack);
+    this.syncDeleteAllButton(visibleTracks.length === 0 || isLockedPlaylist(this.activePlaylistId));
     const visibleItems = this.orderVisibleItems(visibleTracks);
     const orderedTracks = visibleItems
       .filter((item): item is Extract<TrackListItem, { kind: 'track' }> => item.kind === 'track')
       .map(({ track }) => this.asPlaybackTrack(track));
     this.options.onVisibleTracksChanged?.(orderedTracks);
     if (visibleItems.length === 0) {
-      grid.innerHTML = `<p class="tracks-library-grid__empty">${active ? 'Esta playlist ainda não possui músicas.' : 'Nenhuma música adicionada.'}</p>`;
+      grid.innerHTML = `<p class="tracks-library-grid__empty">${active?.id === MY_RECORD_PLAYLIST_ID
+        ? 'Nenhuma gravação ainda. Use o botão REC ao lado do Play.'
+        : active ? 'Esta playlist ainda não possui músicas.' : 'Nenhuma música adicionada.'}</p>`;
       return;
     }
     grid.classList.toggle('is-editing', this.editMode && !isFixedLoopsPlaylist(this.activePlaylistId)
@@ -810,7 +857,7 @@ export class TracksPanelController {
           ? (this.playlists.find(({ id }) => id === this.activePlaylistId)?.trackIds ?? [])
             .map((trackId) => this.tracks.find(({ id }) => id === trackId))
             .filter((track): track is LocalTrack => Boolean(track))
-          : this.tracks.filter((track) => !isBundledLoopTrack(track)),
+          : this.tracks.filter(isLibraryTrack),
       );
       const block = await this.library.addBlock(scopeId);
       const previousBlocks = this.blocksByScope.get(scopeId) ?? [];
@@ -1022,7 +1069,7 @@ export class TracksPanelController {
         ${this.draft.kind === 'loop' ? '<p class="tracks-playlist-loop-notice">Importe arquivos em 120 BPM com edição pronta para loop.</p>' : ''}
         <div class="tracks-playlist-selection-grid" data-playlist-track-grid>
           ${this.tracks.some((track) => !isBundledLoopTrack(track))
-            ? this.tracks.filter((track) => !isBundledLoopTrack(track))
+            ? this.tracks.filter(isLibraryTrack)
               .map((track) => createTrackButton(track, this.draft?.trackIds.has(track.id) ?? false, true)).join('')
             : '<p class="tracks-library-grid__empty">Nenhuma música adicionada. Você pode criar a playlist vazia.</p>'}
         </div>
@@ -1118,14 +1165,92 @@ export class TracksPanelController {
     this.options.onActivePlaylistChanged?.(playlistId);
   }
 
+  private openRecordingManager(trackId: string): void {
+    const track = this.tracks.find(({ id }) => id === trackId);
+    if (!track || !isRecordingTrackId(track.id)) return;
+    this.closeEditor();
+    this.managedRecordingId = track.id;
+    const editor = this.getEditor();
+    editor.hidden = false;
+    editor.innerHTML = `
+      <div class="tracks-playlist-manager">
+        <span>Gravação</span>
+        <h3>${escapeMarkup(track.name)}</h3>
+        <p data-playlist-message role="alert"></p>
+        <div class="tracks-playlist-editor__actions">
+          <button type="button" data-tracks-action="recording-cancel">Cancelar</button>
+          <button type="button" data-tracks-action="recording-export">Exportar</button>
+          <button class="is-danger" type="button" data-tracks-action="recording-delete">Deletar</button>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderRecordingExport(): void {
+    const track = this.tracks.find(({ id }) => id === this.managedRecordingId);
+    if (!track) return;
+    this.getEditor().innerHTML = `
+      <div class="tracks-playlist-manager">
+        <span>Exportar</span>
+        <h3>${escapeMarkup(track.name)}</h3>
+        <p>Escolha o formato. Depois você escolhe onde salvar.</p>
+        <p data-playlist-message role="alert"></p>
+        <div class="tracks-playlist-editor__actions">
+          <button type="button" data-tracks-action="recording-cancel">Cancelar</button>
+          <button type="button" data-tracks-action="recording-export-wav">WAV</button>
+          <button type="button" data-tracks-action="recording-export-mp3">MP3 · 320 kbps</button>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderRecordingDelete(): void {
+    const track = this.tracks.find(({ id }) => id === this.managedRecordingId);
+    if (!track) return;
+    this.getEditor().innerHTML = `
+      <div class="tracks-playlist-manager">
+        <span>Deletar gravação</span>
+        <h3>${escapeMarkup(track.name)}</h3>
+        <p>A gravação será apagada deste aparelho.</p>
+        <p data-playlist-message role="alert"></p>
+        <div class="tracks-playlist-editor__actions">
+          <button type="button" data-tracks-action="recording-cancel">Cancelar</button>
+          <button class="is-danger" type="button" data-tracks-action="recording-delete-confirm">Deletar</button>
+        </div>
+      </div>
+    `;
+  }
+
+  private async runRecordingAction(action: 'wav' | 'mp3' | 'delete'): Promise<void> {
+    const track = this.tracks.find(({ id }) => id === this.managedRecordingId);
+    if (!track) return;
+    const buttons = [...this.getEditor().querySelectorAll<HTMLButtonElement>('button')];
+    buttons.forEach((button) => { button.disabled = true; });
+    if (action !== 'delete') this.setEditorMessage(action === 'mp3' ? 'Gerando MP3…' : 'Preparando WAV…');
+    try {
+      if (action === 'delete') {
+        await this.options.onRecordingDelete?.(track);
+        this.closeEditor();
+        await this.refresh();
+        this.setMessage('Gravação apagada.');
+      } else {
+        await this.options.onRecordingExport?.(track, action);
+        this.closeEditor();
+      }
+    } catch {
+      this.setEditorMessage(action === 'delete' ? 'Não foi possível apagar a gravação.' : 'Não foi possível exportar a gravação.');
+      buttons.forEach((button) => { button.disabled = false; });
+    }
+  }
+
   private renderDeleteAllConfirmation(): void {
-    if (isFixedLoopsPlaylist(this.activePlaylistId)) return;
+    if (isLockedPlaylist(this.activePlaylistId)) return;
     const playlist = this.activePlaylistId
       ? this.playlists.find(({ id }) => id === this.activePlaylistId)
       : null;
     const trackCount = playlist
       ? playlist.trackIds.filter((trackId) => this.tracks.some(({ id }) => id === trackId)).length
-      : this.tracks.filter((track) => !isBundledLoopTrack(track)).length;
+      : this.tracks.filter(isLibraryTrack).length;
     if (trackCount === 0) return;
     const editor = this.getEditor();
     editor.hidden = false;
@@ -1161,7 +1286,7 @@ export class TracksPanelController {
           this.library.saveListLayout(playlist.id, layout),
         ]);
       } else {
-        await this.options.onTracksDeleting?.(this.tracks.filter((track) => !isBundledLoopTrack(track)));
+        await this.options.onTracksDeleting?.(this.tracks.filter(isLibraryTrack));
         await this.library.deleteAllTracks();
       }
       this.closeEditor();
@@ -1292,7 +1417,7 @@ export class TracksPanelController {
         ? (this.playlists.find(({ id }) => id === this.activePlaylistId)?.trackIds ?? [])
           .map((trackId) => this.tracks.find(({ id }) => id === trackId))
           .filter((track): track is LocalTrack => Boolean(track))
-        : this.tracks.filter((track) => !isBundledLoopTrack(track)),
+        : this.tracks.filter(isLibraryTrack),
     );
     const remainingItemIds = currentItems.map(({ id }) => id).filter((id) => id !== blockId);
     try {
@@ -1314,6 +1439,7 @@ export class TracksPanelController {
     const editor = this.getEditor();
     editor.hidden = true;
     editor.innerHTML = '';
+    this.managedRecordingId = null;
     this.draft = null;
     this.managedBlockId = null;
     this.managedBlockNameDraft = '';

@@ -8,6 +8,8 @@ struct BronzeTile: Equatable, Identifiable {
     var identifier = ""
     var status: String?
     var statusColor: UInt32 = 0xffffffff // RGBA
+    // Status como etiqueta escura (selo dos favoritos: Premium, Pro, Lite, Especiales).
+    var statusBadge = false
     var progress: Double?
     var current = false
     var highlighted = false
@@ -230,8 +232,11 @@ private final class BronzeTileCell: UICollectionViewCell {
         tile = next
         title.text = next.title
         title.font = Self.font(next.status == nil ? 13 : 12)
-        status.text = next.status
+        status.text = next.statusBadge ? next.status?.uppercased() : next.status
         status.isHidden = next.status == nil
+        status.backgroundColor = next.statusBadge ? UIColor(red: 10 / 255, green: 8 / 255, blue: 6 / 255, alpha: 0.72) : .clear
+        status.layer.cornerRadius = next.statusBadge ? 4 : 0
+        status.layer.masksToBounds = next.statusBadge
         let rgba = next.statusColor
         status.textColor = UIColor(red: CGFloat(rgba >> 24 & 255) / 255, green: CGFloat(rgba >> 16 & 255) / 255,
                                    blue: CGFloat(rgba >> 8 & 255) / 255, alpha: CGFloat(rgba & 255) / 255)
@@ -267,6 +272,10 @@ private final class BronzeTileCell: UICollectionViewCell {
             let top = max(1, (bounds.height - height - gap - 12) / 2)
             title.frame = CGRect(x: inner.minX, y: top, width: inner.width, height: height)
             status.frame = CGRect(x: inner.minX, y: top + height + gap, width: inner.width, height: 12)
+            if tile.statusBadge {
+                let width = min(inner.width, status.sizeThatFits(CGSize(width: inner.width, height: 12)).width + 12)
+                status.frame = CGRect(x: inner.midX - width / 2, y: top + height + gap, width: width, height: 12)
+            }
             bar.frame = CGRect(x: inner.minX + 3, y: top + height + 1, width: inner.width - 6, height: 3)
         }
         decorate(tile)

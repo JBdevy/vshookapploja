@@ -199,6 +199,13 @@ typedef void (^HKHostTempoHandler)(double bpm);
                chorusEnabled:(BOOL)chorusEnabled chorus:(NSArray<NSNumber *> *)chorus
                 vibesEnabled:(BOOL)vibesEnabled vibes:(NSArray<NSNumber *> *)vibes vinylEnabled:(BOOL)vinylEnabled
     NS_SWIFT_NAME(configureSoundEffects(_:compressorEnabled:compressor:chorusEnabled:chorus:vibesEnabled:vibes:vinylEnabled:));
+/// Wah [rate, depth, resonance, envelope, mix], Phaser [rate, depth, feedback, mix],
+/// Amp [drive, tone, levelDb, mix].
+- (BOOL)configureStompEffects:(NSInteger)moduleIndex
+                   wahEnabled:(BOOL)wahEnabled wah:(NSArray<NSNumber *> *)wah
+                phaserEnabled:(BOOL)phaserEnabled phaser:(NSArray<NSNumber *> *)phaser
+                   ampEnabled:(BOOL)ampEnabled amp:(NSArray<NSNumber *> *)amp
+    NS_SWIFT_NAME(configureStompEffects(_:wahEnabled:wah:phaserEnabled:phaser:ampEnabled:amp:));
 // mode: 0 User, 1 LFO de pitch, 2 Tremolo.
 - (BOOL)configureModuleModulation:(NSInteger)moduleIndex
                               mode:(NSInteger)mode
@@ -279,6 +286,17 @@ typedef void (^HKHostTempoHandler)(double bpm);
 - (void)setSeamlessPresetSwitching:(BOOL)enabled;
 - (void)setPresetBankSounds:(NSArray<NSString *> *)paths usesOrgan:(BOOL)usesOrgan NS_SWIFT_NAME(setPresetBankSounds(_:usesOrgan:));
 - (void)stopAllNotes;
+// Rec: grava a mistura das fontes escolhidas (bits 1 Playlist, 2 Pads,
+// 4 Efeitos, 8 Click, 16 Módulos) em WAV L/R 24-bit.
+- (BOOL)startRecordingToPath:(NSString *)path sources:(NSInteger)sources
+    NS_SWIFT_NAME(startRecording(path:sources:));
+// Devolve a duração em segundos, ou -1 se o arquivo falhou.
+- (double)stopRecording;
+- (BOOL)isRecording;
+- (double)recordingSeconds;
+// MP3 CBR 320 kbps (LAME), com tag gapless.
++ (BOOL)encodeMP3FromWav:(NSString *)source to:(NSString *)destination
+    NS_SWIFT_NAME(encodeMP3(fromWav:to:));
 
 @end
 

@@ -81,6 +81,9 @@ final class BronzeNativeAccount: ObservableObject {
         libraryUnlocked ? downloadableSounds : freeDownloadableSounds
     }
 
+    /// Quantidade de timbres da biblioteca inteira, mesmo bloqueada.
+    var libraryTotalSounds: Int { downloadableSounds.count }
+
     var availableLibraryDownloadBytes: Double {
         libraryUnlocked ? downloadableBytes : freeDownloadableBytes
     }

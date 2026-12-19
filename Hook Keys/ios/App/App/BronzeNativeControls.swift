@@ -101,6 +101,7 @@ enum BronzeTheme {
     static let playerPanel = Color(bronzeHex: modern ? 0x131722 : 0x171717)
     static let panelBorder = Color(bronzeHex: 0x262C3B)
     static let musicBackground = Color(bronzeHex: modern ? 0x2A1430 : 0x380d1b)
+    static let recordingBackground = Color(bronzeHex: 0x7A1414)
 }
 
 /// Fills the screen behind safe areas and rounded device corners without a frame.
@@ -108,6 +109,15 @@ struct BronzeScreenBackground: View {
     var color = BronzeTheme.surface
     var body: some View {
         color.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// Fundo dos cartões dos módulos, escolhido em Config › Background Módulos.
+struct BronzeModulePanelFill: View {
+    let radius: CGFloat
+    @ObservedObject private var appearance = BronzeAppearance.shared
+    var body: some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Color(bronzeHex: appearance.modules))
     }
 }
 
@@ -973,20 +983,29 @@ struct BronzeEQGraphInput: UIViewRepresentable {
 @MainActor
 final class BronzeAppearance: ObservableObject {
     static let shared = BronzeAppearance()
-    static let defaultBackground: UInt32 = 0x0A0C11
-    static let defaultFader: UInt32 = 0xC6C6C6
-    static let backgroundChoices: [UInt32] = [0x0A0C11, 0x000000, 0x1B2233, 0x2A1430, 0x1E3328,
+    // iPhone e celular: sem a opção Background; o fundo segue Background Módulos.
+    static let defaultBackground: UInt32 = BronzePlayerLayout.tenModules ? 0x1B2233 : 0x000000
+    static let defaultFader: UInt32 = 0x111111
+    static let defaultModules: UInt32 = 0x131722
+    static let moduleChoices: [UInt32] = [0x131722, 0x000000, 0x0A0C11, 0x1B2233, 0x2C0977,
+                                          0x1E3328, 0x2B3142, 0x3A3F4A, 0x5A606B, 0x8E939C]
+    static let backgroundChoices: [UInt32] = [0x1B2233, 0x2C0977, 0x0A0C11, 0x000000, 0x1E3328,
                                               0x3A3F4A, 0x5A606B, 0x8E939C, 0xB4B8BF, 0xD9DCE1]
     static let faderChoices: [UInt32] = [0xC6C6C6, 0xFFFFFF, 0x8E939C, 0x3A3A3B, 0x111111,
                                          0xFFBA45, 0xFF6A00, 0x23B26D, 0x3B6FE0, 0xF0544C]
 
     @Published var background: UInt32 { didSet { UserDefaults.standard.set(Int(background), forKey: "bronze.appearance.background") } }
     @Published var fader: UInt32 { didSet { UserDefaults.standard.set(Int(fader), forKey: "bronze.appearance.fader") } }
+    @Published var modules: UInt32 { didSet { UserDefaults.standard.set(Int(modules), forKey: "bronze.appearance.modules") } }
+    /// iPhone e celular: o fundo da tela usa a mesma cor dos módulos.
+    var screenBackground: UInt32 { BronzePlayerLayout.tenModules ? background : modules }
 
     private init() {
         let defaults = UserDefaults.standard
-        background = defaults.object(forKey: "bronze.appearance.background") == nil ? Self.defaultBackground
+        background = !BronzePlayerLayout.tenModules || defaults.object(forKey: "bronze.appearance.background") == nil ? Self.defaultBackground
             : UInt32(truncatingIfNeeded: defaults.integer(forKey: "bronze.appearance.background"))
+        modules = defaults.object(forKey: "bronze.appearance.modules") == nil ? Self.defaultModules
+            : UInt32(truncatingIfNeeded: defaults.integer(forKey: "bronze.appearance.modules"))
         fader = defaults.object(forKey: "bronze.appearance.fader") == nil ? Self.defaultFader
             : UInt32(truncatingIfNeeded: defaults.integer(forKey: "bronze.appearance.fader"))
     }
@@ -1012,7 +1031,7 @@ extension Color {
 /// Fundo da tela do player com a cor escolhida em Config › Background.
 struct BronzeAppearanceBackground: View {
     @ObservedObject private var appearance = BronzeAppearance.shared
-    var body: some View { BronzeScreenBackground(color: Color(bronzeHex: appearance.background)) }
+    var body: some View { BronzeScreenBackground(color: Color(bronzeHex: appearance.screenBackground)) }
 }
 
 /// Modal de Config para escolher uma cor: cores prontas, seletor livre e Padrão.

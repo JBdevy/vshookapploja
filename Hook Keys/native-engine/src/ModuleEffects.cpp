@@ -353,6 +353,9 @@ void ModuleEffects::prepare(double sampleRate, bool organModule) {
   if (organModule) cabinet_.prepare(sampleRate_);
   rotary_.prepare(sampleRate_);
   chorus_.prepare(sampleRate_);
+  wah_.prepare(sampleRate_);
+  phaser_.prepare(sampleRate_);
+  amp_.prepare(sampleRate_);
   loFi_.prepare(sampleRate_);
   configureCutoff();
   equalizer_.configure(config_.equalizer, sampleRate_);
@@ -386,6 +389,9 @@ void ModuleEffects::reset() noexcept {
   cabinet_.reset();
   rotary_.reset();
   chorus_.reset();
+  wah_.reset();
+  phaser_.reset();
+  amp_.reset();
   loFi_.reset();
   configureCutoff();
   gatePhaseSamples_ = 0.0;
@@ -431,6 +437,9 @@ void ModuleEffects::setConfig(ModuleEffectsConfig config, float tempoBpm) noexce
       config_.delay.enabled != config.delay.enabled || reverbTopologyChanged ||
       (rotaryChanged && (config_.rotary.enabled || config.rotary.enabled)) ||
       config_.chorus.enabled != config.chorus.enabled ||
+      config_.wah.enabled != config.wah.enabled ||
+      config_.phaser.enabled != config.phaser.enabled ||
+      config_.amp.enabled != config.amp.enabled ||
       // Rate e Amount do Vibes têm suavização própria durante o arrasto.
       config_.loFi.enabled != config.loFi.enabled ||
       (config.loFi.enabled && config_.loFi.vinylEnabled != config.loFi.vinylEnabled) ||
@@ -557,6 +566,10 @@ ModuleProcessorLevels ModuleEffects::process(
   // todo bloco roubava tempo do callback e podia interromper o Rotary.
   // O IR "Rotary On" só entra com os rotores girando; no Off (freio) volta ao
   // IR do gabinete parado junto com o fade da rotação.
+  // Pedais na ordem de guitarra: Wah, Amp e Phaser antes do gabinete/Rotary.
+  if (config_.wah.enabled) wah_.process(config_.wah, left, right, frames);
+  if (config_.amp.enabled) amp_.process(config_.amp, left, right, frames);
+  if (config_.phaser.enabled) phaser_.process(config_.phaser, left, right, frames);
   cabinet_.process(left, right, frames, config_.rotary.cabinetEnabled,
       config_.rotary.enabled && rotary_.presence > 0.5f);
   if (config_.rotary.enabled) rotary_.process(left, right, frames);
@@ -728,6 +741,211 @@ void ModuleEffects::Chorus::process(
     writeIndex = (writeIndex + 1) % capacity;
     phase += step;
     if (phase >= 1.0) phase -= 1.0;
+  }
+}
+
+void ModuleEffects::Wah::prepare(double nextSampleRate) {
+  sampleRate = std::clamp(nextSampleRate, 8000.0, 384000.0);
+  const auto rate = static_cast<float>(sampleRate);
+  controlSmoothing = 1.0f - std::exp(-1.0f / (0.020f * rate));
+  envelopeAttack = 1.0f - std::exp(-1.0f / (0.004f * rate));
+  envelopeRelease = 1.0f - std::exp(-1.0f / (0.150f * rate));
+  reset();
+}
+
+void ModuleEffects::Wah::reset() noexcept {
+  initialized = false;
+  follower = 0.0f;
+  position = 0.5f;
+  coefficientCountdown = 0;
+  phase = 0.0;
+  ic1.fill(0.0f);
+  ic2.fill(0.0f);
+}
+
+void ModuleEffects::Wah::process(
+    const WahConfig& config, float* left, float* right, std::size_t frames) noexcept {
+  if (!config.enabled) return;
+  constexpr float minimumHz = 350.0f;
+  constexpr float maximumHz = 2400.0f;
+  if (!initialized) {
+    currentDepth = config.depth;
+    currentResonance = config.resonance;
+    currentEnvelope = config.envelope;
+    currentMix = config.mix;
+    initialized = true;
+  }
+  const auto step = static_cast<double>(config.rateHz) / sampleRate;
+  const auto nyquistGuard = static_cast<float>(sampleRate) * 0.45f;
+  float* const channels[2] = {left, right};
+  for (std::size_t frame = 0; frame < frames; ++frame) {
+    currentDepth += (config.depth - currentDepth) * controlSmoothing;
+    currentResonance += (config.resonance - currentResonance) * controlSmoothing;
+    currentEnvelope += (config.envelope - currentEnvelope) * controlSmoothing;
+    currentMix += (config.mix - currentMix) * controlSmoothing;
+    const auto level = std::max(std::abs(left[frame]), std::abs(right[frame]));
+    follower += (level - follower) * (level > follower ? envelopeAttack : envelopeRelease);
+    if (coefficientCountdown == 0) {
+      // Env crossfades the LFO sweep into the auto-wah driven by the note.
+      const auto lfo = static_cast<float>(0.5 + 0.5 * std::sin(2.0 * kPi * phase));
+      const auto lfoPosition = 0.5f * (1.0f - currentDepth) + currentDepth * lfo;
+      const auto envelopePosition = std::min(1.0f, follower * 4.0f);
+      const auto target = std::clamp(
+          (1.0f - currentEnvelope) * lfoPosition + currentEnvelope * envelopePosition, 0.0f, 1.0f);
+      position += (target - position) * 0.35f;
+      const auto hz = std::min(nyquistGuard, minimumHz * std::pow(maximumHz / minimumHz, position));
+      g = static_cast<float>(std::tan(kPi * hz / sampleRate));
+      k = 1.0f / (0.7f + 9.3f * currentResonance);
+      coefficientCountdown = 8;
+    }
+    --coefficientCountdown;
+    const auto a1 = 1.0f / (1.0f + g * (g + k));
+    const auto a2 = g * a1;
+    const auto a3 = g * a2;
+    const auto peak = 1.0f + 1.5f * currentResonance;
+    for (std::size_t channel = 0; channel < 2; ++channel) {
+      const auto input = channels[channel][frame];
+      const auto v3 = input - ic2[channel];
+      const auto v1 = a1 * ic1[channel] + a2 * v3;
+      const auto v2 = ic2[channel] + a2 * ic1[channel] + a3 * v3;
+      ic1[channel] = 2.0f * v1 - ic1[channel];
+      ic2[channel] = 2.0f * v2 - ic2[channel];
+      if (!std::isfinite(ic1[channel]) || !std::isfinite(ic2[channel])) ic1[channel] = ic2[channel] = 0.0f;
+      const auto wet = k * v1 * peak;
+      channels[channel][frame] = input + (wet - input) * currentMix;
+    }
+    phase += step;
+    if (phase >= 1.0) phase -= 1.0;
+  }
+}
+
+void ModuleEffects::Phaser::prepare(double nextSampleRate) {
+  sampleRate = std::clamp(nextSampleRate, 8000.0, 384000.0);
+  controlSmoothing = 1.0f - std::exp(-1.0f / (0.020f * static_cast<float>(sampleRate)));
+  reset();
+}
+
+void ModuleEffects::Phaser::reset() noexcept {
+  initialized = false;
+  coefficient.fill(0.0f);
+  feedbackSample.fill(0.0f);
+  for (auto& stages : state) stages.fill(0.0f);
+  coefficientCountdown = 0;
+  phase = 0.0;
+}
+
+void ModuleEffects::Phaser::process(
+    const PhaserConfig& config, float* left, float* right, std::size_t frames) noexcept {
+  if (!config.enabled) return;
+  constexpr float minimumHz = 200.0f;
+  if (!initialized) {
+    currentDepth = config.depth;
+    currentFeedback = config.feedback;
+    currentMix = config.mix;
+    initialized = true;
+  }
+  const auto step = static_cast<double>(config.rateHz) / sampleRate;
+  const auto nyquistGuard = static_cast<float>(sampleRate) * 0.45f;
+  float* const channels[2] = {left, right};
+  for (std::size_t frame = 0; frame < frames; ++frame) {
+    currentDepth += (config.depth - currentDepth) * controlSmoothing;
+    currentFeedback += (config.feedback - currentFeedback) * controlSmoothing;
+    currentMix += (config.mix - currentMix) * controlSmoothing;
+    if (coefficientCountdown == 0) {
+      for (std::size_t channel = 0; channel < 2; ++channel) {
+        const auto lfo = static_cast<float>(
+            0.5 + 0.5 * std::sin(2.0 * kPi * (phase + (channel == 0 ? 0.0 : 0.25))));
+        // Depth abre a varredura de 200 Hz até 4 oitavas acima.
+        const auto hz = std::min(nyquistGuard, minimumHz * std::exp2(4.0f * currentDepth * lfo));
+        const auto t = static_cast<float>(std::tan(kPi * hz / sampleRate));
+        coefficient[channel] = (t - 1.0f) / (t + 1.0f);
+      }
+      coefficientCountdown = 8;
+    }
+    --coefficientCountdown;
+    for (std::size_t channel = 0; channel < 2; ++channel) {
+      const auto input = channels[channel][frame];
+      auto sample = input + currentFeedback * feedbackSample[channel];
+      const auto a = coefficient[channel];
+      for (auto& z : state[channel]) {
+        const auto output = a * sample + z;
+        z = sample - a * output;
+        sample = output;
+      }
+      if (!std::isfinite(sample)) {
+        sample = 0.0f;
+        state[channel].fill(0.0f);
+      }
+      feedbackSample[channel] = std::clamp(sample, -4.0f, 4.0f);
+      channels[channel][frame] = input * (1.0f - currentMix) + sample * currentMix;
+    }
+    phase += step;
+    if (phase >= 1.0) phase -= 1.0;
+  }
+}
+
+void ModuleEffects::Amp::prepare(double nextSampleRate) {
+  sampleRate = std::clamp(nextSampleRate, 8000.0, 384000.0);
+  controlSmoothing = 1.0f - std::exp(-1.0f / (0.020f * static_cast<float>(sampleRate)));
+  reset();
+}
+
+void ModuleEffects::Amp::reset() noexcept {
+  initialized = false;
+  inputHighPass.fill(0.0f);
+  inputPrevious.fill(0.0f);
+  toneLowPass.fill(0.0f);
+  dcInput.fill(0.0f);
+  dcOutput.fill(0.0f);
+}
+
+void ModuleEffects::Amp::process(
+    const AmpConfig& config, float* left, float* right, std::size_t frames) noexcept {
+  if (!config.enabled) return;
+  constexpr float bias = 0.18f;
+  const auto biasOffset = std::tanh(bias);
+  const auto targetLevel = decibelsToLinear(config.levelDb);
+  if (!initialized) {
+    currentDrive = config.drive;
+    currentTone = config.tone;
+    currentLevel = targetLevel;
+    currentMix = config.mix;
+    initialized = true;
+    coefficientCountdown = 0;
+  }
+  const auto rate = static_cast<float>(sampleRate);
+  const auto highPass = std::exp(-2.0f * static_cast<float>(kPi) * 70.0f / rate);
+  float* const channels[2] = {left, right};
+  for (std::size_t frame = 0; frame < frames; ++frame) {
+    currentDrive += (config.drive - currentDrive) * controlSmoothing;
+    currentTone += (config.tone - currentTone) * controlSmoothing;
+    currentLevel += (targetLevel - currentLevel) * controlSmoothing;
+    currentMix += (config.mix - currentMix) * controlSmoothing;
+    if (coefficientCountdown == 0) {
+      gain = std::pow(10.0f, currentDrive * 36.0f / 20.0f);
+      // Sinais baixos ficam perto do volume original em qualquer Drive.
+      makeup = 1.0f / std::sqrt(gain);
+      const auto toneHz = std::min(rate * 0.45f, 800.0f * std::pow(16.0f, currentTone));
+      toneCoefficient = 1.0f - std::exp(-2.0f * static_cast<float>(kPi) * toneHz / rate);
+      coefficientCountdown = 16;
+    }
+    --coefficientCountdown;
+    for (std::size_t channel = 0; channel < 2; ++channel) {
+      const auto input = channels[channel][frame];
+      inputHighPass[channel] = highPass * (inputHighPass[channel] + input - inputPrevious[channel]);
+      inputPrevious[channel] = input;
+      auto shaped = std::tanh(gain * inputHighPass[channel] + bias) - biasOffset;
+      const auto dc = shaped - dcInput[channel] + 0.995f * dcOutput[channel];
+      dcInput[channel] = shaped;
+      dcOutput[channel] = dc;
+      toneLowPass[channel] += (dc - toneLowPass[channel]) * toneCoefficient;
+      if (!std::isfinite(toneLowPass[channel])) {
+        reset();
+        return;
+      }
+      shaped = toneLowPass[channel] * makeup * currentLevel;
+      channels[channel][frame] = input + (shaped - input) * currentMix;
+    }
   }
 }
 

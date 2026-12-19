@@ -5128,6 +5128,10 @@ html[data-keyboard="open"][data-app-mode="login"] .form-footnote {
 .module-settings-pages [role="tablist"] button[data-module-settings-page="rotary"] { --page-color: #2f7ce6; }
 .module-settings-pages [role="tablist"] button[data-module-settings-page="arpeggiator"] { --page-color: #ef5da8; }
 .module-settings-pages [role="tablist"] button[data-module-settings-page="trance-gate"] { --page-color: #ff5f45; }
+.module-settings-pages [role="tablist"] button[data-module-settings-page="wah"] { --page-color: #ef5da8; }
+.module-settings-pages [role="tablist"] button[data-module-settings-page="phaser"] { --page-color: #2f7ce6; }
+.module-settings-pages [role="tablist"] button[data-module-settings-page="amp"] { --page-color: #ff5f45; }
+.module-settings-pages [role="tablist"] button[data-module-settings-page="lofi"] { --page-color: #cd8836; }
 
 /* A página aberta mantém a própria cor e ganha o contorno branco. */
 :is(.player-screen, .player-modal) .module-settings-pages [role="tablist"] button.is-selected {
@@ -5676,6 +5680,19 @@ html[data-keyboard="open"][data-app-mode="login"] .form-footnote {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-template-rows: minmax(0, 1fr);
   align-content: stretch;
+}
+
+/* Wah (5), Phaser e Amp (4): cards em pé lado a lado, como os do Chorus. */
+.module-effect-controls--wah,
+.module-effect-controls--phaser,
+.module-effect-controls--amp {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  align-content: stretch;
+}
+
+.module-effect-controls--wah {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .module-effect-controls--lofi {
@@ -9885,6 +9902,18 @@ html[data-runtime="desktop"] :is(.module-envelope-knob, .module-effect-knob, .pl
 
 .fixed-sound-grid button.is-installed small {
   color: #8dffb4;
+}
+
+/* Selo do favorito: de qual pasta o timbre vem (Especiales, Premium, Pro, Lite ou User). */
+.fixed-sound-grid button small.favorite-origin {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(10, 8, 6, 0.72);
+  color: #fff;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
 }
 
 .player-modal--sound-download .player-modal__surface {
@@ -16816,10 +16845,10 @@ html[data-runtime="native"] :is(.player-screen, .player-modal, .knob-focus) butt
 
 .player-screen .player-module__fader-handle,
 .output-fader-handle {
-  /* Cor escolhida em Config › Fader (padrão cinza claro #c6c6c6). */
-  border: 0.8px solid color-mix(in srgb, var(--fader-handle-color, #c6c6c6) 55%, #000);
+  /* Cor escolhida em Config › Fader (padrão preto #111111). */
+  border: 0.8px solid color-mix(in srgb, var(--fader-handle-color, #111111) 55%, #000);
   border-radius: 5px;
-  background: linear-gradient(color-mix(in srgb, var(--fader-handle-color, #c6c6c6) 70%, #fff), var(--fader-handle-color, #c6c6c6), color-mix(in srgb, var(--fader-handle-color, #c6c6c6) 90%, #000));
+  background: linear-gradient(color-mix(in srgb, var(--fader-handle-color, #111111) 70%, #fff), var(--fader-handle-color, #111111), color-mix(in srgb, var(--fader-handle-color, #111111) 90%, #000));
   box-shadow: none;
 }
 
@@ -17727,13 +17756,13 @@ html[data-runtime="native"] .player-screen .player-header .player-tempo-stepper 
 
 /* ===== Visual novo: igual ao iPad/Mac (BronzeTheme.modern) ===== */
 html[data-runtime="native"] {
-  --interface-background: #0a0c11;
+  --interface-background: #1b2233;
   --player-panel-background: #131722;
   --music-background: #2a1430;
   --player-button-radius: 9px;
 }
 /* Fundo atrás dos cartões: cor de Config › Background (padrão grafite). */
-html[data-runtime="native"] .player-screen { background: var(--player-backdrop, #0a0c11) !important; }
+html[data-runtime="native"] .player-screen { background: var(--player-backdrop, #1b2233) !important; }
 html[data-runtime="native"] .player-screen .player-modules-row { background: transparent; }
 html[data-runtime="native"] .player-screen .player-module,
 html[data-runtime="native"] .player-primary > :is(.player-top-transport, .player-header) {
@@ -17764,7 +17793,7 @@ html[data-runtime="native"] .player-screen :is(.player-module__settings-button, 
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06) !important;
   color: #000 !important;
 }
-html[data-runtime="native"] .player-screen .player-navigation__settings-button svg { fill: #000; stroke: #000; }
+html[data-runtime="native"] .player-screen .player-navigation__settings-button svg { fill: none; stroke: #000; }
 
 /* Config › Background e Config › Fader */
 .appearance-panel { display: grid; gap: 14px; padding: 6px 0; }
@@ -17916,3 +17945,196 @@ html[data-custom-keyboard="open"] .player-modal {
     min-height: 30px;
   }
 }
+
+/* 12 páginas no Config: a barra rola de lado e os botões só esticam quando sobra largura. */
+.module-settings-pages > [role="tablist"] {
+  grid-auto-columns: minmax(clamp(68px, 8.4vw, 118px), 1fr);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+}
+.module-settings-pages > [role="tablist"]::-webkit-scrollbar { display: none; }
+.module-settings-pages > [role="tablist"] button { scroll-snap-align: start; }
+.module-settings-pages { position: relative; }
+.module-settings-scrollbar {
+  position: absolute;
+  grid-column: 1;
+  left: 0;
+  right: 0;
+  bottom: -6px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(var(--gold-rgb), 0.18);
+  pointer-events: none;
+}
+.module-settings-scrollbar[hidden] { display: none; }
+.module-settings-scrollbar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--gold-bright);
+  will-change: transform;
+}
+
+/* Com timbre no módulo, o botão da biblioteca fica na cor do timbre (igual ao tile da biblioteca). */
+.player-screen .player-module__sound-button.has-sound-color,
+html[data-runtime="native"] .player-screen .player-module__sound-button.has-sound-color {
+  /* Degradê sutil: o nome do timbre continua legível. */
+  border: 1px solid var(--module-sound-color) !important;
+  background-color: var(--module-sound-color) !important;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(0, 0, 0, 0.14)) !important;
+}
+
+/* Rec (tablet Android): REC vermelho ao lado do Play; gravando, pulsa rápido. */
+.player-screen--tablet .track-transport.has-rec {
+  grid-template-columns: auto auto minmax(56px, 1fr) minmax(44px, auto);
+}
+.track-transport button.track-transport__rec {
+  color: #fff1ef;
+  border-color: rgba(255, 91, 69, 0.85);
+  background: linear-gradient(180deg, #d93a2b, #7c1a10);
+}
+.track-transport button.track-transport__rec.is-recording {
+  border-color: #fff;
+  animation: bronze-rec-pulse 0.7s ease-in-out infinite;
+}
+@keyframes bronze-rec-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.record-dialog .record-dialog__name {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid rgba(var(--gold-rgb), 0.7);
+  border-radius: 9px;
+  color: #fff;
+  background: #111;
+  font-size: 18px;
+}
+.record-dialog span.record-dialog__single {
+  grid-template-columns: 1fr;
+}
+.app-settings-record-note {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+  color: #d6cbc4;
+  font-size: 12px;
+}
+.player-screen .track-transport.is-recording {
+  background: #7a1414 !important;
+  transition: background 0.2s ease;
+}
+/* Config › Background Módulos: fundo dos cartões dos módulos. */
+html[data-runtime="native"] .player-screen .player-module {
+  background: var(--module-background, var(--player-panel-background));
+}
+/* Android: OCT, TRS e PANIC cabem inteiros na faixa (antes a altura mínima
+   de 27 px empurrava a parte de baixo para fora e ela era cortada). */
+html[data-runtime="native"] .player-screen--tablet .player-top-transport .player-global-pitch {
+  padding-block: 0;
+}
+html[data-runtime="native"] .player-screen--tablet .player-top-transport :is(.player-global-pitch__button, .player-panic-button) {
+  min-height: 0;
+}
+/* Engrenagem igual à do iPad (SF Symbols gearshape): traço mais fino. */
+.player-navigation__settings-button .player-header-icon { stroke-width: 1.7; }
+/* Config do módulo no Android com as cores do iPad (BronzeDeckButtonStyle):
+   Polifonia bronze, Modo Poly azul / Mono roxo, Mod cinza com o escolhido
+   verde, e o Reset escuro com texto bronze. */
+html[data-runtime="native"] .module-settings-io-row .module-polyphony-button {
+  background: linear-gradient(180deg, #f6b467, #b8642a) !important;
+  border: 1px solid #ffd29a !important;
+  box-shadow: none !important;
+}
+html[data-runtime="native"] .module-settings-io-row .module-polyphony-button :is(span, strong) { color: #000 !important; }
+html[data-runtime="native"] .module-settings-io-row .module-voice-mode-button {
+  background: linear-gradient(180deg, #3b6fe0, #1a3478) !important;
+  border: 1px solid #7fa4ff !important;
+  box-shadow: none !important;
+}
+html[data-runtime="native"] .module-settings-io-row .module-voice-mode-button.is-mono {
+  background: linear-gradient(180deg, #9b6cff, #4b2aa8) !important;
+  border-color: #c7b0ff !important;
+}
+html[data-runtime="native"] .module-settings-io-row .module-voice-mode-button :is(span, strong) { color: #fff !important; }
+html[data-runtime="native"] .module-mod-card button {
+  background: linear-gradient(180deg, #2b3346, #181d29) !important;
+  border: 1px solid #4a5570 !important;
+  color: #fff !important;
+  box-shadow: none !important;
+}
+html[data-runtime="native"] .module-mod-card button.is-selected {
+  background: linear-gradient(180deg, #23b26d, #0d6b3f) !important;
+  border: 2px solid #fff !important;
+}
+html[data-runtime="native"] .player-modal__reset-button {
+  background: linear-gradient(135deg, #322720, #100c0a) !important;
+  border: 0 !important;
+  color: #f0ad66 !important;
+  box-shadow: none !important;
+}
+/* Pedal Noise e Release Noise antes do Velocity (módulos 1 a 4), como no iPad:
+   verde ligado, vermelho desligado, apagado fora dos pianos. */
+.module-settings-bottom-row.has-noise {
+  grid-template-columns: auto minmax(0, 2.25fr) minmax(150px, 1fr) !important;
+}
+.module-settings-bottom-row.has-noise:has(.module-glide-card) {
+  grid-template-columns: auto minmax(0, 1.2fr) minmax(0, 1.5fr) minmax(0, 1.5fr) !important;
+}
+.module-noise-buttons { display: flex; gap: 4px; min-width: 0; }
+.module-noise-button {
+  display: grid;
+  place-content: center;
+  width: clamp(54px, 6vw, 76px);
+  gap: 1px;
+  padding: 2px;
+  border-radius: 7px;
+  color: #fff;
+  font-size: clamp(9px, 1vw, 12px);
+  font-weight: 900;
+  line-height: 1.05;
+  background: linear-gradient(180deg, #f0544c, #9a1e1a);
+  border: 1px solid #ff9a92;
+}
+.module-noise-button strong { font-size: clamp(10px, 1.15vw, 14px); }
+.module-noise-button.is-on { background: linear-gradient(180deg, #23b26d, #0d6b3f); border-color: #6fe0a6; }
+.module-noise-button:disabled { opacity: .4; }
+.module-noise-volume-control,
+.module-noise-volume-control[hidden] { display: none !important; }
+/* Amp (antigo No Sens): amarelo, igual ao iPad. */
+.module-glide-amp {
+  min-width: 44px;
+  min-height: 23px;
+  padding: 3px 7px;
+  font-size: 9px;
+  font-weight: 950;
+  color: #000 !important;
+  background: linear-gradient(180deg, #ffd84d, #d08a0c) !important;
+  border: 1px solid #fff0a0;
+  border-radius: 6px;
+}
+.velocity-curve-editor--amp .velocity-curve-modes button.is-selected {
+  background: linear-gradient(180deg, #ffd84d, #d08a0c) !important;
+  color: #000 !important;
+  border-color: #fff !important;
+}
+.velocity-curve-editor--amp .velocity-curve-line { stroke: #ffd84d; }
+.velocity-curve-editor--amp .velocity-curve-handles circle { fill: #ffd84d; }
+.amp-depth-control {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 6px;
+  min-width: 120px;
+  padding: 8px;
+  color: #fff;
+  text-align: center;
+}
+.amp-depth-control input { width: 100%; accent-color: #ffd84d; }
+.amp-depth-control output { font-size: 16px; font-weight: 900; }
+.amp-depth-control p { margin: 0; font-size: 9px; color: rgba(255, 255, 255, .6); }

@@ -2,7 +2,9 @@ import type { FixedSoundDefinition, SoundCatalogCategory } from '../sound-librar
 import type { SoundCategoryId } from '../sound-library/SoundCategories';
 
 export const USER_SOUNDFONT_COLOR = '#7254bb';
-export const FAVORITES_COLOR = '#d9a441';
+// Folder buttons: Favorites in yellow and User in blue (the user's SF2 stay purple).
+export const FAVORITES_COLOR = '#f2c230';
+export const USER_FOLDER_COLOR = '#2f7ce6';
 export const FAVORITES_CATEGORY = 'favorites';
 
 export interface FavoriteSummary {
@@ -64,6 +66,8 @@ export interface SoundLibraryFolder {
  */
 export function soundLibraryFolders(categories: readonly SoundCatalogCategory[]): SoundLibraryFolder[] {
   const folders: SoundLibraryFolder[] = [];
+  // Folders of their own (Especiales) come after the others.
+  const extra: SoundLibraryFolder[] = [];
   for (const category of categories) {
     const { id, name, color } = category.group ?? category;
     let folder = folders.find((item) => item.id === id);
@@ -75,6 +79,16 @@ export function soundLibraryFolders(categories: readonly SoundCatalogCategory[])
     folder.notice ??= category.notice;
     const sections: SoundLibrarySection[] = [];
     for (const sound of category.sounds) {
+      if (sound.folder) {
+        let own = extra.find((item) => item.id === sound.folder?.id);
+        if (!own) {
+          own = { ...sound.folder, categoryIds: [], sections: [{ name: null, color: sound.folder.color, sounds: [] }] };
+          extra.push(own);
+        }
+        if (!own.categoryIds.includes(category.id)) own.categoryIds.push(category.id);
+        own.sections[0]?.sounds.push(sound);
+        continue;
+      }
       const sectionName = sound.section ?? (category.group ? category.name : null);
       const section = sections.find((item) => item.name === sectionName);
       if (section) section.sounds.push(sound);
@@ -82,7 +96,20 @@ export function soundLibraryFolders(categories: readonly SoundCatalogCategory[])
     }
     folder.sections.push(...sections);
   }
-  return folders;
+  // Folder order: Pro, Premium, Lite and Especiales. Especiales in bronze, the others in dark gray.
+  const order = ['pro', 'category-20', 'category-19', 'especiales'];
+  const rank = (id: string) => { const at = order.indexOf(id); return at < 0 ? order.length : at; };
+  return [...folders, ...extra]
+    .map((folder, index) => ({ folder, index }))
+    .sort((left, right) => rank(left.folder.id) - rank(right.folder.id) || left.index - right.index)
+    .map(({ folder }) => ({ ...folder, color: folder.id === 'especiales' ? '#cd7f32' : '#484848' }));
+}
+
+/** Badge of a favorite: the folder its timbre comes from (Especiales, Premium, Pro or Lite). */
+export function soundFolderName(sound: FixedSoundDefinition, categories: readonly SoundCatalogCategory[]): string | null {
+  if (sound.folder) return sound.folder.name;
+  const category = categories.find(({ id }) => id === sound.category);
+  return category ? (category.group ?? category).name : null;
 }
 
 /** Folder with this id, or the one that holds this catalog category. */
@@ -92,6 +119,18 @@ export function findSoundLibraryFolder(folders: readonly SoundLibraryFolder[], i
 
 function soundButtonStyle(color: string): string {
   return `--sound-button-color:${color}`;
+}
+
+// The library opens on the folder that shows the module's timbre (Especiales shares Premium's category).
+function folderShowingSound(
+  folders: readonly SoundLibraryFolder[],
+  categoryId: string,
+  timbreId: string | null,
+): SoundLibraryFolder | undefined {
+  if (!timbreId?.startsWith('fixed:')) return undefined;
+  const soundId = timbreId.slice('fixed:'.length);
+  return folders.find((folder) => folder.categoryIds.includes(categoryId)
+    && folder.sections.some(({ sounds }) => sounds.some(({ id }) => id === soundId)));
 }
 
 export function createSoundSelectionMarkup(
@@ -106,8 +145,9 @@ export function createSoundSelectionMarkup(
   const folders = soundLibraryFolders(categories);
   const activeCategory = selectedCategory === 'user' || selectedCategory === FAVORITES_CATEGORY
     ? selectedCategory
-    : (findSoundLibraryFolder(folders, selectedCategory) ?? folders[0])?.id ?? '';
-  const categoryButtons = folders.map((category, index) => {
+    : (folderShowingSound(folders, selectedCategory, selectedTimbreId)
+      ?? findSoundLibraryFolder(folders, selectedCategory) ?? folders[0])?.id ?? '';
+  const categoryButtons = folders.map((category) => {
     const isSelected = category.id === activeCategory;
     // A categoria carrega o "new" enquanto tiver ao menos um timbre não visto
     // ainda; some sozinha quando o usuário já abriu todos os de dentro dela.
@@ -119,14 +159,14 @@ export function createSoundSelectionMarkup(
         data-sound-category="${escapeMarkup(category.id)}"
         aria-pressed="${isSelected}"
         style="${soundButtonStyle(category.color)}"
-      >${index + 1} - ${escapeMarkup(category.name)}${hasNewSound ? '<i class="fixed-sound-new-badge" aria-hidden="true">new</i>' : ''}</button>
+      >${escapeMarkup(category.name)}${hasNewSound ? '<i class="fixed-sound-new-badge" aria-hidden="true">new</i>' : ''}</button>
     `;
   }).join('');
 
   return `
     <section class="sound-browser" aria-label="Categorias de timbres">
       <nav class="sound-browser__categories" aria-label="Categorias">
-        <button class="sound-category-button${activeCategory === 'user' ? ' is-selected' : ''}" type="button" data-sound-category="user" style="${soundButtonStyle(USER_SOUNDFONT_COLOR)}" aria-pressed="${activeCategory === 'user'}">User</button>
+        <button class="sound-category-button${activeCategory === 'user' ? ' is-selected' : ''}" type="button" data-sound-category="user" style="${soundButtonStyle(USER_FOLDER_COLOR)}" aria-pressed="${activeCategory === 'user'}">User</button>
         <button class="sound-category-button${activeCategory === FAVORITES_CATEGORY ? ' is-selected' : ''}" type="button" data-sound-category="${FAVORITES_CATEGORY}" style="${soundButtonStyle(FAVORITES_COLOR)}" aria-pressed="${activeCategory === FAVORITES_CATEGORY}">Favorites</button>
         <span class="sound-category-divider" aria-hidden="true"></span>
         ${categoryButtons || '<p class="sound-browser__empty">Nenhuma categoria de fábrica disponível para este módulo.</p>'}
@@ -210,7 +250,7 @@ export function createFavoritesMarkup(
           <button class="is-installed" type="button" data-module-favorite-id="${escapeMarkup(favorite.id)}"
             data-module-favorite-name="${escapeMarkup(favorite.name)}" style="${soundButtonStyle(section.color)}"
             aria-label="${escapeMarkup(favorite.name)}. Favorito">
-            <span>${escapeMarkup(favorite.name)}</span><small>Favorito</small>
+            <span>${escapeMarkup(favorite.name)}</span><small class="favorite-origin">${escapeMarkup((favorite.sound && soundFolderName(favorite.sound, categories)) || 'User')}</small>
           </button>
         `).join('')}
       </div>

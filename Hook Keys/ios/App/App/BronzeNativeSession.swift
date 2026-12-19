@@ -200,7 +200,8 @@ struct BronzeReverb: Codable, Equatable, Sendable {
     static let shimmer = 4
     var mod: Double { modulation ?? 0 }
     var mix: Double { mixes[impulse] }
-    var decay: Double { BronzePlayerLayout.mobile ? 1 : decays[impulse] }
+    // Time do reverb: quanto da cauda do IR fica (10-100%), por ambiente.
+    var decay: Double { decays[impulse] }
 
     mutating func select(_ index: Int) {
         guard mixes.indices.contains(index), mixes.indices.contains(impulse) else { return }
@@ -339,8 +340,31 @@ struct BronzeDelayTap {
 }
 
 enum BronzeProcessorKind: String, CaseIterable, Identifiable, Sendable {
-    case compressor = "Compressor", chorus = "Chorus", vibes = "Vibes"
+    case compressor = "Compressor", chorus = "Chorus", vibes = "Vibes", wah = "Wah", phaser = "Phaser", amp = "Amp"
     var id: String { rawValue }
+    /// Compressor e Vibes não existem no Organ; os demais valem em todos os módulos.
+    var allowedOnOrgan: Bool { self != .compressor && self != .vibes }
+    /// Chave e nomes dos parâmetros no formato do Android/backup (percentuais em 0...100).
+    var webKey: String {
+        switch self {
+        case .compressor: return "compressor"
+        case .chorus: return "chorus"
+        case .vibes: return "lofi"
+        case .wah: return "wah"
+        case .phaser: return "phaser"
+        case .amp: return "amp"
+        }
+    }
+    var webParameters: [String] {
+        switch self {
+        case .compressor: return ["thresholdDb", "ratio", "attackMs", "releaseMs", "gainDb", "mix"]
+        case .chorus: return ["rateHz", "depth", "mix"]
+        case .vibes: return ["rateHz", "amountSemitones", "noiseDb"]
+        case .wah: return ["rateHz", "depth", "resonance", "envelope", "mix"]
+        case .phaser: return ["rateHz", "depth", "feedback", "mix"]
+        case .amp: return ["drive", "tone", "levelDb", "mix"]
+        }
+    }
     var parameters: [BronzeProcessorParameter] {
         switch self {
         case .compressor: return [
@@ -353,6 +377,16 @@ enum BronzeProcessorKind: String, CaseIterable, Identifiable, Sendable {
         case .vibes: return [
             .init("Rate", 0.05, 8, 1, .hertz), .init("Amount", 0, 1, 0.25, .cents),
             .init("Vinyl", -36, 0, -24, .decibels)]
+        case .wah: return [
+            .init("Rate", 0.05, 8, 1.5, .hertz), .init("Depth", 0, 1, 0.7, .percent),
+            .init("Reso", 0, 1, 0.6, .percent), .init("Env", 0, 1, 0, .percent),
+            .init("Mix", 0, 1, 1, .percent)]
+        case .phaser: return [
+            .init("Rate", 0.05, 8, 0.4, .hertz), .init("Depth", 0, 1, 0.7, .percent),
+            .init("Feedback", 0, 0.9, 0.5, .percent), .init("Mix", 0, 1, 0.5, .percent)]
+        case .amp: return [
+            .init("Drive", 0, 1, 0.35, .percent), .init("Tone", 0, 1, 0.5, .percent),
+            .init("Level", -24, 12, 0, .decibels), .init("Mix", 0, 1, 1, .percent)]
         }
     }
 }
@@ -424,9 +458,34 @@ struct BronzeSoundEffects: Codable, Equatable, Sendable {
     var compressor = BronzeProcessor(.compressor)
     var chorus = BronzeProcessor(.chorus)
     var vibes = BronzeProcessor(.vibes)
+    var wah = BronzeProcessor(.wah)
+    var phaser = BronzeProcessor(.phaser)
+    var amp = BronzeProcessor(.amp)
     subscript(_ kind: BronzeProcessorKind) -> BronzeProcessor {
-        get { switch kind { case .compressor: return compressor; case .chorus: return chorus; case .vibes: return vibes } }
-        set { switch kind { case .compressor: compressor = newValue; case .chorus: chorus = newValue; case .vibes: vibes = newValue } }
+        get {
+            switch kind {
+            case .compressor: return compressor; case .chorus: return chorus; case .vibes: return vibes
+            case .wah: return wah; case .phaser: return phaser; case .amp: return amp
+            }
+        }
+        set {
+            switch kind {
+            case .compressor: compressor = newValue; case .chorus: chorus = newValue; case .vibes: vibes = newValue
+            case .wah: wah = newValue; case .phaser: phaser = newValue; case .amp: amp = newValue
+            }
+        }
+    }
+    init() {}
+    private enum CodingKeys: String, CodingKey { case compressor, chorus, vibes, wah, phaser, amp }
+    /// Sessões e presets salvos antes do Wah/Phaser/Amp continuam abrindo.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        compressor = try c.decode(BronzeProcessor.self, forKey: .compressor)
+        chorus = try c.decode(BronzeProcessor.self, forKey: .chorus)
+        vibes = try c.decode(BronzeProcessor.self, forKey: .vibes)
+        wah = try c.decodeIfPresent(BronzeProcessor.self, forKey: .wah) ?? BronzeProcessor(.wah)
+        phaser = try c.decodeIfPresent(BronzeProcessor.self, forKey: .phaser) ?? BronzeProcessor(.phaser)
+        amp = try c.decodeIfPresent(BronzeProcessor.self, forKey: .amp) ?? BronzeProcessor(.amp)
     }
     func validate(moduleIndex: Int) throws {
         for kind in BronzeProcessorKind.allCases { try self[kind].validate(kind) }

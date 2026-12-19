@@ -44,6 +44,7 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -349,10 +350,103 @@ public class HookKeysNativePlugin extends Plugin {
         });
     }
 
+    // ---- Rec (tablet): WAV L/R 24-bit em files/bronze-recordings/rec-<uuid>.wav.
+    private String activeRecording;
+    private File recordingsDirectory() { return new File(getContext().getFilesDir(), "bronze-recordings"); }
+    private File recordingFile(String id) throws IOException {
+        if (id == null || !id.matches("rec-[0-9a-f-]{36}")) throw new IOException("Gravação inválida.");
+        return new File(recordingsDirectory(), id + ".wav");
+    }
+
+    @PluginMethod
+    public synchronized void startRecording(PluginCall call) {
+        if (activeRecording != null && BronzeEngine.nativeIsRecording()) { call.reject("Já existe uma gravação ativa."); return; }
+        try {
+            File directory = recordingsDirectory();
+            if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Pasta das gravações indisponível.");
+            String id = "rec-" + java.util.UUID.randomUUID();
+            if (!BronzeEngine.nativeStartRecording(recordingFile(id).getAbsolutePath(), call.getInt("sources", 31))) {
+                call.reject("Não foi possível iniciar a gravação."); return;
+            }
+            activeRecording = id;
+            call.resolve(new JSObject().put("id", id));
+        } catch (IOException error) { call.reject(error.getMessage(), error); }
+    }
+
+    @PluginMethod
+    public synchronized void stopRecording(PluginCall call) {
+        String id = activeRecording;
+        activeRecording = null;
+        double seconds = BronzeEngine.nativeStopRecording();
+        JSObject result = new JSObject();
+        try {
+            File file = id == null ? null : recordingFile(id);
+            long size = file != null && file.isFile() ? file.length() : 0;
+            result.put("id", id).put("seconds", seconds).put("size", size);
+            if (file != null && (seconds < 0 || size <= 44)) { file.delete(); result.put("size", 0); }
+        } catch (IOException ignored) { result.put("size", 0); }
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void recordingStatus(PluginCall call) {
+        call.resolve(new JSObject().put("recording", BronzeEngine.nativeIsRecording()));
+    }
+
+    @PluginMethod
+    public void deleteRecording(PluginCall call) {
+        onPlaylistIO(call, () -> {
+            Files.deleteIfExists(recordingFile(call.getString("id")).toPath());
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void exportRecording(PluginCall call) {
+        try { recordingFile(call.getString("id")); }
+        catch (IOException error) { call.reject(error.getMessage()); return; }
+        boolean mp3 = "mp3".equals(call.getString("format"));
+        String name = call.getString("fileName", "Rec");
+        name = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", " ").replaceAll("\\s+", " ").trim();
+        if (name.isEmpty()) name = "Rec";
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(mp3 ? "audio/mpeg" : "audio/wav");
+        intent.putExtra(Intent.EXTRA_TITLE, name + (mp3 ? ".mp3" : ".wav"));
+        startActivityForResult(call, intent, "exportRecordingResult");
+    }
+
+    @ActivityCallback
+    private void exportRecordingResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Uri uri = result.getData() == null ? null : result.getData().getData();
+        if (result.getResultCode() != Activity.RESULT_OK || uri == null) { call.resolve(new JSObject().put("saved", false)); return; }
+        boolean mp3 = "mp3".equals(call.getString("format"));
+        onPlaylistIO(call, () -> {
+            File source = recordingFile(call.getString("id"));
+            File encoded = mp3 ? new File(getContext().getCacheDir(), "rec-export-" + java.util.UUID.randomUUID() + ".mp3") : null;
+            try {
+                if (mp3 && !BronzeEngine.nativeEncodeMp3(source.getAbsolutePath(), encoded.getAbsolutePath()))
+                    throw new IOException("Não foi possível gerar o MP3.");
+                try (InputStream input = new java.io.FileInputStream(mp3 ? encoded : source);
+                     OutputStream output = getContext().getContentResolver().openOutputStream(uri, "wt")) {
+                    if (output == null) throw new IOException("Destino indisponível.");
+                    byte[] buffer = new byte[1 << 16];
+                    for (int read; (read = input.read(buffer)) > 0;) output.write(buffer, 0, read);
+                }
+                call.resolve(new JSObject().put("saved", true));
+            } finally {
+                if (encoded != null) encoded.delete();
+            }
+        });
+    }
+
     @PluginMethod
     public void loadTrack(PluginCall call) {
         onPlaylistIO(call, () -> {
-            File file = playlistFiles.file(call.getString("key"), call.getString("extension"));
+            String trackKey = call.getString("key", "");
+            File file = trackKey.startsWith("rec-") ? recordingFile(trackKey)
+                : playlistFiles.file(call.getString("key"), call.getString("extension"));
             double duration = BronzeEngine.nativeLoadTrack(call.getInt("sourceId", 0), file.getAbsolutePath());
             if (duration <= 0) call.reject("Não foi possível ler a música.");
             else call.resolve(new JSObject().put("durationSeconds", duration));
@@ -945,6 +1039,18 @@ public class HookKeysNativePlugin extends Plugin {
         // O limiter -0.1 dBFS do Gain fica sempre ligado, menos no Órgão (módulo 6),
         // que trabalha com sinal quente antes do fader.
         ok = ok && BronzeEngine.nativeConfigureGainLimiter(moduleIndex, moduleIndex != 6);
+        // Wah, Phaser e Amp têm comando próprio no motor (o resto do módulo os preserva).
+        ok = ok && BronzeEngine.nativeConfigureStompEffects(moduleIndex,
+            call.getBoolean("wahEnabled", false), new float[] {
+                call.getFloat("wahRateHz", 1.5f), call.getFloat("wahDepth", 0.7f),
+                call.getFloat("wahResonance", 0.6f), call.getFloat("wahEnvelope", 0.0f),
+                call.getFloat("wahMix", 1.0f)},
+            call.getBoolean("phaserEnabled", false), new float[] {
+                call.getFloat("phaserRateHz", 0.4f), call.getFloat("phaserDepth", 0.7f),
+                call.getFloat("phaserFeedback", 0.5f), call.getFloat("phaserMix", 0.5f)},
+            call.getBoolean("ampEnabled", false), new float[] {
+                call.getFloat("ampDrive", 0.35f), call.getFloat("ampTone", 0.5f),
+                call.getFloat("ampLevelDb", 0.0f), call.getFloat("ampMix", 1.0f)});
         if (ok) call.resolve();
         else call.reject("O motor ainda não foi inicializado.");
     }
@@ -975,6 +1081,22 @@ public class HookKeysNativePlugin extends Plugin {
         if (BronzeEngine.nativeConfigureModulePitch(
                 moduleIndex, call.getFloat("tuning", 0.0f), call.getInt("transpose", 0),
                 call.getFloat("lowCutHz", 20.0f))) call.resolve();
+        else call.reject("O motor ainda não foi inicializado.");
+    }
+
+    // Amp: % do amplificador que segue o velocity e a curva dele (5 alturas).
+    @PluginMethod
+    public void configureModuleAmp(PluginCall call) {
+        int moduleIndex = call.getInt("moduleIndex", -1);
+        JSArray curve = call.getArray("curve", new JSArray());
+        if (moduleIndex < 0 || moduleIndex >= 8 || curve.length() != 5) {
+            call.reject("Configuração do Amp inválida.");
+            return;
+        }
+        int[] points = new int[5];
+        for (int index = 0; index < 5; index += 1) points[index] = Math.max(0, Math.min(127, curve.optInt(index, index * 32)));
+        if (BronzeEngine.nativeConfigureModuleAmp(
+                moduleIndex, Math.max(0.0f, Math.min(100.0f, call.getFloat("depth", 50.0f))), points)) call.resolve();
         else call.reject("O motor ainda não foi inicializado.");
     }
 

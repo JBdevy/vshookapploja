@@ -18,6 +18,19 @@ export interface LocalTrack {
 
 export type LocalPlaylistKind = 'normal' | 'loop';
 
+// Rec (tablet): playlist fixa com as gravações. O áudio vive no armazenamento
+// nativo (files/bronze-recordings/rec-<uuid>.wav) e não entra em All nem no backup.
+export const MY_RECORD_PLAYLIST_ID = 'playlist-my-record';
+export const MY_RECORD_NAME = 'My Record';
+export function isRecordingTrackId(id: string | null | undefined): boolean {
+  return typeof id === 'string' && /^rec-[0-9a-f-]{36}$/.test(id);
+}
+function keptOnRestore(value: { id?: unknown; scopeId?: unknown }): boolean {
+  const id = String(value.id ?? '');
+  return isRecordingTrackId(id) || id === MY_RECORD_PLAYLIST_ID
+    || value.scopeId === MY_RECORD_PLAYLIST_ID || id.endsWith('::' + MY_RECORD_PLAYLIST_ID);
+}
+
 export interface LocalPlaylist {
   autoAdvance?: boolean;
   repeatEnabled?: boolean;
@@ -132,7 +145,7 @@ export class TrackLibraryStore {
   }
 
   async deleteAllTracks(): Promise<LocalTrack[]> {
-    const tracks = await this.list();
+    const tracks = (await this.list()).filter((track) => !isRecordingTrackId(track.id));
     if (tracks.length === 0) return [];
     const deletedIds = new Set(tracks.map(({ id }) => id));
     const database = await this.openDatabase();
@@ -346,6 +359,44 @@ export class TrackLibraryStore {
     return track;
   }
 
+  async ensureMyRecord(): Promise<LocalPlaylist> {
+    const current = (await this.listPlaylists()).find((list) => list.id === MY_RECORD_PLAYLIST_ID);
+    if (current) return current;
+    // A data mínima mantém a My Record no topo das playlists.
+    const playlist: StoredLocalPlaylist = {
+      id: MY_RECORD_PLAYLIST_ID, accountKey: this.accountKey, name: MY_RECORD_NAME, trackIds: [],
+      createdAt: new Date(0).toISOString(), updatedAt: new Date().toISOString(), kind: 'normal',
+    };
+    await this.putPlaylist(playlist);
+    return playlist;
+  }
+
+  async addRecording(id: string, name: string, size: number): Promise<LocalTrack> {
+    if (!isRecordingTrackId(id)) throw new Error('recording_invalid');
+    const track = await this.addNativeFile({ id, name: `${name.trim().slice(0, 80) || 'Rec'}.wav`, mimeType: 'audio/wav', size });
+    const playlist = await this.ensureMyRecord();
+    await this.putPlaylist({ ...playlist, accountKey: this.accountKey,
+      trackIds: uniqueTrackIds([...playlist.trackIds, id]), updatedAt: new Date().toISOString() });
+    return track;
+  }
+
+  async deleteRecording(id: string): Promise<void> {
+    if (!isRecordingTrackId(id)) return;
+    const database = await this.openDatabase();
+    const playlist = (await this.listPlaylists()).find((list) => list.id === MY_RECORD_PLAYLIST_ID);
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction([STORE_NAME, PLAYLIST_STORE_NAME], 'readwrite');
+      transaction.objectStore(STORE_NAME).delete(id);
+      if (playlist) {
+        transaction.objectStore(PLAYLIST_STORE_NAME).put({ ...playlist, accountKey: this.accountKey,
+          trackIds: playlist.trackIds.filter((trackId) => trackId !== id), updatedAt: new Date().toISOString() });
+      }
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error('Falha ao apagar a gravação.'));
+      transaction.onabort = () => reject(transaction.error ?? new Error('Falha ao apagar a gravação.'));
+    });
+  }
+
   async getTrack(trackId: string): Promise<LocalTrack | null> {
     const database = await this.openDatabase();
     const row = await requestResult<StoredLocalTrack | undefined>(
@@ -370,7 +421,9 @@ export class TrackLibraryStore {
   }
 
   async backupLibrary(): Promise<PortablePlaylists> {
-    const [tracks, playlists] = await Promise.all([this.list(), this.listPlaylists()]);
+    const [allTracks, allPlaylists] = await Promise.all([this.list(), this.listPlaylists()]);
+    const tracks = allTracks.filter((track) => !isRecordingTrackId(track.id));
+    const playlists = allPlaylists.filter((list) => list.id !== MY_RECORD_PLAYLIST_ID);
     const blocks: PortablePlaylists['blocks'] = [];
     const layouts: Record<string, string[]> = {};
     const scopes = ['all', ...playlists.map(list => list.id)];
@@ -409,7 +462,7 @@ export class TrackLibraryStore {
         const cursor = tx.objectStore(name).openCursor();
         cursor.onsuccess = () => {
           if (cursor.result) {
-            if (cursor.result.value.accountKey === accountKey) cursor.result.delete();
+            if (cursor.result.value.accountKey === accountKey && !keptOnRestore(cursor.result.value)) cursor.result.delete();
             cursor.result.continue();
           } else if (--remaining === 0) {
             for (const row of tracks) tx.objectStore(STORE_NAME).put(row);

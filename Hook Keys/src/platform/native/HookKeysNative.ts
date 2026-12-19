@@ -106,6 +106,23 @@ export interface NativeModuleEffectsConfig {
   chorusRateHz: number;
   chorusDepth: number;
   chorusMix: number;
+  // Wah, Phaser e Amp: valores 0..1, exceto Rate (Hz) e Level (dB).
+  wahEnabled: boolean;
+  wahRateHz: number;
+  wahDepth: number;
+  wahResonance: number;
+  wahEnvelope: number;
+  wahMix: number;
+  phaserEnabled: boolean;
+  phaserRateHz: number;
+  phaserDepth: number;
+  phaserFeedback: number;
+  phaserMix: number;
+  ampEnabled: boolean;
+  ampDrive: number;
+  ampTone: number;
+  ampLevelDb: number;
+  ampMix: number;
   loFiEnabled: boolean;
   loFiBitDepth: number;
   loFiSampleRateHz: number;
@@ -137,6 +154,13 @@ export interface NativeModuleNoiseConfig {
   pedalDb: number;
   release: boolean;
   releaseDb: number;
+}
+
+// Amp: % do amplificador que segue o velocity (0..100) e a curva dele.
+export interface NativeModuleAmpConfig {
+  moduleIndex: number;
+  depth: number;
+  curve: number[];
 }
 
 export interface NativeModuleEnvelopeConfig {
@@ -322,6 +346,7 @@ interface HookKeysNativePlugin {
   configureModuleEnvelope(options: NativeModuleEnvelopeConfig): Promise<void>;
   configureModulePitch(options: NativeModulePitchConfig): Promise<void>;
   configureModuleNoise(options: NativeModuleNoiseConfig): Promise<void>;
+  configureModuleAmp(options: NativeModuleAmpConfig): Promise<void>;
   configureModuleModulation(options: NativeModuleModulationConfig): Promise<void>;
   configureGlide(options: NativeGlideConfig): Promise<void>;
   configureVelocityLimits(options: NativeVelocityLimitsConfig): Promise<void>;
@@ -374,6 +399,11 @@ interface HookKeysNativePlugin {
   appendTrackChunk(options: { key: string; base64: string }): Promise<void>;
   finishTrackUpload(options: { key: string }): Promise<void>;
   loadTrack(options: { sourceId: number; key: string; extension: string }): Promise<{ durationSeconds: number }>;
+  startRecording(options: { sources: number }): Promise<{ id: string }>;
+  stopRecording(): Promise<{ id: string | null; seconds: number; size: number }>;
+  recordingStatus(): Promise<{ recording: boolean }>;
+  deleteRecording(options: { id: string }): Promise<void>;
+  exportRecording(options: { id: string; format: 'wav' | 'mp3'; fileName: string }): Promise<{ saved: boolean }>;
   controlTrack(options: {
     sourceId: number;
     action: NativeTrackAction;
@@ -408,6 +438,7 @@ class HookKeysNativeBridge {
   private readonly moduleEnvelopeKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
   private readonly modulePitchKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
   private readonly moduleNoiseKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
+  private readonly moduleAmpKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
   private readonly moduleModulationKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
   private readonly glideKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
   private readonly velocityLimitKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
@@ -804,6 +835,14 @@ class HookKeysNativeBridge {
     this.moduleNoiseKeys[config.moduleIndex] = key;
   }
 
+  async configureModuleAmp(config: NativeModuleAmpConfig): Promise<void> {
+    if (!await this.initialize()) return;
+    const key = JSON.stringify(config);
+    if (this.moduleAmpKeys[config.moduleIndex] === key) return;
+    await this.call('configure_module_amp', { config }, () => plugin.configureModuleAmp(config));
+    this.moduleAmpKeys[config.moduleIndex] = key;
+  }
+
   async configureVelocityLimits(config: NativeVelocityLimitsConfig): Promise<void> {
     if (!await this.initialize()) return;
     if (!Number.isInteger(config.moduleIndex) || config.moduleIndex < 0 || config.moduleIndex >= 8) return;
@@ -1091,10 +1130,26 @@ class HookKeysNativeBridge {
     return Capacitor.isNativePlatform();
   }
 
+  // Rec: só no app Android (no iPad/Mac o app é nativo em Swift).
+  readonly recorder = {
+    isAvailable: () => Capacitor.getPlatform() === 'android',
+    start: async (sources: number) => {
+      if (!await this.initialize()) throw new Error('native_engine_unavailable');
+      return (await plugin.startRecording({ sources })).id;
+    },
+    stop: () => plugin.stopRecording(),
+    status: async () => (await plugin.recordingStatus()).recording,
+    delete: (id: string) => plugin.deleteRecording({ id }),
+    export: async (id: string, format: 'wav' | 'mp3', fileName: string) =>
+      (await plugin.exportRecording({ id, format, fileName })).saved,
+  };
+
   private readonly trackUploads = new Map<string, Promise<void>>();
 
   private async storeTrackFile(key: string, extension: string, file: Blob): Promise<void> {
     if (!await this.initialize()) throw new Error('native_engine_unavailable');
+    // As gravações do Rec já estão no armazenamento nativo.
+    if (/^rec-[0-9a-f-]{36}$/.test(key)) return;
     const prepared = await plugin.beginTrackUpload({ key, extension, size: file.size });
     if (prepared.cached) return;
     for (let offset = 0; offset < file.size; offset += SOUNDFONT_CHUNK_BYTES) {
@@ -1216,6 +1271,7 @@ class HookKeysNativeBridge {
     this.moduleEnvelopeKeys.fill(null);
     this.modulePitchKeys.fill(null);
     this.moduleNoiseKeys.fill(null);
+    this.moduleAmpKeys.fill(null);
     this.moduleModulationKeys.fill(null);
     this.glideKeys.fill(null);
     this.velocityLimitKeys.fill(null);

@@ -246,6 +246,9 @@ struct BronzeNativePlayerView<Pads: View>: View {
         .sheet(isPresented: $renameBank) { bankEditor }
         .onChange(of: model.presetBank) { _ in selectedSlot = nil; pasteTarget = nil }
         .fullScreenCover(isPresented: $showTrackPosition) { Group { BronzeNativeTrackPosition(model: model) }.bronzePhoneMargins() }
+        .fullScreenCover(item: $model.recordingToName) { pending in
+            BronzeRecordingNameDialog(model: model, pending: pending, name: model.nextRecordingName)
+        }
         .sheet(isPresented: $showTempo) {
             BronzeNativeModal(title: "BPM") {
                 VStack(spacing: 12) {
@@ -495,6 +498,10 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 Button(model.loopPlaying ? "Stop" : "Play") { model.toggleLoopPlayback() }
                     .buttonStyle(BronzeDeckButtonStyle(palette: model.loopPlaying ? .red : .green, size: onMac ? 14 : (compact ? 9 : 11)))
                     .frame(width: onMac ? 55 : (compact ? 34 : 44)).disabled(model.selectedLoop == nil || model.loadingLoop)
+                if BronzeRecordingSupport.available {
+                    BronzeRecButton(model: model, size: onMac ? 14 : (compact ? 9 : 11))
+                        .frame(width: onMac ? 55 : (compact ? 34 : 44))
+                }
                 HStack(spacing: 4) {
                     if let name = model.selectedLoop?.name {
                         Text(name).font(.bronzeUI(musicFont)).lineLimit(1).frame(maxWidth: .infinity, alignment: onMac ? .leading : .center)
@@ -512,7 +519,10 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 #endif
                     .accessibilityLabel("Abrir playlist")
                     .accessibilityAction(named: "Abrir posição da música") { showTrackPosition = true }
-            }.padding(5).padding(.trailing, onMac ? 5 : 0).background(BronzeTheme.musicBackground)
+            }.padding(5).padding(.trailing, onMac ? 5 : 0)
+                // Rec armado: o transporte sai do roxo para o vermelho.
+                .background(model.recording ? BronzeTheme.recordingBackground : BronzeTheme.musicBackground)
+                .animation(.easeInOut(duration: 0.2), value: model.recording)
                 #if targetEnvironment(macCatalyst)
                 .background(BronzeTransportSecondaryClick { showTrackPosition = true })
                 #endif
@@ -700,6 +710,9 @@ struct BronzeNativePlayerView<Pads: View>: View {
         let config = model.modulePerformance[index]
         let sound = index == 6 ? "Organ" : index == 7 ? BronzeSynth.displayName : model.moduleSoundFonts[index]?.name ?? "+"
         let soundColors = BronzeDeckPalette.green.classicColors
+        // Com timbre, o botão fica na mesma cor do timbre dentro da biblioteca (User: roxo).
+        let soundTint: UInt32? = index == 6 || index == 7 || model.moduleSoundFonts[index] == nil ? nil
+            : model.catalogSound(forModule: index)?.color ?? 0x7254bb
         let soundShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         let headerFont = BronzePlayerLayout.performanceButtonFontSize(compact ? 9 : 12)
         let basePairSpacing: CGFloat = compact ? 4 : 9
@@ -723,9 +736,19 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 .foregroundStyle(Color.black)
                 .padding(.horizontal, BronzePlayerLayout.runsOnMac ? 4 : 0)
                 .frame(maxWidth: .infinity).frame(height: compact ? 26 : 37)
-                .background(LinearGradient(colors: Array(soundColors.prefix(2)), startPoint: .top, endPoint: .bottom))
+                .background(Group {
+                    // Degradê sutil: o nome do timbre continua legível.
+                    if let soundTint {
+                        ZStack {
+                            Color(bronzeHex: soundTint)
+                            LinearGradient(colors: [.white.opacity(0.12), .black.opacity(0.14)], startPoint: .top, endPoint: .bottom)
+                        }
+                    } else {
+                        LinearGradient(colors: Array(soundColors.prefix(2)), startPoint: .top, endPoint: .bottom)
+                    }
+                })
                 .clipShape(soundShape)
-                .overlay(soundShape.stroke(soundColors[2]))
+                .overlay(soundShape.stroke(soundTint.map { Color(bronzeHex: $0) } ?? soundColors[2]))
                 .bronzeTapHold(tap: { openSound(index) }, hold: { model.toggleModuleSolo(index) })
                 .accessibilityIdentifier("bronze.sound.\(index)")
                 .accessibilityAddTraits(.isButton).accessibilityLabel("Timbre do módulo \(BronzePlayerLayout.moduleNumber(index)): \(sound)")
@@ -766,10 +789,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
             .padding(.top, compact ? 5 : 10)
             .padding(.bottom, BronzePlayerLayout.compactPhone(compact) ? 2 : (compact ? 5 : 10))
             .frame(maxWidth: BronzePlayerLayout.runsOnMac ? 212 : .infinity)
-            .background {
-                RoundedRectangle(cornerRadius: compact ? 10 : 14, style: .continuous)
-                    .fill(BronzeTheme.playerPanel)
-            }
+            .background { BronzeModulePanelFill(radius: compact ? 10 : 14) }
             .saturation(available && (model.soloModule == nil || model.soloModule == index) ? 1 : 0)
             .opacity(available ? 1 : 0.58)
             .disabled(!available)
@@ -1111,6 +1131,50 @@ struct BronzeNativeFieldStyle: TextFieldStyle {
     }
 }
 
+
+/// REC: vermelho; armar pede confirmação, parar não. Gravando, pulsa rápido.
+private struct BronzeRecButton: View {
+    @ObservedObject var model: BronzeNativeAppModel
+    let size: CGFloat
+    @State private var confirm = false
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !model.recording)) { context in
+            let phase = context.date.timeIntervalSinceReferenceDate * 2 * Double.pi / 0.7
+            Button("REC") { if model.recording { model.stopRecording() } else { confirm = true } }
+                .buttonStyle(BronzeDeckButtonStyle(palette: .red, selected: model.recording, size: size))
+                .opacity(model.recording ? 0.6 + 0.4 * cos(phase) : 1)
+        }
+        .disabled(!model.recording && (model.recordingToName != nil || !model.persistenceAvailable))
+        .accessibilityIdentifier("bronze.transport.rec")
+        .accessibilityValue(model.recording ? "Gravando" : "Parado")
+        .alert("Armar gravação?", isPresented: $confirm) {
+            Button("Cancelar", role: .cancel) {}
+            Button("Gravar") { model.startRecording() }
+        } message: {
+            let names = BronzeRecordingSupport.sources.filter { model.recordSources & $0.bit != 0 }.map(\.name)
+            Text("Entra na gravação: \(names.joined(separator: ", ")). Para mudar, abra Config Rec nas configurações.")
+        }
+    }
+}
+
+/// Depois de parar: o nome já vem preenchido (Rec - 001, 002…) e pode ser trocado.
+private struct BronzeRecordingNameDialog: View {
+    @ObservedObject var model: BronzeNativeAppModel
+    let pending: BronzeNativeAppModel.PendingRecording
+    @State var name: String
+    var body: some View {
+        BronzeEditDialog(title: "Salvar gravação", height: 260) {
+            VStack(spacing: 10) {
+                TextField("Nome da gravação", text: $name).textFieldStyle(BronzeNativeFieldStyle()).font(.bronzeUI(18))
+                Text("Fica na playlist \(BronzeUserWorkspace.myRecordName).").font(.bronzeUI(11)).foregroundStyle(.secondary)
+            }.padding(.top, 8)
+        } actions: {
+            Button("Salvar") { model.saveRecording(pending, name: name) }
+                .buttonStyle(BronzeDeckButtonStyle(palette: .green))
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+}
 
 private struct BronzeNativeTrackPosition: View {
     @ObservedObject var model: BronzeNativeAppModel

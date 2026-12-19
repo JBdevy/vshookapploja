@@ -9,6 +9,9 @@
 #endif
 
 #include "hook_keys/NativeEngineRuntime.hpp"
+extern "C" {
+#include "../../../native-engine/third_party/lame/lame.h"
+}
 
 #if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 #import <UIKit/UIKit.h>
@@ -1580,6 +1583,19 @@ static NSString *describeFormat(AVAudioFormat *format) {
       {vibesEnabled != NO, vibes[0].floatValue, vibes[1].floatValue, vinylEnabled != NO, vibes[2].floatValue});
 }
 
+- (BOOL)configureStompEffects:(NSInteger)moduleIndex
+                   wahEnabled:(BOOL)wahEnabled wah:(NSArray<NSNumber *> *)wah
+                phaserEnabled:(BOOL)phaserEnabled phaser:(NSArray<NSNumber *> *)phaser
+                   ampEnabled:(BOOL)ampEnabled amp:(NSArray<NSNumber *> *)amp {
+  auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
+  if (!runtime || moduleIndex < 0 || moduleIndex >= static_cast<NSInteger>(hook_keys::kModuleCount) ||
+      wah.count != 5 || phaser.count != 4 || amp.count != 4) return NO;
+  return runtime->setModuleStompEffects(static_cast<std::size_t>(moduleIndex),
+      {wahEnabled != NO, wah[0].floatValue, wah[1].floatValue, wah[2].floatValue, wah[3].floatValue, wah[4].floatValue},
+      {phaserEnabled != NO, phaser[0].floatValue, phaser[1].floatValue, phaser[2].floatValue, phaser[3].floatValue},
+      {ampEnabled != NO, amp[0].floatValue, amp[1].floatValue, amp[2].floatValue, amp[3].floatValue});
+}
+
 - (BOOL)configureEqualizer:(NSInteger)moduleIndex enabled:(BOOL)enabled
                     types:(NSArray<NSNumber *> *)types frequencies:(NSArray<NSNumber *> *)frequencies
                     gains:(NSArray<NSNumber *> *)gains qualities:(NSArray<NSNumber *> *)qualities
@@ -1923,6 +1939,77 @@ static NSString *describeFormat(AVAudioFormat *format) {
   files.reserve(paths.count);
   for (NSString *path in paths) if (path.length) files.emplace_back(path.UTF8String);
   state->runtime->setPresetBankSounds(std::move(files), usesOrgan);
+}
+
+- (BOOL)startRecordingToPath:(NSString *)path sources:(NSInteger)sources {
+  std::scoped_lock lock(_controlMutex);
+  if (!_audioState || !_audioState->runtime || path.length == 0 || sources <= 0) return NO;
+  return _audioState->runtime->startRecording(path.fileSystemRepresentation,
+                                              static_cast<std::uint32_t>(sources));
+}
+
+- (double)stopRecording {
+  std::scoped_lock lock(_controlMutex);
+  if (!_audioState || !_audioState->runtime) return -1;
+  return _audioState->runtime->stopRecording();
+}
+
+- (BOOL)isRecording {
+  std::scoped_lock lock(_controlMutex);
+  return _audioState && _audioState->runtime && _audioState->runtime->recording();
+}
+
+- (double)recordingSeconds {
+  std::scoped_lock lock(_controlMutex);
+  return _audioState && _audioState->runtime ? _audioState->runtime->recordingSeconds() : 0;
+}
+
++ (BOOL)encodeMP3FromWav:(NSString *)source to:(NSString *)destination {
+  NSError *error = nil;
+  AVAudioFile *file = [[AVAudioFile alloc] initForReading:[NSURL fileURLWithPath:source] error:&error];
+  if (!file) return NO;
+  const int channels = static_cast<int>(file.processingFormat.channelCount);
+  if (channels < 1 || channels > 2 || file.length <= 0) return NO;
+  const int inputRate = static_cast<int>(std::lround(file.processingFormat.sampleRate));
+  const int outputRate = inputRate == 32000 || inputRate == 44100 ? inputRate : 48000;
+  lame_t encoder = lame_init();
+  if (!encoder) return NO;
+  lame_set_in_samplerate(encoder, inputRate);
+  lame_set_out_samplerate(encoder, outputRate);
+  lame_set_num_channels(encoder, channels);
+  lame_set_VBR(encoder, vbr_off);
+  lame_set_brate(encoder, 320);
+  lame_set_quality(encoder, 0);
+  lame_set_mode(encoder, channels == 1 ? MONO : JOINT_STEREO);
+  lame_set_bWriteVbrTag(encoder, 1);
+  lame_set_write_id3tag_automatic(encoder, 0);
+  FILE *output = nullptr;
+  BOOL ok = lame_init_params(encoder) >= 0 && lame_get_brate(encoder) == 320;
+  if (ok) { output = fopen(destination.fileSystemRepresentation, "wb"); ok = output != nullptr; }
+  AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:4096];
+  std::vector<unsigned char> encoded(16384);
+  while (ok && file.framePosition < file.length) {
+    if (![file readIntoBuffer:buffer frameCount:4096 error:&error]) { ok = NO; break; }
+    if (buffer.frameLength == 0) break;
+    const int bytes = lame_encode_buffer_ieee_float(encoder, buffer.floatChannelData[0],
+        buffer.floatChannelData[channels > 1 ? 1 : 0], static_cast<int>(buffer.frameLength),
+        encoded.data(), static_cast<int>(encoded.size()));
+    if (bytes < 0 || fwrite(encoded.data(), 1, bytes, output) != static_cast<size_t>(bytes)) { ok = NO; break; }
+  }
+  if (ok) {
+    const int bytes = lame_encode_flush(encoder, encoded.data(), static_cast<int>(encoded.size()));
+    ok = bytes >= 0 && fwrite(encoded.data(), 1, bytes, output) == static_cast<size_t>(bytes);
+  }
+  if (ok) {
+    // Tag LAME no começo: players tiram o atraso do codificador (gapless).
+    const auto bytes = lame_get_lametag_frame(encoder, encoded.data(), encoded.size());
+    ok = bytes > 0 && bytes <= encoded.size() && fseek(output, 0, SEEK_SET) == 0 &&
+         fwrite(encoded.data(), 1, bytes, output) == bytes;
+  }
+  if (output && fclose(output) != 0) ok = NO;
+  lame_close(encoder);
+  if (!ok) [[NSFileManager defaultManager] removeItemAtPath:destination error:nil];
+  return ok;
 }
 
 - (void)stopAllNotes {

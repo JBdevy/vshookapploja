@@ -165,7 +165,10 @@ export function createGlideCardMarkup(
         <button type="button" class="module-glide-sync" data-glide-sync aria-pressed="${synchronized}">Sync</button>
         <button type="button" class="module-glide-mode is-${mode}" data-glide-mode="${mode}" aria-label="Modo do Glide: ${mode === 'portamento' ? 'Portamento, a partir da nota anterior' : 'Auto, um tom abaixo'}. Alternar">${mode === 'portamento' ? 'Portamento' : 'Auto'}</button>
         <button type="button" class="module-glide-config${velocity.enabled ? ' is-active' : ''}" data-glide-config aria-label="Configurar velocity do Glide${velocity.enabled ? ', ativo' : ''}">Settings</button>
-        <button type="button" class="module-glide-no-sens" data-glide-no-sens aria-pressed="${noSens}" aria-label="No Sens: volume ${noSens ? 'igual em qualquer toque' : 'segue o velocity'}">No Sens</button>
+        ${owner === 'synth'
+          ? `<button type="button" class="module-glide-no-sens" data-glide-no-sens aria-pressed="${noSens}" aria-label="No Sens: volume ${noSens ? 'igual em qualquer toque' : 'segue o velocity'}">No Sens</button>`
+          // Amp (antigo No Sens): abre a curva do amplificador e a % dele, igual ao iPad.
+          : '<button type="button" class="module-glide-amp" data-module-setting-action="open-amp" aria-label="Amp: curva do amplificador">Amp</button>'}
     </div>
     ${glideDialMarkup(settings, bpm, ownerAttribute, mode === 'portamento' ? 'Portamento' : 'Glide')}
   </article>`;

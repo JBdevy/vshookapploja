@@ -1,7 +1,6 @@
-import { mobilePlayer } from './PlayerLayout';
 import { createParameterKnobMarkup } from './ParameterKnobView';
 
-export type ModuleEffectKind = 'compressor' | 'reverb' | 'delay' | 'rotary' | 'chorus' | 'lofi' | 'cutoffEnvelope';
+export type ModuleEffectKind = 'compressor' | 'reverb' | 'delay' | 'rotary' | 'chorus' | 'wah' | 'phaser' | 'amp' | 'lofi' | 'cutoffEnvelope';
 export type ModuleProcessorReplacement =
   'compressor' | 'chorus' | 'rotary' | 'arpeggiator' | 'trance-gate' | 'organ' | 'synth';
 
@@ -275,7 +274,8 @@ export function createModuleReverbMarkup(settings: Readonly<Record<string, unkno
   const decay = readReverbSpaceDecay(settings, space);
   const mod = readModuleReverbSettings(settings.reverb).mod;
   const controls: EffectControlDefinition[] = [
-    ...(mobilePlayer ? [] : [control('decay', 'Decay', 10, 100, 1, decay, `${Math.round(decay)}%`)]),
+    // Time: quanto da cauda do IR fica (10-100%), guardado por ambiente.
+    control('decay', 'Time', 10, 100, 1, decay, `${Math.round(decay)}%`),
     control('mix', 'Mix', 0, 100, 1, mix, `${Math.round(mix)}%`),
     ...(space === 'shimmer' ? [control('mod', 'Mod', 0, 100, 1, mod, `${Math.round(mod)}%`)] : []),
   ];
@@ -349,6 +349,110 @@ export function createModuleChorusMarkup(settings: Readonly<Record<string, unkno
     <section class="module-effect-editor module-chorus-editor" data-module-effect-editor="chorus">
       <div class="module-effect-controls module-effect-controls--chorus">
         ${controls.map((item) => createEffectKnob('chorus', item)).join('')}
+      </div>
+    </section>
+  `;
+}
+
+export interface ModuleWahSettings {
+  enabled: boolean;
+  rateHz: number;
+  depth: number;
+  resonance: number;
+  envelope: number;
+  mix: number;
+}
+
+export interface ModulePhaserSettings {
+  enabled: boolean;
+  rateHz: number;
+  depth: number;
+  feedback: number;
+  mix: number;
+}
+
+export interface ModuleAmpSettings {
+  enabled: boolean;
+  drive: number;
+  tone: number;
+  levelDb: number;
+  mix: number;
+}
+
+const DEFAULT_WAH: ModuleWahSettings = { enabled: false, rateHz: 1.5, depth: 70, resonance: 60, envelope: 0, mix: 100 };
+const DEFAULT_PHASER: ModulePhaserSettings = { enabled: false, rateHz: 0.4, depth: 70, feedback: 50, mix: 50 };
+const DEFAULT_AMP: ModuleAmpSettings = { enabled: false, drive: 35, tone: 50, levelDb: 0, mix: 100 };
+
+export function readModuleWahSettings(value: unknown): ModuleWahSettings {
+  const source = record(value);
+  return {
+    enabled: source.enabled === true,
+    rateHz: numberInRange(source.rateHz, 0.05, 8, DEFAULT_WAH.rateHz),
+    depth: numberInRange(source.depth, 0, 100, DEFAULT_WAH.depth),
+    resonance: numberInRange(source.resonance, 0, 100, DEFAULT_WAH.resonance),
+    envelope: numberInRange(source.envelope, 0, 100, DEFAULT_WAH.envelope),
+    mix: numberInRange(source.mix, 0, 100, DEFAULT_WAH.mix),
+  };
+}
+
+export function readModulePhaserSettings(value: unknown): ModulePhaserSettings {
+  const source = record(value);
+  return {
+    enabled: source.enabled === true,
+    rateHz: numberInRange(source.rateHz, 0.05, 8, DEFAULT_PHASER.rateHz),
+    depth: numberInRange(source.depth, 0, 100, DEFAULT_PHASER.depth),
+    feedback: numberInRange(source.feedback, 0, 90, DEFAULT_PHASER.feedback),
+    mix: numberInRange(source.mix, 0, 100, DEFAULT_PHASER.mix),
+  };
+}
+
+export function readModuleAmpSettings(value: unknown): ModuleAmpSettings {
+  const source = record(value);
+  return {
+    enabled: source.enabled === true,
+    drive: numberInRange(source.drive, 0, 100, DEFAULT_AMP.drive),
+    tone: numberInRange(source.tone, 0, 100, DEFAULT_AMP.tone),
+    levelDb: numberInRange(source.levelDb, -24, 12, DEFAULT_AMP.levelDb),
+    mix: numberInRange(source.mix, 0, 100, DEFAULT_AMP.mix),
+  };
+}
+
+export function createModuleWahMarkup(settings: Readonly<Record<string, unknown>>): string {
+  const value = readModuleWahSettings(settings.wah);
+  return createSimpleEffectMarkup('wah', [
+    control('rateHz', 'Rate', 0.05, 8, 0.01, value.rateHz, formatModuleEffectValue('wah', 'rateHz', value.rateHz)),
+    control('depth', 'Depth', 0, 100, 1, value.depth, `${Math.round(value.depth)}%`),
+    control('resonance', 'Reso', 0, 100, 1, value.resonance, `${Math.round(value.resonance)}%`),
+    control('envelope', 'Env', 0, 100, 1, value.envelope, `${Math.round(value.envelope)}%`),
+    control('mix', 'Mix', 0, 100, 1, value.mix, `${Math.round(value.mix)}%`),
+  ]);
+}
+
+export function createModulePhaserMarkup(settings: Readonly<Record<string, unknown>>): string {
+  const value = readModulePhaserSettings(settings.phaser);
+  return createSimpleEffectMarkup('phaser', [
+    control('rateHz', 'Rate', 0.05, 8, 0.01, value.rateHz, formatModuleEffectValue('phaser', 'rateHz', value.rateHz)),
+    control('depth', 'Depth', 0, 100, 1, value.depth, `${Math.round(value.depth)}%`),
+    control('feedback', 'Feedback', 0, 90, 1, value.feedback, `${Math.round(value.feedback)}%`),
+    control('mix', 'Mix', 0, 100, 1, value.mix, `${Math.round(value.mix)}%`),
+  ]);
+}
+
+export function createModuleAmpMarkup(settings: Readonly<Record<string, unknown>>): string {
+  const value = readModuleAmpSettings(settings.amp);
+  return createSimpleEffectMarkup('amp', [
+    control('drive', 'Drive', 0, 100, 1, value.drive, `${Math.round(value.drive)}%`),
+    control('tone', 'Tone', 0, 100, 1, value.tone, `${Math.round(value.tone)}%`),
+    control('levelDb', 'Level', -24, 12, 0.1, value.levelDb, formatModuleEffectValue('amp', 'levelDb', value.levelDb)),
+    control('mix', 'Mix', 0, 100, 1, value.mix, `${Math.round(value.mix)}%`),
+  ]);
+}
+
+function createSimpleEffectMarkup(kind: 'wah' | 'phaser' | 'amp', controls: readonly EffectControlDefinition[]): string {
+  return `
+    <section class="module-effect-editor module-${kind}-editor" data-module-effect-editor="${kind}">
+      <div class="module-effect-controls module-effect-controls--${kind}">
+        ${controls.map((item) => createEffectKnob(kind, item)).join('')}
       </div>
     </section>
   `;
@@ -545,6 +649,9 @@ export function readModuleEffectSettings(kind: ModuleEffectKind, value: unknown)
   if (kind === 'reverb') return readModuleReverbSettings(value);
   if (kind === 'rotary') return readModuleRotarySettings(value);
   if (kind === 'chorus') return readModuleChorusSettings(value);
+  if (kind === 'wah') return readModuleWahSettings(value);
+  if (kind === 'phaser') return readModulePhaserSettings(value);
+  if (kind === 'amp') return readModuleAmpSettings(value);
   if (kind === 'lofi') return readModuleLoFiSettings(value);
   if (kind === 'cutoffEnvelope') return readModuleCutoffEnvelopeSettings(value);
   return readModuleDelaySettings(value);
@@ -566,7 +673,8 @@ export function formatModuleEffectValue(kind: ModuleEffectKind, key: string, val
     if (value >= 1_000) return milliseconds(value);
     return `${key === 'releaseMs' ? Math.round(value) : formatNumber(value)} ms`;
   }
-  if (kind === 'chorus') return key === 'rateHz' ? `${value.toFixed(2)} Hz` : `${Math.round(value)}%`;
+  if (kind === 'chorus' || kind === 'wah' || kind === 'phaser') return key === 'rateHz' ? `${value.toFixed(2)} Hz` : `${Math.round(value)}%`;
+  if (kind === 'amp') return key === 'levelDb' ? formatSignedDb(Math.round(value * 10) / 10) : `${Math.round(value)}%`;
   if (kind === 'lofi') {
     if (key === 'rateHz') return `${value.toFixed(2)} Hz`;
     if (key === 'noiseDb') return `${value.toFixed(1)} dB`;

@@ -190,9 +190,21 @@ struct BronzeUserWorkspace: Codable, Equatable, Sendable {
     // Optional for old sessions; existing playlist files appear in All too.
     var libraryTracks: [BronzeUserTrack]?
     static let libraryPlaylistID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+    // Playlist fixa das gravações do Rec (Mac e iPad). Os arquivos dela não
+    // entram na biblioteca All nem nas outras playlists.
+    static let myRecordPlaylistID = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+    static let myRecordName = "My Record"
+    // Fontes do Rec (bits do motor): 1 Playlist, 2 Pads, 4 Efeitos, 8 Click,
+    // 16 Módulos. nil grava todas.
+    var recordSources: Int?
     var allLibraryTracks: [BronzeUserTrack] {
         var keys = Set<String>()
-        return ((libraryTracks ?? []) + playlists.flatMap(\.tracks)).filter { keys.insert($0.key).inserted }
+        return ((libraryTracks ?? []) + playlists.filter { $0.id != Self.myRecordPlaylistID }.flatMap(\.tracks))
+            .filter { keys.insert($0.key).inserted }
+    }
+    mutating func ensureMyRecord() {
+        guard !playlists.contains(where: { $0.id == Self.myRecordPlaylistID }) else { return }
+        playlists.insert(BronzeUserPlaylist(id: Self.myRecordPlaylistID, name: Self.myRecordName), at: 0)
     }
     func playlist(_ id: UUID?) -> BronzeUserPlaylist? {
         if id == Self.libraryPlaylistID {
@@ -233,6 +245,7 @@ struct BronzeUserWorkspace: Codable, Equatable, Sendable {
     }
 
     mutating func prepareForPlayer() {
+        if BronzeRecordingSupport.available { ensureMyRecord() }
         guard BronzePlayerLayout.mobile else { return }
         if fxBank >= BronzePlayerLayout.fxBankCount { fxBank = 0 }
         if selectedPlaylist == nil { selectedPlaylist = Self.libraryPlaylistID }
@@ -278,6 +291,8 @@ struct BronzeUserWorkspace: Codable, Equatable, Sendable {
             try BronzeSessionStore.validateSoundFontKey(key)
         }
         try midi?.validate()
+        guard recordSources.map({ (1...31).contains($0) }) ?? true,
+              playlists.first(where: { $0.id == Self.myRecordPlaylistID })?.isLoop != true else { throw BronzeSessionError.invalid }
         guard synthPresets.count == 16, activeSynthPreset.map({ (0..<16).contains($0) }) ?? true,
               fxBanks.count == 8, fxBanks[0].name == "Church", (0..<8).contains(fxBank),
               playlists.count <= 256, Set(playlists.map(\.id)).count == playlists.count,
@@ -497,15 +512,15 @@ struct BronzeMIDITarget: Identifiable, Equatable {
             for band in 0..<5 { for parameter in 0..<3 {
                 result.append(Self(id: "eq:\(module):\(band):\(parameter)", name: prefix + "EQ \(band + 1) · \(["Freq", "Gain", "Q"][parameter])", continuous: true))
             } }
-            for parameter in 0..<(mobile ? 1 : 2) {
-                result.append(Self(id: "reverb:\(module):\(parameter)", name: prefix + "Reverb · \(parameter == 0 ? "Mix" : "Decay")", continuous: true))
+            for parameter in 0..<2 {
+                result.append(Self(id: "reverb:\(module):\(parameter)", name: prefix + "Reverb · \(parameter == 0 ? "Mix" : "Time")", continuous: true))
             }
             result.append(Self(id: "reverb:\(module):2", name: prefix + "Reverb · Low Cut", continuous: true))
             result.append(Self(id: "reverb:\(module):3", name: prefix + "Reverb · Mod (Shimmer)", continuous: true))
             for parameter in 0..<3 {
                 result.append(Self(id: "delay:\(module):\(parameter)", name: prefix + "Delay · \(["Tempo", "Feedback", "Mix"][parameter])", continuous: true))
             }
-            for kind in BronzeProcessorKind.allCases where module != 6 || kind == .chorus {
+            for kind in BronzeProcessorKind.allCases where module != 6 || kind.allowedOnOrgan {
                 for (parameter, spec) in kind.parameters.enumerated() {
                     result.append(Self(id: "fx:\(module):\(kind.rawValue):\(parameter)", name: prefix + kind.rawValue + " · " + spec.name, continuous: true))
                 }
@@ -513,7 +528,7 @@ struct BronzeMIDITarget: Identifiable, Equatable {
             for parameter in BronzeToneParameter.allCases where BronzePlayerLayout.isSampleModule(module) || parameter == .gain {
                 result.append(Self(id: "tone:\(module):\(parameter.index)", name: prefix + "Filter · " + parameter.rawValue, continuous: true))
             }
-            for effect in ["eqOn", "reverbOn", "delayOn", "chorusOn", "pulseOn"] + (module == 6 ? [] : ["compressorOn", "vibesOn", "arpOn"]) {
+            for effect in ["eqOn", "reverbOn", "delayOn", "chorusOn", "wahOn", "phaserOn", "ampOn", "pulseOn"] + (module == 6 ? [] : ["compressorOn", "vibesOn", "arpOn"]) {
                 result.append(Self(id: "\(effect):\(module)", name: prefix + effect))
             }
         }
@@ -532,6 +547,14 @@ struct BronzeMIDITarget: Identifiable, Equatable {
         }
         return result
     }
+}
+
+enum BronzeRecordingSupport {
+    // Rec só no Mac, iPad e tablet; nunca no iPhone nem dentro do AU.
+    static let available = BronzePlayerLayout.tenModules && !BronzeHost.isAudioUnit
+    static let sources: [(bit: Int, name: String)] = [
+        (1, "Playlist"), (2, "Pads"), (4, "Efects"), (8, "Click"), (16, "Módulos"),
+    ]
 }
 
 struct BronzeUserMediaStore: Sendable {

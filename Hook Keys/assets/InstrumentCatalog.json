@@ -1,5 +1,5 @@
 {
-  "revision": 176,
+  "revision": 178,
   "defaultSettings": {
     "modules1To6": {}
   },
@@ -227,10 +227,10 @@
           "order": 1,
           "section": "Grand Pianos",
           "color": "#d80303",
-          "assetVersion": 2,
-          "byteSize": 301216978,
-          "sha256": "3401c0cb5579c0589d634d6b7a56c5bdbebbff017edf8f59059fb0632195dc5b",
-          "publishedAt": "2026-12-17T19:41:44.009Z",
+          "assetVersion": 3,
+          "byteSize": 425791622,
+          "sha256": "604d66856b76953bb2f13bef4d0b2313bb6964e231c20af966ac122f8456cd34",
+          "publishedAt": "2026-12-19T04:04:41.670Z",
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Grand%20Pianos/Astoria%20Grand%20Premium.sf2"
         },
         {
@@ -239,10 +239,10 @@
           "order": 2,
           "section": "Grand Pianos",
           "color": "#d80303",
-          "assetVersion": 2,
-          "byteSize": 289924836,
-          "sha256": "f06e5fd4527d9ccb9021897265b1637ebbbeadc7b953b981d387efa103f86cd4",
-          "publishedAt": "2026-12-17T19:44:06.485Z",
+          "assetVersion": 3,
+          "byteSize": 425791614,
+          "sha256": "15627858ee87dd5ad8f8d5fc146be93bddce7864a4b30a8ea7f1b4d3b9bcbd0c",
+          "publishedAt": "2026-12-19T04:05:56.884Z",
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Grand%20Pianos/Felt%20Grand%20Bz.sf2",
           "moduleSettings": {
             "modules1To6": {
@@ -287,21 +287,69 @@
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Grand%20Pianos/La%20Custom%20Cinematic.sf2"
         },
         {
-          "id": "sound-ed3a5fb4f5554d7c2b3d8ff3",
-          "name": "Felt Upright Premium",
+          "id": "sound-6c1960f5ebe53ac1b5edaba8",
+          "name": "La Custom Latin",
           "order": 5,
+          "section": "Grand Pianos",
+          "color": "#d80303",
+          "assetVersion": 1,
+          "byteSize": 433356208,
+          "sha256": "f7b18288844a25ddc30bb07bf57f3b7a7a347fe340d4373809614c1774622d1d",
+          "publishedAt": "2026-12-19T03:51:02.429Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Grand%20Pianos/La%20Custom%20Latin.sf2"
+        },
+        {
+          "id": "sound-ea07d8a033416a2f116f2369",
+          "name": "Dark Indie Upright",
+          "order": 6,
           "section": "Upright",
           "color": "#d60a3d",
-          "assetVersion": 2,
-          "byteSize": 288665918,
-          "sha256": "9ec2a642dc7ef86b34e81f49e2bb316775e16d5b02f0510a889de1a9374e9738",
-          "publishedAt": "2026-12-17T19:44:02.296Z",
+          "assetVersion": 1,
+          "byteSize": 431826616,
+          "sha256": "4272d2d3bfb0fdea94fd48b55d34ebea0066fe5d98b877684db8ddf2352b4cb2",
+          "publishedAt": "2026-12-19T03:52:55.194Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Upright/Dark%20Indie%20Upright.sf2"
+        },
+        {
+          "id": "sound-ed3a5fb4f5554d7c2b3d8ff3",
+          "name": "Felt Upright Premium",
+          "order": 7,
+          "section": "Upright",
+          "color": "#d60a3d",
+          "assetVersion": 3,
+          "byteSize": 425791622,
+          "sha256": "0ba1c87d5fd4429da55ff3f72d3feac24a0528b69910b4d2b43cfac8c5b3dba2",
+          "publishedAt": "2026-12-19T04:07:04.214Z",
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Upright/Felt%20Upright%20Premium.sf2"
+        },
+        {
+          "id": "sound-3c0a971a59af237d65e991b4",
+          "name": "Wing Upright",
+          "order": 8,
+          "section": "Upright",
+          "color": "#d60a3d",
+          "assetVersion": 1,
+          "byteSize": 430901226,
+          "sha256": "78662bbbf3810508874e4b1e5e1e0ea91953d7741211630b1ce3a0233bb30742",
+          "publishedAt": "2026-12-19T04:02:30.958Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Upright/Wing%20Upright.sf2"
+        },
+        {
+          "id": "sound-a58369a587a7609208585f20",
+          "name": "Eletric Grand",
+          "order": 9,
+          "section": "Eletric",
+          "color": "#b00c5c",
+          "assetVersion": 1,
+          "byteSize": 428215022,
+          "sha256": "c3c7f273f04ba32799e8b2cf26f8bb8d9f25b4e4769fdd6ef7af3642df893a72",
+          "publishedAt": "2026-12-19T04:04:11.366Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Eletric/Eletric%20Grand.sf2"
         },
         {
           "id": "sound-281fd828a9c5366621127d5c",
           "name": "Hollywood Rhodes",
-          "order": 6,
+          "order": 10,
           "section": "Eletric",
           "color": "#b00c5c",
           "assetVersion": 2,
@@ -313,7 +361,7 @@
         {
           "id": "sound-250c8b65a6f23f02ce7b99f8",
           "name": "JD 800 Crystal RD",
-          "order": 7,
+          "order": 11,
           "section": "Eletric",
           "color": "#b00c5c",
           "assetVersion": 2,
@@ -325,7 +373,7 @@
         {
           "id": "sound-c6881992348e3c8d8d3cec15",
           "name": "La Custom Rhodes",
-          "order": 8,
+          "order": 12,
           "section": "Eletric",
           "color": "#b00c5c",
           "assetVersion": 2,
@@ -335,9 +383,21 @@
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Eletric/La%20Custom%20Rhodes.sf2"
         },
         {
+          "id": "sound-5078b7665be41481faba7813",
+          "name": "MK-80 Rhodes",
+          "order": 13,
+          "section": "Eletric",
+          "color": "#b00c5c",
+          "assetVersion": 1,
+          "byteSize": 425945298,
+          "sha256": "d381dccbdeb1fe6f8406de1a153bf86cc7cd859b3a4b0d2def7c4998cf754f6e",
+          "publishedAt": "2026-12-19T03:57:01.616Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Eletric/MK-80%20Rhodes.sf2"
+        },
+        {
           "id": "sound-b90501f7511ca2a90955e8cb",
           "name": "MKS 20",
-          "order": 9,
+          "order": 14,
           "section": "Eletric",
           "color": "#b00c5c",
           "assetVersion": 2,
@@ -347,9 +407,33 @@
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Eletric/MKS%2020.sf2"
         },
         {
+          "id": "sound-1fb09a36c7643d38049b276b",
+          "name": "Pianet M",
+          "order": 15,
+          "section": "Eletric",
+          "color": "#b00c5c",
+          "assetVersion": 1,
+          "byteSize": 426887130,
+          "sha256": "44a65888f9efc7b9983ed10ebcc0df6f05edad6cba2be2009e81193ed5a395e9",
+          "publishedAt": "2026-12-19T04:01:59.437Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Eletric/Pianet%20M.sf2"
+        },
+        {
+          "id": "sound-9de6b9462dc8d04a7794df91",
+          "name": "Pianet T",
+          "order": 16,
+          "section": "Eletric",
+          "color": "#b00c5c",
+          "assetVersion": 1,
+          "byteSize": 425846590,
+          "sha256": "4f08e5c07e2a29392f0e4e486df10287d95e1900ee8d1c610b5ebd92d322eb4b",
+          "publishedAt": "2026-12-19T04:00:33.123Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Eletric/Pianet%20T.sf2"
+        },
+        {
           "id": "sound-0e3d0c061314ebfe05f5e910",
           "name": "Rhodes Amp",
-          "order": 10,
+          "order": 17,
           "section": "Eletric",
           "color": "#b00c5c",
           "assetVersion": 2,
@@ -361,7 +445,7 @@
         {
           "id": "sound-7d60ae336e9787bd4b67a00e",
           "name": "Rhodes Amp2",
-          "order": 11,
+          "order": 18,
           "section": "Eletric",
           "color": "#b00c5c",
           "assetVersion": 2,
@@ -373,7 +457,7 @@
         {
           "id": "sound-20cc0ec9727a0cef1de11f10",
           "name": "Rhodes Classic",
-          "order": 12,
+          "order": 19,
           "section": "Eletric",
           "color": "#b00c5c",
           "assetVersion": 2,
@@ -385,7 +469,7 @@
         {
           "id": "sound-d7b4d36f97bfc05e394724bc",
           "name": "Wurlitzer 140B",
-          "order": 13,
+          "order": 20,
           "section": "Eletric",
           "color": "#b00c5c",
           "assetVersion": 2,
@@ -397,7 +481,7 @@
         {
           "id": "sound-56b14fc2bd95efb290e71db8",
           "name": "Clavinet C",
-          "order": 14,
+          "order": 21,
           "section": "Keyboard",
           "color": "#a514c2",
           "assetVersion": 2,
@@ -407,15 +491,155 @@
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Keyboard/Clavinet%20C.sf2"
         },
         {
-          "id": "sound-07a910391cee432af0d53c95",
-          "name": "Felt Grand Bz",
-          "order": 15,
+          "id": "sound-e6be92ca391eef7cd7050971",
+          "name": "Harmochord",
+          "order": 22,
+          "section": "Keyboard",
+          "color": "#a514c2",
+          "assetVersion": 1,
+          "byteSize": 432824840,
+          "sha256": "0e89a4b26840eddceaf89d27f5240c97020b452d9354d5deb34de9c9a4a1592e",
+          "publishedAt": "2026-12-19T03:58:02.166Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Keyboard/Harmochord.sf2"
+        },
+        {
+          "id": "sound-eb5101f33ffd5390a06ea122",
+          "name": "Harpischord",
+          "order": 23,
+          "section": "Keyboard",
+          "color": "#a514c2",
+          "assetVersion": 1,
+          "byteSize": 425908052,
+          "sha256": "5991fe12605e74e6b5dddd6b01576f25835373a61aff26c60a0c6cae83c0d62c",
+          "publishedAt": "2026-12-19T04:05:37.608Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Keyboard/Harpischord.sf2"
+        },
+        {
+          "id": "sound-70d8f6e45ac47ab61f528b38",
+          "name": "Mini Piano",
+          "order": 24,
+          "section": "Keyboard",
+          "color": "#a514c2",
+          "assetVersion": 1,
+          "byteSize": 429174328,
+          "sha256": "8e26e86353245c85c1caefc930a27b772a738a8194c50bb122ef4e580faa69ef",
+          "publishedAt": "2026-12-19T03:55:01.727Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Keyboard/Mini%20Piano.sf2"
+        },
+        {
+          "id": "sound-32f4cfe54b27c6f4180d166b",
+          "name": "Vibanet",
+          "order": 25,
+          "section": "Keyboard",
+          "color": "#a514c2",
+          "assetVersion": 1,
+          "byteSize": 425898872,
+          "sha256": "f73a1f3ed4e3d2f3c5286b0b3f0b9de262cf4f1d82cc0f53d493c21655f82b43",
+          "publishedAt": "2026-12-19T04:03:50.819Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Keyboard/Vibanet.sf2"
+        },
+        {
+          "id": "sound-587ef24d61492285dff74431",
+          "name": "Basset Clean",
+          "order": 26,
+          "section": "Bass",
+          "color": "#5e60ce",
+          "assetVersion": 1,
+          "byteSize": 141559770,
+          "sha256": "a1d82d2d8b98ae9a3699ffb1ceb1430fe73ccf95a4222e93b2580f8e623fb20c",
+          "publishedAt": "2026-12-19T04:05:53.360Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Bass/Basset%20Clean.sf2"
+        },
+        {
+          "id": "sound-f5e139c344c92b7e6904782e",
+          "name": "Basset Drive",
+          "order": 27,
+          "section": "Bass",
+          "color": "#5e60ce",
+          "assetVersion": 1,
+          "byteSize": 141966730,
+          "sha256": "1eb4018931c000fbe4e87918b6f86ba4dcd03acfab7bbd30e34e1d2619350798",
+          "publishedAt": "2026-12-19T04:05:58.184Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Bass/Basset%20Drive.sf2"
+        },
+        {
+          "id": "sound-f2214d1155d89b012c6ed1e8",
+          "name": "Piano Bass Drive",
+          "order": 28,
+          "section": "Bass",
+          "color": "#5e60ce",
+          "assetVersion": 1,
+          "byteSize": 432988738,
+          "sha256": "5cbf84e6a4791af45af335dab37abdb8ac9adb8f1d4ecd681ee723821056fb47",
+          "publishedAt": "2026-12-19T04:00:26.005Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Bass/Piano%20Bass%20Drive.sf2"
+        },
+        {
+          "id": "sound-b123108658119c7f32e7d34b",
+          "name": "Christmas Blend",
+          "order": 29,
+          "section": "Mallet",
+          "color": "#7d2308",
+          "assetVersion": 1,
+          "byteSize": 429690056,
+          "sha256": "726eabb2f699692baf495ad82b89f65182e8e04e2a635b105e426a3228ca10d7",
+          "publishedAt": "2026-12-19T04:00:45.261Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Mallet/Christmas%20Blend.sf2"
+        },
+        {
+          "id": "sound-f360396e73ac8867590f3c27",
+          "name": "Dark Indie Upright",
+          "order": 30,
           "section": "Especiales",
           "color": "#d4af37",
-          "assetVersion": 2,
-          "byteSize": 1091449450,
-          "sha256": "a75f89be27ae5f62a77ccf923f1793b69067e80796993d37fd8cbc33f3a33e0a",
-          "publishedAt": "2026-12-17T19:40:11.208Z",
+          "assetVersion": 1,
+          "byteSize": 1499494944,
+          "sha256": "6297b0afe29b3a6df4e9d4bd08e5d4a0353c0f4e623ef4215f1d9e8654e61588",
+          "publishedAt": "2026-12-19T03:57:44.351Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Especiales/Dark%20Indie%20Upright.sf2",
+          "folder": {
+            "id": "especiales",
+            "name": "Especiales",
+            "color": "#d4af37"
+          },
+          "moduleSettings": {
+            "modules1To6": {
+              "filterVelocityEnabled": false
+            }
+          }
+        },
+        {
+          "id": "sound-225a5cf40fc7d9904bb7ab19",
+          "name": "Felt",
+          "order": 31,
+          "section": "Especiales",
+          "color": "#d4af37",
+          "assetVersion": 1,
+          "byteSize": 13240366,
+          "sha256": "00cc6f45b82306355ecf16702a4ddb15f2e185fe9713d38d7b4cecaca60fec06",
+          "publishedAt": "2026-12-19T04:52:26.000Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Especiales/Felt.sf2",
+          "folder": {
+            "id": "especiales",
+            "name": "Especiales",
+            "color": "#d4af37"
+          },
+          "moduleSettings": {
+            "modules1To6": {
+              "filterVelocityEnabled": false
+            }
+          }
+        },
+        {
+          "id": "sound-07a910391cee432af0d53c95",
+          "name": "Felt Grand Bz",
+          "order": 32,
+          "section": "Especiales",
+          "color": "#d4af37",
+          "assetVersion": 3,
+          "byteSize": 1490269614,
+          "sha256": "f8c499c82803a4da8948a724ab23633ddaccf2ed6b068041a5b0e3e05146dff7",
+          "publishedAt": "2026-12-19T04:02:56.282Z",
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Especiales/Felt%20Grand%20Bz.sf2",
           "moduleSettings": {
             "modules1To6": {
@@ -433,43 +657,100 @@
                 }
               }
             }
+          },
+          "folder": {
+            "id": "especiales",
+            "name": "Especiales",
+            "color": "#d4af37"
           }
-        },
-        {
-          "id": "sound-5a237b6109c4094b06a77c49",
-          "name": "La Custom C7 1975",
-          "order": 16,
-          "section": "Especiales",
-          "color": "#d4af37",
-          "assetVersion": 2,
-          "byteSize": 1390764354,
-          "sha256": "8700765ca3bf8b91fbdc38e71bf1e8e52f92a24c8288c5d6dfc88e40c11f2539",
-          "publishedAt": "2026-12-18T13:48:29.228Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Especiales/La%20Custom%20C7%201975.sf2"
         },
         {
           "id": "sound-d3254b3aeb645c0f82d61734",
           "name": "La Custom C7",
-          "order": 17,
+          "order": 33,
           "section": "Especiales",
           "color": "#d4af37",
           "assetVersion": 2,
           "byteSize": 1495766914,
           "sha256": "29c0fce19cd1dc63ffcb1b1766f6c1333422acc09a936f89dbe238f79e18730f",
           "publishedAt": "2026-12-18T13:49:24.522Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Especiales/La%20Custom%20C7.sf2"
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Especiales/La%20Custom%20C7.sf2",
+          "folder": {
+            "id": "especiales",
+            "name": "Especiales",
+            "color": "#d4af37"
+          },
+          "moduleSettings": {
+            "modules1To6": {
+              "filterVelocityEnabled": false
+            }
+          }
+        },
+        {
+          "id": "sound-5a237b6109c4094b06a77c49",
+          "name": "La Custom C7 1975",
+          "order": 34,
+          "section": "Especiales",
+          "color": "#d4af37",
+          "assetVersion": 2,
+          "byteSize": 1390764354,
+          "sha256": "8700765ca3bf8b91fbdc38e71bf1e8e52f92a24c8288c5d6dfc88e40c11f2539",
+          "publishedAt": "2026-12-18T13:48:29.228Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Especiales/La%20Custom%20C7%201975.sf2",
+          "folder": {
+            "id": "especiales",
+            "name": "Especiales",
+            "color": "#d4af37"
+          },
+          "moduleSettings": {
+            "modules1To6": {
+              "filterVelocityEnabled": false
+            }
+          }
         },
         {
           "id": "sound-0029dadc9f4f86b706944c61",
           "name": "La Custom Cinematic",
-          "order": 18,
+          "order": 35,
           "section": "Especiales",
           "color": "#d4af37",
           "assetVersion": 2,
           "byteSize": 1495684556,
           "sha256": "2f0193b78029e757b902b9183da28f5121f2e55895e29f367c72271aa2d64049",
           "publishedAt": "2026-12-18T13:51:59.507Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Especiales/La%20Custom%20Cinematic.sf2"
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Especiales/La%20Custom%20Cinematic.sf2",
+          "folder": {
+            "id": "especiales",
+            "name": "Especiales",
+            "color": "#d4af37"
+          },
+          "moduleSettings": {
+            "modules1To6": {
+              "filterVelocityEnabled": false
+            }
+          }
+        },
+        {
+          "id": "sound-4470621bb1e562932c71e161",
+          "name": "Wing Upright",
+          "order": 36,
+          "section": "Especiales",
+          "color": "#d4af37",
+          "assetVersion": 1,
+          "byteSize": 1496766998,
+          "sha256": "14210106ca792f0d8975d019d405f5998a03e37f0d714733fa222d32fda4fc5f",
+          "publishedAt": "2026-12-19T03:55:18.368Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Especiales/Wing%20Upright.sf2",
+          "folder": {
+            "id": "especiales",
+            "name": "Especiales",
+            "color": "#d4af37"
+          },
+          "moduleSettings": {
+            "modules1To6": {
+              "filterVelocityEnabled": false
+            }
+          }
         }
       ]
     },

@@ -1,12 +1,19 @@
+import { createModuleNoiseButtonsMarkup } from './ModuleNoiseAmp';
 import type { MidiInputDevice } from '../midi/MidiInputService';
 import {
   createModuleChorusMarkup,
+  createModuleWahMarkup,
+  createModulePhaserMarkup,
+  createModuleAmpMarkup,
   createModuleCompressorMarkup,
   createModuleDelayMarkup,
   createModuleLoFiMarkup,
   createModuleReverbMarkup,
   createModuleRotaryMarkup,
   readModuleChorusSettings,
+  readModuleWahSettings,
+  readModulePhaserSettings,
+  readModuleAmpSettings,
   readModuleCompressorSettings,
   readModuleCutoffEnvelopeSettings,
   readModuleDelaySettings,
@@ -339,7 +346,7 @@ const ENVELOPE_CONTROLS: readonly {
 // Páginas do Config. O topo (MIDI, saída, Polifonia, Modo) e o rodapé (Gain,
 // Velocity, Glide, Mod) ficam sempre na tela; só o miolo troca de página.
 export type ModuleSettingsPage =
-  'general' | 'envelope' | 'eq' | 'compressor' | 'chorus' | 'lofi' | 'reverb' | 'delay'
+  'general' | 'envelope' | 'eq' | 'compressor' | 'chorus' | 'wah' | 'phaser' | 'amp' | 'lofi' | 'reverb' | 'delay'
   | 'rotary' | 'arpeggiator' | 'trance-gate';
 
 const MODULE_SETTINGS_PAGE_LABELS: Readonly<Record<ModuleSettingsPage, string>> = {
@@ -348,6 +355,9 @@ const MODULE_SETTINGS_PAGE_LABELS: Readonly<Record<ModuleSettingsPage, string>> 
   eq: 'EQ',
   compressor: 'Compressor',
   chorus: 'Chorus',
+  wah: 'Wah',
+  phaser: 'Phaser',
+  amp: 'Amp',
   lofi: 'Vibes',
   reverb: 'Reverb',
   delay: 'Delay',
@@ -360,8 +370,8 @@ export function moduleSettingsPages(
   processorReplacement: ModuleProcessorReplacement,
 ): readonly ModuleSettingsPage[] {
   const pages: ModuleSettingsPage[] = processorReplacement === 'organ'
-    ? ['envelope', 'eq', 'chorus', 'reverb', 'delay']
-    : [processorReplacement === 'synth' ? 'general' : 'envelope', 'eq', 'compressor', 'chorus', 'lofi', 'reverb', 'delay'];
+    ? ['envelope', 'eq', 'chorus', 'wah', 'phaser', 'amp', 'reverb', 'delay']
+    : [processorReplacement === 'synth' ? 'general' : 'envelope', 'eq', 'compressor', 'chorus', 'wah', 'phaser', 'amp', 'lofi', 'reverb', 'delay'];
   // O processador próprio do módulo (se houver) vem depois do Delay.
   if (processorReplacement === 'rotary') pages.push('rotary');
   // O Bronze B3 não usa Arpeggiator; Pulse continua disponível.
@@ -382,6 +392,9 @@ export function moduleSettingsPagePower(
   if (page === 'eq') return settings.eqEnabled !== false;
   if (page === 'compressor') return readModuleCompressorSettings(settings.compressor).enabled;
   if (page === 'chorus') return readModuleChorusSettings(settings.chorus).enabled;
+  if (page === 'wah') return readModuleWahSettings(settings.wah).enabled;
+  if (page === 'phaser') return readModulePhaserSettings(settings.phaser).enabled;
+  if (page === 'amp') return readModuleAmpSettings(settings.amp).enabled;
   if (page === 'lofi') return readModuleLoFiSettings(settings.lofi).enabled;
   if (page === 'reverb') return readModuleReverbSettings(settings.reverb).enabled;
   if (page === 'delay') return readModuleDelaySettings(settings.delay).enabled;
@@ -406,6 +419,9 @@ export function createModuleSettingsPageMarkup(
   if (page === 'eq') return createModuleEqMarkup(settings);
   if (page === 'compressor') return createModuleCompressorMarkup(settings);
   if (page === 'chorus') return createModuleChorusMarkup(settings);
+  if (page === 'wah') return createModuleWahMarkup(settings);
+  if (page === 'phaser') return createModulePhaserMarkup(settings);
+  if (page === 'amp') return createModuleAmpMarkup(settings);
   if (page === 'lofi') return createModuleLoFiMarkup(settings);
   if (page === 'reverb') return createModuleReverbMarkup(settings);
   if (page === 'delay') return createModuleDelayMarkup(settings, bpm);
@@ -473,6 +489,8 @@ export function createModuleSettingsMarkup(
   processorReplacement: ModuleProcessorReplacement = 'compressor',
   activePage: ModuleSettingsPage = 'envelope',
   pitchControls = false,
+  // Pedal Noise e Release Noise (módulos 1 a 4): disponíveis só com pianos.
+  noise: { pedal: boolean; release: boolean } | null = null,
 ): string {
   const pages = moduleSettingsPages(processorReplacement);
   const page = pages.includes(activePage) ? activePage : pages[0] as ModuleSettingsPage;
@@ -536,12 +554,14 @@ export function createModuleSettingsMarkup(
               aria-selected="${item === page}">${MODULE_SETTINGS_PAGE_LABELS[item]}</button>
           `).join('')}
         </div>
+        <div class="module-settings-scrollbar" data-module-settings-scrollbar aria-hidden="true"><span></span></div>
       </div>
 
       <div class="module-settings-workspace" data-module-settings-workspace data-page="${page}">
         ${createModuleSettingsPageMarkup(page, settings, bpm, processorReplacement, pitchControls)}
       </div>
-      ${processorReplacement === 'organ' ? '' : `<div class="module-settings-bottom-row">
+      ${processorReplacement === 'organ' ? '' : `<div class="module-settings-bottom-row${noise ? ' has-noise' : ''}">
+        ${noise ? createModuleNoiseButtonsMarkup(settings, noise) : ''}
         ${createVelocityCardMarkup(settings)}
         ${processorReplacement === 'synth' ? '' : createGlideCardMarkup(settings, bpm)}
         ${createModuleModulationCardMarkup(settings, processorReplacement === 'synth' ? 'synth' : 'sf2')}

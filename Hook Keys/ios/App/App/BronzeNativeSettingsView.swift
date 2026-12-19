@@ -37,6 +37,8 @@ struct BronzeNativeSettingsView: View {
     @ObservedObject private var appearance = BronzeAppearance.shared
     @State private var showingBackgroundColor = false
     @State private var showingFaderColor = false
+    @State private var showingModuleColor = false
+    @State private var showingRecConfig = false
     @AppStorage("bronze.audioBuffer") private var buffer = 256
     @AppStorage("bronze.sampleRate") private var sampleRate = 48000
     private var session: AVAudioSession { .sharedInstance() }
@@ -58,6 +60,11 @@ struct BronzeNativeSettingsView: View {
                             HStack(spacing: 8) {
                                 navigationCard("Dispositivos MIDI", detail: "Teclados e controladores MIDI conectados", height: cardHeight) { page = 1 }
                                 navigationCard("Dispositivo de áudio", detail: "Placa de áudio, buffer e canais de saída", height: cardHeight) { page = 2 }
+                                if BronzeRecordingSupport.available {
+                                    navigationCard("Config Rec", detail: "O que entra na gravação do botão REC", height: cardHeight) { showingRecConfig = true }
+                                        .accessibilityIdentifier("bronze.settings.rec")
+                                        .fullScreenCover(isPresented: $showingRecConfig) { recConfig }
+                                }
                             }
                         }
                         HStack(spacing: 8) {
@@ -84,12 +91,22 @@ struct BronzeNativeSettingsView: View {
                             .sheet(isPresented: $showingLibraryUnlock) { BronzeLibraryUnlockView(account: account) }
                         }
                         HStack(spacing: 8) {
+                            // iPhone e celular: fundo fixo em preto, sem a opção Background.
+                            if BronzePlayerLayout.tenModules {
                             navigationCard("Background", detail: "Cor do fundo da interface", height: cardHeight) { showingBackgroundColor = true }
                                 .accessibilityIdentifier("bronze.settings.background")
                                 .fullScreenCover(isPresented: $showingBackgroundColor) {
                                     Group { BronzeColorChoiceDialog(title: "Background", detail: "Cor do fundo da interface, atrás dos módulos.",
                                         choices: BronzeAppearance.backgroundChoices, defaultHex: BronzeAppearance.defaultBackground,
                                         hex: $appearance.background) }.bronzePhoneMargins()
+                                }
+                            }
+                            navigationCard("Background Módulos", detail: "Cor do fundo dos módulos", height: cardHeight) { showingModuleColor = true }
+                                .accessibilityIdentifier("bronze.settings.modules")
+                                .fullScreenCover(isPresented: $showingModuleColor) {
+                                    Group { BronzeColorChoiceDialog(title: "Background Módulos", detail: "Cor do fundo dos cartões dos módulos.",
+                                        choices: BronzeAppearance.moduleChoices, defaultHex: BronzeAppearance.defaultModules,
+                                        hex: $appearance.modules) }.bronzePhoneMargins()
                                 }
                             navigationCard("Fader", detail: "Cor da alça dos faders de volume", height: cardHeight) { showingFaderColor = true }
                                 .accessibilityIdentifier("bronze.settings.fader")
@@ -191,6 +208,26 @@ struct BronzeNativeSettingsView: View {
         .onChange(of: seamless) { enabled in
             model.engine.setSeamlessPresetSwitching(enabled)
             model.preparePresetSounds()
+        }
+    }
+    private static let recDetails = [
+        1: "Música tocando na playlist", 2: "Pads de ambiente", 4: "Pads de efeito (FX)",
+        8: "Metrônomo", 16: "Teclados: módulos, Organ e Synth",
+    ]
+    private var recConfig: some View {
+        BronzeEditDialog(title: "Config Rec", height: 520) {
+            VStack(spacing: 6) {
+                ForEach(BronzeRecordingSupport.sources, id: \.bit) { source in
+                    settingToggle(source.name, detail: Self.recDetails[source.bit] ?? "",
+                        value: Binding(get: { model.recordSources & source.bit != 0 },
+                                       set: { model.setRecordSource(source.bit, enabled: $0) }), height: 56)
+                        .accessibilityIdentifier("bronze.settings.rec.\(source.bit)")
+                }
+                Text(model.recording ? "Pare a gravação para mudar." : "Gera um WAV estéreo (L/R) na playlist My Record. Deixe pelo menos uma fonte ligada.")
+                    .font(.bronzeUI(11)).foregroundStyle(.secondary).padding(.top, 4)
+            }.disabled(model.recording)
+        } actions: {
+            Button("Fechar") { showingRecConfig = false }.buttonStyle(BronzeDeckButtonStyle(palette: .grey))
         }
     }
     private func audioField<Content: View>(_ title: String, compact: Bool, @ViewBuilder content: () -> Content) -> some View {

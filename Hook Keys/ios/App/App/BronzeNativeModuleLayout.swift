@@ -537,7 +537,7 @@ struct BronzeConfigTabStyle: ButtonStyle {
             .frame(maxWidth: .infinity, maxHeight: .infinity).padding(.horizontal, 3)
             .background(LinearGradient(colors: selected ? [color.opacity(0.85), color] : [color.opacity(0.32), Color(bronzeHex: 0x0c090e)], startPoint: .top, endPoint: .bottom))
             .clipShape(BronzeTheme.buttonShape)
-            .overlay(BronzeTheme.buttonShape.stroke(selected ? .white : (palette == .bronze ? .clear : color.opacity(0.7)), lineWidth: selected ? 2 : 1))
+            .overlay(BronzeTheme.buttonShape.stroke(selected ? .white : color.opacity(0.7), lineWidth: selected ? 2 : 1))
             .brightness(configuration.isPressed ? 0.12 : 0)
     }
 }

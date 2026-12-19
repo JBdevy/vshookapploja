@@ -485,7 +485,10 @@ export class TrackTransportController {
       return;
     }
     this.state = 'stopped';
+    // Música terminou: a barra de progresso volta ao começo.
+    if (this.audio.src) this.audio.currentTime = 0;
     this.render();
+    this.renderTimeline();
   }
 
   private onAudioError(): void {

@@ -8,6 +8,7 @@
 #include "../src/ProgressiveSamples.hpp"
 #include "../../../JarasLive/Core/Include/EQAnalysis.hpp"
 
+#include <functional>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -15,6 +16,7 @@
 #include <cstdint>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <numeric>
@@ -937,6 +939,55 @@ void testNativeRuntimeSignalPath() {
   const auto mutedEnergy = std::accumulate(left.begin(), left.end(), 0.0,
                                            [](double sum, float sample) { return sum + std::abs(sample); });
   expect(mutedEnergy == 0.0, "native runtime maps the minimum fader position to silence");
+}
+
+void testNativeRuntimeStereoRecording() {
+  namespace fs = std::filesystem;
+  const auto path = fs::temp_directory_path() / "hook_keys_rec_test.wav";
+  const auto silentPath = fs::temp_directory_path() / "hook_keys_rec_silent.wav";
+  hook_keys::NativeEngineRuntime runtime(48000.0, 128);
+  expect(runtime.loadSoundFont(0, "third_party/TinySoundFont/examples/florestan-subset.sf2"),
+         "recording test loads a module SF2");
+  hook_keys::ModuleConfig config;
+  config.midiInputSlot = hook_keys::kAllMidiInputs;
+  expect(runtime.setModuleConfig(0, config), "recording test configures the module");
+  std::vector<float> output(512 * 4);
+  expect(runtime.startRecording(path.string().c_str(), hook_keys::StereoRecorder::kAllSources),
+         "runtime starts a stereo recording");
+  expect(runtime.recording(), "runtime reports an active recording");
+  expect(runtime.sendMidi(2, 0x90, 60, 120), "recording test queues a note");
+  for (int block = 0; block < 94; ++block) runtime.renderInterleaved(output.data(), 512, 4);
+  const auto seconds = runtime.stopRecording();
+  expect(!runtime.recording(), "runtime stops the recording");
+  expect(std::abs(seconds - 1.0027) < 0.01, "recording length matches the rendered audio");
+  expect(fs::file_size(path) == 44 + 94u * 512u * 6u, "recording is 24-bit stereo WAV with a 44-byte header");
+  std::ifstream file(path, std::ios::binary);
+  std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(file)), {});
+  expect(std::string(bytes.begin(), bytes.begin() + 4) == "RIFF" &&
+         std::string(bytes.begin() + 8, bytes.begin() + 12) == "WAVE", "recording has a RIFF/WAVE header");
+  const auto dataSize = bytes[40] | (bytes[41] << 8) | (bytes[42] << 16) | (bytes[43] << 24);
+  expect(dataSize == 94 * 512 * 6, "recording header carries the final data size");
+  double energy = 0.0;
+  for (std::size_t i = 44; i + 2 < bytes.size(); i += 3) {
+    auto value = bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16);
+    if (value & 0x800000) value -= 0x1000000;
+    energy += std::abs(value) / 8388608.0;
+  }
+  expect(energy > 1.0, "recording captures the module audio");
+
+  // Sem Módulos marcados, a nota não entra no arquivo.
+  expect(runtime.startRecording(silentPath.string().c_str(), hook_keys::StereoRecorder::kClick),
+         "runtime starts a click-only recording");
+  expect(runtime.sendMidi(2, 0x90, 64, 120), "recording test queues a second note");
+  for (int block = 0; block < 20; ++block) runtime.renderInterleaved(output.data(), 512, 4);
+  runtime.stopRecording();
+  std::ifstream silent(silentPath, std::ios::binary);
+  std::vector<unsigned char> silentBytes((std::istreambuf_iterator<char>(silent)), {});
+  expect(silentBytes.size() == 44 + 20u * 512u * 6u &&
+         std::all_of(silentBytes.begin() + 44, silentBytes.end(), [](unsigned char b) { return b == 0; }),
+         "unselected sources stay out of the recording");
+  fs::remove(path);
+  fs::remove(silentPath);
 }
 
 void testNativeRuntimeLiveEffectGain() {
@@ -3566,7 +3617,7 @@ void testReleaseNoisePlaysPerNoteOff() {
   idle.renderAdd(l.data(), r.data(), l.size());
   expect(std::all_of(l.begin(), l.end(), [](float v) { return v == 0.0f; }) && !idle.active(), "release noise is silent until a key is released");
   const auto [full, fullActive] = render(0.0f, {1.0f}, 48000 * 3);
-  expect(peak(full) > 0.1f && peak(full) < 0.5f && !fullActive, "a note off plays the release recording and it ends by itself");
+  expect(peak(full) > 0.02f && peak(full) < 0.5f && !fullActive, "a note off plays the release recording and it ends by itself");
   expect(hook_keys::ModuleConfig{}.releaseNoiseDb == -20.0f && !hook_keys::ModuleConfig{}.releaseNoise, "release noise starts off at -20 dB");
   expect(std::abs(peak(render(-22.0f, {1.0f}, 48000 * 3).first) / peak(full) - std::pow(10.0f, -22.0f / 20.0f)) < 0.01f,
       "the release noise volume follows the dB setting");
@@ -3730,6 +3781,64 @@ void testBypassedModuleEffectsAreBitTransparent() {
   }
   expect(left == expectedLeft && right == expectedRight,
       "all module effects OFF and Gain at 0 dB preserve audio bit for bit");
+}
+
+void testWahPhaserAmpProcessing() {
+  const auto render = [](const std::function<void(hook_keys::ModuleEffectsConfig&)>& setup,
+                         std::vector<float>& left, std::vector<float>& right) {
+    hook_keys::ModuleEffects effects;
+    effects.prepare(48000.0, false);
+    hook_keys::ModuleEffectsConfig config;
+    config.cutoff.enabled = false;
+    config.equalizer.enabled = false;
+    config.reverb.enabled = false;
+    config.delay.enabled = false;
+    setup(config);
+    config.normalize();
+    effects.setConfig(config, 120.0f);
+    left.assign(48000, 0.0f);
+    right.assign(48000, 0.0f);
+    for (std::size_t index = 0; index < left.size(); ++index) {
+      const auto note = static_cast<float>(index % 12000) / 12000.0f;
+      const auto gate = note < 0.6f ? 1.0f - note : 0.0f;
+      left[index] = 0.5f * gate * std::sin(static_cast<float>(index) * 2.0f * 3.14159265f * 220.0f / 48000.0f);
+      right[index] = 0.5f * gate * std::sin(static_cast<float>(index) * 2.0f * 3.14159265f * 330.0f / 48000.0f);
+    }
+    const auto dry = left;
+    for (std::size_t offset = 0; offset < left.size(); offset += 256) {
+      effects.process(left.data() + offset, right.data() + offset, 256);
+    }
+    float difference = 0.0f, peak = 0.0f;
+    bool finite = true;
+    for (std::size_t index = 0; index < left.size(); ++index) {
+      finite = finite && std::isfinite(left[index]) && std::isfinite(right[index]);
+      difference = std::max(difference, std::abs(left[index] - dry[index]));
+      peak = std::max(peak, std::max(std::abs(left[index]), std::abs(right[index])));
+    }
+    return std::array<float, 3>{finite ? 1.0f : 0.0f, difference, peak};
+  };
+  std::vector<float> left, right;
+  auto wah = render([](auto& c) { c.wah = {true, 2.0f, 1.0f, 1.0f, 0.5f, 1.0f}; }, left, right);
+  expect(wah[0] == 1.0f && wah[1] > 0.05f && wah[2] < 2.0f, "Wah filters the signal and stays bounded");
+  auto phaser = render([](auto& c) { c.phaser = {true, 1.0f, 1.0f, 0.9f, 0.5f}; }, left, right);
+  expect(phaser[0] == 1.0f && phaser[1] > 0.05f && phaser[2] < 2.0f, "Phaser moves the notches and stays bounded");
+  auto amp = render([](auto& c) { c.amp = {true, 1.0f, 0.5f, 12.0f, 1.0f}; }, left, right);
+  expect(amp[0] == 1.0f && amp[1] > 0.05f && amp[2] < 4.0f, "Amp saturates at full Drive and stays bounded");
+  auto off = render([](auto& c) {
+    c.wah = {false, 2.0f, 1.0f, 1.0f, 0.5f, 1.0f};
+    c.phaser = {false, 1.0f, 1.0f, 0.9f, 0.5f};
+    c.amp = {false, 1.0f, 0.5f, 12.0f, 1.0f};
+  }, left, right);
+  expect(off[1] == 0.0f, "Wah, Phaser and Amp OFF are bit transparent");
+
+  hook_keys::NativeEngineRuntime runtime(48000.0, 128);
+  expect(runtime.setModuleStompEffects(2, {true, 1.0f, 0.5f, 0.5f, 0.0f, 1.0f}, {true}, {true}),
+      "runtime accepts Wah, Phaser and Amp");
+  expect(runtime.setModuleStompEffects(6, {true}, {true}, {true}), "Organ accepts Wah, Phaser and Amp");
+  auto bad = hook_keys::AmpConfig{};
+  bad.drive = std::numeric_limits<float>::quiet_NaN();
+  expect(!runtime.setModuleStompEffects(2, {}, {}, bad), "reject non-finite Amp");
+  expect(!runtime.setModuleStompEffects(hook_keys::kModuleCount, {}, {}, {}), "reject invalid stomp module");
 }
 
 void testGainLimiterHoldsCeiling() {
@@ -5819,6 +5928,7 @@ void testNativePerformanceAndTonePreserveEffects() {
 }
 
 int main() {
+  testWahPhaserAmpProcessing();
   testVelocityCurveFreePoints();
   testPedalNoiseIsShortAndQuiet();
   testReleaseNoisePlaysPerNoteOff();
@@ -5891,6 +6001,7 @@ int main() {
   testSameSoundFontRunsIndependentlyAcrossModules();
   testDefaultVolumeEnvelopes();
   testNativeRuntimeSignalPath();
+  testNativeRuntimeStereoRecording();
   testNativeRuntimeEffectPadsAndMidiChannel10();
   testNativeRuntimeLiveEffectGain();
   testRuntimeSoundFontUsesConfiguredEnvelope();

@@ -57,6 +57,9 @@ public:
   void renderInterleaved(float* output, std::size_t frames, std::size_t channels,
                          EqSpectrum* spectrum = nullptr,
                          float* organOutput = nullptr, float* organLastFrame = nullptr) noexcept;
+  // Audio thread. Quando não é nulo, o próximo renderInterleaved soma aqui
+  // (L/R intercalado, antes da rota de saída) o som de cada módulo, para a gravação.
+  void setRecordTap(float* stereo) noexcept { recordTap_ = stereo; }
 
   [[nodiscard]] std::uint64_t droppedCommandCount() const noexcept;
   // Audio thread only; includes long attacks, sustain and release voices.
@@ -93,6 +96,7 @@ private:
       std::uint8_t sourceNote, std::int8_t octaveShift, std::int8_t globalTransposeSemitones) noexcept;
 
   SynthModules modules_{};
+  float* recordTap_ = nullptr;
   EngineSettings settings_{};
   std::array<ModuleConfig, kModuleCount> configs_{};
   std::array<ModuleEffects, kModuleCount> effects_{};

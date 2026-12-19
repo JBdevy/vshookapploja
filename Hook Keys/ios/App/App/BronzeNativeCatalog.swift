@@ -15,9 +15,13 @@ struct BronzeCatalogSound: Identifiable, Sendable {
     var color: UInt32 = 0x35d273
     // Faixa dentro da categoria (pasta do R2); a cor é a da faixa.
     var section: String?
+    // Pasta própria na biblioteca (ex.: Especiales, depois da Lite), sem faixa.
+    var folder: BronzeCatalogGroup?
     var isDrum = false
     var applyModuleDefaults = false
     var defaultsData: Data?
+    // O timbre tem ajustes próprios no catálogo (ex.: Felt Grand Bz com o cutoff do velocity desligado).
+    var hasOwnDefaults = false
 }
 
 struct BronzeCatalogCategory: Identifiable, Sendable {
@@ -53,13 +57,15 @@ struct BronzeLibraryFolder: Identifiable, Sendable {
     }
     let id: String
     let name: String
-    let color: UInt32
+    var color: UInt32
     var notice: String?
     var categoryIDs: [String] = []
     var sections: [Section] = []
 
     static func folders(_ categories: [BronzeCatalogCategory]) -> [BronzeLibraryFolder] {
         var result: [BronzeLibraryFolder] = []
+        // Pastas próprias de alguns timbres (Especiales) entram depois das outras.
+        var extra: [BronzeLibraryFolder] = []
         for category in categories {
             let id = category.group?.id ?? category.id
             let index: Int
@@ -73,13 +79,42 @@ struct BronzeLibraryFolder: Identifiable, Sendable {
             let groupName = category.group == nil ? nil : category.name
             var sections: [Section] = []
             for sound in category.sounds {
+                if let folder = sound.folder {
+                    let at: Int
+                    if let found = extra.firstIndex(where: { $0.id == folder.id }) { at = found }
+                    else {
+                        at = extra.count
+                        extra.append(BronzeLibraryFolder(id: folder.id, name: folder.name, color: folder.color,
+                            sections: [Section(id: "\(folder.id)/", name: nil, color: folder.color, sounds: [])]))
+                    }
+                    if !extra[at].categoryIDs.contains(category.id) { extra[at].categoryIDs.append(category.id) }
+                    extra[at].sections[0].sounds.append(sound)
+                    continue
+                }
                 let name = sound.section ?? groupName
                 if let found = sections.firstIndex(where: { $0.name == name }) { sections[found].sounds.append(sound) }
                 else { sections.append(Section(id: "\(category.id)/\(name ?? "")", name: name, color: sound.color, sounds: [sound])) }
             }
             result[index].sections += sections
         }
-        return result
+        // Ordem das pastas: Pro, Premium, Lite e Especiales. Especiales em bronze, as outras em cinza escuro.
+        let order = ["pro", "category-20", "category-19", "especiales"]
+        let all = result + extra.filter { !$0.sections[0].sounds.isEmpty }
+        return all.enumerated().sorted { left, right in
+            let a = order.firstIndex(of: left.element.id) ?? order.count, b = order.firstIndex(of: right.element.id) ?? order.count
+            return a == b ? left.offset < right.offset : a < b
+        }.map { entry in
+            var folder = entry.element
+            folder.color = folder.id == "especiales" ? 0xcd7f32 : 0x484848
+            return folder
+        }
+    }
+
+    // Selo dos favoritos: de qual pasta o timbre é (Especiales, Premium, Pro ou Lite).
+    static func folderName(of sound: BronzeCatalogSound, in categories: [BronzeCatalogCategory]) -> String? {
+        if let folder = sound.folder { return folder.name }
+        guard let category = categories.first(where: { $0.id == sound.categoryID }) else { return nil }
+        return category.group?.name ?? category.name
     }
 
     struct FavoriteSection<Item>: Identifiable {
@@ -171,6 +206,11 @@ enum BronzeNativeCatalog {
                     value.section = try text(raw, limit: 80)
                     value.color = color(sound["color"], fallback: categoryColor)
                 }
+                if let raw = sound["folder"], !(raw is NSNull) {
+                    guard let folder = raw as? [String: Any] else { throw Invalid.payload }
+                    value.folder = BronzeCatalogGroup(id: try text(folder["id"], limit: 120), name: try text(folder["name"], limit: 80),
+                        color: color(folder["color"], fallback: categoryColor))
+                }
                 value.isDrum = id.lowercased() == "drum" || ["drum", "bateria"].contains(name.lowercased())
                 value.applyModuleDefaults = category["applyModuleDefaults"] as? Bool == true
                 value.legacyObjectKey = sound["legacyObjectKey"] as? String
@@ -184,6 +224,8 @@ enum BronzeNativeCatalog {
                 let categoryDefaults = (category["defaultSettings"] as? [String: Any])?["modules1To6"] as? [String: Any] ?? [:]
                 let soundDefaults = (sound["moduleSettings"] as? [String: Any])?["modules1To6"] as? [String: Any] ?? [:]
                 value.defaultsData = try JSONSerialization.data(withJSONObject: merge(merge(global, categoryDefaults), soundDefaults))
+                // drumZeroReleaseNotes é do kit (o motor consulta direto), não um ajuste do módulo.
+                value.hasOwnDefaults = soundDefaults.keys.contains { $0 != "drumZeroReleaseNotes" }
                 sounds.append((try positiveInteger(sound["order"], fallback: soundIndex + 1), soundIndex, value))
             }
             sounds.sort { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 < $1.0 }
@@ -254,7 +296,10 @@ extension BronzeModuleSnapshot {
     func selectingLibrarySound(key: String, sound: BronzeCatalogSound?, previousSound: BronzeCatalogSound?,
                                moduleIndex: Int, userDefaults: BronzeModuleSettings? = nil) -> Self {
         var result = self
-        if soundFontKey == nil || previousSound?.categoryID != sound?.categoryID {
+        // Na mesma categoria o módulo mantém os ajustes, a não ser que um dos timbres
+        // tenha ajustes próprios: aí volta ao padrão do timbre novo.
+        let ownDefaults = previousSound?.id != sound?.id && (sound?.hasOwnDefaults == true || previousSound?.hasOwnDefaults == true)
+        if soundFontKey == nil || previousSound?.categoryID != sound?.categoryID || ownDefaults {
             let defaults = (sound == nil ? userDefaults : sound?.moduleDefaults(moduleIndex: moduleIndex)) ?? .factory(moduleIndex)
             result = defaults.applying(to: self)
         }
@@ -407,14 +452,15 @@ extension BronzeModuleSettings {
             settings.reverb.mixes[index] = number(savedSpaces[space] ?? [:], "mix", number(reverb, "mix", 50, 0...100), 0...100) / 100
         }
         var effects = settings.soundEffects ?? BronzeSoundEffects()
-        for (kind, key, names) in [(BronzeProcessorKind.compressor, "compressor", ["thresholdDb", "ratio", "attackMs", "releaseMs", "gainDb", "mix"]), (.chorus, "chorus", ["rateHz", "depth", "mix"]), (.vibes, "lofi", ["rateHz", "amountSemitones", "noiseDb"])] {
-            guard let raw = values[key] as? [String: Any] else { continue }
+        for kind in BronzeProcessorKind.allCases {
+            let names = kind.webParameters
+            guard let raw = values[kind.webKey] as? [String: Any] else { continue }
             var processor = effects[kind]
             processor.enabled = raw["enabled"] as? Bool ?? processor.enabled
             processor.vinylEnabled = raw["vinylEnabled"] as? Bool ?? processor.vinylEnabled
             for (index, name) in names.enumerated() {
                 let parameter = kind.parameters[index]
-                let multiplier = (name == "mix" || name == "depth") ? 100.0 : 1.0
+                let multiplier = parameter.unit == .percent ? 100.0 : 1.0
                 processor.values[index] = number(raw, name, processor.values[index] * multiplier, (parameter.minimum * multiplier)...(parameter.maximum * multiplier)) / multiplier
             }
             effects[kind] = processor

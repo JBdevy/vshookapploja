@@ -4,6 +4,7 @@
 #include "hook_keys/HookKeysEngine.hpp"
 #include "hook_keys/EqSpectrum.hpp"
 #include "hook_keys/OrganModule.hpp"
+#include "hook_keys/StereoRecorder.hpp"
 #include "hook_keys/TinySoundFontModule.hpp"
 #include "hook_keys/TrackPlayer.hpp"
 
@@ -72,12 +73,17 @@ public:
   [[nodiscard]] bool setModulePitch(std::size_t moduleIndex, float tuningSemitones, int transposeSemitones, float lowCutHz) noexcept;
   /// Pedal Noise e Release Noise sem mexer no resto do módulo (tela do Android).
   [[nodiscard]] bool setModuleNoise(std::size_t moduleIndex, bool pedalNoise, float pedalNoiseDb, bool releaseNoise, float releaseNoiseDb) noexcept;
+  // Amp: % do amplificador que segue o velocity (0..1) e a curva dele (5 alturas na grade).
+  [[nodiscard]] bool setModuleAmp(std::size_t moduleIndex, float velocityAmpDepth, const std::array<std::uint8_t, 5>& curve) noexcept;
   [[nodiscard]] bool setModuleReverb(std::size_t moduleIndex, bool enabled,
       std::uint8_t impulse, float mix, float tail = 1.0f, float lowCutHz = -1.0f,
       float mod = -1.0f) noexcept;
   [[nodiscard]] bool setModuleDelay(std::size_t moduleIndex, DelayConfig delay) noexcept;
   [[nodiscard]] bool setModuleSoundEffects(std::size_t moduleIndex, CompressorConfig compressor,
       ChorusConfig chorus, LoFiConfig vibes) noexcept;
+  /// Wah, Phaser e Amp do módulo (todos os módulos, inclusive o Organ).
+  [[nodiscard]] bool setModuleStompEffects(std::size_t moduleIndex, WahConfig wah,
+      PhaserConfig phaser, AmpConfig amp) noexcept;
   [[nodiscard]] bool setOrganRotaryParameters(std::uint8_t speed, float slowHz, float fastHz, float rampSeconds, float depth) noexcept;
   [[nodiscard]] bool setOrganRotaryFast(bool fast) noexcept;
   [[nodiscard]] bool setOrganCabinetEnabled(bool enabled) noexcept;
@@ -178,6 +184,14 @@ public:
     std::uint32_t overruns = 0; // blocos que estouraram o prazo desde a ultima leitura
   };
   [[nodiscard]] AudioLoad consumeAudioLoad() noexcept;
+
+  // Gravação (Rec): WAV L/R de 24 bits na taxa do motor. sources usa os bits
+  // de StereoRecorder::Source. Thread de controle; o áudio nunca bloqueia.
+  [[nodiscard]] bool startRecording(const char* utf8Path, std::uint32_t sources) noexcept;
+  // Devolve a duração em segundos (negativa se o disco falhou).
+  double stopRecording() noexcept;
+  [[nodiscard]] bool recording() const noexcept { return recorder_.active(); }
+  [[nodiscard]] double recordingSeconds() const noexcept { return recorder_.recordedSeconds(); }
 
 private:
   struct PresetLayer;
@@ -347,9 +361,18 @@ private:
   std::array<std::atomic<float>, 2> padPeaks_{};
   [[nodiscard]] bool beginMetronomeBlock() noexcept;
   void addMetronome(float* left, float* right, std::size_t frames) noexcept;
-  void addMetronomeInterleaved(float* output, std::size_t frames, std::size_t channels) noexcept;
-  void addPadsInterleaved(float* output, std::size_t frames, std::size_t channels) noexcept;
-  void addEffectsInterleaved(float* output, std::size_t frames, std::size_t channels) noexcept;
+  void addMetronomeInterleaved(float* output, std::size_t frames, std::size_t channels,
+                               float* record = nullptr) noexcept;
+  void addPadsInterleaved(float* output, std::size_t frames, std::size_t channels,
+                          float* record = nullptr) noexcept;
+  void addEffectsInterleaved(float* output, std::size_t frames, std::size_t channels,
+                             float* record = nullptr) noexcept;
+  // Gravação: buffers da thread de áudio, alocados no construtor.
+  static constexpr std::size_t kRecordBlockFrames = 8192;
+  StereoRecorder recorder_;
+  std::vector<float> recordMix_ = std::vector<float>(kRecordBlockFrames * 2, 0.0f);
+  std::vector<float> recordModules_ = std::vector<float>(kRecordBlockFrames * 2, 0.0f);
+  float recordLimiterGain_ = 1.0f;
   [[nodiscard]] std::array<float, 2> renderMetronomeSample() noexcept;
   [[nodiscard]] float nextOutputGain() noexcept;
   [[nodiscard]] float nextPadGain() noexcept;

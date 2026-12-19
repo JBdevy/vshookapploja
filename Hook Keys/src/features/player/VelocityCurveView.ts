@@ -113,7 +113,7 @@ export function readVelocityLimit(value: unknown): number {
 export function createVelocityCurveMarkup(
   settings: Readonly<Record<string, unknown>>,
   // side: coluna à direita da curva no lugar do limitador (o Cutoff do filtro).
-  options: { ceiling?: number; side?: string; variant?: 'filter'; dimmed?: boolean } = {},
+  options: { ceiling?: number; side?: string; variant?: 'filter' | 'amp'; dimmed?: boolean } = {},
 ): string {
   const velocity = readVelocityCurveSettings(settings.velocityCurve);
   const ceiling = options.ceiling === undefined ? null : readVelocityLimit(options.ceiling);
@@ -135,7 +135,7 @@ export function createVelocityCurveMarkup(
       </div>
   `;
   return `
-    <section class="velocity-curve-editor${options.variant === 'filter' ? ' velocity-curve-editor--filter' : ''}${options.dimmed ? ' is-off' : ''}" data-velocity-mode="${velocity.mode}">
+    <section class="velocity-curve-editor${options.variant ? ` velocity-curve-editor--${options.variant}` : ''}${options.dimmed ? ' is-off' : ''}" data-velocity-mode="${velocity.mode}">
       <div class="velocity-curve-modes" role="radiogroup" aria-label="Curva de velocity">
         ${(Object.keys(MODE_LABELS) as VelocityCurveMode[]).map((mode) => `
           <button

@@ -278,6 +278,7 @@ std::unique_ptr<NativeEngineRuntime::PresetLayer> NativeEngineRuntime::createPre
 }
 
 NativeEngineRuntime::~NativeEngineRuntime() {
+  recorder_.stop();
   sampleLoader_.reset();
   layers_.clear(); // caller has already stopped the audio callback
 }
@@ -553,6 +554,10 @@ bool NativeEngineRuntime::setModuleConfig(std::size_t moduleIndex, ModuleConfig 
   config.pedalNoiseDb = controlLayer_->configs[moduleIndex].pedalNoiseDb;
   config.releaseNoise = controlLayer_->configs[moduleIndex].releaseNoise;
   config.releaseNoiseDb = controlLayer_->configs[moduleIndex].releaseNoiseDb;
+  // O Amp (% e curva do amplificador) também chega pela performance ou por setModuleAmp.
+  config.velocityAmpDepth = controlLayer_->configs[moduleIndex].velocityAmpDepth;
+  config.ampVelocityCurve = controlLayer_->configs[moduleIndex].ampVelocityCurve;
+  config.ampVelocityInputs = controlLayer_->configs[moduleIndex].ampVelocityInputs;
   config.velocityIgnoreAbove = controlLayer_->configs[moduleIndex].velocityIgnoreAbove;
   config.velocityCeiling = controlLayer_->configs[moduleIndex].velocityCeiling;
   // Tuner e Trs chegam por setModulePitch.
@@ -610,6 +615,10 @@ bool NativeEngineRuntime::setModuleEffects(
   effects.gainLimiterEnabled = controlLayer_->configs[moduleIndex].effects.gainLimiterEnabled;
   // O Low Cut do módulo chega por setModulePitch.
   effects.lowCutHz = controlLayer_->configs[moduleIndex].effects.lowCutHz;
+  // Wah, Phaser e Amp chegam por setModuleStompEffects.
+  effects.wah = controlLayer_->configs[moduleIndex].effects.wah;
+  effects.phaser = controlLayer_->configs[moduleIndex].effects.phaser;
+  effects.amp = controlLayer_->configs[moduleIndex].effects.amp;
   controlLayer_->configs[moduleIndex].effects = effects;
   return controlLayer_->engine->setModuleConfig(moduleIndex, controlLayer_->configs[moduleIndex]);
 }
@@ -688,6 +697,22 @@ bool NativeEngineRuntime::setModuleGainLimiter(std::size_t moduleIndex, bool ena
   auto next = controlLayer_->configs[moduleIndex];
   if (next.effects.gainLimiterEnabled == enabled) return true;
   next.effects.gainLimiterEnabled = enabled;
+  if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, next)) return false;
+  controlLayer_->configs[moduleIndex] = next;
+  return true;
+}
+
+bool NativeEngineRuntime::setModuleAmp(std::size_t moduleIndex, float velocityAmpDepth,
+    const std::array<std::uint8_t, 5>& curve) noexcept {
+  if (moduleIndex >= kModuleCount || !std::isfinite(velocityAmpDepth)) return false;
+  std::scoped_lock lock(configMutex_);
+  auto next = controlLayer_->configs[moduleIndex];
+  next.velocityAmpDepth = std::clamp(velocityAmpDepth, 0.0f, 1.0f);
+  for (std::size_t index = 0; index < curve.size(); ++index) {
+    next.ampVelocityCurve[index] = std::min<std::uint8_t>(127, curve[index]);
+  }
+  next.ampVelocityInputs = {0, 32, 64, 96, 127};
+  next.normalize();
   if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, next)) return false;
   controlLayer_->configs[moduleIndex] = next;
   return true;
@@ -805,6 +830,28 @@ bool NativeEngineRuntime::setModuleSoundEffects(std::size_t moduleIndex,
   next.effects.loFi = vibes;
   // These processors are prepared at engine creation. No IR rebuilding,
   // delay allocation, or overwrite of Rotary/EQ/Pulse while dragging a knob.
+  if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, next)) return false;
+  controlLayer_->configs[moduleIndex] = next;
+  return true;
+}
+
+bool NativeEngineRuntime::setModuleStompEffects(std::size_t moduleIndex,
+    WahConfig wah, PhaserConfig phaser, AmpConfig amp) noexcept {
+  if (moduleIndex >= kModuleCount) return false;
+  for (float value : {wah.rateHz, wah.depth, wah.resonance, wah.envelope, wah.mix,
+      phaser.rateHz, phaser.depth, phaser.feedback, phaser.mix,
+      amp.drive, amp.tone, amp.levelDb, amp.mix}) {
+    if (!std::isfinite(value)) return false;
+  }
+  wah.normalize();
+  phaser.normalize();
+  amp.normalize();
+  std::scoped_lock lock(configMutex_);
+  auto next = controlLayer_->configs[moduleIndex];
+  next.effects.wah = wah;
+  next.effects.phaser = phaser;
+  next.effects.amp = amp;
+  // Prepared at engine creation, like Chorus: nothing to allocate here.
   if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, next)) return false;
   controlLayer_->configs[moduleIndex] = next;
   return true;
@@ -1193,12 +1240,21 @@ void NativeEngineRuntime::renderInterleaved(float* output, std::size_t frames, s
     organHandoffRemaining_ = 0;
   }
   organWasSuspended_ = organSuspended;
+  // Rec: cada fonte escolhida soma aqui o seu L/R antes da rota de saída.
+  const auto recordSources = frames <= kRecordBlockFrames ? recorder_.activeSources() : 0u;
+  float* recordModules = (recordSources & StereoRecorder::kModules) ? recordModules_.data() : nullptr;
+  if (recordSources != 0) {
+    std::fill_n(recordMix_.data(), frames * 2, 0.0f);
+    if (recordModules) std::fill_n(recordModules, frames * 2, 0.0f);
+  }
   for (std::size_t rendered = 0; rendered < frames;) {
     const auto count = std::min(maximumBlockFrames_, frames - rendered);
     auto* destination = output + rendered * channels;
     const bool organHandoff = organHandoffPending_ || organHandoffRemaining_ != 0;
+    renderLayer_->engine->setRecordTap(recordModules ? recordModules + rendered * 2 : nullptr);
     renderLayer_->engine->renderInterleaved(destination, count, channels, &eqSpectrum_,
         organHandoff ? layerScratch_.data() : nullptr, organHandoff ? nullptr : organLastFrame_.data());
+    renderLayer_->engine->setRecordTap(nullptr);
     if (organHandoff) {
       const auto duration = static_cast<std::size_t>(sampleRate_ * 0.006);
       if (organHandoffPending_) {
@@ -1222,7 +1278,9 @@ void NativeEngineRuntime::renderInterleaved(float* output, std::size_t frames, s
     }
     for (std::size_t index = 0; index < tailLayerCount_;) {
       auto* tail = tailLayers_[index];
+      tail->engine->setRecordTap(recordModules ? recordModules + rendered * 2 : nullptr);
       tail->engine->renderInterleaved(layerScratch_.data(), count, channels);
+      tail->engine->setRecordTap(nullptr);
       float peak = 0.0f;
       for (std::size_t sample = 0; sample < count * channels; ++sample) {
         destination[sample] += layerScratch_[sample];
@@ -1247,6 +1305,10 @@ void NativeEngineRuntime::renderInterleaved(float* output, std::size_t frames, s
     for (std::size_t channel = 0; channel < channels; ++channel) {
       output[frame * channels + channel] *= gain;
     }
+    if (recordModules) {
+      recordMix_[frame * 2] += recordModules[frame * 2] * gain;
+      recordMix_[frame * 2 + 1] += recordModules[frame * 2 + 1] * gain;
+    }
     applyMasterLimiter(output + frame * channels, channels);
     for (std::size_t channel = 0; channel < channels; ++channel) {
       const auto side = channel & 1u;
@@ -1260,16 +1322,35 @@ void NativeEngineRuntime::renderInterleaved(float* output, std::size_t frames, s
         previous, masterBlockPeaks[channel], std::memory_order_release, std::memory_order_relaxed)) {}
   }
   // Pads, FX, Click e Playlist têm volumes/rotas próprios; não passam por Módulos.
-  addPadsInterleaved(output, frames, channels);
-  addEffectsInterleaved(output, frames, channels);
+  float* recordMix = recordSources != 0 ? recordMix_.data() : nullptr;
+  addPadsInterleaved(output, frames, channels, (recordSources & StereoRecorder::kPads) ? recordMix : nullptr);
+  addEffectsInterleaved(output, frames, channels, (recordSources & StereoRecorder::kEffects) ? recordMix : nullptr);
   // O Play do loop e o primeiro tempo do Click são consumidos pelo mesmo
   // callback de áudio. Assim não existe diferença variável entre duas calls
   // vindas do JavaScript/Capacitor.
   if (tracks_->consumeMetronomeSyncStart()) {
     metronomeResetRequested_.store(true, std::memory_order_release);
   }
-  addMetronomeInterleaved(output, frames, channels);
-  tracks_->render(output, frames, channels);
+  addMetronomeInterleaved(output, frames, channels, (recordSources & StereoRecorder::kClick) ? recordMix : nullptr);
+  tracks_->render(output, frames, channels, (recordSources & StereoRecorder::kPlaylist) ? recordMix : nullptr);
+  if (recordMix) {
+    // Limitador da gravação: picos acima de -0,3 dBFS descem na hora e o
+    // ganho volta em ~150 ms. O arquivo nunca satura.
+    constexpr float kCeiling = 0.966f;
+    const auto release = 1.0f / static_cast<float>(std::max(1.0, sampleRate_ * 0.15));
+    for (std::size_t frame = 0; frame < frames; ++frame) {
+      auto& left = recordMix_[frame * 2];
+      auto& right = recordMix_[frame * 2 + 1];
+      const auto peak = std::max(std::abs(left), std::abs(right));
+      if (std::isfinite(peak) && peak * recordLimiterGain_ > kCeiling) recordLimiterGain_ = kCeiling / peak;
+      left *= recordLimiterGain_;
+      right *= recordLimiterGain_;
+      recordLimiterGain_ = std::min(1.0f, recordLimiterGain_ + release);
+    }
+    recorder_.push(recordMix_.data(), frames);
+  } else {
+    recordLimiterGain_ = 1.0f;
+  }
   const auto budgetSeconds = static_cast<double>(frames) / sampleRate_;
   if (budgetSeconds > 0.0) {
     const std::chrono::duration<double> spent = std::chrono::steady_clock::now() - started;
@@ -1368,7 +1449,7 @@ void NativeEngineRuntime::releaseEffectVoices(std::uint8_t sampleIndex) noexcept
 }
 
 void NativeEngineRuntime::addEffectsInterleaved(
-    float* output, std::size_t frames, std::size_t channels) noexcept {
+    float* output, std::size_t frames, std::size_t channels, float* record) noexcept {
   if (output == nullptr || frames == 0 || channels == 0) return;
   const auto route = effectOutputRoute_.load(std::memory_order_acquire);
   const auto requested = static_cast<std::size_t>(route & 0xffu);
@@ -1402,6 +1483,10 @@ void NativeEngineRuntime::addEffectsInterleaved(
     const auto outputGain = nextEffectGain();
     left *= outputGain;
     right *= outputGain;
+    if (record) {
+      record[frame * 2] += left;
+      record[frame * 2 + 1] += right;
+    }
     auto* destination = output + frame * channels;
     if (stereo) {
       destination[first] += left;
@@ -1426,7 +1511,7 @@ void NativeEngineRuntime::addEffectsInterleaved(
 }
 
 void NativeEngineRuntime::addPadsInterleaved(
-    float* output, std::size_t frames, std::size_t channels) noexcept {
+    float* output, std::size_t frames, std::size_t channels, float* record) noexcept {
   if (output == nullptr || frames == 0 || channels == 0) return;
   const auto route = padOutputRoute_.load(std::memory_order_acquire);
   const auto requested = static_cast<std::size_t>(route & 0xffu);
@@ -1474,6 +1559,10 @@ void NativeEngineRuntime::addPadsInterleaved(
       }
       left *= gain;
       right *= gain;
+      if (record) {
+        record[(rendered + frame) * 2] += left;
+        record[(rendered + frame) * 2 + 1] += right;
+      }
       auto* destination = output + (rendered + frame) * channels;
       if (stereo) {
         destination[first] += left;
@@ -1551,7 +1640,7 @@ void NativeEngineRuntime::addMetronome(
 }
 
 void NativeEngineRuntime::addMetronomeInterleaved(
-    float* output, std::size_t frames, std::size_t channels) noexcept {
+    float* output, std::size_t frames, std::size_t channels, float* record) noexcept {
   if (output == nullptr || frames == 0 || channels == 0) return;
   if (!beginMetronomeBlock()) return;
   // Uma saída que a interface atual não tem cai de volta em 1+2 em vez de sumir.
@@ -1561,6 +1650,10 @@ void NativeEngineRuntime::addMetronomeInterleaved(
   std::array<float, 2> blockPeaks{};
   for (std::size_t frame = 0; frame < frames; ++frame) {
     const auto sample = renderMetronomeSample();
+    if (record) {
+      record[frame * 2] += sample[0];
+      record[frame * 2 + 1] += sample[1];
+    }
     auto* destination = output + frame * channels;
     if (stereo) {
       destination[first] += sample[0];
@@ -1653,6 +1746,22 @@ HookKeysEngine::SynthModules NativeEngineRuntime::modulePointers(
   pointers[6] = organModule_.get();
   pointers[kSynthModule] = synth;
   return pointers;
+}
+
+bool NativeEngineRuntime::startRecording(const char* utf8Path, std::uint32_t sources) noexcept {
+  try {
+    return recorder_.start(utf8Path, sampleRate_, sources);
+  } catch (...) {
+    return false;
+  }
+}
+
+double NativeEngineRuntime::stopRecording() noexcept {
+  try {
+    return recorder_.stop();
+  } catch (...) {
+    return -1.0;
+  }
 }
 
 } // namespace hook_keys

@@ -241,6 +241,7 @@ struct BronzeNativePlaylistLibrary: View {
     @State private var deleteAll = false
     private var playlist: BronzeUserPlaylist? { model.selectedUserPlaylist }
     private var isAll: Bool { model.workspace.selectedPlaylist == BronzeUserWorkspace.libraryPlaylistID }
+    private var isRecords: Bool { model.workspace.selectedPlaylist == BronzeUserWorkspace.myRecordPlaylistID }
     private var bundled: Bool { !BronzePlayerLayout.mobile && model.workspace.selectedPlaylist == nil }
     private var busy: Bool { model.importingMedia || model.loadingLoop }
     var body: some View {
@@ -255,8 +256,12 @@ struct BronzeNativePlaylistLibrary: View {
                             Divider()
                             if !BronzePlayerLayout.mobile { setButton("Loops Gospel", id: nil, height: compact ? 32 : 44) }
                             ForEach(model.workspace.playlists) { list in
-                                setButton(list.name, id: list.id, height: compact ? 32 : 44)
-                                    .bronzeTapHold(tap: { model.selectPlaylist(list.id) }, hold: { edit(list) })
+                                if list.id == BronzeUserWorkspace.myRecordPlaylistID {
+                                    setButton(list.name, id: list.id, height: compact ? 32 : 44)
+                                } else {
+                                    setButton(list.name, id: list.id, height: compact ? 32 : 44)
+                                        .bronzeTapHold(tap: { model.selectPlaylist(list.id) }, hold: { edit(list) })
+                                }
                             }
                         }.padding(5)
                     }.frame(width: compact ? 120 : 190).background(.black.opacity(0.2)).cornerRadius(6)
@@ -271,20 +276,24 @@ struct BronzeNativePlaylistLibrary: View {
                                     }
                                 } else {
                                     ForEach(playlist?.tracks ?? []) { track in
-                                        Button(track.name) { model.selectUserTrack(track.id) }
+                                        let button = Button(track.name) { model.selectUserTrack(track.id) }
                                             .buttonStyle(BronzePlaylistMusicStyle(selected: model.selectedLoop?.trackID == track.id))
                                             .frame(height: compact ? 44 : 56)
-                                            .contextMenu {
+                                        if isRecords {
+                                            button.modifier(BronzeRecordingMenu(model: model, track: track))
+                                        } else {
+                                            button.contextMenu {
                                                 Button(isAll ? "Apagar música da biblioteca" : "Retirar da playlist", role: .destructive) {
                                                     if isAll { model.removeLibraryTrack(track.id) }
                                                     else if let id = playlist?.id { model.removeTrack(track.id, playlistID: id) }
                                                 }
                                             }
+                                        }
                                     }
                                 }
                             }
                             if !bundled && playlist?.tracks.isEmpty != false {
-                                Text(isAll ? "Nenhuma música adicionada." : "Esta playlist ainda não possui músicas.").font(.bronzeUI(12)).foregroundStyle(.secondary).padding(20)
+                                Text(isAll ? "Nenhuma música adicionada." : isRecords ? "Nenhuma gravação ainda. Use o botão REC ao lado do Play." : "Esta playlist ainda não possui músicas.").font(.bronzeUI(12)).foregroundStyle(.secondary).padding(20)
                             }
                         }.padding(5)
                     }.background(.black.opacity(0.2)).cornerRadius(6)
@@ -292,8 +301,8 @@ struct BronzeNativePlaylistLibrary: View {
                 if busy { ProgressView("Adicionando músicas…").font(.bronzeUI(11)) }
                 HStack(spacing: compact ? 5 : 10) {
                     Button("Voltar") { dismiss() }.buttonStyle(BronzeConfigActionStyle(kind: .back))
-                    Button("Delete All") { deleteAll = true }.buttonStyle(BronzeConfigActionStyle(kind: .off)).disabled(bundled || playlist?.tracks.isEmpty != false)
-                    Button("Add música") { importTarget = playlist?.id ?? BronzeUserWorkspace.libraryPlaylistID; importing = true }.buttonStyle(BronzeConfigActionStyle(kind: .on))
+                    Button("Delete All") { deleteAll = true }.buttonStyle(BronzeConfigActionStyle(kind: .off)).disabled(bundled || isRecords || playlist?.tracks.isEmpty != false)
+                    Button("Add música") { importTarget = playlist?.id ?? BronzeUserWorkspace.libraryPlaylistID; importing = true }.buttonStyle(BronzeConfigActionStyle(kind: .on)).disabled(isRecords)
                     Button("Create playlist") { editorID = nil; selectedTracks = []; name = ""; loop = false; editorStage = BronzePlayerLayout.mobile ? 2 : 1 }.buttonStyle(BronzeConfigActionStyle(kind: .reset))
                 }.frame(height: compact ? 36 : 50).disabled(busy)
             }.padding(10)
@@ -697,12 +706,7 @@ struct BronzeNativePlaylistSidebar: View {
                 model.selectUserTrack(entry.track.id)
             } label: { row(number: "\(index + 1)", name: entry.track.name) }
                 .buttonStyle(BronzeDeckButtonStyle(palette: model.selectedLoop?.trackID == entry.track.id ? .green : .grey)).frame(height: 48)
-                .contextMenu {
-                    Button(scope == "all" ? "Apagar música da biblioteca" : "Retirar da playlist", role: .destructive) {
-                        if scope == "all" { model.removeLibraryTrack(entry.track.id) }
-                        else { model.removeTrack(entry.track.id, playlistID: entry.playlist.id) }
-                    }
-                }
+                .modifier(BronzeTrackMenu(model: model, entry: entry, scope: scope))
         }
     }
 
@@ -738,6 +742,59 @@ struct BronzeNativePlaylistSidebar: View {
             next.tracks = order.compactMap { id in next.tracks.first { $0.id.uuidString == id } }
             model.editPlaylist(next)
         }
+    }
+}
+
+/// Menu das músicas da barra lateral: gravações têm Deletar/Exportar.
+private struct BronzeTrackMenu: ViewModifier {
+    @ObservedObject var model: BronzeNativeAppModel
+    let entry: (playlist: BronzeUserPlaylist, track: BronzeUserTrack)
+    let scope: String
+    func body(content: Content) -> some View {
+        if entry.playlist.id == BronzeUserWorkspace.myRecordPlaylistID {
+            content.modifier(BronzeRecordingMenu(model: model, track: entry.track))
+        } else {
+            content.contextMenu {
+                Button(scope == "all" ? "Apagar música da biblioteca" : "Retirar da playlist", role: .destructive) {
+                    if scope == "all" { model.removeLibraryTrack(entry.track.id) }
+                    else { model.removeTrack(entry.track.id, playlistID: entry.playlist.id) }
+                }
+            }
+        }
+    }
+}
+
+/// Tocar e segurar numa gravação da My Record: Deletar (confirma) e Exportar
+/// (WAV ou MP3 320 kbps, depois o seletor de pasta).
+struct BronzeRecordingMenu: ViewModifier {
+    @ObservedObject var model: BronzeNativeAppModel
+    let track: BronzeUserTrack
+    @State private var origin = UUID()
+    @State private var deleting = false
+    @State private var choosing = false
+    private var export: Binding<BronzeNativeAppModel.RecordingExport?> {
+        Binding(get: { model.recordingExport?.origin == origin ? model.recordingExport : nil },
+                set: { if $0 == nil, model.recordingExport?.origin == origin { model.finishRecordingExport() } })
+    }
+    func body(content: Content) -> some View {
+        content
+            .overlay { if model.recordingExportBusy == origin { ProgressView().tint(.white) } }
+            .contextMenu {
+                Button { choosing = true } label: { Label("Exportar", systemImage: "square.and.arrow.up") }
+                Button(role: .destructive) { deleting = true } label: { Label("Deletar", systemImage: "trash") }
+            }
+            .alert("Deletar gravação?", isPresented: $deleting) {
+                Button("Cancelar", role: .cancel) {}
+                Button("Deletar", role: .destructive) { model.deleteRecording(track.id) }
+            } message: { Text("\"\(track.name)\" será apagada deste aparelho.") }
+            .alert("Exportar gravação", isPresented: $choosing) {
+                Button("WAV") { model.exportRecording(track.id, mp3: false, origin: origin) }
+                Button("MP3 · 320 kbps") { model.exportRecording(track.id, mp3: true, origin: origin) }
+                Button("Cancelar", role: .cancel) {}
+            } message: { Text("Escolha o formato de \"\(track.name)\".") }
+            .sheet(item: export, onDismiss: { if model.recordingExport?.origin == origin { model.finishRecordingExport() } }) { item in
+                BronzeNativeDocumentExport(url: item.url) { model.finishRecordingExport() }
+            }
     }
 }
 
