@@ -74,7 +74,7 @@ extension UITextView {
 }
 
 final class BronzeKeyboardView: UIInputView, UIInputViewAudioFeedback {
-    private enum Key: Equatable { case character(String), shift, delete, space, done }
+    private enum Key: Equatable { case character(String), shift, delete, space, done, blank(CGFloat) }
 
     private weak var target: (UIResponder & UITextInput)?
     private var shifted = false
@@ -84,14 +84,15 @@ final class BronzeKeyboardView: UIInputView, UIInputViewAudioFeedback {
     private let rows: [[Key]] = [
         "1234567890".map { .character(String($0)) },
         "qwertyuiop".map { .character(String($0)) },
-        [.shift] + "asdfghjkl".map { .character(String($0)) } + [.delete],
-        "zxcvbnm".map { .character(String($0)) } + [.space, .done],
+        [.blank(0.5)] + "asdfghjkl".map { .character(String($0)) } + [.blank(0.5)],
+        [.shift] + "zxcvbnm".map { .character(String($0)) } + [.delete],
+        [.blank(2.5), .space, .done],
     ]
 
     private static var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
     private static var keyHeight: CGFloat { phone ? 32 : 46 }
     private static var gap: CGFloat { phone ? 5 : 7 }
-    private static var height: CGFloat { keyHeight * 4 + gap * 5 }
+    private static var height: CGFloat { keyHeight * 5 + gap * 6 }
 
     // Cores do teclado escuro do iPhone.
     private static let letterColor = UIColor(red: 0.42, green: 0.42, blue: 0.42, alpha: 1)
@@ -134,23 +135,33 @@ final class BronzeKeyboardView: UIInputView, UIInputViewAudioFeedback {
                 return full
             }(),
         ])
+        // Como no teclado do iPhone: toda linha mede 10 teclas. ASDF com meio recuo,
+        // Shift/Apagar com 1,5 ao lado do ZXCVBNM, e o espaço no meio da última linha.
+        var unit: UIView?
         for row in rows {
             let line = UIStackView()
             line.axis = .horizontal
             line.spacing = Self.gap
-            var first: UIButton?
+            stack.addArrangedSubview(line)
             for key in row {
-                let button = makeButton(key)
-                line.addArrangedSubview(button)
-                // Larguras em unidades de tecla: espaço 3, OK 2, o resto 1.
-                let units: CGFloat = key == .space ? 3 : key == .done ? 2 : 1
-                if let first {
-                    button.widthAnchor.constraint(equalTo: first.widthAnchor, multiplier: units, constant: (units - 1) * Self.gap).isActive = true
+                let view: UIView
+                let units: CGFloat
+                switch key {
+                case .blank(let width): view = UIView(); units = width
+                case .shift, .delete: view = makeButton(key); units = 1.5
+                case .space: view = makeButton(key); units = 5
+                case .done: view = makeButton(key); units = 2.5
+                case .character: view = makeButton(key); units = 1
+                }
+                line.addArrangedSubview(view)
+                if let unit {
+                    let width = view.widthAnchor.constraint(equalTo: unit.widthAnchor, multiplier: units, constant: (units - 1) * Self.gap)
+                    width.priority = UILayoutPriority(999)
+                    width.isActive = true
                 } else {
-                    first = button
+                    unit = view
                 }
             }
-            stack.addArrangedSubview(line)
         }
     }
 
@@ -175,6 +186,8 @@ final class BronzeKeyboardView: UIInputView, UIInputViewAudioFeedback {
         case .done:
             special = true
             button.setTitle("OK", for: .normal)
+        case .blank:
+            special = false
         }
         button.titleLabel?.font = .systemFont(ofSize: key == .space || key == .done ? (Self.phone ? 15 : 18) : (Self.phone ? 20 : 24))
         button.setTitleColor(.white, for: .normal)
@@ -185,13 +198,14 @@ final class BronzeKeyboardView: UIInputView, UIInputViewAudioFeedback {
         button.layer.shadowOpacity = 0.35
         button.layer.shadowOffset = CGSize(width: 0, height: 1)
         button.layer.shadowRadius = 0
-        button.accessibilityLabel = {
+        button.accessibilityLabel = { () -> String? in
             switch key {
             case .character(let text): return text
             case .shift: return "Maiúscula"
             case .delete: return "Apagar"
             case .space: return "Espaço"
             case .done: return "OK"
+            case .blank: return nil
             }
         }()
         let normal = special ? Self.specialColor : Self.letterColor
@@ -220,6 +234,8 @@ final class BronzeKeyboardView: UIInputView, UIInputViewAudioFeedback {
             target.insertText(" ")
         case .shift:
             setShift(!shifted)
+        case .blank:
+            break
         case .delete:
             break // Apaga no toque (touchDown) e repete enquanto segura.
         case .done:

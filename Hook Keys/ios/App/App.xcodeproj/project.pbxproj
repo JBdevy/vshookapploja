@@ -47,6 +47,11 @@
 		E10000000000000000000004 /* BronzeNativeAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000004 /* BronzeNativeAccount.swift */; };
 		E10000000000000000000005 /* BronzeNativeAccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000005 /* BronzeNativeAccountViews.swift */; };
 		E10000000000000000000B7C /* BronzeTileGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000B7C /* BronzeTileGrid.swift */; };
+		E10000000000000000000D41 /* BronzeDrummer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000D41 /* BronzeDrummer.swift */; };
+		E10000000000000000000D42 /* BronzeDrummer in Resources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000D42 /* BronzeDrummer */; };
+		E10000000000000000000D43 /* BronzeLoops in Resources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000D43 /* BronzeLoops */; };
+		F10000000000000000000D42 /* BronzeDrummer in Resources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000D42 /* BronzeDrummer */; };
+		F10000000000000000000D43 /* BronzeLoops in Resources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000D43 /* BronzeLoops */; };
 		E10000000000000000000C9B /* BronzeKeyboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000C9B /* BronzeKeyboard.swift */; };
 		E10000000000000000000006 /* BronzeNativeCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000006 /* BronzeNativeCatalog.swift */; };
 		E10000000000000000000008 /* BronzeNativeWelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000008 /* BronzeNativeWelcomeView.swift */; };
@@ -60,6 +65,7 @@
 		F10000000000000000000100 /* BronzeNativeAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000004 /* BronzeNativeAccount.swift */; };
 		F10000000000000000000101 /* BronzeNativeAccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000005 /* BronzeNativeAccountViews.swift */; };
 		F10000000000000000000B7C /* BronzeTileGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000B7C /* BronzeTileGrid.swift */; };
+		F10000000000000000000D41 /* BronzeDrummer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000D41 /* BronzeDrummer.swift */; };
 		F10000000000000000000C9B /* BronzeKeyboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000C9B /* BronzeKeyboard.swift */; };
 		F10000000000000000000102 /* BronzeNativeWelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000008 /* BronzeNativeWelcomeView.swift */; };
 		F10000000000000000000103 /* BronzeNativeLoadingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000009 /* BronzeNativeLoadingView.swift */; };
@@ -195,6 +201,9 @@
 		E20000000000000000000004 /* BronzeNativeAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeNativeAccount.swift; sourceTree = "<group>"; };
 		E20000000000000000000005 /* BronzeNativeAccountViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeNativeAccountViews.swift; sourceTree = "<group>"; };
 		E20000000000000000000B7C /* BronzeTileGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeTileGrid.swift; sourceTree = "<group>"; };
+		E20000000000000000000D41 /* BronzeDrummer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeDrummer.swift; sourceTree = "<group>"; };
+		E20000000000000000000D42 /* BronzeDrummer */ = {isa = PBXFileReference; lastKnownFileType = folder; path = BronzeDrummer; sourceTree = "<group>"; };
+		E20000000000000000000D43 /* BronzeLoops */ = {isa = PBXFileReference; lastKnownFileType = folder; path = BronzeLoops; sourceTree = "<group>"; };
 		E20000000000000000000C9B /* BronzeKeyboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeKeyboard.swift; sourceTree = "<group>"; };
 		E20000000000000000000006 /* BronzeNativeCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeNativeCatalog.swift; sourceTree = "<group>"; };
 		E20000000000000000000008 /* BronzeNativeWelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeNativeWelcomeView.swift; sourceTree = "<group>"; };
@@ -318,6 +327,9 @@
 				E20000000000000000000004 /* BronzeNativeAccount.swift */,
 				E20000000000000000000005 /* BronzeNativeAccountViews.swift */,
 				E20000000000000000000B7C /* BronzeTileGrid.swift */,
+				E20000000000000000000D41 /* BronzeDrummer.swift */,
+				E20000000000000000000D42 /* BronzeDrummer */,
+				E20000000000000000000D43 /* BronzeLoops */,
 				E20000000000000000000C9B /* BronzeKeyboard.swift */,
 				E20000000000000000000008 /* BronzeNativeWelcomeView.swift */,
 				E20000000000000000000009 /* BronzeNativeLoadingView.swift */,
@@ -566,6 +578,8 @@
 				C10000000000000000000001 /* loops in Resources */,
 				C10000000000000000000002 /* fx-1 in Resources */,
 				B4C100000000000000000001 /* InstrumentCatalog.json in Resources */,
+				E10000000000000000000D42 /* BronzeDrummer in Resources */,
+				E10000000000000000000D43 /* BronzeLoops in Resources */,
 				B4C10000000000000000000B /* CatSynth.json in Resources */,
 				B4C10000000000000000000C /* ModuleFactory.json in Resources */,
 				504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */,
@@ -585,6 +599,8 @@
 				F10000000000000000000213 /* loops in Resources */,
 				F10000000000000000000214 /* fx-1 in Resources */,
 				F10000000000000000000215 /* InstrumentCatalog.json in Resources */,
+				F10000000000000000000D42 /* BronzeDrummer in Resources */,
+				F10000000000000000000D43 /* BronzeLoops in Resources */,
 				F10000000000000000000216 /* CatSynth.json in Resources */,
 				F10000000000000000000217 /* ModuleFactory.json in Resources */,
 			);
@@ -608,6 +624,7 @@
 				E10000000000000000000004 /* BronzeNativeAccount.swift in Sources */,
 				E10000000000000000000005 /* BronzeNativeAccountViews.swift in Sources */,
 				E10000000000000000000B7C /* BronzeTileGrid.swift in Sources */,
+				E10000000000000000000D41 /* BronzeDrummer.swift in Sources */,
 				E10000000000000000000C9B /* BronzeKeyboard.swift in Sources */,
 				E10000000000000000000008 /* BronzeNativeWelcomeView.swift in Sources */,
 				E10000000000000000000009 /* BronzeNativeLoadingView.swift in Sources */,
@@ -668,6 +685,7 @@
 				F10000000000000000000100 /* BronzeNativeAccount.swift in Sources */,
 				F10000000000000000000101 /* BronzeNativeAccountViews.swift in Sources */,
 				F10000000000000000000B7C /* BronzeTileGrid.swift in Sources */,
+				F10000000000000000000D41 /* BronzeDrummer.swift in Sources */,
 				F10000000000000000000C9B /* BronzeKeyboard.swift in Sources */,
 				F10000000000000000000102 /* BronzeNativeWelcomeView.swift in Sources */,
 				F10000000000000000000103 /* BronzeNativeLoadingView.swift in Sources */,

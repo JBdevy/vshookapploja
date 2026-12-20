@@ -17909,8 +17909,12 @@ html[data-custom-keyboard="open"] .player-modal {
   letter-spacing: 0;
 }
 .bronze-keyboard .bronze-keyboard__key--special { background: #464646 !important; }
-.bronze-keyboard .bronze-keyboard__key--space { flex-grow: 3; font-size: clamp(13px, 3.4vh, 18px) !important; }
-.bronze-keyboard .bronze-keyboard__key--done { flex-grow: 2; font-size: clamp(13px, 3.4vh, 18px) !important; }
+/* Larguras em teclas (toda linha mede 10): a base soma os vãos que a tecla larga cobre. */
+.bronze-keyboard__blank { flex: 1 1 0; min-width: 0; }
+.bronze-keyboard .bronze-keyboard__key[data-key="shift"],
+.bronze-keyboard .bronze-keyboard__key[data-key="delete"] { flex: 1.5 1 calc(var(--kb-gap) * 0.5); }
+.bronze-keyboard .bronze-keyboard__key--space { flex: 5 1 calc(var(--kb-gap) * 4); font-size: clamp(13px, 3.4vh, 18px) !important; }
+.bronze-keyboard .bronze-keyboard__key--done { flex: 2.5 1 calc(var(--kb-gap) * 1.5); font-size: clamp(13px, 3.4vh, 18px) !important; }
 .bronze-keyboard .bronze-keyboard__key.is-pressed { background: #464646 !important; }
 .bronze-keyboard .bronze-keyboard__key--special.is-pressed { background: #6b6b6b !important; }
 .bronze-keyboard .bronze-keyboard__key.is-active { color: #000; background: #fff !important; }
@@ -18006,9 +18010,9 @@ html[data-runtime="native"] .player-screen .player-module__sound-button.has-soun
   background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(0, 0, 0, 0.14)) !important;
 }
 
-/* Rec (tablet Android): REC vermelho ao lado do Play; gravando, pulsa rápido. */
+/* Rec (tablet Android): REC vermelho na direita, depois do tempo da música; gravando, pulsa rápido. */
 .player-screen--tablet .track-transport.has-rec {
-  grid-template-columns: auto auto minmax(56px, 1fr) minmax(44px, auto);
+  grid-template-columns: auto minmax(56px, 1fr) minmax(44px, auto) auto;
 }
 .track-transport button.track-transport__rec {
   color: #fff1ef;

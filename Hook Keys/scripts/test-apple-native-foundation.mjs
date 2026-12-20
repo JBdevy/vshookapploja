@@ -108,7 +108,7 @@ assert.match(nativeRoot, /toggleOrganCabinet/);
 assert.match(nativeRoot, /BronzeNativeEqualizerEditor\(model: model, moduleIndex: model.selectedModule\)/);
 assert.match(nativeControls, /override func touchesMoved[\s\S]*?graph\?\.position/);
 assert.match(nativeControls, /override func touchesMoved[\s\S]*?graph\?\.quality/);
-assert.match(nativeRoot, /BronzeEQGraphInput\(centers: centers[\s\S]*?position: \{ index, location in\s*model.editEQBand/,
+assert.match(nativeRoot, /BronzeEQGraphInput\(centers: centers[\s\S]*?position: \{ index, location in\s*editBand\(index\)/,
   'o arraste precisa enviar o EQ enquanto move, não somente ao soltar');
 assert.match(nativeModel, /equalizer: moduleEqualizers\[index\]/);
 assert.match(nativeModel, /sendEqualizer\(module.equalizer, moduleIndex: index, engine: engine\)/);

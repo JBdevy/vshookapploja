@@ -84,7 +84,9 @@ export class RecordingController {
     button.textContent = 'REC';
     button.setAttribute('aria-pressed', 'false');
     button.addEventListener('click', this.handleClick);
-    play.insertAdjacentElement('afterend', button);
+    // REC na direita, depois do tempo da música.
+    const remaining = play.closest('.track-transport')?.querySelector('[data-transport-remaining]');
+    (remaining ?? play).insertAdjacentElement('afterend', button);
     play.closest('.track-transport')?.classList.add('has-rec');
     this.button = button;
   }

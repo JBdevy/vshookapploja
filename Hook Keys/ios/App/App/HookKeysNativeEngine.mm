@@ -2110,4 +2110,123 @@ static NSString *describeFormat(AVAudioFormat *format) {
   }
 }
 
+#pragma mark - Bronze Drummer
+
+- (hook_keys::DrummerBus *)drummerBus:(NSInteger)moduleIndex {
+  auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
+  if (!runtime || moduleIndex < 0 || moduleIndex >= static_cast<NSInteger>(hook_keys::kModuleCount)) return nullptr;
+  return runtime->drummer(static_cast<std::size_t>(moduleIndex));
+}
+
+- (BOOL)enableDrummer:(NSInteger)moduleIndex {
+  return [self drummerBus:moduleIndex] != nullptr;
+}
+
+- (void)disableDrummer:(NSInteger)moduleIndex {
+  auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
+  if (runtime && moduleIndex >= 0 && moduleIndex < static_cast<NSInteger>(hook_keys::kModuleCount))
+    runtime->removeDrummer(static_cast<std::size_t>(moduleIndex));
+}
+
+- (BOOL)loadDrummerSoundFontAtPath:(NSString *)path moduleIndex:(NSInteger)moduleIndex channel:(NSInteger)channel {
+  auto *bus = [self drummerBus:moduleIndex];
+  return bus && channel >= 0 && path.length > 0 && bus->loadChannelSoundFont(static_cast<std::size_t>(channel), path.UTF8String);
+}
+
+- (BOOL)loadDrummerSampleAtPath:(NSString *)path moduleIndex:(NSInteger)moduleIndex channel:(NSInteger)channel {
+  std::scoped_lock lock(_controlMutex);
+  auto *bus = [self drummerBus:moduleIndex];
+  if (!bus || channel < 0 || path.length == 0 || !_audioState) return NO;
+  std::vector<float> stereo;
+  if (!decodeEffectFile(path, _audioState->sampleRate, stereo) || stereo.size() < 4) return NO;
+  return bus->loadChannelSample(static_cast<std::size_t>(channel), stereo.data(), stereo.size() / 2, path.UTF8String);
+}
+
+- (void)clearDrummerChannel:(NSInteger)channel moduleIndex:(NSInteger)moduleIndex {
+  if (auto *bus = [self drummerBus:moduleIndex]; bus && channel >= 0) bus->clearChannel(static_cast<std::size_t>(channel));
+}
+
+- (BOOL)configureDrummerMix:(NSInteger)moduleIndex channel:(NSInteger)channel gain:(float)gain pan:(float)pan tuning:(float)tuning {
+  auto *bus = [self drummerBus:moduleIndex];
+  if (!bus || channel < 0 || channel > static_cast<NSInteger>(hook_keys::DrummerBus::kMasterIndex)) return NO;
+  bus->setChannelMix(static_cast<std::size_t>(channel), gain, pan, tuning);
+  return YES;
+}
+
+- (BOOL)configureDrummerEnvelope:(NSInteger)moduleIndex channel:(NSInteger)channel enabled:(BOOL)enabled
+                        attackMs:(float)attackMs decayMs:(float)decayMs sustainDb:(float)sustainDb
+                       sustainMs:(float)sustainMs releaseMs:(float)releaseMs {
+  auto *bus = [self drummerBus:moduleIndex];
+  if (!bus || channel < 0 || channel >= static_cast<NSInteger>(hook_keys::DrummerBus::kChannels)) return NO;
+  bus->setChannelEnvelope(static_cast<std::size_t>(channel), enabled != NO, attackMs, decayMs, sustainDb, sustainMs, releaseMs);
+  return YES;
+}
+
+- (BOOL)configureDrummerVelocityDepth:(NSInteger)moduleIndex depth:(float)depth {
+  auto *bus = [self drummerBus:moduleIndex];
+  if (!bus) return NO;
+  bus->setKitVelocityDepth(depth);
+  return YES;
+}
+
+- (BOOL)configureDrummerEffects:(NSInteger)moduleIndex channel:(NSInteger)channel
+                      eqEnabled:(BOOL)eqEnabled types:(NSArray<NSNumber *> *)types frequencies:(NSArray<NSNumber *> *)frequencies
+                          gains:(NSArray<NSNumber *> *)gains qualities:(NSArray<NSNumber *> *)qualities cutStages:(NSArray<NSNumber *> *)cutStages
+              compressorEnabled:(BOOL)compressorEnabled compressor:(NSArray<NSNumber *> *)compressor
+                  reverbEnabled:(BOOL)reverbEnabled impulse:(NSInteger)impulse reverbMix:(float)reverbMix
+                    reverbDecay:(float)reverbDecay reverbLowCut:(float)reverbLowCut reverbMod:(float)reverbMod
+                   delayEnabled:(BOOL)delayEnabled delaySync:(BOOL)delaySync delayMs:(float)delayMs
+                 beatMultiplier:(float)beatMultiplier feedback:(float)feedback delayMix:(float)delayMix {
+  auto *bus = [self drummerBus:moduleIndex];
+  if (!bus || channel < 0 || channel > static_cast<NSInteger>(hook_keys::DrummerBus::kMasterIndex) || types.count != 5 ||
+      frequencies.count != 5 || gains.count != 5 || qualities.count != 5 || cutStages.count != 5 || compressor.count != 6 ||
+      impulse < 0 || impulse >= hook_keys::ReverbConfig::kImpulseCount) return NO;
+  auto effects = hook_keys::DrummerBus::neutralEffects();
+  effects.equalizer.enabled = eqEnabled;
+  for (NSUInteger index = 0; index < 5; ++index) {
+    const auto type = types[index].integerValue;
+    const auto stages = cutStages[index].integerValue;
+    if (type < 0 || type > 4 || stages < 1 || stages > 8) return NO;
+    effects.equalizer.bands[index] = {true, static_cast<hook_keys::EqBandType>(type), frequencies[index].floatValue,
+        gains[index].floatValue, qualities[index].floatValue, static_cast<std::uint8_t>(stages)};
+  }
+  effects.compressor = {compressorEnabled != NO, compressor[0].floatValue, compressor[1].floatValue,
+      compressor[2].floatValue, compressor[3].floatValue, compressor[4].floatValue, compressor[5].floatValue};
+  effects.reverb.enabled = reverbEnabled;
+  effects.reverb.impulse = static_cast<std::uint8_t>(impulse);
+  effects.reverb.mix = reverbMix;
+  effects.reverb.tail = reverbDecay;
+  effects.reverb.lowCutHz = std::max(20.0f, reverbLowCut);
+  effects.reverb.mod = std::max(0.0f, reverbMod);
+  effects.delay.enabled = delayEnabled;
+  effects.delay.sync = delaySync;
+  effects.delay.delayMs = delayMs;
+  effects.delay.beatMultiplier = beatMultiplier;
+  effects.delay.feedback = feedback;
+  effects.delay.mix = delayMix;
+  return bus->setEffects(static_cast<std::size_t>(channel), effects);
+}
+
+- (BOOL)triggerDrummer:(NSInteger)moduleIndex channel:(NSInteger)channel key:(NSInteger)key velocity:(NSInteger)velocity {
+  auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
+  if (!runtime || moduleIndex < 0 || channel < 0 || key < 0 || key > 127 || velocity <= 0) return NO;
+  return runtime->triggerDrummer(static_cast<std::size_t>(moduleIndex), static_cast<std::size_t>(channel),
+      static_cast<std::uint8_t>(key), static_cast<std::uint8_t>(std::min<NSInteger>(velocity, 127)));
+}
+
+- (NSArray<NSNumber *> *)drummerMeterLevels:(NSInteger)moduleIndex {
+  auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
+  std::array<float, hook_keys::DrummerBus::kPeakCount> peaks{};
+  if (!runtime || moduleIndex < 0 || !runtime->consumeDrummerPeaks(static_cast<std::size_t>(moduleIndex), peaks.data(), peaks.size())) return @[];
+  NSMutableArray<NSNumber *> *values = [NSMutableArray arrayWithCapacity:peaks.size()];
+  for (const auto peak : peaks) [values addObject:@(peak)];
+  return values;
+}
+
+- (BOOL)chokeDrummer:(NSInteger)moduleIndex channel:(NSInteger)channel key:(NSInteger)key {
+  auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
+  if (!runtime || moduleIndex < 0 || channel < 0 || key < 0 || key > 127) return NO;
+  return runtime->chokeDrummer(static_cast<std::size_t>(moduleIndex), static_cast<std::size_t>(channel), static_cast<std::uint8_t>(key));
+}
+
 @end

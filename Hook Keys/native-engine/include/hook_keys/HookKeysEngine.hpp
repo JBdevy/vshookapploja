@@ -60,6 +60,9 @@ public:
   // Audio thread. Quando não é nulo, o próximo renderInterleaved soma aqui
   // (L/R intercalado, antes da rota de saída) o som de cada módulo, para a gravação.
   void setRecordTap(float* stereo) noexcept { recordTap_ = stereo; }
+  // Audio thread. Bronze Drummer: um sintetizador extra por módulo, somado antes dos
+  // efeitos e do fader. Só a camada que está tocando recebe (as caudas não).
+  void setAuxiliarySynths(const SynthModules* synths) noexcept { auxiliary_ = synths; }
 
   [[nodiscard]] std::uint64_t droppedCommandCount() const noexcept;
   // Audio thread only; includes long attacks, sustain and release voices.
@@ -97,6 +100,7 @@ private:
 
   SynthModules modules_{};
   float* recordTap_ = nullptr;
+  const SynthModules* auxiliary_ = nullptr;
   EngineSettings settings_{};
   std::array<ModuleConfig, kModuleCount> configs_{};
   std::array<ModuleEffects, kModuleCount> effects_{};

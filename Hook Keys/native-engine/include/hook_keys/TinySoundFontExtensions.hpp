@@ -52,6 +52,13 @@ void hook_keys_tsf_steal_note(tsf* synth, HookKeysGlideState& state,
 // mudo e por isso nao e renderizado (drawbar fechado do Organ): sem render a
 // voz nao anda, nunca terminaria e voltaria a soar quando o drawbar abrisse.
 void hook_keys_tsf_kill_released_voices(tsf* synth, HookKeysGlideState& state) noexcept;
+// Bronze Drummer: encerra (fade de 10 ms) só a nota mais antiga ainda soando no canal,
+// para abrir espaço sem cortar as batidas recentes da mesma tecla.
+bool hook_keys_tsf_steal_oldest(tsf* synth, HookKeysGlideState& state, int channel) noexcept;
+// Bronze Drummer: número que o próximo Note On vai receber (identifica a batida).
+unsigned int hook_keys_tsf_next_play_index(const tsf* synth) noexcept;
+// Bronze Drummer: solta (Release) só as vozes de uma batida; as outras da mesma tecla seguem.
+void hook_keys_tsf_release_play_index(tsf* synth, int channel, unsigned int playIndex) noexcept;
 // Legato mono: reafina a(s) voz(es) já soando de oldNote para newNote sem
 // reiniciar o envelope nem a posição da amostra, só o pitch desliza (ou
 // pula na hora, sem milliseconds). Retorna false se não havia voz ativa

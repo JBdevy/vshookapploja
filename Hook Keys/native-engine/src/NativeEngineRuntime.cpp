@@ -979,8 +979,54 @@ bool NativeEngineRuntime::setVelocityLimits(
 }
 
 bool NativeEngineRuntime::setTempo(float bpm) noexcept {
+  {
+    std::scoped_lock drummerLock(drummerMutex_);
+    for (auto& drummer : drummers_) if (drummer) drummer->setTempo(bpm);
+  }
   std::scoped_lock lock(configMutex_);
   return controlLayer_->engine->setTempoBpm(bpm);
+}
+
+DrummerBus* NativeEngineRuntime::drummer(std::size_t moduleIndex) noexcept {
+  if (!isSampleModule(moduleIndex)) return nullptr;
+  std::scoped_lock lock(drummerMutex_);
+  try {
+    if (!drummers_[moduleIndex]) drummers_[moduleIndex] = std::make_unique<DrummerBus>(sampleRate_, maximumBlockFrames_);
+  } catch (...) {
+    return nullptr;
+  }
+  auto* bus = drummers_[moduleIndex].get();
+  if (activeDrummers_[moduleIndex].load(std::memory_order_acquire) != bus) {
+    (void)bus->panic();
+    activeDrummers_[moduleIndex].store(bus, std::memory_order_release);
+  }
+  return bus;
+}
+
+void NativeEngineRuntime::removeDrummer(std::size_t moduleIndex) noexcept {
+  if (moduleIndex >= kModuleCount) return;
+  activeDrummers_[moduleIndex].store(nullptr, std::memory_order_release);
+}
+
+bool NativeEngineRuntime::triggerDrummer(std::size_t moduleIndex, std::size_t channel, std::uint8_t key,
+                                         std::uint8_t velocity) noexcept {
+  if (moduleIndex >= kModuleCount) return false;
+  auto* bus = activeDrummers_[moduleIndex].load(std::memory_order_acquire);
+  return bus != nullptr && bus->trigger(channel, key, velocity);
+}
+
+bool NativeEngineRuntime::consumeDrummerPeaks(std::size_t moduleIndex, float* destination, std::size_t count) noexcept {
+  if (moduleIndex >= kModuleCount || destination == nullptr) return false;
+  auto* bus = activeDrummers_[moduleIndex].load(std::memory_order_acquire);
+  if (bus == nullptr) return false;
+  bus->consumePeaks(destination, count);
+  return true;
+}
+
+bool NativeEngineRuntime::chokeDrummer(std::size_t moduleIndex, std::size_t channel, std::uint8_t key) noexcept {
+  if (moduleIndex >= kModuleCount) return false;
+  auto* bus = activeDrummers_[moduleIndex].load(std::memory_order_acquire);
+  return bus != nullptr && bus->choke(channel, key);
 }
 
 bool NativeEngineRuntime::setGlobalTranspose(int semitones) noexcept {
@@ -1024,6 +1070,7 @@ void NativeEngineRuntime::setOutputGainDb(
 }
 
 void NativeEngineRuntime::stopAllNotes() noexcept {
+  for (auto& active : activeDrummers_) if (auto* bus = active.load(std::memory_order_acquire)) (void)bus->panic();
   RuntimeCommand command;
   command.kind = RuntimeCommand::Kind::panic;
   (void)runtimeCommands_.tryPush(command);
@@ -1247,13 +1294,22 @@ void NativeEngineRuntime::renderInterleaved(float* output, std::size_t frames, s
     std::fill_n(recordMix_.data(), frames * 2, 0.0f);
     if (recordModules) std::fill_n(recordModules, frames * 2, 0.0f);
   }
+  // Bronze Drummer: entra só na camada que está tocando, dentro do módulo dele.
+  bool drummersActive = false;
+  for (std::size_t index = 0; index < kModuleCount; ++index) {
+    auto* bus = activeDrummers_[index].load(std::memory_order_acquire);
+    auxiliarySynths_[index] = bus;
+    if (bus) { bus->beginBlock(); drummersActive = true; }
+  }
   for (std::size_t rendered = 0; rendered < frames;) {
     const auto count = std::min(maximumBlockFrames_, frames - rendered);
     auto* destination = output + rendered * channels;
     const bool organHandoff = organHandoffPending_ || organHandoffRemaining_ != 0;
     renderLayer_->engine->setRecordTap(recordModules ? recordModules + rendered * 2 : nullptr);
+    renderLayer_->engine->setAuxiliarySynths(drummersActive ? &auxiliarySynths_ : nullptr);
     renderLayer_->engine->renderInterleaved(destination, count, channels, &eqSpectrum_,
         organHandoff ? layerScratch_.data() : nullptr, organHandoff ? nullptr : organLastFrame_.data());
+    renderLayer_->engine->setAuxiliarySynths(nullptr);
     renderLayer_->engine->setRecordTap(nullptr);
     if (organHandoff) {
       const auto duration = static_cast<std::size_t>(sampleRate_ * 0.006);

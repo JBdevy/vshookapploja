@@ -194,17 +194,34 @@ struct BronzeUserWorkspace: Codable, Equatable, Sendable {
     // entram na biblioteca All nem nas outras playlists.
     static let myRecordPlaylistID = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
     static let myRecordName = "My Record"
+    // Playlist fixa dos loops do R2 (23-Loops). Aparece para todos; só quem desbloqueou a biblioteca
+    // baixa e toca. O repeat fica sempre ligado. Os loops baixados não entram na All.
+    static let loopsPlaylistID = UUID(uuidString: "00000000-0000-0000-0000-000000000003")!
+    static let loopsName = "Loops"
+    /// Playlists que o usuário não edita nem apaga.
+    static func isFixed(_ id: UUID?) -> Bool { id == myRecordPlaylistID || id == loopsPlaylistID }
     // Fontes do Rec (bits do motor): 1 Playlist, 2 Pads, 4 Efeitos, 8 Click,
     // 16 Módulos. nil grava todas.
     var recordSources: Int?
     var allLibraryTracks: [BronzeUserTrack] {
         var keys = Set<String>()
-        return ((libraryTracks ?? []) + playlists.filter { $0.id != Self.myRecordPlaylistID }.flatMap(\.tracks))
+        return ((libraryTracks ?? []) + playlists.filter { !Self.isFixed($0.id) }.flatMap(\.tracks))
             .filter { keys.insert($0.key).inserted }
     }
     mutating func ensureMyRecord() {
         guard !playlists.contains(where: { $0.id == Self.myRecordPlaylistID }) else { return }
         playlists.insert(BronzeUserPlaylist(id: Self.myRecordPlaylistID, name: Self.myRecordName), at: 0)
+    }
+    mutating func ensureLoops() {
+        if let index = playlists.firstIndex(where: { $0.id == Self.loopsPlaylistID }) {
+            playlists[index].name = Self.loopsName
+            playlists[index].isLoop = false
+            playlists[index].repeatEnabled = true
+            playlists[index].autoAdvance = false
+            return
+        }
+        let after = playlists.firstIndex(where: { $0.id == Self.myRecordPlaylistID }).map { $0 + 1 } ?? 0
+        playlists.insert(BronzeUserPlaylist(id: Self.loopsPlaylistID, name: Self.loopsName, repeatEnabled: true), at: after)
     }
     func playlist(_ id: UUID?) -> BronzeUserPlaylist? {
         if id == Self.libraryPlaylistID {
@@ -246,6 +263,7 @@ struct BronzeUserWorkspace: Codable, Equatable, Sendable {
 
     mutating func prepareForPlayer() {
         if BronzeRecordingSupport.available { ensureMyRecord() }
+        ensureLoops()
         guard BronzePlayerLayout.mobile else { return }
         if fxBank >= BronzePlayerLayout.fxBankCount { fxBank = 0 }
         if selectedPlaylist == nil { selectedPlaylist = Self.libraryPlaylistID }
@@ -292,7 +310,8 @@ struct BronzeUserWorkspace: Codable, Equatable, Sendable {
         }
         try midi?.validate()
         guard recordSources.map({ (1...31).contains($0) }) ?? true,
-              playlists.first(where: { $0.id == Self.myRecordPlaylistID })?.isLoop != true else { throw BronzeSessionError.invalid }
+              playlists.first(where: { $0.id == Self.myRecordPlaylistID })?.isLoop != true,
+              playlists.first(where: { $0.id == Self.loopsPlaylistID })?.isLoop != true else { throw BronzeSessionError.invalid }
         guard synthPresets.count == 16, activeSynthPreset.map({ (0..<16).contains($0) }) ?? true,
               fxBanks.count == 8, fxBanks[0].name == "Church", (0..<8).contains(fxBank),
               playlists.count <= 256, Set(playlists.map(\.id)).count == playlists.count,
@@ -586,4 +605,32 @@ struct BronzeUserMediaStore: Sendable {
     }
     // Only for a just-imported file rejected by the decoder, never a source document.
     func discardImport(_ key: String) { if let file = try? url(key) { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) } }
+}
+
+/// Loops do R2 (pasta 23-Loops) listados em BronzeLoops/r2-loops.json. Cada um vira uma música da playlist
+/// Loops depois de baixado (o nome da música é o nome do arquivo).
+struct BronzeLoopCatalog: Decodable, Sendable {
+    struct Item: Decodable, Hashable, Sendable, Identifiable {
+        let key: String
+        let name: String
+        let size: Int64
+        var id: String { key }
+        var fileName: String { (key as NSString).lastPathComponent }
+    }
+    let host: String
+    let files: [Item]
+
+    static let shared: BronzeLoopCatalog? = {
+        guard let url = Bundle.main.url(forResource: "r2-loops", withExtension: "json", subdirectory: "BronzeLoops"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(Self.self, from: data)
+    }()
+    static var items: [Item] { shared?.files ?? [] }
+
+    static func url(_ item: Item) -> URL? {
+        guard let host = shared?.host else { return nil }
+        var parts = URLComponents()
+        parts.scheme = "https"; parts.host = host; parts.path = "/" + item.key
+        return parts.url
+    }
 }

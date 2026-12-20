@@ -231,13 +231,17 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
     const int spectrumModule = spectrum ? spectrum->captureModule() : -1;
     for (std::size_t index = 0; index < kModuleCount; ++index) {
       auto* synth = modules_[index];
+      auto* auxiliary = auxiliary_ ? (*auxiliary_)[index] : nullptr;
       const auto& config = configs_[index];
       auto* tap = static_cast<int>(index) == spectrumModule ? spectrum : nullptr;
-      if (synth == nullptr || synth->suspended() || tailExcludedModules_[index] || config.outputChannelStart >= channels) {
+      const bool synthLive = synth != nullptr && !synth->suspended();
+      if ((!synthLive && auxiliary == nullptr) || tailExcludedModules_[index] || config.outputChannelStart >= channels) {
         if (tap) tap->append(nullptr, nullptr, blockFrames);
         continue;
       }
-      if (synth->canSkipRenderingWhenIdle() && !synth->hasActiveVoices() &&
+      const bool synthIdle = !synthLive || (synth->canSkipRenderingWhenIdle() && !synth->hasActiveVoices());
+      const bool auxiliaryIdle = auxiliary == nullptr || !auxiliary->hasActiveVoices();
+      if (synthIdle && auxiliaryIdle &&
           !effects_[index].requiresSilentProcessing() && !pedalNoise_[index].active() &&
           !releaseNoise_[index].active()) {
         if (tap) tap->append(nullptr, nullptr, blockFrames);
@@ -247,7 +251,8 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
       }
       std::fill_n(scratchLeft_.data(), blockFrames, 0.0f);
       std::fill_n(scratchRight_.data(), blockFrames, 0.0f);
-      synth->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
+      if (synthLive) synth->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
+      if (auxiliary) auxiliary->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
       const auto processorLevels = effects_[index].process(
           scratchLeft_.data(), scratchRight_.data(), blockFrames,
           compressorMeterRequests_[index].exchange(false, std::memory_order_acq_rel), tap);

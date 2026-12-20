@@ -498,10 +498,6 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 Button(model.loopPlaying ? "Stop" : "Play") { model.toggleLoopPlayback() }
                     .buttonStyle(BronzeDeckButtonStyle(palette: model.loopPlaying ? .red : .green, size: onMac ? 14 : (compact ? 9 : 11)))
                     .frame(width: onMac ? 55 : (compact ? 34 : 44)).disabled(model.selectedLoop == nil || model.loadingLoop)
-                if BronzeRecordingSupport.available {
-                    BronzeRecButton(model: model, size: onMac ? 14 : (compact ? 9 : 11))
-                        .frame(width: onMac ? 55 : (compact ? 34 : 44))
-                }
                 HStack(spacing: 4) {
                     if let name = model.selectedLoop?.name {
                         Text(name).font(.bronzeUI(musicFont)).lineLimit(1).frame(maxWidth: .infinity, alignment: onMac ? .leading : .center)
@@ -519,6 +515,11 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 #endif
                     .accessibilityLabel("Abrir playlist")
                     .accessibilityAction(named: "Abrir posição da música") { showTrackPosition = true }
+                // REC na direita, depois do tempo da música.
+                if BronzeRecordingSupport.available {
+                    BronzeRecButton(model: model, size: onMac ? 14 : (compact ? 9 : 11))
+                        .frame(width: onMac ? 55 : (compact ? 34 : 44))
+                }
             }.padding(5).padding(.trailing, onMac ? 5 : 0)
                 // Rec armado: o transporte sai do roxo para o vermelho.
                 .background(model.recording ? BronzeTheme.recordingBackground : BronzeTheme.musicBackground)
@@ -708,10 +709,11 @@ struct BronzeNativePlayerView<Pads: View>: View {
     private func module(_ index: Int, compact: Bool) -> some View {
         let available = model.moduleIsAvailable(index)
         let config = model.modulePerformance[index]
-        let sound = index == 6 ? "Organ" : index == 7 ? BronzeSynth.displayName : model.moduleSoundFonts[index]?.name ?? "+"
+        let drummer = model.isDrummer(index)
+        let sound = index == 6 ? "Organ" : index == 7 ? BronzeSynth.displayName : drummer ? BronzeNativeAppModel.drummerName : model.moduleSoundFonts[index]?.name ?? "+"
         let soundColors = BronzeDeckPalette.green.classicColors
         // Com timbre, o botão fica na mesma cor do timbre dentro da biblioteca (User: roxo).
-        let soundTint: UInt32? = index == 6 || index == 7 || model.moduleSoundFonts[index] == nil ? nil
+        let soundTint: UInt32? = drummer ? BronzeNativeAppModel.drummerColor : index == 6 || index == 7 || model.moduleSoundFonts[index] == nil ? nil
             : model.catalogSound(forModule: index)?.color ?? 0x7254bb
         let soundShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         let headerFont = BronzePlayerLayout.performanceButtonFontSize(compact ? 9 : 12)
@@ -1048,6 +1050,9 @@ struct BronzeModuleFader: View {
     @ObservedObject private var appearance = BronzeAppearance.shared
     let level: BronzeLiveValue<SIMD2<Double>>
     let label: String
+    /// Bronze Drummer: um toque não pula o fader; ele só anda arrastando, a partir de onde está.
+    var dragOnly = false
+    @State private var dragStart: Double?
     private var displayValue: String {
         guard value > 0 else { return "−∞ dB" }
         let db = BronzeModuleGain.decibels(value)
@@ -1083,10 +1088,17 @@ struct BronzeModuleFader: View {
                         }.frame(width: meterWidth)
                     }
                 }.frame(width: width).frame(maxWidth: .infinity).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { gesture in
-                        let position = min(1, max(0, 1 - (gesture.location.y - handleHeight / 2) / travel))
-                        value = position * BronzeModuleGain.maximumValue
-                    })
+                    .gesture(DragGesture(minimumDistance: dragOnly ? 6 : 0).onChanged { gesture in
+                        if dragOnly {
+                            let start = dragStart ?? value
+                            if dragStart == nil { dragStart = start }
+                            let moved = -gesture.translation.height / travel * BronzeModuleGain.maximumValue
+                            value = min(BronzeModuleGain.maximumValue, max(0, start + moved))
+                        } else {
+                            let position = min(1, max(0, 1 - (gesture.location.y - handleHeight / 2) / travel))
+                            value = position * BronzeModuleGain.maximumValue
+                        }
+                    }.onEnded { _ in dragStart = nil })
             }
             Text(displayValue)
                 .font(.bronzeUI(8)).foregroundStyle(Color(bronzeHex: 0xd7dce5))

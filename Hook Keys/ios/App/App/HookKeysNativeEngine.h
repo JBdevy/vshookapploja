@@ -298,6 +298,37 @@ typedef void (^HKHostTempoHandler)(double bpm);
 + (BOOL)encodeMP3FromWav:(NSString *)source to:(NSString *)destination
     NS_SWIFT_NAME(encodeMP3(fromWav:to:));
 
+// Bronze Drummer (iPad/Mac): 13 canais (0-12) e o Master (13) dentro de um módulo de timbre.
+- (BOOL)enableDrummer:(NSInteger)moduleIndex NS_SWIFT_NAME(enableDrummer(_:));
+- (void)disableDrummer:(NSInteger)moduleIndex NS_SWIFT_NAME(disableDrummer(_:));
+- (BOOL)loadDrummerSoundFontAtPath:(NSString *)path moduleIndex:(NSInteger)moduleIndex channel:(NSInteger)channel
+    NS_SWIFT_NAME(loadDrummerSoundFont(_:moduleIndex:channel:));
+- (BOOL)loadDrummerSampleAtPath:(NSString *)path moduleIndex:(NSInteger)moduleIndex channel:(NSInteger)channel
+    NS_SWIFT_NAME(loadDrummerSample(_:moduleIndex:channel:));
+- (void)clearDrummerChannel:(NSInteger)channel moduleIndex:(NSInteger)moduleIndex NS_SWIFT_NAME(clearDrummerChannel(_:moduleIndex:));
+/// gain linear (0 = mudo), pan -1…+1, tuning em semitons. channel 13 = Master (tuning ignorado).
+- (BOOL)configureDrummerMix:(NSInteger)moduleIndex channel:(NSInteger)channel gain:(float)gain pan:(float)pan tuning:(float)tuning
+    NS_SWIFT_NAME(configureDrummerMix(_:channel:gain:pan:tuning:));
+- (BOOL)configureDrummerEnvelope:(NSInteger)moduleIndex channel:(NSInteger)channel enabled:(BOOL)enabled
+                        attackMs:(float)attackMs decayMs:(float)decayMs sustainDb:(float)sustainDb
+                       sustainMs:(float)sustainMs releaseMs:(float)releaseMs
+    NS_SWIFT_NAME(configureDrummerEnvelope(_:channel:enabled:attackMs:decayMs:sustainDb:sustainMs:releaseMs:));
+- (BOOL)configureDrummerVelocityDepth:(NSInteger)moduleIndex depth:(float)depth NS_SWIFT_NAME(configureDrummerVelocityDepth(_:depth:));
+/// EQ (5 bandas), Compressor (6 valores, como o configureSoundEffects), Reverb e Delay de um canal ou do Master.
+- (BOOL)configureDrummerEffects:(NSInteger)moduleIndex channel:(NSInteger)channel
+                      eqEnabled:(BOOL)eqEnabled types:(NSArray<NSNumber *> *)types frequencies:(NSArray<NSNumber *> *)frequencies
+                          gains:(NSArray<NSNumber *> *)gains qualities:(NSArray<NSNumber *> *)qualities cutStages:(NSArray<NSNumber *> *)cutStages
+              compressorEnabled:(BOOL)compressorEnabled compressor:(NSArray<NSNumber *> *)compressor
+                  reverbEnabled:(BOOL)reverbEnabled impulse:(NSInteger)impulse reverbMix:(float)reverbMix
+                    reverbDecay:(float)reverbDecay reverbLowCut:(float)reverbLowCut reverbMod:(float)reverbMod
+                   delayEnabled:(BOOL)delayEnabled delaySync:(BOOL)delaySync delayMs:(float)delayMs
+                 beatMultiplier:(float)beatMultiplier feedback:(float)feedback delayMix:(float)delayMix
+    NS_SWIFT_NAME(configureDrummerEffects(_:channel:eqEnabled:types:frequencies:gains:qualities:cutStages:compressorEnabled:compressor:reverbEnabled:impulse:reverbMix:reverbDecay:reverbLowCut:reverbMod:delayEnabled:delaySync:delayMs:beatMultiplier:feedback:delayMix:));
+- (BOOL)triggerDrummer:(NSInteger)moduleIndex channel:(NSInteger)channel key:(NSInteger)key velocity:(NSInteger)velocity
+    NS_SWIFT_NAME(triggerDrummer(_:channel:key:velocity:));
+- (BOOL)chokeDrummer:(NSInteger)moduleIndex channel:(NSInteger)channel key:(NSInteger)key NS_SWIFT_NAME(chokeDrummer(_:channel:key:));
+/// Picos L/R dos 13 canais e do Master (28 valores); vazio sem bateria no módulo.
+- (NSArray<NSNumber *> *)drummerMeterLevels:(NSInteger)moduleIndex NS_SWIFT_NAME(drummerMeterLevels(_:));
 @end
 
 NS_ASSUME_NONNULL_END

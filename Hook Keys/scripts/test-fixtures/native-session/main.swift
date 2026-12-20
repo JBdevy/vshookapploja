@@ -517,9 +517,9 @@ func parseCatalogFixture(_ object: [String: Any]) throws -> [BronzeCatalogCatego
 }
 let instrumentFile = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("InstrumentCatalog.json")
 let instrumentLibrary = try BronzeNativeCatalog.parse(Data(contentsOf: instrumentFile))
-let drums = instrumentLibrary.first { $0.name == "Drum" }!
-expect(!drums.sounds.isEmpty && drums.sounds.allSatisfy { $0.isDrum && $0.nativeDefaults(moduleIndex: 0).envelope.releaseMs == 25_000 }, "every drum kit inherits the maximum envelope release")
-expect(instrumentLibrary.filter { $0.id != drums.id }.allSatisfy { $0.sounds.allSatisfy { !$0.isDrum } }, "other instruments preserve module settings")
+// A categoria Drum saiu da biblioteca: o Bronze Drummer substitui os kits.
+expect(!instrumentLibrary.contains { $0.name == "Drum" }, "the Drum category left the library")
+expect(instrumentLibrary.allSatisfy { $0.sounds.allSatisfy { !$0.isDrum } }, "no library instrument is a drum kit")
 let bundledData = try JSONSerialization.jsonObject(with: Data(contentsOf: instrumentFile)) as! [String: Any]
 let bundledCategories = bundledData["categories"] as! [[String: Any]]
 for category in bundledCategories {
@@ -631,6 +631,9 @@ var workspaceSession = session
 workspaceSession.workspace = workspace
 try store.save(workspaceSession)
 workspace.playlists[0].isLoop = false
+// Toda sessão aberta ganha a playlist fixa Loops (repeat sempre ligado).
+workspace.ensureLoops()
+expect(workspace.playlist(BronzeUserWorkspace.loopsPlaylistID)?.repeatEnabled == true, "fixed Loops playlist keeps repeat on")
 workspaceSession.workspace = workspace
 expect(try store.load() == workspaceSession, "loading legacy loop playlists preserves tracks, selection and effects")
 print("NATIVE_SESSION_OK: presets, playlists, FX, relative assets and invalid session rejection")
@@ -855,16 +858,7 @@ var brassHall = brassDefaults.reverb
 brassHall.select(2)
 expect(brassHall.mix == 0.09, "changing Brass to another room retains 9% Mix")
 
-let kitDefaults = librarySounds("Drum").first!.moduleDefaults(moduleIndex: 0)!
-try expectLibraryDefaults("Drum", kitDefaults)
-expect(kitDefaults.envelope.releaseMs == BronzeEnvelope.maximumReleaseMs && kitDefaults.performance?.noSens == false
-       && kitDefaults.tone?.velocityEnabled == false && kitDefaults.tone?.envelopeEnabled == false,
-       "Drum starts with the maximum Release and velocity sensitivity enabled")
-expect(!kitDefaults.equalizer.enabled && !kitDefaults.delay.enabled && kitDefaults.pulse?.enabled == false
-       && kitDefaults.arpeggiator?.enabled == false && kitDefaults.soundEffects?[.compressor].enabled == false
-       && kitDefaults.soundEffects?[.chorus].enabled == false && kitDefaults.soundEffects?[.vibes].enabled == false
-       && kitDefaults.reverb.enabled && kitDefaults.reverb.impulse == 1 && kitDefaults.reverb.mix == 0.09,
-       "Room 2 at 9% is the only Drum effect enabled in the factory settings")
+// (Sem categoria Drum na biblioteca: os kits saíram, o Bronze Drummer substitui.)
 
 var emptyLibraryModule = BronzeModuleSnapshot.defaults[0]
 emptyLibraryModule.fader = BronzeModuleGain.value(decibels: -9)

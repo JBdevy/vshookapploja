@@ -1,0 +1,577 @@
+{
+ "version": 1797733133,
+ "files": [
+  {
+   "key": "22-Bronze Drummer/China-Splash/China Peiste 18.sf2",
+   "size": 21389476
+  },
+  {
+   "key": "22-Bronze Drummer/China-Splash/China Peiste ME 18.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/China-Splash/China Sabian AAX 18.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/China-Splash/China Zildjian A 18.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/China-Splash/China Zildjian A 20.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/China-Splash/China Zildjian K 19.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/China-Splash/China Zildjian K C 20.sf2",
+   "size": 21389482
+  },
+  {
+   "key": "22-Bronze Drummer/China-Splash/China Zildjian O 18.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/China-Splash/Splash Peiste ME 10.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/China-Splash/Splash Sabian AAX 10.sf2",
+   "size": 21389482
+  },
+  {
+   "key": "22-Bronze Drummer/China-Splash/Splash Sabian HHX 10.sf2",
+   "size": 21389482
+  },
+  {
+   "key": "22-Bronze Drummer/China-Splash/Splash Zildjian A 10.sf2",
+   "size": 21389482
+  },
+  {
+   "key": "22-Bronze Drummer/China-Splash/Splash Zildjian A 8.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/China-Splash/Splash Zildjian K 9.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Bronze Crash 1 808.sf2",
+   "size": 21389470
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Bronze Crash 1 LD.sf2",
+   "size": 21389470
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Bronze Crash 1 SDV.sf2",
+   "size": 21389470
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Bronze Crash 2 808.sf2",
+   "size": 21389472
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Bronze Crash 2 LD.sf2",
+   "size": 21389478
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Bronze Crash 2 SDV.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Istanbul 17.sf2",
+   "size": 21389478
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Istanbul 18.sf2",
+   "size": 21389478
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Istanbul 20.sf2",
+   "size": 21389478
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Istanbul 21.sf2",
+   "size": 21389478
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Meinl 20.sf2",
+   "size": 21389476
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Meinl 22.sf2",
+   "size": 21389476
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Meinl By 18.sf2",
+   "size": 21389478
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Meinl Dry 18.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Paiste 17.sf2",
+   "size": 21389476
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Peiste 19.sf2",
+   "size": 21389476
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Peiste 20.sf2",
+   "size": 21389476
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Peiste 22.sf2",
+   "size": 21389476
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Sabian Artisian 18.sf2",
+   "size": 21389486
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Sabian HH 18.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Sabian HHX 17.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Sabian HHX 19.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Zildjian A 16.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Zildjian A 20.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Zildjian H 17.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Zildjian K 18.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Zildjian K 19.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Zildjian K 20.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Zildjian MA 18.sf2",
+   "size": 21389482
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Zildjian MA 19.sf2",
+   "size": 21389482
+  },
+  {
+   "key": "22-Bronze Drummer/Crash/Crash Zildjian MA 20.sf2",
+   "size": 21389482
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/Bongo Hi 2.wav",
+   "size": 249234
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/Bongo Lo 2.wav",
+   "size": 212412
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/Carilhão.wav",
+   "size": 1953612
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/Claves.sf2",
+   "size": 3168448
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/Conga Hi.wav",
+   "size": 197688
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/Conga Lo.wav",
+   "size": 410532
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/Cowbell.sf2",
+   "size": 3168448
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/Djembe.sf2",
+   "size": 3168448
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/JamBlock.sf2",
+   "size": 3168450
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/Sine 55.sf2",
+   "size": 3168448
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/SineDrop.wav",
+   "size": 2329466
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/SubDrop.wav",
+   "size": 639774
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/Tamb.sf2",
+   "size": 3168446
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/Timbal.wav",
+   "size": 388890
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/Timbale.wav",
+   "size": 294990
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/White Noise.sf2",
+   "size": 3639408
+  },
+  {
+   "key": "22-Bronze Drummer/FX- Percussion/Zap.sf2",
+   "size": 3168444
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Bronze Hihat 808.sf2",
+   "size": 41667010
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Bronze Hihat LD.sf2",
+   "size": 41667008
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Bronze Hihat SDV.sf2",
+   "size": 41667010
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Hihat Custom 16.sf2",
+   "size": 23843552
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Hihat Instanbul 15.sf2",
+   "size": 23843556
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Hihat Mainl BD 14.sf2",
+   "size": 23843554
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Hihat Meinl BD 15.sf2",
+   "size": 23843554
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Hihat Paiste Dark 14.sf2",
+   "size": 23843558
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Hihat Paiste H 13.sf2",
+   "size": 23843554
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Hihat Paiste ME 15.sf2",
+   "size": 23843556
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Hihat Sabian AAX 14.sf2",
+   "size": 23843556
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Hihat Sabian HHX 14.sf2",
+   "size": 23843556
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Hihat Zildjian Beat 14.sf2",
+   "size": 23843560
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Hihat Zildjian Beat 15.sf2",
+   "size": 23843560
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Hihat Zildjian Custom 14.sf2",
+   "size": 23843562
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Hihat Zildjian K 14.sf2",
+   "size": 23843556
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Hihat Zildjian K 15.sf2",
+   "size": 23843556
+  },
+  {
+   "key": "22-Bronze Drummer/Hihat/Hihat Zildjian VT 15.sf2",
+   "size": 23843558
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Bronze Kick 808.sf2",
+   "size": 3475084
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Bronze Kick LD.sf2",
+   "size": 1244928
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Bronze Kick SDV.sf2",
+   "size": 1663164
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Kick 18x14.sf2",
+   "size": 1468974
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Kick 20x14.sf2",
+   "size": 1244930
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Kick 20x16.sf2",
+   "size": 2204546
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Kick 22x20.sf2",
+   "size": 3347618
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Kick 26x24.sf2",
+   "size": 3347618
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Kick G 24x16.sf2",
+   "size": 3347620
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Kick PL 24x16.sf2",
+   "size": 3357178
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Kick R 22x14.sf2",
+   "size": 1986860
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Kick S 20x16.sf2",
+   "size": 1255988
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Kick S 22x14.sf2",
+   "size": 1337012
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Kick SN 24x18.sf2",
+   "size": 3347622
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Kick T 22x16.sf2",
+   "size": 3347620
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Kick TM 22x18.sf2",
+   "size": 3564122
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Kick Y 22x14.sf2",
+   "size": 1244932
+  },
+  {
+   "key": "22-Bronze Drummer/Kick/Kick Z 22x14.sf2",
+   "size": 2204548
+  },
+  {
+   "key": "22-Bronze Drummer/Ride/Bronze Ride 808.sf2",
+   "size": 6954664
+  },
+  {
+   "key": "22-Bronze Drummer/Ride/Bronze Ride LD.sf2",
+   "size": 6954664
+  },
+  {
+   "key": "22-Bronze Drummer/Ride/Bronze Ride SDV.sf2",
+   "size": 6954664
+  },
+  {
+   "key": "22-Bronze Drummer/Ride/Ride Istanbul 22.sf2",
+   "size": 21389478
+  },
+  {
+   "key": "22-Bronze Drummer/Ride/Ride Istanbul 26.sf2",
+   "size": 21389478
+  },
+  {
+   "key": "22-Bronze Drummer/Ride/Ride Istanbul M 22.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/Ride/Ride Meinl 21.sf2",
+   "size": 21389474
+  },
+  {
+   "key": "22-Bronze Drummer/Ride/Ride Meinl B 21.sf2",
+   "size": 21389476
+  },
+  {
+   "key": "22-Bronze Drummer/Ride/Ride Meinl MA 21.sf2",
+   "size": 21389478
+  },
+  {
+   "key": "22-Bronze Drummer/Ride/Ride Meinl MA 21_2.sf2",
+   "size": 21389478
+  },
+  {
+   "key": "22-Bronze Drummer/Ride/Ride Paiste 22.sf2",
+   "size": 21389476
+  },
+  {
+   "key": "22-Bronze Drummer/Ride/Ride Paiste 24.sf2",
+   "size": 21389476
+  },
+  {
+   "key": "22-Bronze Drummer/Ride/Ride Sabian Artisan 22.sf2",
+   "size": 21389484
+  },
+  {
+   "key": "22-Bronze Drummer/Ride/Ride Zildjian A 24.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/Ride/Ride Zildjian K 22.sf2",
+   "size": 21389480
+  },
+  {
+   "key": "22-Bronze Drummer/Ride/Ride Zildjian K C 22.sf2",
+   "size": 21389482
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Bronze Snare 808.sf2",
+   "size": 3347618
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Bronze Snare LD 14x5.sf2",
+   "size": 3347622
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Bronze Snare SDV.sf2",
+   "size": 3347618
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare 10x4.sf2",
+   "size": 3347618
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare ACRO 14x5.sf2",
+   "size": 3347624
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare CT 12x6.5.sf2",
+   "size": 3347624
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare DW 12x4.sf2",
+   "size": 3347622
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare DW 14x3.5.sf2",
+   "size": 3347624
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare DW 14x5.5.sf2",
+   "size": 3347624
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare GB 14x6.5.sf2",
+   "size": 3347624
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare LD.sf2",
+   "size": 3347618
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare PL 14x4.sf2",
+   "size": 3347622
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare SG 14x6.5.sf2",
+   "size": 3347624
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare SN 14x6.sf2",
+   "size": 3347622
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare SND 14x6.sf2",
+   "size": 3347622
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare TM 15x8.sf2",
+   "size": 3347622
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare YM 14x3.5.sf2",
+   "size": 3347624
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare YM 14x5.5.sf2",
+   "size": 3347624
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare Zdj 14x5.sf2",
+   "size": 3347622
+  },
+  {
+   "key": "22-Bronze Drummer/Toms/808.sf2",
+   "size": 19869684
+  },
+  {
+   "key": "22-Bronze Drummer/Toms/Classic.sf2",
+   "size": 24837008
+  },
+  {
+   "key": "22-Bronze Drummer/Toms/DW Collector.sf2",
+   "size": 25126310
+  },
+  {
+   "key": "22-Bronze Drummer/Toms/LD.sf2",
+   "size": 19869684
+  },
+  {
+   "key": "22-Bronze Drummer/Toms/Reference.sf2",
+   "size": 25798174
+  },
+  {
+   "key": "22-Bronze Drummer/Toms/SDV.sf2",
+   "size": 19869684
+  },
+  {
+   "key": "22-Bronze Drummer/Toms/Sono.sf2",
+   "size": 24837006
+  },
+  {
+   "key": "22-Bronze Drummer/Toms/Star.sf2",
+   "size": 24862570
+  },
+  {
+   "key": "22-Bronze Drummer/Toms/YM 9000.sf2",
+   "size": 24837008
+  },
+  {
+   "key": "22-Bronze Drummer/Toms/YM Hibrid.sf2",
+   "size": 24981658
+  }
+ ]
+}

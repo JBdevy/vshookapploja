@@ -242,6 +242,7 @@ struct BronzeNativePlaylistLibrary: View {
     private var playlist: BronzeUserPlaylist? { model.selectedUserPlaylist }
     private var isAll: Bool { model.workspace.selectedPlaylist == BronzeUserWorkspace.libraryPlaylistID }
     private var isRecords: Bool { model.workspace.selectedPlaylist == BronzeUserWorkspace.myRecordPlaylistID }
+    private var isLoops: Bool { model.workspace.selectedPlaylist == BronzeUserWorkspace.loopsPlaylistID }
     private var bundled: Bool { !BronzePlayerLayout.mobile && model.workspace.selectedPlaylist == nil }
     private var busy: Bool { model.importingMedia || model.loadingLoop }
     var body: some View {
@@ -256,7 +257,7 @@ struct BronzeNativePlaylistLibrary: View {
                             Divider()
                             if !BronzePlayerLayout.mobile { setButton("Loops Gospel", id: nil, height: compact ? 32 : 44) }
                             ForEach(model.workspace.playlists) { list in
-                                if list.id == BronzeUserWorkspace.myRecordPlaylistID {
+                                if BronzeUserWorkspace.isFixed(list.id) {
                                     setButton(list.name, id: list.id, height: compact ? 32 : 44)
                                 } else {
                                     setButton(list.name, id: list.id, height: compact ? 32 : 44)
@@ -281,6 +282,8 @@ struct BronzeNativePlaylistLibrary: View {
                                             .frame(height: compact ? 44 : 56)
                                         if isRecords {
                                             button.modifier(BronzeRecordingMenu(model: model, track: track))
+                                        } else if isLoops {
+                                            button.modifier(BronzeLoopTrackMenu(model: model, account: model.account, track: track))
                                         } else {
                                             button.contextMenu {
                                                 Button(isAll ? "Apagar música da biblioteca" : "Retirar da playlist", role: .destructive) {
@@ -290,10 +293,17 @@ struct BronzeNativePlaylistLibrary: View {
                                             }
                                         }
                                     }
+                                    // Loops do R2 ainda não baixados: tocar baixa (com cadeado se a biblioteca está bloqueada).
+                                    if isLoops {
+                                        ForEach(model.pendingCatalogLoops) { item in
+                                            BronzeCatalogLoopButton(model: model, account: model.account, item: item, sidebar: false)
+                                                .frame(height: compact ? 44 : 56)
+                                        }
+                                    }
                                 }
                             }
-                            if !bundled && playlist?.tracks.isEmpty != false {
-                                Text(isAll ? "Nenhuma música adicionada." : isRecords ? "Nenhuma gravação ainda. Use o botão REC ao lado do Play." : "Esta playlist ainda não possui músicas.").font(.bronzeUI(12)).foregroundStyle(.secondary).padding(20)
+                            if !bundled && !isLoops && playlist?.tracks.isEmpty != false {
+                                Text(isAll ? "Nenhuma música adicionada." : isRecords ? "Nenhuma gravação ainda. Use o botão REC ao lado do tempo da música." : "Esta playlist ainda não possui músicas.").font(.bronzeUI(12)).foregroundStyle(.secondary).padding(20)
                             }
                         }.padding(5)
                     }.background(.black.opacity(0.2)).cornerRadius(6)
@@ -301,8 +311,8 @@ struct BronzeNativePlaylistLibrary: View {
                 if busy { ProgressView("Adicionando músicas…").font(.bronzeUI(11)) }
                 HStack(spacing: compact ? 5 : 10) {
                     Button("Voltar") { dismiss() }.buttonStyle(BronzeConfigActionStyle(kind: .back))
-                    Button("Delete All") { deleteAll = true }.buttonStyle(BronzeConfigActionStyle(kind: .off)).disabled(bundled || isRecords || playlist?.tracks.isEmpty != false)
-                    Button("Add música") { importTarget = playlist?.id ?? BronzeUserWorkspace.libraryPlaylistID; importing = true }.buttonStyle(BronzeConfigActionStyle(kind: .on)).disabled(isRecords)
+                    Button("Delete All") { deleteAll = true }.buttonStyle(BronzeConfigActionStyle(kind: .off)).disabled(bundled || isRecords || isLoops || playlist?.tracks.isEmpty != false)
+                    Button("Add música") { importTarget = playlist?.id ?? BronzeUserWorkspace.libraryPlaylistID; importing = true }.buttonStyle(BronzeConfigActionStyle(kind: .on)).disabled(isRecords || isLoops)
                     Button("Create playlist") { editorID = nil; selectedTracks = []; name = ""; loop = false; editorStage = BronzePlayerLayout.mobile ? 2 : 1 }.buttonStyle(BronzeConfigActionStyle(kind: .reset))
                 }.frame(height: compact ? 36 : 50).disabled(busy)
             }.padding(10)
@@ -599,7 +609,9 @@ struct BronzeNativePlaylistSidebar: View {
         if let playlist { return playlist.tracks.map { (playlist, $0) } }
         return bundled ? [] : model.allSidebarTracks
     }
-    private var blocks: [BronzePlaylistBlock] { settings.blocks.filter { $0.scope == scope } }
+    private var blocks: [BronzePlaylistBlock] {
+        playlist?.id == BronzeUserWorkspace.loopsPlaylistID ? [] : settings.blocks.filter { $0.scope == scope }
+    }
     private var items: [String] {
         let available = tracks.map { $0.track.id.uuidString } + blocks.map { $0.id.uuidString }
         let order = (settings.order[scope] ?? []).filter { available.contains($0) }
@@ -608,6 +620,7 @@ struct BronzeNativePlaylistSidebar: View {
     private var repeatEnabled: Bool { playlist?.repeatEnabled ?? settings.repeatEnabled }
     private var autoAdvance: Bool { playlist?.autoAdvance ?? settings.autoAdvance }
     private var isLoop: Bool { bundled || playlist?.isLoop == true }
+    private var isLoops: Bool { playlist?.id == BronzeUserWorkspace.loopsPlaylistID }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -624,10 +637,20 @@ struct BronzeNativePlaylistSidebar: View {
                     .accessibilityValue(model.loopClickEnabled ? "Estéreo" : "Canal R nos dois lados")
             } else {
             HStack(spacing: 5) {
-                Button { toggleRepeat() } label: { Image(systemName: "repeat") }
-                    .buttonStyle(BronzeDeckButtonStyle(palette: repeatEnabled ? .green : .red)).accessibilityLabel("Repetir música").frame(width: 44)
-                Button("Auto") { toggleAuto() }.buttonStyle(BronzeDeckButtonStyle(palette: autoAdvance ? .yellow : .red)).disabled(isLoop)
-                Button("Add-BL") { addBlock() }.buttonStyle(BronzeDeckButtonStyle(palette: .purple)).disabled(bundled)
+                // Na playlist Loops o repeat fica armado e travado.
+                Button { toggleRepeat() } label: {
+                    HStack(spacing: 2) {
+                        Image(systemName: "repeat")
+                        if isLoops { Image(systemName: "lock.fill").font(.system(size: 9)) }
+                    }
+                }
+                    .buttonStyle(BronzeDeckButtonStyle(palette: repeatEnabled ? .green : .red)).accessibilityLabel("Repetir música")
+                    .accessibilityValue(isLoops ? "Sempre ligado" : repeatEnabled ? "Ligado" : "Desligado").frame(width: isLoops ? 54 : 44)
+                // Loops: sem Auto e sem Add-BL (só o repeat travado e o Edit para mover os baixados).
+                if !isLoops {
+                    Button("Auto") { toggleAuto() }.buttonStyle(BronzeDeckButtonStyle(palette: autoAdvance ? .yellow : .red)).disabled(isLoop)
+                    Button("Add-BL") { addBlock() }.buttonStyle(BronzeDeckButtonStyle(palette: .purple)).disabled(bundled)
+                }
                 Button("Edit") { editing.toggle() }.buttonStyle(BronzeDeckButtonStyle(palette: editing ? .green : .red)).disabled(bundled)
             }.frame(height: 48)
             }
@@ -645,7 +668,12 @@ struct BronzeNativePlaylistSidebar: View {
                                     .onDrag { draggedID = editing ? id : nil; return NSItemProvider(object: id as NSString) }
                                     .onDrop(of: [.plainText], delegate: BronzePlaylistRowDrop(id: id, draggedID: $draggedID, enabled: editing, move: move))
                             }
-                            if items.isEmpty { Text("Nenhuma música adicionada.").foregroundStyle(.secondary).padding(.vertical, 24) }
+                            if isLoops {
+                                ForEach(model.pendingCatalogLoops) { item in
+                                    BronzeCatalogLoopButton(model: model, account: model.account, item: item, sidebar: true).frame(height: 48)
+                                }
+                            }
+                            if items.isEmpty && !isLoops { Text("Nenhuma música adicionada.").foregroundStyle(.secondary).padding(.vertical, 24) }
                         }
                     }
                 }
@@ -721,6 +749,7 @@ struct BronzeNativePlaylistSidebar: View {
     }
 
     private func toggleRepeat() {
+        guard !isLoops else { return }
         if var next = playlist { next.repeatEnabled.toggle(); model.editPlaylist(next) }
         else { model.editPlaylistSidebar { $0.repeatEnabled.toggle() } }
     }
@@ -753,6 +782,8 @@ private struct BronzeTrackMenu: ViewModifier {
     func body(content: Content) -> some View {
         if entry.playlist.id == BronzeUserWorkspace.myRecordPlaylistID {
             content.modifier(BronzeRecordingMenu(model: model, track: entry.track))
+        } else if entry.playlist.id == BronzeUserWorkspace.loopsPlaylistID {
+            content.modifier(BronzeLoopTrackMenu(model: model, account: model.account, track: entry.track))
         } else {
             content.contextMenu {
                 Button(scope == "all" ? "Apagar música da biblioteca" : "Retirar da playlist", role: .destructive) {
@@ -761,6 +792,53 @@ private struct BronzeTrackMenu: ViewModifier {
                 }
             }
         }
+    }
+}
+
+/// Loop baixado da playlist Loops: cadeado se a biblioteca está bloqueada; tocar e segurar apaga o
+/// arquivo (o loop volta para a lista de download).
+struct BronzeLoopTrackMenu: ViewModifier {
+    @ObservedObject var model: BronzeNativeAppModel
+    @ObservedObject var account: BronzeNativeAccount
+    let track: BronzeUserTrack
+    @State private var deleting = false
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .trailing) {
+                if !account.libraryUnlocked { Image(systemName: "lock.fill").foregroundStyle(.white).padding(.trailing, 10).allowsHitTesting(false) }
+            }
+            .contextMenu {
+                Button(role: .destructive) { deleting = true } label: { Label("Apagar loop baixado", systemImage: "trash") }
+            }
+            .alert("Apagar loop baixado?", isPresented: $deleting) {
+                Button("Cancelar", role: .cancel) {}
+                Button("Apagar", role: .destructive) { model.deleteCatalogLoop(track.id) }
+            } message: { Text("\"\(track.name)\" sai deste aparelho e pode ser baixado de novo.") }
+    }
+}
+
+/// Loop do R2 ainda não baixado. Biblioteca desbloqueada: tocar baixa. Bloqueada: cadeado.
+struct BronzeCatalogLoopButton: View {
+    @ObservedObject var model: BronzeNativeAppModel
+    @ObservedObject var account: BronzeNativeAccount
+    let item: BronzeLoopCatalog.Item
+    let sidebar: Bool
+    var body: some View {
+        let downloading = model.loopDownloads.contains(item.key)
+        let locked = !account.libraryUnlocked
+        let button = Button { model.downloadCatalogLoop(item) } label: {
+            HStack(spacing: 7) {
+                Group {
+                    if downloading { ProgressView().tint(.white).scaleEffect(0.7) }
+                    else { Image(systemName: locked ? "lock.fill" : "arrow.down.circle") }
+                }.frame(width: sidebar ? 27 : 18)
+                Text(item.name).lineLimit(sidebar ? 1 : 2).frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(.horizontal, sidebar ? 9 : 0).opacity(locked ? 0.55 : 0.85)
+        }
+        .disabled(downloading)
+        .accessibilityLabel(locked ? "\(item.name), bloqueado" : downloading ? "\(item.name), baixando" : "Baixar \(item.name)")
+        if sidebar { button.buttonStyle(BronzeDeckButtonStyle(palette: .grey)) }
+        else { button.buttonStyle(BronzePlaylistMusicStyle()) }
     }
 }
 
@@ -845,8 +923,11 @@ struct BronzeConfigLearn: ViewModifier {
     let target: String
     @State private var open = false
     func body(content: Content) -> some View {
-        content.environment(\.bronzeLearnAction, { open = true })
-            .fullScreenCover(isPresented: $open) { Group { BronzeMIDILearnDialog(model: model, target: target) }.bronzePhoneMargins() }
+        // Sem alvo (canal do Bronze Drummer), o controle não abre o MIDI Learn.
+        if target.isEmpty { content } else {
+            content.environment(\.bronzeLearnAction, { open = true })
+                .fullScreenCover(isPresented: $open) { Group { BronzeMIDILearnDialog(model: model, target: target) }.bronzePhoneMargins() }
+        }
     }
 }
 

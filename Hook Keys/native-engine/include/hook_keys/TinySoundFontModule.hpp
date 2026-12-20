@@ -95,6 +95,11 @@ public:
   // closed Organ drawbar): voices already released end now instead of
   // freezing forever and sounding again when it opens.
   void killReleasedVoices() noexcept;
+  // Audio thread. Encerra só a nota mais antiga (Bronze Drummer). false = nada soando.
+  bool stealOldestNote() noexcept;
+  // Audio thread (Bronze Drummer): identifica a próxima batida e solta só ela depois.
+  unsigned int nextPlayIndex() const noexcept;
+  void releasePlayIndex(unsigned int playIndex) noexcept;
 
 private:
   [[nodiscard]] bool installSoundFont(tsf* prepared) noexcept;

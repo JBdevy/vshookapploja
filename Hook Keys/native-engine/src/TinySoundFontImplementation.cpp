@@ -159,6 +159,42 @@ void hook_keys_tsf_fade_note(tsf* synth, HookKeysGlideState& state,
   }
 }
 
+bool hook_keys_tsf_steal_oldest(tsf* synth, HookKeysGlideState& state, int channel) noexcept {
+  if (!synth) return false;
+  const auto count = std::min(synth->voiceNum, static_cast<int>(state.voices.size()));
+  bool found = false;
+  unsigned int oldest = 0;
+  for (int i = 0; i < count; ++i) {
+    const auto& voice = synth->voices[i];
+    if (voice.playingPreset < 0 || voice.playingChannel != channel) continue;
+    if (!found || voice.playIndex < oldest) { oldest = voice.playIndex; found = true; }
+  }
+  if (!found) return false;
+  for (int i = 0; i < count; ++i) {
+    auto& voice = synth->voices[i];
+    if (voice.playingPreset < 0 || voice.playingChannel != channel || voice.playIndex != oldest) continue;
+    voice.heldSustain = 0;
+    tsf_voice_endquick(synth, &voice);
+    state.voices[i] = {};
+  }
+  return true;
+}
+
+unsigned int hook_keys_tsf_next_play_index(const tsf* synth) noexcept {
+  return synth ? synth->voicePlayIndex : 0;
+}
+
+void hook_keys_tsf_release_play_index(tsf* synth, int channel, unsigned int playIndex) noexcept {
+  if (!synth) return;
+  for (int i = 0; i < synth->voiceNum; ++i) {
+    auto& voice = synth->voices[i];
+    if (voice.playingPreset < 0 || voice.playingChannel != channel || voice.playIndex != playIndex ||
+        voice.ampenv.segment >= TSF_SEGMENT_RELEASE) continue;
+    voice.heldSustain = 0;
+    tsf_voice_end(synth, &voice);
+  }
+}
+
 void hook_keys_tsf_steal_note(tsf* synth, HookKeysGlideState& state,
     int channel, std::uint8_t note) noexcept {
   if (!synth) return;

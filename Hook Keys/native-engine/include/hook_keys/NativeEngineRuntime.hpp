@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hook_keys/CatSynthModule.hpp"
+#include "hook_keys/DrummerBus.hpp"
 #include "hook_keys/HookKeysEngine.hpp"
 #include "hook_keys/EqSpectrum.hpp"
 #include "hook_keys/OrganModule.hpp"
@@ -156,6 +157,15 @@ public:
   bool setEffectSampleGain(std::size_t sampleIndex, float gainDb) noexcept;
   void setEffectOutput(float db, bool enabled,
       std::uint8_t channelStart = 0, std::uint8_t channelCount = 2) noexcept;
+  // Bronze Drummer no módulo (controle): cria na primeira vez e passa a tocar nele.
+  [[nodiscard]] DrummerBus* drummer(std::size_t moduleIndex) noexcept;
+  // O módulo volta a ser só de SF2; a bateria fica guardada para voltar sem recarregar.
+  void removeDrummer(std::size_t moduleIndex) noexcept;
+  // Qualquer thread, sem trava.
+  bool triggerDrummer(std::size_t moduleIndex, std::size_t channel, std::uint8_t key, std::uint8_t velocity) noexcept;
+  bool chokeDrummer(std::size_t moduleIndex, std::size_t channel, std::uint8_t key) noexcept;
+  // Picos dos 13 canais e do Master (L/R intercalado); falso sem bateria no módulo.
+  bool consumeDrummerPeaks(std::size_t moduleIndex, float* destination, std::size_t count) noexcept;
   void render(float* left, float* right, std::size_t frames) noexcept;
   void renderInterleaved(float* output, std::size_t frames, std::size_t channels) noexcept;
 
@@ -210,6 +220,10 @@ private:
   // Módulo 7 (índice 6): o Organ não mora no array acima. Uma instância só,
   // dividida entre todas as camadas de preset — ver o comentário da classe.
   std::unique_ptr<OrganModule> organModule_;
+  std::mutex drummerMutex_;
+  std::array<std::unique_ptr<DrummerBus>, kModuleCount> drummers_{};
+  std::array<std::atomic<DrummerBus*>, kModuleCount> activeDrummers_{};
+  HookKeysEngine::SynthModules auxiliarySynths_{}; // audio thread only
   struct PresetLayer final {
     std::array<std::unique_ptr<TinySoundFontModule>, kModuleCount> modules{};
     std::array<std::shared_ptr<ProgressiveSamples>, kModuleCount> pendingSamples{};

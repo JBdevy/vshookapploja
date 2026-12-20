@@ -392,6 +392,18 @@ void TinySoundFontModule::allNotesOff() noexcept {
   tsf_channel_note_off_all(active_, kChannel);
 }
 
+bool TinySoundFontModule::stealOldestNote() noexcept {
+  return active_ != nullptr && hook_keys_tsf_steal_oldest(active_, glide_, kChannel);
+}
+
+unsigned int TinySoundFontModule::nextPlayIndex() const noexcept {
+  return hook_keys_tsf_next_play_index(active_);
+}
+
+void TinySoundFontModule::releasePlayIndex(unsigned int playIndex) noexcept {
+  if (active_ != nullptr) hook_keys_tsf_release_play_index(active_, kChannel, playIndex);
+}
+
 void TinySoundFontModule::killReleasedVoices() noexcept {
   if (active_ != nullptr) hook_keys_tsf_kill_released_voices(active_, glide_);
 }

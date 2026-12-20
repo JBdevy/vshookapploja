@@ -19,6 +19,7 @@ struct BronzeNativeRootView: View {
     #endif
     @State private var showModuleEditor = false
     @State private var showOrgan = false
+    @State private var showDrummer = false
     @State private var showTracks = false
     @State private var showSettings = false
     @State private var welcomePending = !BronzePlayerLayout.mobile
@@ -137,7 +138,9 @@ struct BronzeNativeRootView: View {
     private var playerView: some View {
         BronzeNativePlayerView(model: model, phoneLandscapeLayout: phoneLandscapeLayout, openModule: { index in
             guard model.moduleIsAvailable(index) else { return }
-            model.selectModule(index); modulePage = .initial(for: index); showModuleEditor = true
+            model.selectModule(index)
+            if model.isDrummer(index) { showDrummer = true; return }
+            modulePage = .initial(for: index); showModuleEditor = true
         }, openSound: { index in
             guard model.moduleIsAvailable(index) else { return }
             model.selectModule(index)
@@ -152,6 +155,9 @@ struct BronzeNativeRootView: View {
             } else {
                 moduleEditor.environment(\.bronzeConfigurationBorders, true)
             }
+        }.bronzePhoneMargins() }
+        .fullScreenCover(isPresented: $showDrummer) { Group {
+            BronzeDrummerEditor(model: model, moduleIndex: model.selectedModule)
         }.bronzePhoneMargins() }
         .fullScreenCover(isPresented: $showOrgan) { Group {
             BronzeNativeModal(title: "Organ · Bronze B3", scrollable: false) { BronzeFittedEditor { organEditor } }
@@ -568,7 +574,8 @@ struct BronzeNativeDelayEditor: View {
     @ObservedObject var model: BronzeNativeAppModel
     let moduleIndex: Int
     @State private var tap = BronzeDelayTap()
-    private var delay: BronzeDelay { model.moduleDelays[moduleIndex] }
+    var channel: Binding<BronzeDelay>? = nil
+    private var delay: BronzeDelay { channel?.wrappedValue ?? model.moduleDelays[moduleIndex] }
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 5) {
@@ -601,17 +608,22 @@ struct BronzeNativeDelayEditor: View {
             text: parameter == .milliseconds && delay.sync ? String(format: "%.0f BPM", model.tempo) : delay.text(parameter, bpm: model.tempo),
             value: Binding(get: { delay.normalized(parameter) }, set: { n in change { $0.setNormalized(parameter, n) } }), tint: color,
             definition: parameter == .milliseconds ? .init("Delay", 1, 2000, 500, .milliseconds) : .init(parameter.rawValue, 0, parameter == .feedback ? 0.95 : 1, 0, .percent))
-            .modifier(BronzeConfigLearn(model: model, target: "delay:\(moduleIndex):\(BronzeDelayParameter.allCases.firstIndex(of: parameter) ?? 0)"))
+            .modifier(BronzeConfigLearn(model: model, target: channel != nil ? "" : "delay:\(moduleIndex):\(BronzeDelayParameter.allCases.firstIndex(of: parameter) ?? 0)"))
             .disabled(parameter == .milliseconds && delay.sync)
     }
-    private func change(_ edit: (inout BronzeDelay) -> Void) { var next = delay; edit(&next); model.setDelay(next, moduleIndex: moduleIndex) }
+    private func change(_ edit: (inout BronzeDelay) -> Void) {
+        var next = delay; edit(&next)
+        if let channel { channel.wrappedValue = next } else { model.setDelay(next, moduleIndex: moduleIndex) }
+    }
 }
 
 struct BronzeNativeReverbEditor: View {
     @Environment(\.bronzeContentSize) private var size
     @ObservedObject var model: BronzeNativeAppModel
     let moduleIndex: Int
-    private var reverb: BronzeReverb { model.moduleReverbs[moduleIndex] }
+    var channel: Binding<BronzeReverb>? = nil
+    private var reverb: BronzeReverb { channel?.wrappedValue ?? model.moduleReverbs[moduleIndex] }
+    private func learn(_ target: String) -> String { channel == nil ? target : "" }
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
@@ -625,26 +637,29 @@ struct BronzeNativeReverbEditor: View {
                 HStack(spacing: 2) {
                     BronzeParameterCard(title: "Mix", text: String(format: "%.0f%%", reverb.mix * 100),
                         value: Binding(get: { reverb.mix }, set: { n in change { $0.setMix(n) } }), tint: .green)
-                        .modifier(BronzeConfigLearn(model: model, target: "reverb:\(moduleIndex):0"))
+                        .modifier(BronzeConfigLearn(model: model, target: learn("reverb:\(moduleIndex):0")))
                     // Time: quanto da cauda do IR fica (10-100%), por ambiente.
                     BronzeParameterCard(title: "Time", text: String(format: "%.0f%%", reverb.decay * 100),
                         value: Binding(get: { (reverb.decay - 0.1) / 0.9 }, set: { n in change { $0.setDecay(0.1 + n * 0.9) } }), tint: .green, step: 1.0 / 90)
-                        .modifier(BronzeConfigLearn(model: model, target: "reverb:\(moduleIndex):1"))
+                        .modifier(BronzeConfigLearn(model: model, target: learn("reverb:\(moduleIndex):1")))
                     if reverb.impulse == BronzeReverb.shimmer {
                         BronzeParameterCard(title: "Mod", text: reverb.mod <= 0 ? "Off" : String(format: "%.0f%%", reverb.mod * 100),
                             value: Binding(get: { reverb.mod }, set: { n in change { $0.setMod(n) } }), tint: .green)
-                            .modifier(BronzeConfigLearn(model: model, target: "reverb:\(moduleIndex):3"))
+                            .modifier(BronzeConfigLearn(model: model, target: learn("reverb:\(moduleIndex):3")))
                     }
                     BronzeParameterCard(title: "Low Cut", text: BronzeReverb.lowCutText(reverb.lowCut),
                         value: Binding(get: { BronzeReverb.lowCutDefinition.normalized(reverb.lowCut) },
                                        set: { n in change { $0.setLowCut(BronzeReverb.lowCutDefinition.value(n)) } }),
                         tint: .green, definition: BronzeReverb.lowCutDefinition)
-                        .modifier(BronzeConfigLearn(model: model, target: "reverb:\(moduleIndex):2"))
+                        .modifier(BronzeConfigLearn(model: model, target: learn("reverb:\(moduleIndex):2")))
                 }
             }.modifier(BronzeEffectSurface(tint: .blue, fill: 0x1b3769))
         }
     }
-    private func change(_ edit: (inout BronzeReverb) -> Void) { var next = reverb; edit(&next); model.setReverb(next, moduleIndex: moduleIndex) }
+    private func change(_ edit: (inout BronzeReverb) -> Void) {
+        var next = reverb; edit(&next)
+        if let channel { channel.wrappedValue = next } else { model.setReverb(next, moduleIndex: moduleIndex) }
+    }
 }
 
 struct BronzeNativeValueKnob: View {
@@ -1304,7 +1319,10 @@ struct BronzeNativeProcessorEditor: View {
     @ObservedObject var model: BronzeNativeAppModel
     let moduleIndex: Int
     let kind: BronzeProcessorKind
-    private var settings: BronzeProcessor { model.moduleSoundEffects[moduleIndex][kind] }
+    var channel: Binding<BronzeProcessor>? = nil
+    /// Canal do Bronze Drummer (0-12, Master 13): o medidor mostra o compressor dele.
+    var drummerChannel: Int? = nil
+    private var settings: BronzeProcessor { channel?.wrappedValue ?? model.moduleSoundEffects[moduleIndex][kind] }
     var body: some View {
         HStack(spacing: 10) {
             if kind == .compressor {
@@ -1329,8 +1347,15 @@ struct BronzeNativeProcessorEditor: View {
                 if kind == .compressor { HStack(spacing: 2) { ForEach([2, 3, 5], id: \.self) { index in control(index) } } }
             }
         }.modifier(BronzeEffectSurface(tint: surfaceTint, fill: surfaceFill))
-            .onAppear { if kind == .compressor { model.compressorMeterModule = moduleIndex } }
-            .onDisappear { if kind == .compressor { model.compressorMeterModule = nil } }
+            .onAppear {
+                guard kind == .compressor else { return }
+                if let drummerChannel { model.drummerCompressorChannel = drummerChannel } else { model.compressorMeterModule = moduleIndex }
+            }
+            .onChange(of: drummerChannel) { value in if kind == .compressor, value != nil { model.drummerCompressorChannel = value } }
+            .onDisappear {
+                guard kind == .compressor else { return }
+                if drummerChannel != nil { model.drummerCompressorChannel = nil } else { model.compressorMeterModule = nil }
+            }
     }
     private var surfaceTint: Color {
         switch kind { case .chorus: return .purple; case .wah: return .pink; case .phaser: return .blue; case .amp: return .red; default: return .clear }
@@ -1354,7 +1379,7 @@ struct BronzeNativeProcessorEditor: View {
             BronzeParameterCard(title: kind == .vibes && index == 2 ? "Noise" : parameter.name,
                 text: parameter.text(settings.values[index]), value: Binding(get: { parameter.normalized(settings.values[index]) },
                 set: { n in edit { $0.values[index] = parameter.value(n) } }), tint: color, definition: parameter)
-                .modifier(BronzeConfigLearn(model: model, target: "fx:\(moduleIndex):\(kind.rawValue):\(index)"))
+                .modifier(BronzeConfigLearn(model: model, target: channel != nil ? "" : "fx:\(moduleIndex):\(kind.rawValue):\(index)"))
             if kind == .vibes && index == 2 {
                 Button(settings.vinylEnabled ? "ON" : "OFF") { edit { $0.vinylEnabled.toggle() } }
                     .buttonStyle(BronzeDeckButtonStyle(palette: settings.vinylEnabled ? .green : .red)).frame(height: 26)
@@ -1362,6 +1387,7 @@ struct BronzeNativeProcessorEditor: View {
         }
     }
     private func edit(_ change: (inout BronzeProcessor) -> Void) {
+        if let channel { var next = channel.wrappedValue; change(&next); channel.wrappedValue = next; return }
         var effects = model.moduleSoundEffects[moduleIndex]; var processor = effects[kind]
         change(&processor); effects[kind] = processor; model.setSoundEffects(effects, moduleIndex: moduleIndex)
     }
@@ -1372,7 +1398,13 @@ struct BronzeNativeEqualizerEditor: View {
     @ObservedObject var model: BronzeNativeAppModel
     let moduleIndex: Int
     @State private var selectedBand = 0
-    private var equalizer: BronzeEqualizer { model.moduleEqualizers[moduleIndex] }
+    /// Canal do Bronze Drummer: edita este EQ em vez do EQ do módulo.
+    var channel: Binding<BronzeEqualizer>? = nil
+    private var equalizer: BronzeEqualizer { channel.map { $0.wrappedValue } ?? model.moduleEqualizers[moduleIndex] }
+    private func editBand(_ index: Int, _ edit: (inout BronzeEQBand) -> Void) {
+        guard let channel else { model.editEQBand(index, moduleIndex: moduleIndex, edit: edit); return }
+        var next = channel.wrappedValue; edit(&next.bands[index]); channel.wrappedValue = next
+    }
     private let bandColors: [Color] = [.green, .cyan, .pink, .red, .purple]
     var body: some View {
         VStack(spacing: 6) {
@@ -1394,27 +1426,29 @@ struct BronzeNativeEqualizerEditor: View {
                 Spacer(minLength: 0)
             }
             Spacer(minLength: 0)
+            // Low Cut/High Cut: sem fader de Q; a linha fica só para a inclinação (dB/oitava).
             HStack(spacing: 2) {
-                Text("Q").font(.bronzeUI(8))
-                Slider(value: Binding(get: { band.normalized(.quality) }, set: { value in
-                    model.editEQBand(index, moduleIndex: moduleIndex) { $0.setNormalized(.quality, value) }
-                })).tint(bandColors[index]).accessibilityLabel("Fator Q da banda \(index + 1)")
-                Text(band.text(.quality)).font(.bronzeUI(9)).frame(width: 26)
                 if band.isCut {
                     Menu(band.cutStages == 8 ? "Brickwall" : "\(band.cutStages * 12) dB/oct") {
                         ForEach(1...8, id: \.self) { stages in
                             Button(stages == 8 ? "Brickwall" : "\(stages * 12) dB/oct") {
-                                model.editEQBand(index, moduleIndex: moduleIndex) { $0.cutStages = stages }
+                                editBand(index) { $0.cutStages = stages }
                             }
                         }
-                    }.font(.bronzeUI(8)).fixedSize().accessibilityLabel("Inclinação do corte")
+                    }.font(.bronzeUI(small ? 9 : 11)).frame(maxWidth: .infinity).accessibilityLabel("Inclinação do corte")
+                } else {
+                    Text("Q").font(.bronzeUI(8))
+                    Slider(value: Binding(get: { band.normalized(.quality) }, set: { value in
+                        editBand(index) { $0.setNormalized(.quality, value) }
+                    })).tint(bandColors[index]).accessibilityLabel("Fator Q da banda \(index + 1)")
+                    Text(band.text(.quality)).font(.bronzeUI(9)).frame(width: 26)
                 }
             }.frame(height: small ? 18 : 22)
             if index == 0 || index == 4 {
                 HStack(spacing: 2) {
                     ForEach([2, index == 0 ? 0 : 4, index == 0 ? 1 : 3], id: \.self) { type in
                         Button(type == 2 ? "Band" : (type == 0 || type == 4) ? (index == 0 ? "Low Cut" : "High Cut") : "Shelf") {
-                            selectedBand = index; model.editEQBand(index, moduleIndex: moduleIndex) { $0.type = type }
+                            selectedBand = index; editBand(index) { $0.type = type }
                         }.buttonStyle(BronzeDeckButtonStyle(palette: band.type == type ? .green : .grey, selected: band.type == type, size: small ? 7 : 9))
                     }
                 }.frame(height: small ? 20 : 26)
@@ -1491,16 +1525,16 @@ struct BronzeNativeEqualizerEditor: View {
                         .accessibilityLabel("Banda \(index + 1)")
                         .accessibilityValue("Q \(equalizer.bands[index].text(.quality))")
                         .accessibilityAdjustableAction { direction in
-                            model.editEQBand(index, moduleIndex: moduleIndex) { $0.step(.quality, direction: direction == .increment ? 1 : -1) }
+                            editBand(index) { $0.step(.quality, direction: direction == .increment ? 1 : -1) }
                         }
                 }
                 BronzeEQGraphInput(centers: centers, select: { selectedBand = $0 }, position: { index, location in
-                    model.editEQBand(index, moduleIndex: moduleIndex) { band in
+                    editBand(index) { band in
                         band.setNormalized(.frequency, (location.x - 14) / width)
                         if !band.isCut { band.setNormalized(.gain, 1 - (location.y - 14) / height) }
                     }
                 }, quality: { index, delta in
-                    model.editEQBand(index, moduleIndex: moduleIndex) { band in
+                    editBand(index) { band in
                         band.setNormalized(.quality, band.normalized(.quality) + delta / 240)
                     }
                 }).accessibilityHidden(true)
@@ -1777,6 +1811,9 @@ struct BronzeNativeSoundFontLibrary: View {
     @State private var confirmDownloadAll = false
     @State private var libraryAlert: LibraryAlert?
     @State private var removeUserFont: BronzeNativeAppModel.UserSoundFont?
+    @State private var showingDrummerUnlock = false
+    @State private var askingDrummerPack = false
+    @State private var showingDrummerDownload = false
     @State private var removeFavorite: BronzeModuleFavorite?
     @State private var selecting = false
     private var folders: [BronzeLibraryFolder] {
@@ -1858,18 +1895,25 @@ struct BronzeNativeSoundFontLibrary: View {
                         .accessibilityIdentifier("bronze.library.downloadError")
                 }
                 HStack(alignment: .top, spacing: compact ? 6 : 12) {
-                    ScrollView {
-                        VStack(spacing: 5) {
-                            categoryButton("User", id: "User", color: Self.userFolderColor, height: compact ? 34 : 42)
-                            categoryButton("Favorites", id: "Favorites", color: Self.favoritesColor, height: compact ? 34 : 42)
-                            Divider().overlay(Color.gray)
-                            ForEach(folders) { value in
-                                categoryButton(value.name, id: value.id, color: value.color, height: compact ? 34 : 42)
+                    VStack(spacing: 5) {
+                        ScrollView {
+                            VStack(spacing: 5) {
+                                categoryButton("User", id: "User", color: Self.userFolderColor, height: compact ? 34 : 42)
+                                categoryButton("Favorites", id: "Favorites", color: Self.favoritesColor, height: compact ? 34 : 42)
+                                Divider().overlay(Color.gray)
+                                ForEach(folders) { value in
+                                    categoryButton(value.name, id: value.id, color: value.color, height: compact ? 34 : 42)
+                                }
+                                if folders.isEmpty {
+                                    Text(account.catalogBusy ? "Carregando…" : account.message)
+                                        .font(.bronzeUI(10)).foregroundStyle(.secondary)
+                                }
                             }
-                            if folders.isEmpty {
-                                Text(account.catalogBusy ? "Carregando…" : account.message)
-                                    .font(.bronzeUI(10)).foregroundStyle(.secondary)
-                            }
+                        }
+                        // iPad e Mac: último da coluna, embaixo, com espaço depois de Especiales.
+                        // Um toque já coloca o Bronze Drummer no módulo.
+                        if BronzeNativeAppModel.drummerAvailable && !folders.isEmpty {
+                            drummerButton(height: compact ? 34 : 42)
                         }
                     }.frame(width: compact ? 125 : 200)
                     VStack(spacing: 6) {
@@ -2010,6 +2054,48 @@ struct BronzeNativeSoundFontLibrary: View {
             do { try await account.restoreApplePurchase() }
             catch { model.controlError = error.localizedDescription }
         }
+    }
+
+    // Sempre vermelho, com ou sem o Drummer no módulo. Só com a biblioteca desbloqueada:
+    // bloqueada, mostra o cadeado e abre o desbloqueio.
+    private func drummerButton(height: CGFloat) -> some View {
+        let locked = !account.libraryUnlocked
+        return Button {
+            if locked { showingDrummerUnlock = true; return }
+            // Desbloqueado mas sem o pacote no aparelho: pergunta antes de baixar os SF2 e WAV.
+            guard model.drummerPack.installed else { askingDrummerPack = true; return }
+            openDrummer()
+        } label: {
+            Text(locked ? "🔒 \(BronzeNativeAppModel.drummerName)" : BronzeNativeAppModel.drummerName).font(.bronzeUI(12)).lineLimit(2)
+                .frame(maxWidth: .infinity).frame(height: height).foregroundStyle(.white)
+                .modifier(BronzeCatalogSurface(color: Color(bronzeHex: 0xd62f2f)))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier("bronze.library.drummer")
+            .accessibilityHint(locked ? "Desbloqueie a biblioteca para usar o Bronze Drummer" : "")
+            .sheet(isPresented: $showingDrummerUnlock) { BronzeLibraryUnlockView(account: account) }
+            .alert("Pacote adicional", isPresented: $askingDrummerPack) {
+                Button("Cancelar", role: .cancel) {}
+                Button("Confirmar") {
+                    showingDrummerDownload = true
+                    model.drummerPack.start {
+                        showingDrummerDownload = false
+                        // Pacote no aparelho: as peças do kit carregam agora.
+                        model.drummerEngine.forgetSources()
+                        model.syncDrummerEngine()
+                        openDrummer()
+                    }
+                }
+            } message: {
+                Text("O Bronze Drummer precisa baixar um pacote adicional com as peças da bateria (\(String(format: "%.0f MB", Double(BronzeDrummerPack.totalBytes) / 1_048_576))). Baixar agora?")
+            }
+            .background(Color.clear.fullScreenCover(isPresented: $showingDrummerDownload) {
+                BronzeDrummerPackDownloadView(pack: model.drummerPack) { showingDrummerDownload = false }
+            })
+    }
+
+    private func openDrummer() {
+        model.selectBronzeDrummer(moduleIndex)
+        if model.isDrummer(moduleIndex) { dismiss() }
     }
 
     private func categoryButton(_ title: String, id: String, color: UInt32, height: CGFloat) -> some View {

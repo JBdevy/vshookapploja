@@ -4,7 +4,7 @@
 // E-mail e senha (login) continuam com o teclado do sistema: precisam de @ e ponto.
 
 type TextField = HTMLInputElement | HTMLTextAreaElement;
-type Key = { kind: 'char'; text: string } | { kind: 'shift' | 'delete' | 'space' | 'done' };
+type Key = { kind: 'char'; text: string } | { kind: 'blank'; units: number } | { kind: 'shift' | 'delete' | 'space' | 'done' };
 
 const TEXT_TYPES = new Set(['', 'text', 'search', 'number', 'tel']);
 const SYSTEM_AUTOCOMPLETE = /email|password|username|url/i;
@@ -64,8 +64,11 @@ function markTree(node: Node): void {
 const rows: Key[][] = [
   [...'1234567890'].map((text) => ({ kind: 'char', text }) as Key),
   [...'qwertyuiop'].map((text) => ({ kind: 'char', text }) as Key),
-  [{ kind: 'shift' }, ...[...'asdfghjkl'].map((text) => ({ kind: 'char', text }) as Key), { kind: 'delete' }],
-  [...[...'zxcvbnm'].map((text) => ({ kind: 'char', text }) as Key), { kind: 'space' }, { kind: 'done' }],
+  // Como no teclado do iPhone: ASDF com meio recuo, Shift/Apagar ao lado do ZXCVBNM
+  // e o espaço no meio da última linha.
+  [{ kind: 'blank', units: 0.5 }, ...[...'asdfghjkl'].map((text) => ({ kind: 'char', text }) as Key), { kind: 'blank', units: 0.5 }],
+  [{ kind: 'shift' }, ...[...'zxcvbnm'].map((text) => ({ kind: 'char', text }) as Key), { kind: 'delete' }],
+  [{ kind: 'blank', units: 2.5 }, { kind: 'space' }, { kind: 'done' }],
 ];
 
 const SHIFT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 12h5v8h8v-8h5z"/></svg>';
@@ -73,6 +76,8 @@ const DELETE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h1
 
 function keyMarkup(key: Key): string {
   switch (key.kind) {
+    case 'blank':
+      return `<span class="bronze-keyboard__blank" style="flex-grow: ${key.units}" aria-hidden="true"></span>`;
     case 'char':
       return `<button type="button" class="bronze-keyboard__key" data-key="${key.text}" aria-label="${key.text}">${key.text}</button>`;
     case 'shift':

@@ -738,7 +738,7 @@ export class TracksPanelController {
     this.options.onVisibleTracksChanged?.(orderedTracks);
     if (visibleItems.length === 0) {
       grid.innerHTML = `<p class="tracks-library-grid__empty">${active?.id === MY_RECORD_PLAYLIST_ID
-        ? 'Nenhuma gravação ainda. Use o botão REC ao lado do Play.'
+        ? 'Nenhuma gravação ainda. Use o botão REC ao lado do tempo da música.'
         : active ? 'Esta playlist ainda não possui músicas.' : 'Nenhuma música adicionada.'}</p>`;
       return;
     }

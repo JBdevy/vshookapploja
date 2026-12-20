@@ -212,21 +212,8 @@ const expectDrumFactory = (name) => {
   assert.deepEqual(reverbSettings(), { ...brassReverb }, name);
   assert.equal(settings.drumZeroReleaseNotes, undefined, 'as notas com release especial são lidas do kit selecionado');
 };
-for (const kit of librarySounds('Drum')) {
-  await choose(librarySound('Grand Piano'));
-  module.settings.attackMs = 111;
-  await choose(kit);
-  expectDrumFactory(kit.name);
-  assert.equal(module.settings.attackMs, 0, kit.name);
-}
-module.settings.releaseMs = 550;
-module.settings.reverbSpaces.room2.mix = 27;
-await choose(librarySound('Drum'));
-assert.equal(module.settings.releaseMs, 550, 'trocar de kit dentro de Drum mantém o Release editado');
-assert.equal(reverbSettings().mix, 27, 'trocar de kit dentro de Drum mantém o Mix editado');
-player.confirmProcessorReset(1, 'envelope');
-player.confirmProcessorReset(1, 'reverb');
-expectDrumFactory('Reset das páginas de Drum');
+// A categoria Drum saiu da biblioteca: o Bronze Drummer substitui os kits.
+assert.equal(player.soundCatalog.categories.some(category => category.name === 'Drum'), false, 'a biblioteca não tem mais a categoria Drum');
 
 // Recalling saved presets is independent of library selection.
 player.closeModal();

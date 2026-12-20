@@ -187,6 +187,11 @@ final class BronzeNativeAppModel: ObservableObject {
     private var lastMeterTime = ProcessInfo.processInfo.systemUptime
     var compressorMeterModule: Int?
     let compressorLevels = (0..<2).map { _ in BronzeLiveValue(0.0) }
+    /// Medidores do mixer do Bronze Drummer aberto: canais 0-12 e o Master (13).
+    let drummerLevels = (0...BronzeDrummerKit.masterIndex).map { _ in BronzeLiveValue(SIMD2<Double>.zero) }
+    var drummerMeterModule: Int?
+    /// Compressor de um canal do Drummer aberto (0-12, Master 13): o medidor lê o compressor dele, não o do módulo.
+    var drummerCompressorChannel: Int?
     // Os faders não redesenham a tela inteira: cada fader lê o seu liveFaders.
     // Mover pelo dedo ou pelo MIDI fica leve; trocar de preset ainda avisa a tela.
     var moduleFaders = Array(repeating: 1.0, count: BronzePlayerLayout.moduleCount) {
@@ -212,7 +217,30 @@ final class BronzeNativeAppModel: ObservableObject {
     private(set) var userOnlySoundFontBytes = 0
     @Published private(set) var downloadedSoundID: String?
     @Published private(set) var loadingSoundFontModule: Int?
-    @Published private(set) var moduleSoundFonts: [UserSoundFont?] = Array(repeating: nil, count: BronzePlayerLayout.moduleCount) { didSet { scheduleSessionSave() } }
+    @Published private(set) var moduleSoundFonts: [UserSoundFont?] = Array(repeating: nil, count: BronzePlayerLayout.moduleCount) {
+        didSet {
+            scheduleSessionSave()
+            // Um SF2 no módulo tira o Bronze Drummer dele.
+            for index in drummerKits.keys where moduleSoundFonts.indices.contains(index) && moduleSoundFonts[index] != nil {
+                drummerKits[index] = nil
+            }
+        }
+    }
+    /// Módulos com o Bronze Drummer (iPad e Mac). Por enquanto só a interface: o som das peças vem depois.
+    @Published var drummerKits: [Int: BronzeDrummerKit] = BronzeDrummerKit.loadSaved() {
+        didSet { scheduleDrummerSave(); syncDrummerEngine() }
+    }
+    /// O que já foi mandado ao motor de cada Bronze Drummer (peças, mix, envelope e efeitos).
+    let drummerEngine = BronzeDrummerEngineCache()
+    /// Última batida do Bronze Drummer: a tela Kit acende a peça em amarelo.
+    /// Fica fora dos @Published do modelo: uma batida não redesenha o app inteiro, só o brilho.
+    let drummerHits = BronzeDrummerHitCenter()
+    /// Pacote adicional do Bronze Drummer (SF2 e WAV baixados do R2 quando ele é selecionado pela primeira vez).
+    let drummerPack = BronzeDrummerPack()
+    let drummerCapture = BronzeDrummerMIDICapture()
+    let drummerPedal = BronzeDrummerPedalState()
+    /// Última versão salva (Save) de cada kit: o que difere dela aparece com * em amarelo.
+    @Published var drummerSavedKits: [Int: BronzeDrummerKit] = BronzeDrummerKit.loadSaved(saved: true) { didSet { BronzeDrummerKit.save(drummerSavedKits, saved: true) } }
     @Published private(set) var moduleEnvelopes = (0..<BronzePlayerLayout.moduleCount).map { $0 == 7 ? BronzeSynth().envelope : ModuleEnvelope() } { didSet { scheduleSessionSave() } }
     @Published private(set) var moduleEqualizers = Array(repeating: BronzeEqualizer(), count: BronzePlayerLayout.moduleCount) { didSet { scheduleSessionSave() } }
     @Published private(set) var moduleReverbs = Array(repeating: BronzeReverb(), count: BronzePlayerLayout.moduleCount)
@@ -579,12 +607,12 @@ final class BronzeNativeAppModel: ObservableObject {
     private var audioWatchdog: Timer?
     private var audioWatchdogBusy = false
     #endif
-    private let audioQueue = DispatchQueue(
+    let audioQueue = DispatchQueue(
         label: "app.bronzekeys.native.audio-start",
         qos: .userInitiated
     )
 
-    private let account: BronzeNativeAccount
+    let account: BronzeNativeAccount
     private var catalogObserver: AnyCancellable?
     private var libraryAccessObserver: AnyCancellable?
 
@@ -622,6 +650,7 @@ final class BronzeNativeAppModel: ObservableObject {
         libraryAccessObserver = account.$cpfLibraryUnlocked.combineLatest(account.$appleLibraryUnlocked).dropFirst()
             .removeDuplicates { $0 == $1 }.receive(on: DispatchQueue.main).sink { [weak self] _ in
                 self?.refreshLockedSoundFonts()
+                self?.syncDrummerEngine()
             }
         let inbox = midiInbox
         let deliver: @Sendable () -> Void = { [weak self] in
@@ -643,6 +672,7 @@ final class BronzeNativeAppModel: ObservableObject {
                 self.publishMIDIKeyboard()
                 self.receiveChordNote(slot: slot, note: note, velocity: velocity)
                 self.receiveLearnNote(channel: channel, note: note, velocity: velocity)
+                self.receiveDrummerNote(channel: channel, note: note, velocity: velocity)
             }
         }
         engine.onMidiDevicesChanged = { [weak self] in
@@ -800,6 +830,8 @@ final class BronzeNativeAppModel: ObservableObject {
                     self.restoreSession()
                     self.refreshUserSoundFonts()
                     self.loadBundledEffects()
+                    self.drummerEngine.reset()
+                    self.syncDrummerEngine()
                 } else {
                     self.engineState = .failed(message.isEmpty
                         ? "Não foi possível iniciar o áudio nativo."
@@ -1879,6 +1911,7 @@ final class BronzeNativeAppModel: ObservableObject {
                 if cc == 64 { receiveChordPedal(slot: slot, value: value) }
                 if cc == 1 { showControllerModulation(slot: slot, value: value) }
                 receiveControl(slot: slot, device: device, channel: channel, cc: cc, value: value)
+                receiveDrummerControl(channel: channel, cc: cc, value: value)
             case let .pitch(slot, value):
                 showControllerPitch(slot: slot, value: value)
             }
@@ -2087,6 +2120,9 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     func editPlaylist(_ next: BronzeUserPlaylist) {
+        var next = next
+        // Loops: o repeat fica sempre ligado.
+        if next.id == BronzeUserWorkspace.loopsPlaylistID { next.repeatEnabled = true; next.autoAdvance = false; next.isLoop = false }
         guard let index = workspace.playlists.firstIndex(where: { $0.id == next.id }), !importingMedia else { return }
         var edited = workspace
         edited.playlists[index] = next
@@ -2101,7 +2137,7 @@ final class BronzeNativeAppModel: ObservableObject {
 
     func savePlaylist(_ id: UUID?, name: String, loop: Bool, trackIDs: Set<UUID>) {
         guard !importingMedia, !loadingLoop, id != BronzeUserWorkspace.libraryPlaylistID,
-              id != BronzeUserWorkspace.myRecordPlaylistID else { return }
+              !BronzeUserWorkspace.isFixed(id) else { return }
         let library = workspace.allLibraryTracks
         let old = workspace.playlist(id)
         var next = old ?? BronzeUserPlaylist(name: "Playlist")
@@ -2135,7 +2171,7 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     func deletePlaylist(_ id: UUID) {
-        guard !importingMedia, !loadingLoop, id != BronzeUserWorkspace.myRecordPlaylistID else { return }
+        guard !importingMedia, !loadingLoop, !BronzeUserWorkspace.isFixed(id) else { return }
         if selectedLoop?.playlistID == id { stopSelectedTrack() }
         workspace.libraryTracks = workspace.allLibraryTracks
         workspace.playlists.removeAll { $0.id == id }
@@ -2149,6 +2185,67 @@ final class BronzeNativeAppModel: ObservableObject {
         workspace.libraryTracks = workspace.allLibraryTracks
         workspace.playlists[list].tracks.removeAll { $0.id == id }
         if workspace.selectedTrack == id { workspace.selectedTrack = nil }
+    }
+
+    // MARK: Loops do R2
+
+    /// Loops sendo baixados (chave no R2).
+    @Published private(set) var loopDownloads: Set<String> = []
+
+    var loopsPlaylist: BronzeUserPlaylist? { workspace.playlist(BronzeUserWorkspace.loopsPlaylistID) }
+
+    /// Loops do catálogo que ainda não foram baixados, na ordem do R2.
+    var pendingCatalogLoops: [BronzeLoopCatalog.Item] {
+        let downloaded = Set((loopsPlaylist?.tracks ?? []).map(\.name))
+        return BronzeLoopCatalog.items.filter { !downloaded.contains($0.name) }
+    }
+
+    func downloadCatalogLoop(_ item: BronzeLoopCatalog.Item) {
+        guard account.libraryUnlocked else { controlError = "Desbloqueie a biblioteca para baixar os loops."; return }
+        guard persistenceAvailable, !isApplyingSnapshot, !loopDownloads.contains(item.key),
+              pendingCatalogLoops.contains(item), let source = BronzeLoopCatalog.url(item) else { return }
+        loopDownloads.insert(item.key)
+        Task { [weak self] in
+            let key = await Self.fetchCatalogLoop(source, item: item)
+            guard let self else { return }
+            self.loopDownloads.remove(item.key)
+            guard let key else { self.controlError = "Não foi possível baixar \"\(item.name)\". Confira a internet e tente de novo."; return }
+            self.workspace.ensureLoops()
+            guard let index = self.workspace.playlists.firstIndex(where: { $0.id == BronzeUserWorkspace.loopsPlaylistID }),
+                  !self.workspace.playlists[index].tracks.contains(where: { $0.name == item.name }) else {
+                (try? BronzeUserMediaStore(session: BronzeSessionStore.applicationStore()))?.discardImport(key)
+                return
+            }
+            self.workspace.playlists[index].tracks.append(BronzeUserTrack(name: BronzeUserWorkspace.name(item.name, fallback: "Loop"), key: key))
+            self.saveSessionNow()
+        }
+    }
+
+    /// Baixa o WAV, confere que é WAV de verdade e guarda nas músicas do app. Devolve a chave.
+    nonisolated private static func fetchCatalogLoop(_ source: URL, item: BronzeLoopCatalog.Item) async -> String? {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("bronze-loop-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        do {
+            let (temp, response) = try await URLSession.shared.download(from: source)
+            defer { try? FileManager.default.removeItem(at: temp) }
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            let handle = try FileHandle(forReadingFrom: temp)
+            let header = try handle.read(upToCount: 12) ?? Data()
+            try? handle.close()
+            guard header.count == 12, header.prefix(4) == Data("RIFF".utf8), header.suffix(4) == Data("WAVE".utf8) else { return nil }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent(item.fileName)
+            try FileManager.default.moveItem(at: temp, to: file)
+            return try BronzeUserMediaStore(session: BronzeSessionStore.applicationStore()).importFile(file)
+        } catch { return nil }
+    }
+
+    /// Apaga um loop baixado: ele volta para a lista de download.
+    func deleteCatalogLoop(_ id: UUID) {
+        guard let track = loopsPlaylist?.tracks.first(where: { $0.id == id }), !loadingLoop, !importingMedia else { return }
+        removeTrack(id, playlistID: BronzeUserWorkspace.loopsPlaylistID)
+        if let store = try? BronzeUserMediaStore(session: BronzeSessionStore.applicationStore()) { store.discardImport(track.key) }
+        saveSessionNow()
     }
 
     // MARK: Rec
@@ -2283,6 +2380,9 @@ final class BronzeNativeAppModel: ObservableObject {
 
     func selectUserTrack(_ id: UUID, autoplay: Bool = false) {
         guard let list = selectedUserPlaylist, let track = list.tracks.first(where: { $0.id == id }), !loadingLoop else { return }
+        guard list.id != BronzeUserWorkspace.loopsPlaylistID || account.libraryUnlocked else {
+            controlError = "Desbloqueie a biblioteca para tocar os loops."; return
+        }
         workspace.selectedTrack = id
         selectLoop(BundledLoop(id: 100, name: track.name, fileName: "", numerator: list.numerator,
             denominator: list.denominator, isLoop: list.isLoop, mediaKey: track.key, playlistID: list.id, trackID: id), autoplay: autoplay)
@@ -2306,7 +2406,7 @@ final class BronzeNativeAppModel: ObservableObject {
 
     func importTracks(_ urls: [URL], playlistID: UUID) {
         guard !importingMedia, !isApplyingSnapshot, workspace.playlist(playlistID) != nil,
-              playlistID != BronzeUserWorkspace.myRecordPlaylistID,
+              !BronzeUserWorkspace.isFixed(playlistID),
               urls.count <= 2000 else { return }
         guard workspace.allLibraryTracks.count + urls.count <= 10000 else {
             controlError = "Limite de 10000 músicas na biblioteca."; return
@@ -2551,7 +2651,25 @@ final class BronzeNativeAppModel: ObservableObject {
             for (meter, peak) in zip(self.outputLevels, peaks) {
                 meter.update(BronzeMeterDisplay.smooth(peak: peak, previous: meter.value, elapsed: elapsed))
             }
-            if let module = self.compressorMeterModule {
+            var drummerValues: [NSNumber] = []
+            if let module = self.drummerMeterModule {
+                let values = self.engine.drummerMeterLevels(module)
+                drummerValues = values
+                for (index, meter) in self.drummerLevels.enumerated() {
+                    let left = index * 2 < values.count ? values[index * 2].doubleValue : 0
+                    let right = index * 2 + 1 < values.count ? values[index * 2 + 1].doubleValue : 0
+                    meter.update(SIMD2(
+                        BronzeMeterDisplay.smooth(peak: left, previous: meter.value.x, elapsed: elapsed),
+                        BronzeMeterDisplay.smooth(peak: right, previous: meter.value.y, elapsed: elapsed)))
+                }
+            }
+            if let channel = self.drummerCompressorChannel {
+                let offset = (BronzeDrummerKit.masterIndex + 1) * 2 + channel * 2
+                for (index, meter) in self.compressorLevels.enumerated() {
+                    let peak = offset + index < drummerValues.count ? drummerValues[offset + index].doubleValue : 0
+                    meter.update(BronzeMeterDisplay.smooth(peak: peak, previous: meter.value, elapsed: elapsed))
+                }
+            } else if let module = self.compressorMeterModule {
                 let analysis = self.engine.moduleAnalysis(module)
                 for (index, meter) in self.compressorLevels.enumerated() {
                     let peak = index < analysis.count ? analysis[index].doubleValue : 0
