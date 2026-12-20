@@ -236,6 +236,16 @@ export const REVERB_SPACES = {
 
 export type ReverbSpace = keyof typeof REVERB_SPACES;
 
+// Duração de cada IR inteiro (Time 100%), medida no motor nativo (ModuleEffects::reverbImpulseSeconds).
+const REVERB_IMPULSE_SECONDS: Record<ReverbSpace, number> = {
+  room1: 0.8004, room2: 0.8785, hall1: 4.5007, hall2: 1.2659, shimmer: 7,
+};
+
+// Time em ms: a fração da cauda (10-100%) vezes a duração do IR do ambiente.
+export function formatReverbTime(decay: number, space: ReverbSpace): string {
+  return `${Math.round(decay / 100 * REVERB_IMPULSE_SECONDS[space] * 1000)} ms`;
+}
+
 export function isReverbSpace(value: string | undefined): value is ReverbSpace {
   return value !== undefined && Object.prototype.hasOwnProperty.call(REVERB_SPACES, value);
 }
@@ -275,7 +285,7 @@ export function createModuleReverbMarkup(settings: Readonly<Record<string, unkno
   const mod = readModuleReverbSettings(settings.reverb).mod;
   const controls: EffectControlDefinition[] = [
     // Time: quanto da cauda do IR fica (10-100%), guardado por ambiente.
-    control('decay', 'Time', 10, 100, 1, decay, `${Math.round(decay)}%`),
+    control('decay', 'Time', 10, 100, 1, decay, formatReverbTime(decay, space)),
     control('mix', 'Mix', 0, 100, 1, mix, `${Math.round(mix)}%`),
     ...(space === 'shimmer' ? [control('mod', 'Mod', 0, 100, 1, mod, `${Math.round(mod)}%`)] : []),
   ];
@@ -657,7 +667,7 @@ export function readModuleEffectSettings(kind: ModuleEffectKind, value: unknown)
   return readModuleDelaySettings(value);
 }
 
-export function formatModuleEffectValue(kind: ModuleEffectKind, key: string, value: number): string {
+export function formatModuleEffectValue(kind: ModuleEffectKind, key: string, value: number, reverbSpace?: ReverbSpace): string {
   const milliseconds = (amount: number): string => amount >= 1_000
     ? `${(amount / 1_000).toFixed(1)}k ms`
     : `${Math.round(amount)} ms`;
@@ -680,7 +690,7 @@ export function formatModuleEffectValue(kind: ModuleEffectKind, key: string, val
     if (key === 'noiseDb') return `${value.toFixed(1)} dB`;
     return formatVibesAmount(value);
   }
-  if (kind === 'reverb') return `${Math.round(value)}%`;
+  if (kind === 'reverb') return key === 'decay' && reverbSpace ? formatReverbTime(value, reverbSpace) : `${Math.round(value)}%`;
   if (kind === 'cutoffEnvelope') {
     if (key === 'depthOctaves') return `${value.toFixed(1)} oct`;
     if (key === 'sustain') return `${Math.round(value)}%`;

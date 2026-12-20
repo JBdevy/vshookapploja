@@ -160,14 +160,18 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpe
   std::size_t rendered = 0;
   while (rendered < frames) {
     const auto blockFrames = beginArpeggiatorSlice(std::min(settings_.maximumBlockFrames, frames - rendered));
-    const int spectrumModule = spectrum ? spectrum->captureModule() : -1;
+    int spectrumChannel = -1;
+    const int spectrumModule = spectrum ? spectrum->captureModule(&spectrumChannel) : -1;
     for (std::size_t index = 0; index < kModuleCount; ++index) {
       // Desligar o módulo só fecha a porta do MIDI: o que já estava soando
       // continua até acabar, então ele segue sendo renderizado.
       auto* synth = modules_[index];
-      auto* tap = static_cast<int>(index) == spectrumModule ? spectrum : nullptr;
+      // Canal do drummer: o tap vai para dentro do DrummerBus, não para o EQ do módulo.
+      auto* moduleTap = static_cast<int>(index) == spectrumModule ? spectrum : nullptr;
+      auto* tap = spectrumChannel < 0 ? moduleTap : nullptr;
+      auto* channelTap = spectrumChannel < 0 ? nullptr : moduleTap;
       if (synth == nullptr || synth->suspended() || tailExcludedModules_[index]) {
-        if (tap) tap->append(nullptr, nullptr, blockFrames);
+        if (moduleTap) moduleTap->append(nullptr, nullptr, blockFrames);
         continue;
       }
       if (synth->canSkipRenderingWhenIdle() && !synth->hasActiveVoices() &&
@@ -176,7 +180,7 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpe
         // O relógio do fader pertence ao áudio, não às vozes. Se a rampa
         // congelar durante o silêncio, a primeira nota seguinte começa no
         // ganho antigo e faz um vai-e-volta antes de alcançar o valor salvo.
-        if (tap) tap->append(nullptr, nullptr, blockFrames);
+        if (moduleTap) moduleTap->append(nullptr, nullptr, blockFrames);
         advanceSilentModuleGain(index, blockFrames);
         moduleLimiterGains_[index] = 1.0f;
         continue;
@@ -184,6 +188,7 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpe
       std::fill_n(scratchLeft_.data(), blockFrames, 0.0f);
       std::fill_n(scratchRight_.data(), blockFrames, 0.0f);
       synth->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
+      if (channelTap) channelTap->append(nullptr, nullptr, blockFrames);
       const auto processorLevels = effects_[index].process(
           scratchLeft_.data(), scratchRight_.data(), blockFrames,
           compressorMeterRequests_[index].exchange(false, std::memory_order_acq_rel), tap);
@@ -228,15 +233,19 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
   std::size_t rendered = 0;
   while (rendered < frames) {
     const auto blockFrames = beginArpeggiatorSlice(std::min(settings_.maximumBlockFrames, frames - rendered));
-    const int spectrumModule = spectrum ? spectrum->captureModule() : -1;
+    int spectrumChannel = -1;
+    const int spectrumModule = spectrum ? spectrum->captureModule(&spectrumChannel) : -1;
     for (std::size_t index = 0; index < kModuleCount; ++index) {
       auto* synth = modules_[index];
       auto* auxiliary = auxiliary_ ? (*auxiliary_)[index] : nullptr;
       const auto& config = configs_[index];
-      auto* tap = static_cast<int>(index) == spectrumModule ? spectrum : nullptr;
+      // Canal do drummer: o tap vai para dentro do DrummerBus, não para o EQ do módulo.
+      auto* moduleTap = static_cast<int>(index) == spectrumModule ? spectrum : nullptr;
+      auto* tap = spectrumChannel < 0 ? moduleTap : nullptr;
+      auto* channelTap = spectrumChannel < 0 ? nullptr : moduleTap;
       const bool synthLive = synth != nullptr && !synth->suspended();
       if ((!synthLive && auxiliary == nullptr) || tailExcludedModules_[index] || config.outputChannelStart >= channels) {
-        if (tap) tap->append(nullptr, nullptr, blockFrames);
+        if (moduleTap) moduleTap->append(nullptr, nullptr, blockFrames);
         continue;
       }
       const bool synthIdle = !synthLive || (synth->canSkipRenderingWhenIdle() && !synth->hasActiveVoices());
@@ -244,7 +253,7 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
       if (synthIdle && auxiliaryIdle &&
           !effects_[index].requiresSilentProcessing() && !pedalNoise_[index].active() &&
           !releaseNoise_[index].active()) {
-        if (tap) tap->append(nullptr, nullptr, blockFrames);
+        if (moduleTap) moduleTap->append(nullptr, nullptr, blockFrames);
         advanceSilentModuleGain(index, blockFrames);
         moduleLimiterGains_[index] = 1.0f;
         continue;
@@ -252,7 +261,13 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
       std::fill_n(scratchLeft_.data(), blockFrames, 0.0f);
       std::fill_n(scratchRight_.data(), blockFrames, 0.0f);
       if (synthLive) synth->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
-      if (auxiliary) auxiliary->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
+      if (auxiliary) {
+        auxiliary->setSpectrumTap(channelTap, spectrumChannel);
+        auxiliary->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
+        auxiliary->setSpectrumTap(nullptr, -1);
+      } else if (channelTap) {
+        channelTap->append(nullptr, nullptr, blockFrames);
+      }
       const auto processorLevels = effects_[index].process(
           scratchLeft_.data(), scratchRight_.data(), blockFrames,
           compressorMeterRequests_[index].exchange(false, std::memory_order_acq_rel), tap);

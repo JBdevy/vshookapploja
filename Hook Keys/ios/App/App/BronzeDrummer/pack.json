@@ -1,5 +1,5 @@
 {
- "version": 1797733133,
+ "version": 1797744777,
  "files": [
   {
    "key": "22-Bronze Drummer/China-Splash/China Peiste 18.sf2",
@@ -462,10 +462,6 @@
    "size": 3347618
   },
   {
-   "key": "22-Bronze Drummer/Snare/Bronze Snare LD 14x5.sf2",
-   "size": 3347622
-  },
-  {
    "key": "22-Bronze Drummer/Snare/Bronze Snare SDV.sf2",
    "size": 3347618
   },
@@ -496,6 +492,10 @@
   {
    "key": "22-Bronze Drummer/Snare/Snare GB 14x6.5.sf2",
    "size": 3347624
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare LD 14x5.sf2",
+   "size": 3347622
   },
   {
    "key": "22-Bronze Drummer/Snare/Snare LD.sf2",
@@ -572,6 +572,10 @@
   {
    "key": "22-Bronze Drummer/Toms/YM Hibrid.sf2",
    "size": 24981658
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/SideStick.sf2",
+   "size": 58022
   }
  ]
 }

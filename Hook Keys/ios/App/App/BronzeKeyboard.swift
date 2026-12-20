@@ -73,7 +73,8 @@ extension UITextView {
     }
 }
 
-final class BronzeKeyboardView: UIInputView, UIInputViewAudioFeedback {
+/// Sem som nas teclas (pedido dele): não toca o clique do sistema.
+final class BronzeKeyboardView: UIInputView {
     private enum Key: Equatable { case character(String), shift, delete, space, done, blank(CGFloat) }
 
     private weak var target: (UIResponder & UITextInput)?
@@ -99,8 +100,6 @@ final class BronzeKeyboardView: UIInputView, UIInputViewAudioFeedback {
     private static let letterPressed = UIColor(red: 0.27, green: 0.27, blue: 0.27, alpha: 1)
     private static let specialColor = UIColor(red: 0.27, green: 0.27, blue: 0.27, alpha: 1)
     private static let specialPressed = UIColor(red: 0.42, green: 0.42, blue: 0.42, alpha: 1)
-
-    var enableInputClicksWhenVisible: Bool { true }
 
     init(target: UIResponder & UITextInput) {
         self.target = target
@@ -224,7 +223,6 @@ final class BronzeKeyboardView: UIInputView, UIInputViewAudioFeedback {
     }
 
     private func press(_ key: Key) {
-        UIDevice.current.playInputClick()
         guard let target else { return }
         switch key {
         case .character(let text):
@@ -260,7 +258,6 @@ final class BronzeKeyboardView: UIInputView, UIInputViewAudioFeedback {
     }
 
     private func startDeleteRepeat() {
-        UIDevice.current.playInputClick()
         target?.deleteBackward()
         deleteTimer?.invalidate()
         deleteTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in

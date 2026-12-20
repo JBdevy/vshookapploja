@@ -159,6 +159,25 @@ void hook_keys_tsf_fade_note(tsf* synth, HookKeysGlideState& state,
   }
 }
 
+void hook_keys_tsf_fade_channel(tsf* synth, HookKeysGlideState& state, int channel, float seconds) noexcept {
+  if (!synth) return;
+  const int samples = std::max(1, static_cast<int>(seconds * synth->outSampleRate));
+  const auto count = std::min(synth->voiceNum, static_cast<int>(state.voices.size()));
+  for (int i = 0; i < count; ++i) {
+    auto& voice = synth->voices[i];
+    if (voice.playingPreset < 0 || voice.playingChannel != channel) continue;
+    voice.heldSustain = 0;
+    auto& envelope = voice.ampenv;
+    if (envelope.segment == TSF_SEGMENT_DONE) continue;
+    if (envelope.segment == TSF_SEGMENT_RELEASE && envelope.samplesUntilNextSegment <= samples) continue;
+    envelope.segment = TSF_SEGMENT_RELEASE;
+    envelope.segmentIsExponential = TSF_FALSE;
+    envelope.samplesUntilNextSegment = samples;
+    envelope.slope = -envelope.level / static_cast<float>(samples);
+    state.voices[i] = {};
+  }
+}
+
 bool hook_keys_tsf_steal_oldest(tsf* synth, HookKeysGlideState& state, int channel) noexcept {
   if (!synth) return false;
   const auto count = std::min(synth->voiceNum, static_cast<int>(state.voices.size()));

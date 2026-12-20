@@ -37,24 +37,26 @@ struct EqSpectrum::State {
 EqSpectrum::EqSpectrum() : state_(std::make_unique<State>()) {}
 EqSpectrum::~EqSpectrum() = default;
 
-EqSpectrum::Levels EqSpectrum::read(int module, double sampleRate) {
+EqSpectrum::Levels EqSpectrum::read(int module, double sampleRate, int channel) {
   auto& s = *state_;
   std::lock_guard<std::mutex> lock(s.readMutex);
-  if (module < 0 || module >= static_cast<int>(kModuleCount) || !std::isfinite(sampleRate) || sampleRate < 8000) {
+  if (module < 0 || module >= static_cast<int>(kModuleCount) || channel < -1 || channel > 14 ||
+      !std::isfinite(sampleRate) || sampleRate < 8000) {
     s.requested.store(0, std::memory_order_release);
     return {};
   }
 
   const auto now = std::chrono::steady_clock::now();
-  const auto tag = static_cast<unsigned>(module + 1);
+  // Módulo nos 4 bits de baixo, canal do drummer (+1, 0 = módulo inteiro) nos 4 seguintes.
+  const auto tag = static_cast<unsigned>(module + 1) | (static_cast<unsigned>(channel + 1) << 4);
   auto ticket = s.requested.load(std::memory_order_relaxed);
-  if ((ticket & 15u) != tag || s.rate != sampleRate) {
+  if ((ticket & 255u) != tag || s.rate != sampleRate) {
     if (!s.analyzer) s.analyzer = std::make_unique<analysis::Analyzer>();
     else s.analyzer->reset();
     s.rate = sampleRate;
     s.lastRead = now;
     s.lastSerial = 0;
-    ticket = (++s.generation << 4) | tag;
+    ticket = (++s.generation << 8) | tag;
     s.requested.store(ticket, std::memory_order_release);
   }
   s.heartbeat.fetch_add(1, std::memory_order_relaxed);
@@ -76,8 +78,9 @@ EqSpectrum::Levels EqSpectrum::read(int module, double sampleRate) {
   return result;
 }
 
-int EqSpectrum::captureModule() noexcept {
+int EqSpectrum::captureModule(int* channel) noexcept {
   auto& s = *state_;
+  if (channel) *channel = -1;
   const auto ticket = s.requested.load(std::memory_order_acquire);
   if (!ticket) return -1;
   const auto pulse = s.heartbeat.load(std::memory_order_relaxed);
@@ -90,7 +93,9 @@ int EqSpectrum::captureModule() noexcept {
     s.lastHeartbeat = pulse;
     s.leaseFrames = frames * 16;
   }
-  return s.leaseFrames ? static_cast<int>(ticket & 15u) - 1 : -1;
+  if (!s.leaseFrames) return -1;
+  if (channel) *channel = static_cast<int>((ticket >> 4) & 15u) - 1;
+  return static_cast<int>(ticket & 15u) - 1;
 }
 
 void EqSpectrum::captureInput(const float* left, const float* right, std::size_t count) noexcept {

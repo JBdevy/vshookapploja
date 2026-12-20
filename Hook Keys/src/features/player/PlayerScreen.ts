@@ -11585,7 +11585,7 @@ export class PlayerScreen {
       ?.style.setProperty('--knob-angle', `${-135 + Math.min(1, Math.max(0, progress)) * 270}deg`);
     input.closest<HTMLElement>('.module-effect-knob')
       ?.style.setProperty('--knob-progress', String(Math.min(1, Math.max(0, progress))));
-    const formatted = formatModuleEffectValue(kind, key, value);
+    const formatted = formatModuleEffectValue(kind, key, value, readReverbSpace(moduleState.settings.reverbSpace));
     input.setAttribute('aria-valuetext', formatted);
     const output = input.closest<HTMLElement>('.module-effect-knob')
       ?.querySelector<HTMLOutputElement>(`[data-module-effect-output="${key}"]`);

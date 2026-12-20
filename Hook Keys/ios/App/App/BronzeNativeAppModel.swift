@@ -204,8 +204,8 @@ final class BronzeNativeAppModel: ObservableObject {
     let liveFaders = (0..<BronzePlayerLayout.moduleCount).map { _ in BronzeLiveValue(1.0) }
     private var quietUpdate = false
     private let midiInbox = BronzeMIDIInbox()
-    @Published private(set) var moduleEnabled = (0..<BronzePlayerLayout.moduleCount).map { $0 == 6 } { didSet { scheduleSessionSave() } }
-    @Published private(set) var soloModule: Int? { didSet { scheduleSessionSave() } }
+    @Published private(set) var moduleEnabled = (0..<BronzePlayerLayout.moduleCount).map { $0 == 6 } { didSet { scheduleSessionSave(); refreshDrummerRealtime() } }
+    @Published private(set) var soloModule: Int? { didSet { scheduleSessionSave(); refreshDrummerRealtime() } }
     @Published var controlError: String?
     @Published private(set) var userSoundFonts: [UserSoundFont] = [] { didSet { indexSoundFonts() } }
     private var soundFontsByKey: [String: UserSoundFont] = [:]
@@ -232,6 +232,8 @@ final class BronzeNativeAppModel: ObservableObject {
     }
     /// O que já foi mandado ao motor de cada Bronze Drummer (peças, mix, envelope e efeitos).
     let drummerEngine = BronzeDrummerEngineCache()
+    /// Caminho rápido do MIDI do Bronze Drummer (toca na thread do MIDI, sem esperar a tela).
+    let drummerRealtime = BronzeDrummerRealtime()
     /// Última batida do Bronze Drummer: a tela Kit acende a peça em amarelo.
     /// Fica fora dos @Published do modelo: uma batida não redesenha o app inteiro, só o brilho.
     let drummerHits = BronzeDrummerHitCenter()
@@ -653,10 +655,14 @@ final class BronzeNativeAppModel: ObservableObject {
                 self?.syncDrummerEngine()
             }
         let inbox = midiInbox
+        let drummer = drummerRealtime
         let deliver: @Sendable () -> Void = { [weak self] in
             DispatchQueue.main.async { self?.receiveMIDIBatch(inbox.drain()) }
         }
-        engine.onMidiControl = { slot, device, channel, cc, value in
+        engine.onMidiControl = { [weak self] slot, device, channel, cc, value in
+            // Bronze Drummer: pedal e peças por CC tocam já aqui; a tela só acende depois.
+            let played = drummer.control(channel: channel, cc: cc, value: value)
+            if !played.isEmpty { DispatchQueue.main.async { self?.applyDrummerRealtime(played) } }
             if inbox.push(.control(slot: slot, device: device, channel: channel, cc: cc, value: value)) { deliver() }
         }
         engine.onMidiPitch = { slot, _, _, value in
@@ -666,13 +672,15 @@ final class BronzeNativeAppModel: ObservableObject {
             DispatchQueue.main.async { self?.receiveProgram(device: device, channel: channel, program: program) }
         }
         engine.onMidiNote = { [weak self] slot, device, channel, note, velocity in
+            // Bronze Drummer: a batida sai já aqui, na thread do MIDI; a tela só acende a peça depois.
+            let played = drummer.note(channel: channel, note: note, velocity: velocity)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.midiKeyboard.receive(device: device, channel: channel, note: note, velocity: velocity)
                 self.publishMIDIKeyboard()
                 self.receiveChordNote(slot: slot, note: note, velocity: velocity)
                 self.receiveLearnNote(channel: channel, note: note, velocity: velocity)
-                self.receiveDrummerNote(channel: channel, note: note, velocity: velocity)
+                self.receiveDrummerNote(channel: channel, note: note, velocity: velocity, played: played)
             }
         }
         engine.onMidiDevicesChanged = { [weak self] in
@@ -949,6 +957,7 @@ final class BronzeNativeAppModel: ObservableObject {
     func setLiteMode(_ enabled: Bool) {
         guard enabled != liteMode else { return }
         liteMode = enabled
+        refreshDrummerRealtime()
         UserDefaults.standard.set(enabled, forKey: "bronze.liteMode")
         if enabled {
             if soloModule == 6 { applyModuleActivation(moduleEnabled, solo: nil) }

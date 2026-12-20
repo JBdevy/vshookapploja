@@ -370,6 +370,17 @@ void ModuleEffects::prepareFor(const ModuleEffectsConfig& config) noexcept {
   if (config.reverb.enabled) (void)reverb_.prepareImpulse(config.reverb.impulse, config.reverb.tail);
 }
 
+double ModuleEffects::reverbImpulseSeconds(std::uint8_t impulse) noexcept {
+  constexpr double rate = 48000.0;
+  try {
+    impulse = std::min<std::uint8_t>(impulse, ReverbConfig::kImpulseCount - 1);
+    const auto bank = impulseBank(rate);
+    return static_cast<double>((*bank)[impulse].left.size()) / rate;
+  } catch (...) {
+    return 0.0;
+  }
+}
+
 bool ModuleEffects::prepareReverbImpulse(std::uint8_t impulse, float tail) noexcept {
   return impulse < kReverbImpulses && reverb_.prepareImpulse(impulse, tail);
 }
@@ -1778,9 +1789,10 @@ bool ModuleEffects::Reverb::prepareImpulse(std::uint8_t impulse, float tail) noe
     const auto bank = impulseBank(sampleRate);
     const auto& source = (*bank)[impulse];
     if (source.left.empty() || source.right.empty()) return false;
-    // Shorten the real IR, preserving its attack and stereo image. The last
-    // quarter of the retained tail fades with a raised cosine. No resampling,
-    // pitch change or output-only gate; 100% is the exact original IR.
+    // Shorten the real IR, preserving its attack and stereo image. The whole
+    // retained tail fades with a raised cosine (flat at the attack, zero at the
+    // chosen Time), so the cauda já vem descendo e não some num fade rápido no
+    // fim. No resampling, pitch change or output-only gate; 100% is the exact original IR.
     StereoImpulse shaped;
     const StereoImpulse* response = &source;
     if (tail < 1.0f) {
@@ -1788,7 +1800,8 @@ bool ModuleEffects::Reverb::prepareImpulse(std::uint8_t impulse, float tail) noe
           std::max<std::size_t>(2, static_cast<std::size_t>(source.left.size() * tail)));
       shaped.left.assign(source.left.begin(), source.left.begin() + count);
       shaped.right.assign(source.right.begin(), source.right.begin() + count);
-      const auto fadeStart = count * 3 / 4;
+      // Só os primeiros ~5 ms (o ataque) ficam inteiros; dali até o Time é tudo descida.
+      const auto fadeStart = std::min<std::size_t>(256, count / 4);
       for (std::size_t i = fadeStart; i < count; ++i) {
         const auto phase = static_cast<double>(i - fadeStart) / std::max<std::size_t>(1, count - 1 - fadeStart);
         const auto gain = static_cast<float>(0.5 + 0.5 * std::cos(kPi * phase));

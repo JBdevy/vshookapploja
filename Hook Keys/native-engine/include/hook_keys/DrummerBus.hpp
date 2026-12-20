@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hook_keys/EqSpectrum.hpp"
 #include "hook_keys/ModuleEffects.hpp"
 #include "hook_keys/ModuleSynth.hpp"
 #include "hook_keys/RealtimeCommandQueue.hpp"
@@ -165,6 +166,11 @@ public:
     }
   }
 
+  // Peça mono (Kick, Snare e Toms): a batida nova tira a anterior da mesma peça em 30 ms.
+  void setChannelMono(std::size_t index, bool mono) noexcept {
+    if (index < kChannels) mono_[index].store(mono, std::memory_order_relaxed);
+  }
+
   // Quanto do velocity chega ao volume (0..1; 0,5 = linear), para todos os canais.
   void setKitVelocityDepth(float depth) noexcept {
     const auto value = std::isfinite(depth) ? std::clamp(depth, 0.0f, 1.0f) : 0.5f;
@@ -265,6 +271,11 @@ public:
   }
 
   bool canSkipRenderingWhenIdle() const noexcept override { return true; }
+
+  void setSpectrumTap(EqSpectrum* spectrum, int channel) noexcept override {
+    spectrumTap_ = channel >= 0 && channel <= static_cast<int>(kMasterIndex) ? spectrum : nullptr;
+    spectrumChannel_ = spectrumTap_ ? static_cast<std::size_t>(channel) : kChannels + 1;
+  }
 
   void renderAdd(float* left, float* right, std::size_t frames, float gainLinear) noexcept override {
     for (std::size_t offset = 0; offset < frames;) {
@@ -372,6 +383,16 @@ private:
     }
     const auto& envelope = envelopes_[event.channel];
     const bool shaped = envelope.enabled.load(std::memory_order_relaxed);
+    if (mono_[event.channel].load(std::memory_order_relaxed)) {
+      // Sem corte seco: o que soava desce em 30 ms enquanto a batida nova entra.
+      channel.synth->fadeAllNotes(kMonoFadeMs / 1000.0f);
+      channel.pendingCount = 0;
+      const auto fade = framesFor(kMonoFadeMs);
+      for (auto& voice : channel.voices) {
+        if (voice.sample == nullptr || (voice.stage == 4 && voice.stageFrames <= fade)) continue;
+        startRelease(voice, kMonoFadeMs);
+      }
+    }
     if (const auto* sample = channel.sample.load(std::memory_order_acquire)) {
       auto* selected = &channel.voices[0];
       for (auto& voice : channel.voices) {
@@ -520,6 +541,21 @@ private:
                                                                    std::memory_order_relaxed)) {}
   }
 
+  EqSpectrum* spectrumFor(std::size_t index) const noexcept {
+    return index == spectrumChannel_ ? spectrumTap_ : nullptr;
+  }
+
+  // Efeitos do canal (ou do Master); o RTA do EQ aberto lê antes e depois do EQ dele.
+  void processChannel(std::size_t index, float* left, float* right, std::size_t frames) noexcept {
+    auto* tap = spectrumFor(index);
+    if (effectsActive_[index]) {
+      publishCompressor(index, effects_[index].process(left, right, frames, true, tap));
+    } else if (tap) {
+      tap->captureInput(left, right, frames);
+      tap->append(left, right, frames);
+    }
+  }
+
   void renderSlice(float* left, float* right, std::size_t frames, float gainLinear) noexcept {
     std::fill_n(left_.data(), frames, 0.0f);
     std::fill_n(right_.data(), frames, 0.0f);
@@ -528,18 +564,24 @@ private:
       auto& channel = channels_[index];
       advancePending(channel, frames);
       const bool tail = effectsActive_[index] && effects_[index].requiresSilentProcessing();
-      if (!channelSounding(index) && !tail) continue;
+      if (!channelSounding(index) && !tail) {
+        if (auto* tap = spectrumFor(index)) tap->append(nullptr, nullptr, frames);
+        continue;
+      }
       std::fill_n(channelLeft_.data(), frames, 0.0f);
       std::fill_n(channelRight_.data(), frames, 0.0f);
       if (channel.synth->hasActiveVoices()) channel.synth->renderAdd(channelLeft_.data(), channelRight_.data(), frames, kSoundFontGain);
       renderSamples(index, channelLeft_.data(), channelRight_.data(), frames);
-      if (effectsActive_[index]) publishCompressor(index, effects_[index].process(channelLeft_.data(), channelRight_.data(), frames, true));
+      processChannel(index, channelLeft_.data(), channelRight_.data(), frames);
       addPanned(index, channelLeft_.data(), channelRight_.data(), left_.data(), right_.data(), frames);
       any = true;
     }
     const bool masterTail = effectsActive_[kMasterIndex] && effects_[kMasterIndex].requiresSilentProcessing();
-    if (!any && !masterTail) return;
-    if (effectsActive_[kMasterIndex]) publishCompressor(kMasterIndex, effects_[kMasterIndex].process(left_.data(), right_.data(), frames, true));
+    if (!any && !masterTail) {
+      if (auto* tap = spectrumFor(kMasterIndex)) tap->append(nullptr, nullptr, frames);
+      return;
+    }
+    processChannel(kMasterIndex, left_.data(), right_.data(), frames);
     std::fill_n(channelLeft_.data(), frames, 0.0f);
     std::fill_n(channelRight_.data(), frames, 0.0f);
     addPanned(kMasterIndex, left_.data(), right_.data(), channelLeft_.data(), channelRight_.data(), frames);
@@ -556,6 +598,10 @@ private:
   std::array<Envelope, kChannels> envelopes_{};
   std::array<ModuleEffects, kChannels + 1> effects_{};
   std::array<bool, kChannels + 1> effectsActive_{};
+  std::array<std::atomic<bool>, kChannels> mono_{};
+  static constexpr float kMonoFadeMs = 30.0f;
+  EqSpectrum* spectrumTap_ = nullptr;
+  std::size_t spectrumChannel_ = kChannels + 1;
   std::array<std::atomic<float>, kPeakCount> peaks_{};
   std::vector<std::unique_ptr<Sample>> sampleOwners_;
   std::mutex controlMutex_;

@@ -7,6 +7,8 @@
 
 namespace hook_keys {
 
+class EqSpectrum;
+
 class ModuleSynth {
 public:
   virtual ~ModuleSynth() = default;
@@ -14,6 +16,8 @@ public:
   // Called at the beginning of the real-time callback, before MIDI commands
   // are dispatched. Implementations may only perform bounded, lock-free work.
   virtual void beginBlock() noexcept {}
+  // Bronze Drummer: o RTA do EQ de um canal do kit lê dentro do synth. Áudio só.
+  virtual void setSpectrumTap(EqSpectrum* /*spectrum*/, int /*channel*/) noexcept {}
 
   virtual void noteOn(std::uint8_t note, std::uint8_t velocity) noexcept = 0;
   // Raw key velocity drives the filter independently of the amplitude curve.

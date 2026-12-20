@@ -169,7 +169,9 @@ public:
   void render(float* left, float* right, std::size_t frames) noexcept;
   void renderInterleaved(float* output, std::size_t frames, std::size_t channels) noexcept;
 
-  [[nodiscard]] EqSpectrum::Levels readEqSpectrum(int module) { return eqSpectrum_.read(module, sampleRate_); }
+  [[nodiscard]] EqSpectrum::Levels readEqSpectrum(int module, int drummerChannel = -1) {
+    return eqSpectrum_.read(module, sampleRate_, drummerChannel);
+  }
   [[nodiscard]] double sampleRate() const noexcept { return sampleRate_; }
   [[nodiscard]] HookKeysEngine::ModulePeaks consumeModulePeaks() noexcept;
   [[nodiscard]] std::array<float, 2> consumeMasterPeaks() noexcept;

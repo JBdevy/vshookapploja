@@ -1,0 +1,5693 @@
+[
+ {
+  "name": "Bronze Kit",
+  "kit": {
+   "mapPresetName": "GM",
+   "channels": [
+    {
+     "volume": 0.8333333333333334,
+     "category": "Kick",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 3,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": true,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "66111D43-49B6-4CF6-B177-4E81E580B662",
+       "kind": "note",
+       "number": 36,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      },
+      {
+       "id": "E9C93675-85DF-4E5A-A964-D1B710AE88BA",
+       "kind": "note",
+       "number": 35,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Kick",
+     "pieceKey": "22-Bronze Drummer/Kick/Kick 18x14.sf2"
+    },
+    {
+     "volume": 0.8723118279569892,
+     "category": "Snare 1",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 17,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "87F8BDB9-A264-4271-B61D-5AC705E283A5",
+       "kind": "note",
+       "number": 40,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      },
+      {
+       "id": "C34542D5-5361-428E-A884-876915ECBB84",
+       "kind": "note",
+       "number": 38,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 40
+       }
+      }
+     ],
+     "name": "Snare 1",
+     "pieceKey": "22-Bronze Drummer/Snare/Snare YM 14x5.5.sf2"
+    },
+    {
+     "volume": 0.5376344086021506,
+     "category": "Hihat",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 5,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "5ABC6148-4BFC-4E5B-A98E-446A32A44ADF",
+       "kind": "note",
+       "number": 42,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       },
+       "articulation": "hihatClosed"
+      },
+      {
+       "id": "5214A2AE-E0F0-4AF5-8108-ECA0683CCAEE",
+       "kind": "note",
+       "number": 44,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       },
+       "articulation": "hihatSemiOpen"
+      },
+      {
+       "id": "44A1309F-E2C7-4BBF-B03B-38DCECD8DBDF",
+       "kind": "note",
+       "number": 46,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       },
+       "articulation": "hihatOpen"
+      }
+     ],
+     "name": "Hihat",
+     "pieceKey": "22-Bronze Drummer/Hihat/Hihat Mainl BD 14.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Tom 1",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 2,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "E7A6E8CB-7902-4DBE-99F0-2432F19061C7",
+       "kind": "note",
+       "number": 48,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Tom 1",
+     "pieceKey": "22-Bronze Drummer/Toms/DW Collector.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Tom 2",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 4,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "09492A97-4E44-450B-981E-999C93ABD968",
+       "kind": "note",
+       "number": 47,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Tom 2",
+     "pieceKey": "22-Bronze Drummer/Toms/Reference.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Tom 3",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 6,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "1F429A8F-A073-40A6-9E5A-125B2FC62DB7",
+       "kind": "note",
+       "number": 45,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Tom 3",
+     "pieceKey": "22-Bronze Drummer/Toms/Sono.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Surdo 1",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 2,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "D022D2E1-36EF-4903-BFD6-E9183A5F7A00",
+       "kind": "note",
+       "number": 43,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Surdo 1",
+     "pieceKey": "22-Bronze Drummer/Toms/DW Collector.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Surdo 2",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 2,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "30E69919-E35F-41C2-868D-01A080182F5B",
+       "kind": "note",
+       "number": 41,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Surdo 2",
+     "pieceKey": "22-Bronze Drummer/Toms/DW Collector.sf2"
+    },
+    {
+     "volume": 0.5174731182795699,
+     "category": "Extra 1",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 6,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "2CC68DA9-B033-461C-8C35-FB4215BE97FE",
+       "kind": "note",
+       "number": 49,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Extra 1",
+     "pieceKey": "22-Bronze Drummer/Crash/Crash Istanbul 17.sf2"
+    },
+    {
+     "volume": 0.51747311827957,
+     "category": "Extra 2",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 4,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "0297DA72-F38D-4789-80D7-AEEC58E97021",
+       "kind": "note",
+       "number": 51,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Extra 2",
+     "pieceKey": "22-Bronze Drummer/Ride/Ride Istanbul 26.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Extra 3",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 0,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "575FE695-8B3B-4473-B9CE-CF04D775D4BF",
+       "kind": "note",
+       "number": 37,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Extra 3",
+     "pieceKey": "22-Bronze Drummer/China-Splash/China Peiste 18.sf2"
+    },
+    {
+     "extraFamily": "snare",
+     "volume": 1,
+     "category": "FX 2",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 5,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "7847E884-B5EF-4CE5-8E6F-572713B54C45",
+       "kind": "note",
+       "number": 39,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "FX 1",
+     "pieceKey": "22-Bronze Drummer/Snare/Snare CT 12x6.5.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "FX 3",
+     "enabled": true,
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "name": "FX 2",
+     "piece": 1,
+     "pieceKey": "22-Bronze Drummer/FX- Percussion/Bongo Lo 2.wav"
+    }
+   ],
+   "hihatPedal": {
+    "volume": 0.8333333333333334,
+    "category": "HiHat Pedal",
+    "enabled": true,
+    "reverb": {
+     "decays": [
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "enabled": false,
+     "mixes": [
+      0.2,
+      0.2,
+      0.2,
+      0.2,
+      0.2
+     ],
+     "impulse": 0
+    },
+    "envelope": {
+     "attackMs": 0,
+     "sustainDb": -5,
+     "enabled": true,
+     "releaseMs": 2000,
+     "decayMs": 320,
+     "sustainTimeMs": 30
+    },
+    "delay": {
+     "mix": 0.25,
+     "division": 2,
+     "enabled": false,
+     "milliseconds": 500,
+     "feedback": 0.35,
+     "sync": false
+    },
+    "equalizer": {
+     "enabled": false,
+     "bands": [
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 1,
+       "frequency": 80,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 250,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 1000,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 4000,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 3,
+       "frequency": 12000,
+       "gain": 0
+      }
+     ]
+    },
+    "piece": 0,
+    "name": "HiHat Pedal",
+    "compressor": {
+     "enabled": false,
+     "values": [
+      -18,
+      4,
+      10,
+      160,
+      0,
+      1
+     ],
+     "vinylEnabled": true
+    }
+   },
+   "image": "kit-08",
+   "presetName": "Bronze Kit",
+   "master": {
+    "volume": 1,
+    "reverb": {
+     "decays": [
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "enabled": false,
+     "mixes": [
+      0.2,
+      0.2,
+      0.2,
+      0.2,
+      0.2
+     ],
+     "impulse": 0
+    },
+    "enabled": true,
+    "envelope": {
+     "attackMs": 0,
+     "sustainDb": -5,
+     "enabled": true,
+     "releaseMs": 2000,
+     "decayMs": 320,
+     "sustainTimeMs": 30
+    },
+    "delay": {
+     "mix": 0.25,
+     "division": 2,
+     "enabled": false,
+     "milliseconds": 500,
+     "feedback": 0.35,
+     "sync": false
+    },
+    "equalizer": {
+     "enabled": false,
+     "bands": [
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 1,
+       "frequency": 80,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 250,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 1000,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 4000,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 3,
+       "frequency": 12000,
+       "gain": 0
+      }
+     ]
+    },
+    "piece": 0,
+    "name": "Master",
+    "compressor": {
+     "enabled": false,
+     "values": [
+      -18,
+      4,
+      10,
+      160,
+      0,
+      1
+     ],
+     "vinylEnabled": true
+    }
+   }
+  }
+ },
+ {
+  "name": "Pop kit",
+  "kit": {
+   "mapPresetName": "GM",
+   "channels": [
+    {
+     "volume": 0.8333333333333334,
+     "category": "Kick",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 3,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": true,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "66111D43-49B6-4CF6-B177-4E81E580B662",
+       "kind": "note",
+       "number": 36,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      },
+      {
+       "id": "E9C93675-85DF-4E5A-A964-D1B710AE88BA",
+       "kind": "note",
+       "number": 35,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Kick",
+     "pieceKey": "22-Bronze Drummer/Kick/Kick 18x14.sf2"
+    },
+    {
+     "volume": 0.8723118279569892,
+     "category": "Snare 1",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 17,
+     "equalizer": {
+      "enabled": true,
+      "bands": [
+       {
+        "cutStages": 3,
+        "quality": 0.7071,
+        "type": 0,
+        "frequency": 153.0456503318947,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 207.86082648243234,
+        "gain": 3.510638297872344
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1032.1503776683599,
+        "gain": -13.829787234042554
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "87F8BDB9-A264-4271-B61D-5AC705E283A5",
+       "kind": "note",
+       "number": 40,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      },
+      {
+       "id": "C34542D5-5361-428E-A884-876915ECBB84",
+       "kind": "note",
+       "number": 38,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 40
+       }
+      }
+     ],
+     "name": "Snare 1",
+     "pieceKey": "22-Bronze Drummer/Snare/Snare YM 14x5.5.sf2"
+    },
+    {
+     "volume": 0.5376344086021506,
+     "category": "Hihat",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 5,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "5ABC6148-4BFC-4E5B-A98E-446A32A44ADF",
+       "kind": "note",
+       "number": 42,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       },
+       "articulation": "hihatClosed"
+      },
+      {
+       "id": "5214A2AE-E0F0-4AF5-8108-ECA0683CCAEE",
+       "kind": "note",
+       "number": 44,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       },
+       "articulation": "hihatSemiOpen"
+      },
+      {
+       "id": "44A1309F-E2C7-4BBF-B03B-38DCECD8DBDF",
+       "kind": "note",
+       "number": 46,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       },
+       "articulation": "hihatOpen"
+      }
+     ],
+     "name": "Hihat",
+     "pieceKey": "22-Bronze Drummer/Hihat/Hihat Mainl BD 14.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Tom 1",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 2,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "E7A6E8CB-7902-4DBE-99F0-2432F19061C7",
+       "kind": "note",
+       "number": 48,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Tom 1",
+     "pieceKey": "22-Bronze Drummer/Toms/DW Collector.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Tom 2",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 4,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "09492A97-4E44-450B-981E-999C93ABD968",
+       "kind": "note",
+       "number": 47,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Tom 2",
+     "pieceKey": "22-Bronze Drummer/Toms/Reference.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Tom 3",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 6,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "1F429A8F-A073-40A6-9E5A-125B2FC62DB7",
+       "kind": "note",
+       "number": 45,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Tom 3",
+     "pieceKey": "22-Bronze Drummer/Toms/Sono.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Surdo 1",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 2,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "D022D2E1-36EF-4903-BFD6-E9183A5F7A00",
+       "kind": "note",
+       "number": 43,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Surdo 1",
+     "pieceKey": "22-Bronze Drummer/Toms/DW Collector.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Surdo 2",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 2,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "30E69919-E35F-41C2-868D-01A080182F5B",
+       "kind": "note",
+       "number": 41,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Surdo 2",
+     "pieceKey": "22-Bronze Drummer/Toms/DW Collector.sf2"
+    },
+    {
+     "volume": 0.5174731182795699,
+     "category": "Extra 1",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 6,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "2CC68DA9-B033-461C-8C35-FB4215BE97FE",
+       "kind": "note",
+       "number": 49,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Extra 1",
+     "pieceKey": "22-Bronze Drummer/Crash/Crash Istanbul 17.sf2"
+    },
+    {
+     "volume": 0.51747311827957,
+     "category": "Extra 2",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 4,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "0297DA72-F38D-4789-80D7-AEEC58E97021",
+       "kind": "note",
+       "number": 51,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Extra 2",
+     "pieceKey": "22-Bronze Drummer/Ride/Ride Istanbul 26.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Extra 3",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 0,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "575FE695-8B3B-4473-B9CE-CF04D775D4BF",
+       "kind": "note",
+       "number": 37,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Extra 3",
+     "pieceKey": "22-Bronze Drummer/China-Splash/China Peiste 18.sf2"
+    },
+    {
+     "extraFamily": "snare",
+     "volume": 1,
+     "category": "FX 2",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 5,
+     "equalizer": {
+      "enabled": true,
+      "bands": [
+       {
+        "cutStages": 4,
+        "quality": 0.7071,
+        "type": 0,
+        "frequency": 222.5595348257423,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 1.8647076292837674,
+        "type": 2,
+        "frequency": 764.7599815361599,
+        "gain": 4.1489361702127425
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7212317065413274,
+        "type": 2,
+        "frequency": 1739.8110174747283,
+        "gain": -3.936170212765955
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4150.433531598805,
+        "gain": 4.0425531914893575
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "7847E884-B5EF-4CE5-8E6F-572713B54C45",
+       "kind": "note",
+       "number": 39,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "FX 1",
+     "pieceKey": "22-Bronze Drummer/Snare/Snare CT 12x6.5.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "FX 3",
+     "enabled": true,
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "name": "FX 2",
+     "piece": 1,
+     "pieceKey": "22-Bronze Drummer/FX- Percussion/Bongo Lo 2.wav"
+    }
+   ],
+   "hihatPedal": {
+    "volume": 0.8333333333333334,
+    "category": "HiHat Pedal",
+    "enabled": true,
+    "reverb": {
+     "decays": [
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "enabled": false,
+     "mixes": [
+      0.2,
+      0.2,
+      0.2,
+      0.2,
+      0.2
+     ],
+     "impulse": 0
+    },
+    "envelope": {
+     "attackMs": 0,
+     "sustainDb": -5,
+     "enabled": true,
+     "releaseMs": 2000,
+     "decayMs": 320,
+     "sustainTimeMs": 30
+    },
+    "delay": {
+     "mix": 0.25,
+     "division": 2,
+     "enabled": false,
+     "milliseconds": 500,
+     "feedback": 0.35,
+     "sync": false
+    },
+    "equalizer": {
+     "enabled": false,
+     "bands": [
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 1,
+       "frequency": 80,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 250,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 1000,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 4000,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 3,
+       "frequency": 12000,
+       "gain": 0
+      }
+     ]
+    },
+    "piece": 0,
+    "name": "HiHat Pedal",
+    "compressor": {
+     "enabled": false,
+     "values": [
+      -18,
+      4,
+      10,
+      160,
+      0,
+      1
+     ],
+     "vinylEnabled": true
+    }
+   },
+   "image": "kit-20",
+   "presetName": "Pop kit",
+   "master": {
+    "volume": 1,
+    "reverb": {
+     "decays": [
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "enabled": false,
+     "mixes": [
+      0.2,
+      0.2,
+      0.2,
+      0.2,
+      0.2
+     ],
+     "impulse": 0
+    },
+    "enabled": true,
+    "envelope": {
+     "attackMs": 0,
+     "sustainDb": -5,
+     "enabled": true,
+     "releaseMs": 2000,
+     "decayMs": 320,
+     "sustainTimeMs": 30
+    },
+    "delay": {
+     "mix": 0.25,
+     "division": 2,
+     "enabled": false,
+     "milliseconds": 500,
+     "feedback": 0.35,
+     "sync": false
+    },
+    "equalizer": {
+     "enabled": false,
+     "bands": [
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 1,
+       "frequency": 80,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 250,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 1000,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 4000,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 3,
+       "frequency": 12000,
+       "gain": 0
+      }
+     ]
+    },
+    "piece": 0,
+    "name": "Master",
+    "compressor": {
+     "enabled": false,
+     "values": [
+      -18,
+      4,
+      10,
+      160,
+      0,
+      1
+     ],
+     "vinylEnabled": true
+    }
+   }
+  }
+ },
+ {
+  "name": "Bronze Kit FR",
+  "kit": {
+   "mapPresetName": "GM",
+   "channels": [
+    {
+     "volume": 0.885752688172043,
+     "category": "Kick",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 4,
+     "equalizer": {
+      "enabled": true,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7212317065413274,
+        "type": 2,
+        "frequency": 47.96361165916401,
+        "gain": 7.978723404255312
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 280.7572112835647,
+        "gain": -19.36170212765957
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 899.8913569331974,
+        "gain": -11.06382978723404
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 6498.088478690432,
+        "gain": 15.170212765957444
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 8295.575651704297,
+        "gain": 11.489361702127653
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 983.8278535842471,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": true,
+      "sustainTimeMs": 9.843387668489074,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "66111D43-49B6-4CF6-B177-4E81E580B662",
+       "kind": "note",
+       "number": 36,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      },
+      {
+       "id": "E9C93675-85DF-4E5A-A964-D1B710AE88BA",
+       "kind": "note",
+       "number": 35,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Kick",
+     "pieceKey": "22-Bronze Drummer/Kick/Kick 20x14.sf2"
+    },
+    {
+     "volume": 1,
+     "category": "Snare 1",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 5,
+     "equalizer": {
+      "enabled": true,
+      "bands": [
+       {
+        "cutStages": 4,
+        "quality": 0.7071,
+        "type": 0,
+        "frequency": 187.99674674358494,
+        "gain": 4.148936170212764
+       },
+       {
+        "cutStages": 1,
+        "quality": 2.5270989512794495,
+        "type": 2,
+        "frequency": 282.2418537940725,
+        "gain": 18.085106382978708
+       },
+       {
+        "cutStages": 1,
+        "quality": 1.728255201915166,
+        "type": 2,
+        "frequency": 1076.6311562637343,
+        "gain": -24
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 6164.255917707085,
+        "gain": 7.9787234042553195
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 682.5137315412111,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": true,
+      "sustainTimeMs": 19.77722192397761,
+      "sustainDb": -0.5442670537010159,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -7.359999999999999,
+       4,
+       1,
+       5,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": true,
+      "mixes": [
+       0.2,
+       0.07755102040816328,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 1
+     },
+     "mappings": [
+      {
+       "id": "87F8BDB9-A264-4271-B61D-5AC705E283A5",
+       "kind": "note",
+       "number": 40,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      },
+      {
+       "id": "C34542D5-5361-428E-A884-876915ECBB84",
+       "kind": "note",
+       "number": 38,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 40
+       }
+      }
+     ],
+     "name": "Snare 1",
+     "pieceKey": "22-Bronze Drummer/Snare/Snare CT 12x6.5.sf2"
+    },
+    {
+     "volume": 0.5376344086021506,
+     "category": "Hihat",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 5,
+     "equalizer": {
+      "enabled": true,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 0,
+        "frequency": 3839.8479543207595,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 3679.1924408170894,
+        "gain": 0.9574468085106353
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "5ABC6148-4BFC-4E5B-A98E-446A32A44ADF",
+       "kind": "note",
+       "number": 42,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       },
+       "articulation": "hihatClosed"
+      },
+      {
+       "id": "5214A2AE-E0F0-4AF5-8108-ECA0683CCAEE",
+       "kind": "note",
+       "number": 44,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       },
+       "articulation": "hihatSemiOpen"
+      },
+      {
+       "id": "44A1309F-E2C7-4BBF-B03B-38DCECD8DBDF",
+       "kind": "note",
+       "number": 46,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       },
+       "articulation": "hihatOpen"
+      }
+     ],
+     "name": "Hihat",
+     "pieceKey": "22-Bronze Drummer/Hihat/Hihat Mainl BD 14.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Tom 1",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 2,
+     "equalizer": {
+      "enabled": true,
+      "bands": [
+       {
+        "cutStages": 4,
+        "quality": 0.7071,
+        "type": 0,
+        "frequency": 189.9902550949343,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 2.0119335031399888,
+        "type": 2,
+        "frequency": 341.25519450579884,
+        "gain": 19.787234042553173
+       },
+       {
+        "cutStages": 1,
+        "quality": 1.728255201915166,
+        "type": 2,
+        "frequency": 788.7287677942145,
+        "gain": -22.659574468085104
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4398.341221968886,
+        "gain": 5.744680851063826
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 8.2,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       0.24642857142857139,
+       1,
+       1
+      ],
+      "enabled": true,
+      "mixes": [
+       0.2,
+       0.2,
+       0.03795918367346934,
+       0.2,
+       0.2
+      ],
+      "impulse": 2
+     },
+     "mappings": [
+      {
+       "id": "E7A6E8CB-7902-4DBE-99F0-2432F19061C7",
+       "kind": "note",
+       "number": 48,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Tom 1",
+     "pieceKey": "22-Bronze Drummer/Toms/DW Collector.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Tom 2",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 4,
+     "equalizer": {
+      "enabled": true,
+      "bands": [
+       {
+        "cutStages": 2,
+        "quality": 0.7071,
+        "type": 0,
+        "frequency": 101.96539396238641,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 142.93791273619004,
+        "gain": 9.787234042553195
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 709.7702011025851,
+        "gain": -12.446808510638297
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 5878.495594268536,
+        "gain": 9.574468085106389
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": true,
+      "mixes": [
+       0.2,
+       0.11326530612244899,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 1
+     },
+     "mappings": [
+      {
+       "id": "09492A97-4E44-450B-981E-999C93ABD968",
+       "kind": "note",
+       "number": 47,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Tom 2",
+     "pieceKey": "22-Bronze Drummer/Toms/Reference.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Tom 3",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 6,
+     "equalizer": {
+      "enabled": true,
+      "bands": [
+       {
+        "cutStages": 2,
+        "quality": 0.7071,
+        "type": 0,
+        "frequency": 90.79499106739009,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 2.4328810296423526,
+        "type": 2,
+        "frequency": 120.74010939033492,
+        "gain": 19.042553191489375
+       },
+       {
+        "cutStages": 1,
+        "quality": 1.1378686247088858,
+        "type": 2,
+        "frequency": 477.8928846746465,
+        "gain": -23.574468085106382
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7212317065413274,
+        "type": 2,
+        "frequency": 5125.2293188152735,
+        "gain": 7.446808510638306
+       },
+       {
+        "cutStages": 1,
+        "quality": 1.3759392132028085,
+        "type": 2,
+        "frequency": 1447.745962997462,
+        "gain": -15.957446808510635
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": true,
+      "mixes": [
+       0.2,
+       0.12346938775510205,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 1
+     },
+     "mappings": [
+      {
+       "id": "1F429A8F-A073-40A6-9E5A-125B2FC62DB7",
+       "kind": "note",
+       "number": 45,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Tom 3",
+     "pieceKey": "22-Bronze Drummer/Toms/Sono.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Surdo 1",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 2,
+     "equalizer": {
+      "enabled": true,
+      "bands": [
+       {
+        "cutStages": 4,
+        "quality": 0.7071,
+        "type": 0,
+        "frequency": 64.78435634264575,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 3.297101916700125,
+        "type": 2,
+        "frequency": 100.38855570981725,
+        "gain": 17.65957446808509
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 776.3475619881132,
+        "gain": -15.319148936170214
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 5816.814377751989,
+        "gain": 6.063829787234049
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 2352.9594750310657,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": true,
+      "sustainTimeMs": 352.95622239774224,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": true,
+      "mixes": [
+       0.2,
+       0.10306122448979593,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 1
+     },
+     "mappings": [
+      {
+       "id": "D022D2E1-36EF-4903-BFD6-E9183A5F7A00",
+       "kind": "note",
+       "number": 43,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Surdo 1",
+     "pieceKey": "22-Bronze Drummer/Toms/DW Collector.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Surdo 2",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 2,
+     "equalizer": {
+      "enabled": true,
+      "bands": [
+       {
+        "cutStages": 4,
+        "quality": 0.7071,
+        "type": 0,
+        "frequency": 51.63911867919051,
+        "gain": 5.957446808510639
+       },
+       {
+        "cutStages": 1,
+        "quality": 3.4247884275620395,
+        "type": 2,
+        "frequency": 77.9364104768244,
+        "gain": 13.08510638297873
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 628.6897137697765,
+        "gain": -13.404255319148932
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 5635.626846247198,
+        "gain": 8.936170212765951
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 1826.7143518971936,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": true,
+      "sustainTimeMs": 294.03344688781567,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": true,
+      "mixes": [
+       0.11836734693877553,
+       0.11836734693877553,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 1
+     },
+     "mappings": [
+      {
+       "id": "30E69919-E35F-41C2-868D-01A080182F5B",
+       "kind": "note",
+       "number": 41,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Surdo 2",
+     "pieceKey": "22-Bronze Drummer/Toms/DW Collector.sf2"
+    },
+    {
+     "volume": 0.5174731182795699,
+     "category": "Extra 1",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 6,
+     "equalizer": {
+      "enabled": true,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 0,
+        "frequency": 1337.256859477225,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "2CC68DA9-B033-461C-8C35-FB4215BE97FE",
+       "kind": "note",
+       "number": 49,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Extra 1",
+     "pieceKey": "22-Bronze Drummer/Crash/Crash Istanbul 17.sf2"
+    },
+    {
+     "volume": 0.51747311827957,
+     "category": "Extra 2",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 4,
+     "equalizer": {
+      "enabled": true,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 0,
+        "frequency": 1159.7688585362068,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1288.0828754574134,
+        "gain": 0.9574468085106353
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "0297DA72-F38D-4789-80D7-AEEC58E97021",
+       "kind": "note",
+       "number": 51,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Extra 2",
+     "pieceKey": "22-Bronze Drummer/Ride/Ride Istanbul 26.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "Extra 3",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 0,
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "mappings": [
+      {
+       "id": "575FE695-8B3B-4473-B9CE-CF04D775D4BF",
+       "kind": "note",
+       "number": 37,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "Extra 3",
+     "pieceKey": "22-Bronze Drummer/China-Splash/China Peiste 18.sf2"
+    },
+    {
+     "extraFamily": "snare",
+     "volume": 0.6102150537634409,
+     "category": "FX 2",
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "piece": 16,
+     "equalizer": {
+      "enabled": true,
+      "bands": [
+       {
+        "cutStages": 4,
+        "quality": 0.7071,
+        "type": 0,
+        "frequency": 187.99674674358485,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 2.254851768228738,
+        "type": 2,
+        "frequency": 297.5269947951298,
+        "gain": 21.808510638297875
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1048.6111316842964,
+        "gain": -14.319148936170212
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 6850.000136366118,
+        "gain": 20.531914893617014
+       },
+       {
+        "cutStages": 1,
+        "quality": 2.254851768228738,
+        "type": 2,
+        "frequency": 308.72872812306287,
+        "gain": 11.276595744680847
+       }
+      ]
+     },
+     "envelope": {
+      "releaseMs": 473.48221748879297,
+      "pitch": 3.8,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "enabled": true,
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": true,
+      "mixes": [
+       0.06999999999999998,
+       0.06999999999999998,
+       0.049999999999999975,
+       0.2,
+       0.2
+      ],
+      "impulse": 2
+     },
+     "mappings": [
+      {
+       "id": "7847E884-B5EF-4CE5-8E6F-572713B54C45",
+       "kind": "note",
+       "number": 39,
+       "channel": 0,
+       "velocity": {
+        "fixed": 100,
+        "userCurve": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "userInputs": [
+         0,
+         32,
+         64,
+         96,
+         127
+        ],
+        "mode": 1,
+        "ceiling": 127
+       }
+      }
+     ],
+     "name": "FX 1",
+     "pieceKey": "22-Bronze Drummer/Snare/Snare YM 14x3.5.sf2"
+    },
+    {
+     "volume": 0.8333333333333334,
+     "category": "FX 3",
+     "enabled": true,
+     "compressor": {
+      "enabled": false,
+      "values": [
+       -18,
+       4,
+       10,
+       160,
+       0,
+       1
+      ],
+      "vinylEnabled": true
+     },
+     "envelope": {
+      "releaseMs": 172,
+      "pitch": 0,
+      "attackMs": 0,
+      "enabled": false,
+      "sustainTimeMs": 52,
+      "sustainDb": 0,
+      "decayMs": 34
+     },
+     "reverb": {
+      "decays": [
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "enabled": false,
+      "mixes": [
+       0.2,
+       0.2,
+       0.2,
+       0.2,
+       0.2
+      ],
+      "impulse": 0
+     },
+     "delay": {
+      "mix": 0.25,
+      "division": 2,
+      "enabled": false,
+      "milliseconds": 500,
+      "feedback": 0.35,
+      "sync": false
+     },
+     "equalizer": {
+      "enabled": false,
+      "bands": [
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 1,
+        "frequency": 80,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 250,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 1000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 2,
+        "frequency": 4000,
+        "gain": 0
+       },
+       {
+        "cutStages": 1,
+        "quality": 0.7071,
+        "type": 3,
+        "frequency": 12000,
+        "gain": 0
+       }
+      ]
+     },
+     "presetNames": {
+      "envelope": "Default"
+     },
+     "name": "FX 2",
+     "piece": 1,
+     "pieceKey": "22-Bronze Drummer/FX- Percussion/Bongo Lo 2.wav"
+    }
+   ],
+   "hihatPedal": {
+    "volume": 0.8333333333333334,
+    "category": "HiHat Pedal",
+    "enabled": true,
+    "reverb": {
+     "decays": [
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "enabled": false,
+     "mixes": [
+      0.2,
+      0.2,
+      0.2,
+      0.2,
+      0.2
+     ],
+     "impulse": 0
+    },
+    "envelope": {
+     "attackMs": 0,
+     "sustainDb": -5,
+     "enabled": true,
+     "releaseMs": 2000,
+     "decayMs": 320,
+     "sustainTimeMs": 30
+    },
+    "delay": {
+     "mix": 0.25,
+     "division": 2,
+     "enabled": false,
+     "milliseconds": 500,
+     "feedback": 0.35,
+     "sync": false
+    },
+    "equalizer": {
+     "enabled": false,
+     "bands": [
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 1,
+       "frequency": 80,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 250,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 1000,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 4000,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 3,
+       "frequency": 12000,
+       "gain": 0
+      }
+     ]
+    },
+    "piece": 0,
+    "name": "HiHat Pedal",
+    "compressor": {
+     "enabled": false,
+     "values": [
+      -18,
+      4,
+      10,
+      160,
+      0,
+      1
+     ],
+     "vinylEnabled": true
+    }
+   },
+   "image": "kit-03",
+   "presetName": "Bronze Kit FR",
+   "master": {
+    "volume": 1,
+    "reverb": {
+     "decays": [
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "enabled": false,
+     "mixes": [
+      0.2,
+      0.2,
+      0.2,
+      0.2,
+      0.2
+     ],
+     "impulse": 0
+    },
+    "enabled": true,
+    "envelope": {
+     "attackMs": 0,
+     "sustainDb": -5,
+     "enabled": true,
+     "releaseMs": 2000,
+     "decayMs": 320,
+     "sustainTimeMs": 30
+    },
+    "delay": {
+     "mix": 0.25,
+     "division": 2,
+     "enabled": false,
+     "milliseconds": 500,
+     "feedback": 0.35,
+     "sync": false
+    },
+    "equalizer": {
+     "enabled": false,
+     "bands": [
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 1,
+       "frequency": 80,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 250,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 1000,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 2,
+       "frequency": 4000,
+       "gain": 0
+      },
+      {
+       "cutStages": 1,
+       "quality": 0.7071,
+       "type": 3,
+       "frequency": 12000,
+       "gain": 0
+      }
+     ]
+    },
+    "piece": 0,
+    "name": "Master",
+    "compressor": {
+     "enabled": false,
+     "values": [
+      -18,
+      4,
+      10,
+      160,
+      0,
+      1
+     ],
+     "vinylEnabled": true
+    }
+   }
+  }
+ }
+]

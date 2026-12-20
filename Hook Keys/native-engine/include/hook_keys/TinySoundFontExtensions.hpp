@@ -55,6 +55,8 @@ void hook_keys_tsf_kill_released_voices(tsf* synth, HookKeysGlideState& state) n
 // Bronze Drummer: encerra (fade de 10 ms) só a nota mais antiga ainda soando no canal,
 // para abrir espaço sem cortar as batidas recentes da mesma tecla.
 bool hook_keys_tsf_steal_oldest(tsf* synth, HookKeysGlideState& state, int channel) noexcept;
+// Bronze Drummer (peça mono): todas as vozes do canal descem em reta por `seconds`.
+void hook_keys_tsf_fade_channel(tsf* synth, HookKeysGlideState& state, int channel, float seconds) noexcept;
 // Bronze Drummer: número que o próximo Note On vai receber (identifica a batida).
 unsigned int hook_keys_tsf_next_play_index(const tsf* synth) noexcept;
 // Bronze Drummer: solta (Release) só as vozes de uma batida; as outras da mesma tecla seguem.

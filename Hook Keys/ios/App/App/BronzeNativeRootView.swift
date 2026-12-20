@@ -617,6 +617,16 @@ struct BronzeNativeDelayEditor: View {
     }
 }
 
+extension BronzeReverb {
+    /// Duração de cada IR inteiro (Time 100%), lida uma vez do motor.
+    static let impulseSeconds: [Double] = names.indices.map { HookKeysNativeEngine.reverbImpulseSeconds($0) }
+    static func timeText(_ reverb: BronzeReverb) -> String {
+        let seconds = impulseSeconds.indices.contains(reverb.impulse) ? impulseSeconds[reverb.impulse] : 0
+        guard seconds > 0 else { return String(format: "%.0f%%", reverb.decay * 100) }
+        return String(format: "%.0f ms", reverb.decay * seconds * 1000)
+    }
+}
+
 struct BronzeNativeReverbEditor: View {
     @Environment(\.bronzeContentSize) private var size
     @ObservedObject var model: BronzeNativeAppModel
@@ -638,8 +648,8 @@ struct BronzeNativeReverbEditor: View {
                     BronzeParameterCard(title: "Mix", text: String(format: "%.0f%%", reverb.mix * 100),
                         value: Binding(get: { reverb.mix }, set: { n in change { $0.setMix(n) } }), tint: .green)
                         .modifier(BronzeConfigLearn(model: model, target: learn("reverb:\(moduleIndex):0")))
-                    // Time: quanto da cauda do IR fica (10-100%), por ambiente.
-                    BronzeParameterCard(title: "Time", text: String(format: "%.0f%%", reverb.decay * 100),
+                    // Time: quanto da cauda do IR fica (10-100%), por ambiente, mostrado em ms.
+                    BronzeParameterCard(title: "Time", text: BronzeReverb.timeText(reverb),
                         value: Binding(get: { (reverb.decay - 0.1) / 0.9 }, set: { n in change { $0.setDecay(0.1 + n * 0.9) } }), tint: .green, step: 1.0 / 90)
                         .modifier(BronzeConfigLearn(model: model, target: learn("reverb:\(moduleIndex):1")))
                     if reverb.impulse == BronzeReverb.shimmer {
@@ -1400,6 +1410,8 @@ struct BronzeNativeEqualizerEditor: View {
     @State private var selectedBand = 0
     /// Canal do Bronze Drummer: edita este EQ em vez do EQ do módulo.
     var channel: Binding<BronzeEqualizer>? = nil
+    /// Índice desse canal no kit (Master = 13): o RTA mostra só ele.
+    var drummerChannel: Int? = nil
     private var equalizer: BronzeEqualizer { channel.map { $0.wrappedValue } ?? model.moduleEqualizers[moduleIndex] }
     private func editBand(_ index: Int, _ edit: (inout BronzeEQBand) -> Void) {
         guard let channel else { model.editEQBand(index, moduleIndex: moduleIndex, edit: edit); return }
@@ -1465,7 +1477,7 @@ struct BronzeNativeEqualizerEditor: View {
             let height = max(1, geometry.size.height - 28)
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 6).fill(Color(bronzeHex: 0x19171d))
-                BronzeEQSpectrum(engine: model.engine, moduleIndex: moduleIndex)
+                BronzeEQSpectrum(engine: model.engine, moduleIndex: moduleIndex, drummerChannel: drummerChannel)
                     .padding(14).allowsHitTesting(false).accessibilityHidden(true)
                 Canvas { context, size in
                     var grid = Path()
@@ -1547,6 +1559,7 @@ struct BronzeNativeEqualizerEditor: View {
 private struct BronzeEQSpectrum: View {
     let engine: HookKeysNativeEngine
     let moduleIndex: Int
+    var drummerChannel: Int? = nil
     @State private var levels: [Float] = []
 
     var body: some View {
@@ -1588,7 +1601,7 @@ private struct BronzeEQSpectrum: View {
                 context.stroke(line, with: .color(trace == 1 ? outputColor.opacity(0.75) : .white.opacity(0.38)), style: stroke)
             }
         }
-        .task(id: moduleIndex) {
+        .task(id: "\(moduleIndex)-\(drummerChannel ?? -1)") {
             levels = []
             while !Task.isCancelled {
                 if BronzeHost.inBackground {
@@ -1596,8 +1609,9 @@ private struct BronzeEQSpectrum: View {
                     continue
                 }
                 let start = DispatchTime.now().uptimeNanoseconds
-                let next = await Task.detached(priority: .userInitiated) { [engine, moduleIndex] in
-                    engine.eqSpectrum(moduleIndex).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+                let next = await Task.detached(priority: .userInitiated) { [engine, moduleIndex, drummerChannel] in
+                    engine.eqSpectrum(moduleIndex, drummerChannel: drummerChannel ?? -1)
+                        .withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
                 }.value
                 if Task.isCancelled { return }
                 if !next.isEmpty && next != levels { levels = next }

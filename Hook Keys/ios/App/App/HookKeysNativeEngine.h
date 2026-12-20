@@ -54,6 +54,10 @@ typedef void (^HKHostTempoHandler)(double bpm);
 - (void)setMidiInputEnabled:(BOOL)enabled;
 - (NSArray<NSNumber *> *)moduleMeterLevels;
 - (NSData *)eqSpectrum:(NSInteger)moduleIndex NS_SWIFT_NAME(eqSpectrum(_:));
+/// Duração do IR do Reverb inteiro (Time 100%), em segundos.
++ (double)reverbImpulseSeconds:(NSInteger)impulse NS_SWIFT_NAME(reverbImpulseSeconds(_:));
+// Bronze Drummer: RTA do EQ de um canal do kit (0–12) ou do Master (13).
+- (NSData *)eqSpectrum:(NSInteger)moduleIndex drummerChannel:(NSInteger)channel NS_SWIFT_NAME(eqSpectrum(_:drummerChannel:));
 - (NSArray<NSNumber *> *)moduleAnalysis:(NSInteger)moduleIndex;
 - (void)stop;
 - (NSArray<NSDictionary<NSString *, NSString *> *> *)listMidiDevices;
@@ -314,6 +318,8 @@ typedef void (^HKHostTempoHandler)(double bpm);
                        sustainMs:(float)sustainMs releaseMs:(float)releaseMs
     NS_SWIFT_NAME(configureDrummerEnvelope(_:channel:enabled:attackMs:decayMs:sustainDb:sustainMs:releaseMs:));
 - (BOOL)configureDrummerVelocityDepth:(NSInteger)moduleIndex depth:(float)depth NS_SWIFT_NAME(configureDrummerVelocityDepth(_:depth:));
+/// Peça mono (Kick, Snare, Toms): a batida nova tira a anterior do mesmo canal em 30 ms.
+- (BOOL)configureDrummerMono:(NSInteger)moduleIndex channel:(NSInteger)channel mono:(BOOL)mono NS_SWIFT_NAME(configureDrummerMono(_:channel:mono:));
 /// EQ (5 bandas), Compressor (6 valores, como o configureSoundEffects), Reverb e Delay de um canal ou do Master.
 - (BOOL)configureDrummerEffects:(NSInteger)moduleIndex channel:(NSInteger)channel
                       eqEnabled:(BOOL)eqEnabled types:(NSArray<NSNumber *> *)types frequencies:(NSArray<NSNumber *> *)frequencies

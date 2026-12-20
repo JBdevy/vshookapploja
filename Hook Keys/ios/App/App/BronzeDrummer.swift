@@ -35,6 +35,8 @@ struct BronzeDrummerPiece: Hashable, Sendable {
     let wave: Bool
     /// Posição entre as peças acústicas da pasta (escolhe a foto).
     let acousticIndex: Int
+    /// SideStick (pasta Snare): toca a tecla C#1 e tem foto própria.
+    var sideStick: Bool { name.lowercased().replacingOccurrences(of: " ", with: "").contains("sidestick") }
 }
 
 /// Catálogo das peças, montado da lista do pacote (BronzeDrummer/pack.json): uma lista por pasta do R2.
@@ -43,6 +45,9 @@ enum BronzeDrummerCatalog {
     struct File: Decodable, Sendable { let key: String; let size: Int64 }
     struct Manifest: Decodable, Sendable { let version: Int; let files: [File] }
     static let prefix = "22-Bronze Drummer/"
+    /// Arquivos renomeados no R2: o kit salvo com o nome antigo acha a peça pelo nome novo.
+    /// (A "Bronze Snare LD 14x5" é acústica; o prefixo Bronze marcava eletrônica por engano.)
+    static let renamedKeys = ["22-Bronze Drummer/Snare/Bronze Snare LD 14x5.sf2": "22-Bronze Drummer/Snare/Snare LD 14x5.sf2"]
 
     static let manifest: Manifest? = {
         guard let url = Bundle.main.url(forResource: "pack", withExtension: "json", subdirectory: "BronzeDrummer"),
@@ -59,17 +64,52 @@ enum BronzeDrummerCatalog {
         }
         return grouped.mapValues { keys in
             var acoustic = 0
-            return keys.map { key in
+            // acousticIndex segue a ordem do R2 (escolhe a foto); a lista da tela vem ordenada depois.
+            let pieces = keys.map { key in
                 let file = (key as NSString).lastPathComponent
                 let name = (file as NSString).deletingPathExtension
                 let folder = key.dropFirst(prefix.count).split(separator: "/").first.map(String.init) ?? ""
                 let electronic = name.hasPrefix("Bronze ") || (folder == "Toms" && ["808", "LD", "SDV"].contains(name))
-                defer { if !electronic { acoustic += 1 } }
+                // O SideStick tem foto própria: não conta, e as fotos das outras caixas não mudam.
+                let sideStick = name.lowercased().replacingOccurrences(of: " ", with: "").contains("sidestick")
+                defer { if !electronic && !sideStick { acoustic += 1 } }
                 return BronzeDrummerPiece(key: key, name: name, electronic: electronic,
                                           wave: file.lowercased().hasSuffix(".wav"), acousticIndex: acoustic)
             }
+            return sorted(pieces)
         }
     }()
+
+    /// Ordem da lista: acústicas primeiro, da menor para a maior polegada (Kick/Snare 22x14 = 22 e depois 14;
+    /// pratos pelo número do fim); sem medida ficam depois das medidas, em ordem de nome; eletrônicas sempre no fim.
+    static func sorted(_ pieces: [BronzeDrummerPiece]) -> [BronzeDrummerPiece] {
+        pieces.enumerated().sorted { a, b in
+            let left = a.element, right = b.element
+            if left.electronic != right.electronic { return !left.electronic }
+            if left.electronic { return a.offset < b.offset }
+            let leftSize = inches(left.name), rightSize = inches(right.name)
+            if leftSize != rightSize {
+                guard let leftSize else { return false }
+                guard let rightSize else { return true }
+                return leftSize.lexicographicallyPrecedes(rightSize)
+            }
+            let byName = left.name.localizedStandardCompare(right.name)
+            return byName == .orderedSame ? a.offset < b.offset : byName == .orderedAscending
+        }.map(\.element)
+    }
+
+    /// Polegadas no nome: "22x14" → [22, 14]; "Crash Zildjian K 19" ou "Ride Meinl MA 21_2" → [19] / [21].
+    /// Número grande não é medida (Tom "YM 9000").
+    static func inches(_ name: String) -> [Double]? {
+        let tokens = name.split(separator: " ").map(String.init)
+        for token in tokens.reversed() {
+            let parts = token.split(separator: "x")
+            if parts.count == 2, let width = Double(parts[0]), let depth = Double(parts[1]) { return [width, depth] }
+        }
+        if let last = tokens.last, tokens.count > 1,
+           let number = Double(last.split(separator: "_").first.map(String.init) ?? ""), number <= 40 { return [number] }
+        return nil
+    }
 
     static func folder(_ family: BronzeDrummerFamily, size: BronzeDrummerDrumSize?) -> String {
         switch family {
@@ -103,6 +143,7 @@ enum BronzeDrummerCatalog {
                                            ("clap", "fx-clap"), ("bacurinha", "fx-bacurinha")]
             return own.first { name.hasPrefix($0.0) }?.1 ?? "fx-pad"
         }
+        if family == .snare && piece.sideStick { return "snare-sidestick" }
         if piece.electronic {
             switch family {
             case .kick: return "kick-electronic"
@@ -146,6 +187,17 @@ enum BronzeDrummerDrumSize: String, CaseIterable, Codable, Identifiable, Sendabl
         case .ride, .crash, .chinaSplash: return 49
         }
     }
+    /// Nome na tela: os cinco tons são Tom 1 a Tom 5 (o nome salvo continua "Tom 8" ... "Surdo 16").
+    var title: String {
+        switch self {
+        case .tom8: return "Tom 1"
+        case .tom10: return "Tom 2"
+        case .tom12: return "Tom 3"
+        case .surdo14: return "Tom 4"
+        case .surdo16: return "Tom 5"
+        default: return rawValue
+        }
+    }
     /// Medida em polegadas (só tom e surdo).
     var inches: Int? {
         switch self {
@@ -169,12 +221,12 @@ enum BronzeDrummerDrumSize: String, CaseIterable, Codable, Identifiable, Sendabl
     }
 }
 
-/// Um item do seletor de tipo: o tipo da peça e, em Tom e Surdo, a medida (Tom 8 ... Surdo 16).
+/// Um item do seletor de tipo: o tipo da peça e, em Tom e Surdo, qual dos cinco tons (Tom 1 ... Tom 5).
 struct BronzeDrummerPieceType: Hashable, Identifiable {
     let family: BronzeDrummerFamily
     let size: BronzeDrummerDrumSize?
     var id: String { size?.rawValue ?? family.rawValue }
-    var title: String { size?.rawValue ?? family.title }
+    var title: String { size?.title ?? family.title }
 }
 
 /// Os 13 canais, na ordem do mixer. Cada um só escolhe peças do seu tipo (Tom 1-3 escolhem a medida do tom,
@@ -192,6 +244,9 @@ enum BronzeDrummerCategory: String, CaseIterable, Codable, Identifiable, Sendabl
         switch self {
         case .fx2: return "FX 1"
         case .fx3: return "FX 2"
+        // Os surdos são o Tom 4 e o Tom 5 na tela (o nome salvo continua "Surdo 1"/"Surdo 2").
+        case .surdo1: return "Tom 4"
+        case .surdo2: return "Tom 5"
         default: return rawValue
         }
     }
@@ -314,6 +369,8 @@ struct BronzeDrummerSample: Equatable, Sendable {
     static let percussionKey = 54
     static let kickKey = 36
     static let snareKey = 40
+    /// SideStick: o som fica no C#1.
+    static let sideStickKey = 37
 
     init(soundFont: String, key: Int?) { self.soundFont = soundFont; self.key = key }
 
@@ -327,7 +384,7 @@ struct BronzeDrummerSample: Equatable, Sendable {
             case .hihat: key = articulation.hihatKey ?? BronzeDrummerArticulation.hihatClosedKey
             case .cymbal: key = Self.cymbalKey
             case .kick: key = Self.kickKey
-            case .snare: key = Self.snareKey
+            case .snare: key = piece.sideStick ? Self.sideStickKey : Self.snareKey
             case .percussion: key = Self.percussionKey
             case .tom, .floortom: key = nil
             }
@@ -360,6 +417,118 @@ final class BronzeDrummerPedalState: ObservableObject {
     static func stage(controlValue value: Int) -> Stage { value >= 85 ? .closed : value >= 43 ? .semiOpen : .open }
 }
 
+/// Caminho rápido do MIDI: a nota toca o motor direto na thread do MIDI, sem esperar a tela (a fila da
+/// tela atrasava a batida de vez em quando). A tela recebe depois só o que acender e o estado do pedal.
+/// O retrato dos kits (mapas, teclas, ON/Solo) é montado na tela a cada mudança.
+final class BronzeDrummerRealtime: @unchecked Sendable {
+    struct Piece {
+        let channel: Int
+        let map: BronzeDrummerMapping
+        let hihat: Bool
+        /// Tecla de cada abertura do hihat; nas outras peças só a .normal (WAV = 60, toca inteiro).
+        let keys: [BronzeDrummerArticulation: Int]
+    }
+    struct Module {
+        var receives: Bool
+        var pieces: [Piece]
+        var pedal: [BronzeDrummerMapping]
+        var hihatChannels: [Int]
+    }
+    struct Hit { let module: Int; let channel: Int; let velocity: Int; let articulation: BronzeDrummerArticulation }
+    struct Result {
+        var hits: [Hit] = []
+        var stages: [Int: BronzeDrummerPedalState.Stage] = [:]
+        var isEmpty: Bool { hits.isEmpty && stages.isEmpty }
+    }
+
+    private let lock = NSLock()
+    private var modules: [Int: Module] = [:]
+    private var stages: [Int: BronzeDrummerPedalState.Stage] = [:]
+    private var controlValues: [Int: Int] = [:]
+    private var engine: HookKeysNativeEngine?
+
+    func update(_ modules: [Int: Module], engine: HookKeysNativeEngine?) {
+        lock.lock(); defer { lock.unlock() }
+        self.modules = modules
+        self.engine = engine
+        stages = stages.filter { modules[$0.key] != nil }
+    }
+
+    /// Nota do controlador (velocity 0 = solta): pedal por nota e peças mapeadas.
+    func note(channel: Int, note: Int, velocity: Int) -> Result {
+        lock.lock(); defer { lock.unlock() }
+        var result = Result()
+        guard !modules.isEmpty else { return result }
+        pedal(.note, number: note, channel: channel, value: velocity, into: &result)
+        if velocity > 0 { trigger(.note, number: note, channel: channel, velocity: velocity, into: &result) }
+        return result
+    }
+
+    /// CC: pedal de expressão e peças mapeadas (toca quando o valor sai do zero, com o valor como velocity).
+    func control(channel: Int, cc: Int, value: Int) -> Result {
+        lock.lock(); defer { lock.unlock() }
+        var result = Result()
+        guard !modules.isEmpty else { return result }
+        let key = channel * 128 + cc
+        let previous = controlValues[key] ?? 0
+        controlValues[key] = value
+        pedal(.cc, number: cc, channel: channel, value: value, into: &result)
+        if value > 0, previous == 0 { trigger(.cc, number: cc, channel: channel, velocity: value, into: &result) }
+        return result
+    }
+
+    private func pedal(_ kind: BronzeDrummerMapping.Kind, number: Int, channel: Int, value: Int, into result: inout Result) {
+        for (module, info) in modules {
+            guard let map = info.pedal.first(where: { $0.matches(kind, number: number, channel: channel) }) else { continue }
+            // Inverter: nota apertada abre e solta fecha; no CC o valor (depois da curva) vira 127 − valor.
+            let inverted = map.velocity.inverted == true
+            let curved = value > 0 ? map.velocity.apply(value) : 0
+            let stage: BronzeDrummerPedalState.Stage = kind == .note ? ((value > 0) != inverted ? .closed : .open)
+                : BronzeDrummerPedalState.stage(controlValue: inverted ? 127 - curved : curved)
+            let previous = stages[module] ?? .open
+            stages[module] = stage
+            result.stages[module] = stage
+            // Pedal fechando corta o hihat aberto (e o semiaberto) que ainda soa.
+            if stage != previous, stage != .open {
+                for index in info.hihatChannels { choke(module, index, keepSemiOpen: stage == .semiOpen) }
+            }
+        }
+    }
+
+    private func trigger(_ kind: BronzeDrummerMapping.Kind, number: Int, channel: Int, velocity: Int, into result: inout Result) {
+        for (module, info) in modules where info.receives {
+            for piece in info.pieces where piece.map.matches(kind, number: number, channel: channel) {
+                let level = min(127, max(1, piece.map.velocity.apply(velocity)))
+                var articulation = BronzeDrummerArticulation.normal
+                if piece.hihat {
+                    // Sem pedal mapeado o hihat toca fechado.
+                    let byPedal: BronzeDrummerArticulation
+                    if info.pedal.isEmpty { byPedal = .hihatClosed } else {
+                        switch stages[module] ?? .open {
+                        case .closed: byPedal = .hihatClosed
+                        case .semiOpen: byPedal = .hihatSemiOpen
+                        case .open: byPedal = .hihatOpen
+                        }
+                    }
+                    articulation = piece.map.articulation ?? byPedal
+                    // Hihat fechado corta o aberto e o semiaberto; o semiaberto corta o aberto.
+                    if articulation == .hihatClosed { choke(module, piece.channel, keepSemiOpen: false) }
+                    else if articulation == .hihatSemiOpen { choke(module, piece.channel, keepSemiOpen: true) }
+                }
+                result.hits.append(Hit(module: module, channel: piece.channel, velocity: level, articulation: articulation))
+                // Sem peça carregada no canal: só acende na tela.
+                guard let key = piece.keys[articulation] else { continue }
+                _ = engine?.triggerDrummer(module, channel: piece.channel, key: key, velocity: level)
+            }
+        }
+    }
+
+    private func choke(_ module: Int, _ channel: Int, keepSemiOpen: Bool) {
+        _ = engine?.chokeDrummer(module, channel: channel, key: BronzeDrummerArticulation.hihatOpen.hihatKey ?? 46)
+        if !keepSemiOpen { _ = engine?.chokeDrummer(module, channel: channel, key: BronzeDrummerArticulation.hihatSemiOpen.hihatKey ?? 44) }
+    }
+}
+
 /// Avisa só as peças da tela Kit quando alguma é tocada.
 final class BronzeDrummerHitCenter: ObservableObject {
     @Published private(set) var last: BronzeDrummerHit?
@@ -389,14 +558,14 @@ struct BronzeDrummerEnvelope: Codable, Equatable, Sendable {
     /// Tuner: afinação da peça em semitons (-12 a +12). Não depende do envelope ligado. nil = 0 (kits antigos).
     var pitch: Double?
     static let pitchRange = -12.0...12.0
-    /// Preset de fábrica "Default": Attack 0, Decay 34 ms, Sus.Lev 0 dB, Sus.Time 52 ms, Release 172 ms, Tuner 0.
+    /// Preset de fábrica "Default": Attack 0, Decay 34 ms, Sus.Lev 0 dB, Sus.Time 52 ms, Release 645 ms, Tuner 0.
     static let factoryDefault: BronzeDrummerEnvelope = {
         var envelope = BronzeDrummerEnvelope()
         envelope.attackMs = 0
         envelope.decayMs = 34
         envelope.sustainDb = 0
         envelope.sustainTimeMs = 52
-        envelope.releaseMs = 172
+        envelope.releaseMs = 645
         envelope.pitch = 0
         return envelope
     }()
@@ -500,7 +669,12 @@ struct BronzeDrummerChannel: Codable, Equatable, Sendable {
     /// nil = Master.
     var category: BronzeDrummerCategory?
     /// Tipo escolhido nos canais Extra (nil = o tipo inicial do Extra). Os outros canais têm o tipo fixo.
-    var extraFamily: BronzeDrummerFamily?
+    var extraFamily: BronzeDrummerFamily? { didSet { pieceKey = catalogPiece?.key } }
+    /// Kick, Snare e Toms (Surdos incluídos) tocam mono; pratos, hihat e FX deixam soar por cima.
+    var monophonic: Bool {
+        guard let family else { return false }
+        return [.kick, .snare, .tom, .floortom].contains(family)
+    }
     var family: BronzeDrummerFamily? {
         guard let category else { return nil }
         let allowed = category.allowedFamilies
@@ -509,7 +683,7 @@ struct BronzeDrummerChannel: Codable, Equatable, Sendable {
         return category.extraDefaultFamily
     }
     /// Medida escolhida (Tom 8 ... Surdo 16). nil = a medida inicial do canal.
-    var size: BronzeDrummerDrumSize?
+    var size: BronzeDrummerDrumSize? { didSet { pieceKey = catalogPiece?.key } }
     /// Medida que vale para Tom e Surdo (nil nos outros tipos).
     var drumSize: BronzeDrummerDrumSize? {
         guard let family, !BronzeDrummerDrumSize.sizes(of: family).isEmpty else { return nil }
@@ -541,7 +715,7 @@ struct BronzeDrummerChannel: Codable, Equatable, Sendable {
     func pieceTitle(_ index: Int) -> String {
         let list = catalogPieces
         guard let family, list.indices.contains(index) else { return name }
-        if let size = drumSize, let inches = size.inches { return "\(family.title) \(list[index].name) \(inches)\"" }
+        if let size = drumSize, size.inches != nil { return "\(size.title) \(list[index].name)" }
         return list[index].name
     }
     /// Foto de uma peça da lista deste canal.
@@ -550,7 +724,10 @@ struct BronzeDrummerChannel: Codable, Equatable, Sendable {
         guard let family, list.indices.contains(index) else { return nil }
         return BronzeDrummerCatalog.image(list[index], family: family)
     }
-    var piece = 0
+    var piece = 0 { didSet { pieceKey = catalogPiece?.key } }
+    /// Arquivo da peça escolhida (chave no R2). Quando existe, vale mais que o índice: a ordem da lista
+    /// pode mudar e o kit continua na mesma peça. nil = kits antigos (vale o índice).
+    var pieceKey: String?
     var volume = BronzeModuleGain.value(decibels: -6)
     /// Pan do canal, de -1 (esquerda) a 1 (direita). nil = centro (kits antigos).
     var pan: Double?
@@ -631,14 +808,25 @@ struct BronzeDrummerKit: Codable, Equatable, Sendable {
     }
 
     init() {
-        // Envelope inicial = preset Default; pratos, hihat e FX começam com ele desligado (cauda natural).
+        // Envelope inicial = preset Default; só o Kick começa com ele ligado, as outras peças tocam a cauda natural.
         channels = BronzeDrummerCategory.allCases.map { category in
             var channel = BronzeDrummerChannel(name: category.title, category: category, piece: category.defaultPiece)
             channel.envelope = .factoryDefault
-            channel.envelope.enabled = !(category == .hihat || category == .fx2 || category == .fx3 || channel.family == .cymbal)
+            channel.envelope.enabled = category == .kick
             channel.presetNames = [BronzeDrummerParameterPreset.Kind.envelope.rawValue: BronzeDrummerPresetStore.defaultEnvelopeName]
+            channel.equalizer = Self.defaultEqualizer
             return channel
         }
+        master.equalizer = Self.defaultEqualizer
+    }
+
+    /// EQ de kit novo: ligado e com Low Cut/High Cut (bandas 1 e 5) já em 24 dB/oitava.
+    static var defaultEqualizer: BronzeEqualizer {
+        var equalizer = BronzeEqualizer()
+        equalizer.enabled = true
+        equalizer.bands[0].cutStages = 2
+        equalizer.bands[4].cutStages = 2
+        return equalizer
     }
 
     /// Canal e nome de cada posição do mixer: kits salvos com 12 canais (antes do Surdo 2 voltar) abrem certos.
@@ -664,6 +852,28 @@ struct BronzeDrummerKit: Codable, Equatable, Sendable {
         }
         let order = BronzeDrummerCategory.allCases
         for index in kit.channels.indices where order.indices.contains(index) { kit.channels[index].category = order[index] }
+        // GM é travado: o kit que usa o GM sempre toca o padrão atual (notas corrigidas valem para kits salvos).
+        // A sensibilidade (velocity) que o usuário ajustou em cada nota do GM continua.
+        if kit.mapPresetName == BronzeDrummerPresetStore.gmMapName {
+            let saved = kit.mappings
+            kit.mappings = BronzeDrummerPresetStore.gmMap.mapValues { list in
+                list.map { gm in
+                    var map = gm
+                    if let mine = saved.values.joined().first(where: { $0.sameSource(gm) && $0.articulation == gm.articulation }) {
+                        map.velocity = mine.velocity
+                    }
+                    return map
+                }
+            }
+        }
+        // A peça salva pelo arquivo volta para a posição dela na lista atual.
+        for index in kit.channels.indices {
+            if let key = kit.channels[index].pieceKey, let renamed = BronzeDrummerCatalog.renamedKeys[key] { kit.channels[index].pieceKey = renamed }
+            let channel = kit.channels[index]
+            if let key = channel.pieceKey, let position = channel.catalogPieces.firstIndex(where: { $0.key == key }) {
+                kit.channels[index].piece = position
+            }
+        }
         for index in kit.channels.indices { if let category = kit.channels[index].category { kit.channels[index].name = category.title } }
         if let category = kit.hihatPedal?.category { kit.hihatPedal?.name = category.title }
         return kit
@@ -714,8 +924,8 @@ extension BronzeNativeAppModel {
         // O módulo estava ocupado (carregando timbre): continua como estava.
         guard moduleSoundFonts[index] == nil else { return }
         guard drummerKits[index] == nil else { return }
-        // Volta no último kit salvo deste módulo; sem nenhum, começa no Default Kit já salvo.
-        let kit = drummerSavedKits[index] ?? BronzeDrummerKit()
+        // Volta no último kit salvo deste módulo; na primeira vez, abre no kit Bronze de fábrica.
+        let kit = drummerSavedKits[index] ?? BronzeDrummerPresetStore.firstOpenKit
         drummerKits[index] = kit
         if drummerSavedKits[index] == nil { drummerSavedKits[index] = kit }
     }
@@ -729,56 +939,54 @@ extension BronzeNativeAppModel {
 
     @discardableResult
     /// Nota que chegou do controlador: alimenta a captura do Edit Map e toca as peças mapeadas.
-    func receiveDrummerNote(channel: Int, note: Int, velocity: Int) {
+    /// O som já saiu pelo caminho rápido (BronzeDrummerRealtime, na thread do MIDI): aqui só a captura do
+    /// Edit Map, o pedal na tela e as peças que acendem.
+    func receiveDrummerNote(channel: Int, note: Int, velocity: Int, played: BronzeDrummerRealtime.Result) {
         guard !drummerKits.isEmpty else { return }
-        // Pedal do hihat por nota: nota apertada = pedal pressionado (fechado), nota solta (velocity 0) = aberto.
-        setDrummerPedal(.note, number: note, channel: channel, value: velocity)
+        applyDrummerRealtime(played)
         guard velocity > 0 else { return }
         drummerCapture.offer(.note, number: note, channel: channel)
-        triggerDrummerMappings(.note, number: note, channel: channel, velocity: velocity)
     }
 
-    /// CC: captura qualquer um; toca a peça quando o valor sai do zero, com o valor como velocity.
+    func applyDrummerRealtime(_ played: BronzeDrummerRealtime.Result) {
+        for (module, stage) in played.stages { drummerPedal.set(module, stage) }
+        for hit in played.hits {
+            let sample = drummerKits[hit.module].flatMap { kit in
+                kit.channels.indices.contains(hit.channel) ? BronzeDrummerSample(channel: kit[hit.channel], articulation: hit.articulation) : nil
+            }
+            drummerHits.post(moduleIndex: hit.module, channel: hit.channel, velocity: hit.velocity, articulation: hit.articulation, sample: sample)
+        }
+    }
+
+    /// Retrato dos kits para o caminho rápido do MIDI: mapas, teclas de cada peça e se o módulo recebe notas.
+    func refreshDrummerRealtime() {
+        var modules: [Int: BronzeDrummerRealtime.Module] = [:]
+        for (module, kit) in drummerKits where isDrummer(module) {
+            var pieces: [BronzeDrummerRealtime.Piece] = []
+            for index in BronzeDrummerKit.mappableIndices where index != BronzeDrummerKit.hihatPedalIndex {
+                let channel = kit[index]
+                guard channel.enabled, let maps = channel.mappings, !maps.isEmpty else { continue }
+                let hihat = channel.family == .hihat
+                var keys: [BronzeDrummerArticulation: Int] = [:]
+                for articulation in hihat ? [BronzeDrummerArticulation.hihatClosed, .hihatSemiOpen, .hihatOpen] : [.normal] {
+                    if let sample = BronzeDrummerSample(channel: channel, articulation: articulation) { keys[articulation] = sample.key ?? 60 }
+                }
+                pieces += maps.map { .init(channel: index, map: $0, hihat: hihat, keys: keys) }
+            }
+            let pedal = kit[BronzeDrummerKit.hihatPedalIndex]
+            modules[module] = .init(receives: moduleReceivesNotes(module), pieces: pieces,
+                                    pedal: pedal.enabled ? (pedal.mappings ?? []) : [],
+                                    hihatChannels: kit.channels.indices.filter { kit[$0].family == .hihat })
+        }
+        drummerRealtime.update(modules, engine: engineState == .ready ? engine : nil)
+    }
+
+    /// CC: captura qualquer um para o Edit Map (o som e o pedal já foram pelo caminho rápido).
     func receiveDrummerControl(channel: Int, cc: Int, value: Int) {
         guard !drummerKits.isEmpty else { return }
-        let key = channel * 128 + cc
-        let previous = drummerCapture.controlValues[key] ?? 0
-        drummerCapture.controlValues[key] = value
-        // Pedal do hihat por CC (o CC 4 das baterias eletrônicas): pedal de expressão tem 3 estágios.
-        setDrummerPedal(.cc, number: cc, channel: channel, value: value)
+        drummerCapture.controlValues[channel * 128 + cc] = value
         guard value > 0 else { return }
         drummerCapture.offer(.cc, number: cc, channel: channel)
-        if previous == 0 { triggerDrummerMappings(.cc, number: cc, channel: channel, velocity: value) }
-    }
-
-    private func triggerDrummerMappings(_ kind: BronzeDrummerMapping.Kind, number: Int, channel: Int, velocity: Int) {
-        guard Self.drummerAvailable, account.libraryUnlocked else { return }
-        // O controlador obedece o ON/OFF e o Solo do módulo, como os outros timbres.
-        for (module, kit) in drummerKits where moduleReceivesNotes(module) {
-            for index in BronzeDrummerKit.mappableIndices where index != BronzeDrummerKit.hihatPedalIndex {
-                guard let map = kit[index].mappings?.first(where: { $0.matches(kind, number: number, channel: channel) }) else { continue }
-                _ = playDrummerPiece(moduleIndex: module, channel: index, velocity: map.velocity.apply(velocity), articulation: map.articulation)
-            }
-        }
-    }
-
-    /// Nota: apertada = fechado, solta = aberto. CC: o valor passa pela curva e pelo limitador do slot e cai num dos 3 estágios.
-    private func setDrummerPedal(_ kind: BronzeDrummerMapping.Kind, number: Int, channel: Int, value: Int) {
-        for (module, kit) in drummerKits {
-            let pedal = kit[BronzeDrummerKit.hihatPedalIndex]
-            guard pedal.enabled, let map = pedal.mappings?.first(where: { $0.matches(kind, number: number, channel: channel) }) else { continue }
-            // Inverter: nota apertada abre e solta fecha; no CC o valor (depois da curva) vira 127 − valor.
-            let inverted = map.velocity.inverted == true
-            let curved = value > 0 ? map.velocity.apply(value) : 0
-            let stage: BronzeDrummerPedalState.Stage = kind == .note ? ((value > 0) != inverted ? .closed : .open)
-                : BronzeDrummerPedalState.stage(controlValue: inverted ? 127 - curved : curved)
-            let previous = drummerPedal.stage(module)
-            drummerPedal.set(module, stage)
-            // Pedal fechando corta o hihat aberto (e o semiaberto) que ainda soa.
-            if stage != previous, stage != .open {
-                chokeDrummerHihat(module, keepSemiOpen: stage == .semiOpen)
-            }
-        }
     }
 
     /// Tecla do hihat no próximo toque. Sem pedal mapeado, o hihat toca fechado.
@@ -831,6 +1039,7 @@ extension BronzeNativeAppModel {
     /// Manda ao motor o que mudou nos kits: liga/desliga a bateria do módulo, carrega as peças
     /// (SF2 do pacote; WAV na FX Percussion) e ajusta volume, Pan, Tuner, envelope e efeitos.
     func syncDrummerEngine() {
+        refreshDrummerRealtime()
         guard engineState == .ready else { return }
         let cache = drummerEngine
         let active = Set(drummerKits.keys.filter { isDrummer($0) })
@@ -886,6 +1095,12 @@ extension BronzeNativeAppModel {
                             attackMs: Float(envelope.attackMs), decayMs: Float(envelope.decayMs), sustainDb: Float(envelope.sustainDb),
                             sustainMs: Float(envelope.sustainTimeMs), releaseMs: Float(envelope.releaseMs))
                     }
+                }
+                // Kick, Snare e Toms são mono: a batida nova tira a anterior da mesma peça (fade de 30 ms).
+                let mono = channel.monophonic
+                if cache.monos[id] != mono {
+                    cache.monos[id] = mono
+                    work.append { _ = engine.configureDrummerMono(module, channel: target, mono: mono) }
                 }
             }
             let gain: Float = channel.enabled && channel.volume > 0 ? Float(pow(10, BronzeModuleGain.decibels(channel.volume) / 20)) : 0
@@ -973,6 +1188,8 @@ struct BronzeDrummerEditor: View {
     @State private var kitCategory = "User"
     private struct PresetConflict { let name: String; let kind: BronzeDrummerParameterPreset.Kind }
     @State private var presetToDelete: BronzeDrummerParameterPreset?
+    /// Preset segurado na lista: mostra o botão Deletar em cima dele.
+    @State private var presetHeld: UUID?
     @ObservedObject private var parameterPresets = BronzeDrummerPresetStore.shared
     /// Mapeamento com a curva de velocity aberta (toque longo no slot do Edit Map).
     @State private var velocityMapping: UUID?
@@ -1054,9 +1271,10 @@ struct BronzeDrummerEditor: View {
             Button("Criar outro") { storePreset(conflict.kind, name: parameterPresets.nextName(after: conflict.name, kind: conflict.kind)) }
             Button("Cancelar", role: .cancel) {}
         } message: { conflict in Text("“\(conflict.name)” já está salvo. Quer salvar por cima ou criar outro com o próximo número?") }
-        .confirmationDialog("Apagar preset?", isPresented: Binding(get: { presetToDelete != nil }, set: { if !$0 { presetToDelete = nil } }),
-                            titleVisibility: .visible, presenting: presetToDelete) { preset in
-            Button("Apagar", role: .destructive) { parameterPresets.remove(preset); presetToDelete = nil }
+        .alert(presetToDelete?.kind == .kit ? "Deletar kit?" : "Deletar preset?",
+               isPresented: Binding(get: { presetToDelete != nil }, set: { if !$0 { presetToDelete = nil } }),
+               presenting: presetToDelete) { preset in
+            Button("Deletar", role: .destructive) { parameterPresets.remove(preset); presetToDelete = nil }
             Button("Cancelar", role: .cancel) { presetToDelete = nil }
         } message: { preset in Text(preset.kind == .kit ? "O kit \(preset.name) sai da lista. Os módulos que já estão com ele continuam como estão."
                                     : "O preset \(preset.name) sai da lista. Os canais que já usam esses ajustes continuam como estão.") }
@@ -1203,7 +1421,11 @@ struct BronzeDrummerEditor: View {
     private var mapPresetStrip: some View {
         let name = kit.wrappedValue.mapPresetName
         return HStack(spacing: 6) {
-            Button { presetListKind = .map } label: {
+            Button {
+                // Abre na categoria do mapa em uso: GM e os de fábrica ficam em Bronze.
+                mapCategory = BronzeDrummerPresetStore.bronzeMaps.contains { $0.name == kit.wrappedValue.mapPresetName } ? "Bronze" : "User"
+                presetListKind = .map
+            } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "folder").font(.system(size: 13, weight: .semibold))
                     Text(name ?? "Presets do Edit Map").font(.bronzeUI(13)).lineLimit(1).minimumScaleFactor(0.7)
@@ -1380,7 +1602,7 @@ struct BronzeDrummerEditor: View {
                 Group {
                     switch effect {
                     case .envelope: BronzeDrummerEnvelopeEditor(envelope: current.envelope)
-                    case .eq: BronzeNativeEqualizerEditor(model: model, moduleIndex: moduleIndex, channel: current.equalizer)
+                    case .eq: BronzeNativeEqualizerEditor(model: model, moduleIndex: moduleIndex, channel: current.equalizer, drummerChannel: selected)
                     case .compressor: BronzeNativeProcessorEditor(model: model, moduleIndex: moduleIndex, kind: .compressor, channel: current.compressor, drummerChannel: selected)
                     case .reverb: BronzeNativeReverbEditor(model: model, moduleIndex: moduleIndex, channel: current.reverb)
                     case .delay: BronzeNativeDelayEditor(model: model, moduleIndex: moduleIndex, channel: current.delay)
@@ -1426,19 +1648,19 @@ struct BronzeDrummerEditor: View {
         let categorized = kind == .kit || kind == .map
         let category = kind == .map ? mapCategory : kitCategory
         let factory = categorized && category == "Bronze"
-        // Na categoria User do Edit Map, GM e Empty vêm sempre primeiro (fixos).
-        let list = factory ? (kind == .map ? BronzeDrummerPresetStore.factoryMaps : BronzeDrummerPresetStore.factoryKits)
+        // Edit Map: o GM vem primeiro na categoria Bronze; o Empty, na User (os dois fixos).
+        let list = factory ? (kind == .map ? BronzeDrummerPresetStore.bronzeMaps : BronzeDrummerPresetStore.factoryKits)
             : BronzeDrummerPresetStore.builtIns(kind) + parameterPresets.presets(kind)
         let currentName = kind == .kit ? kit.wrappedValue.presetName : kind == .map ? kit.wrappedValue.mapPresetName
             : binding.wrappedValue.presetNames?[kind.rawValue]
         return ZStack {
-            Color.black.opacity(0.6).ignoresSafeArea().onTapGesture { presetListKind = nil }
+            Color.black.opacity(0.6).ignoresSafeArea().onTapGesture { presetHeld = nil; presetListKind = nil }
             VStack(spacing: 10) {
                 HStack {
                     Text(kind == .kit ? "Presets do Bronze Drummer" : kind == .map ? "Presets do Edit Map" : "Presets de \(kind.title) · \(binding.wrappedValue.name)")
                         .font(.bronzeUI(16)).foregroundStyle(Color.bronzeLight)
                     Spacer()
-                    Button("Fechar") { presetListKind = nil }.buttonStyle(BronzeConfigActionStyle(kind: .back)).frame(width: 100, height: 34)
+                    Button("Fechar") { presetHeld = nil; presetListKind = nil }.buttonStyle(BronzeConfigActionStyle(kind: .back)).frame(width: 100, height: 34)
                 }
                 if categorized {
                     HStack(spacing: 6) {
@@ -1468,9 +1690,20 @@ struct BronzeDrummerEditor: View {
                                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(chosen ? Color.bronzeLight : Color.bronze.opacity(0.5), lineWidth: chosen ? 2 : 1))
                                     .contentShape(Rectangle())
                                     .bronzeTapHold(tap: {
+                                        if presetHeld != nil { presetHeld = nil; return }
                                         if kind == .kit { applyKit(preset) } else if kind == .map { applyMap(preset) } else { parameterPresets.apply(preset, to: binding) }
                                         presetListKind = nil
-                                    }, hold: { if !factory, !BronzeDrummerPresetStore.isBuiltIn(preset) { presetToDelete = preset } })
+                                    }, hold: { if !factory, !BronzeDrummerPresetStore.isBuiltIn(preset) { presetHeld = preset.id } })
+                                    // Segurou: o Deletar aparece ali mesmo, em cima do preset; confirma numa janela.
+                                    .overlay {
+                                        if presetHeld == preset.id {
+                                            Button { presetHeld = nil; presetToDelete = preset } label: {
+                                                Label("Deletar", systemImage: "trash").font(.bronzeUI(12)).foregroundStyle(.white)
+                                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.red.opacity(0.9)))
+                                            }.buttonStyle(.plain).accessibilityLabel("Deletar \(preset.name)")
+                                        }
+                                    }
                                     .accessibilityAddTraits(.isButton).accessibilityHint(factory || BronzeDrummerPresetStore.isBuiltIn(preset) ? "Toque para aplicar" : "Toque para aplicar, segure para apagar")
                             }
                         }
@@ -2107,10 +2340,22 @@ final class BronzeDrummerPresetStore: ObservableObject {
     init() {
         let data = UserDefaults.standard.data(forKey: Self.storageKey)
         all = data.flatMap { try? JSONDecoder().decode([BronzeDrummerParameterPreset].self, from: $0) } ?? []
+        // Kits que viraram de fábrica (categoria Bronze) saem da User: não ficam em dobro.
+        let factoryNames = Self.factoryKits.map(\.name)
+        let user = all.filter { preset in
+            !(preset.kind == .kit && factoryNames.contains { $0.caseInsensitiveCompare(preset.name) == .orderedSame })
+        }
+        if user.count != all.count { all = user; persist() }
     }
 
     func presets(_ kind: BronzeDrummerParameterPreset.Kind) -> [BronzeDrummerParameterPreset] {
         all.filter { $0.kind == kind }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Kit da primeira vez que o Bronze Drummer abre: o Bronze Kit de fábrica.
+    static let firstOpenKitName = "Bronze Kit"
+    static var firstOpenKit: BronzeDrummerKit {
+        (factoryKits.first { $0.name == firstOpenKitName } ?? factoryKits.first)?.kit ?? BronzeDrummerKit()
     }
 
     /// Presets Bronze (de fábrica): BronzeDrummer/presets.json no app, uma lista de { "name", "kit" }.
@@ -2129,7 +2374,7 @@ final class BronzeDrummerPresetStore: ObservableObject {
         }
     }()
 
-    /// Mapas fixos da categoria User: o GM (travado, não dá para mexer) e o Empty (vazio, de onde o usuário monta o dele).
+    /// Mapas fixos: o GM (categoria Bronze, travado, não dá para mexer) e o Empty (categoria User, vazio, de onde o usuário monta o dele).
     /// Não podem ser apagados e os nomes ficam reservados.
     static let gmMapName = "GM"
     static let emptyMapName = "Empty"
@@ -2137,7 +2382,8 @@ final class BronzeDrummerPresetStore: ObservableObject {
         [gmMapName, emptyMapName].contains { $0.caseInsensitiveCompare(name.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame }
     }
     /// Padrão GM (60 = C3), em qualquer canal MIDI: B0 e C1 Kick; E1 Snare e D1 Snare com velocity até 40;
-    /// F#1/G#1/A#1 Hihat Close/Semi-open/Open; C#1 Extra 3; D#1 FX 1 (salvo como "FX 2"); C2/B1/A1 Tom 1-3; G1/F1 Surdo 1-2; C#2/D#2 Extra 1-2.
+    /// F1 também Snare 1; F#1/G#1/A#1 Hihat Close/Semi-open/Open; C#1 Extra 3; D#1 FX 1 (salvo como "FX 2");
+    /// D2/C2/B1 Tom 1-3; A1/G1 Surdo 1-2; C#2/D#2 Extra 1-2.
     static let gmMap: [String: [BronzeDrummerMapping]] = {
         func note(_ number: Int, ceiling: Int = 127, _ articulation: BronzeDrummerArticulation? = nil) -> BronzeDrummerMapping {
             var map = BronzeDrummerMapping(kind: .note, number: number, channel: 0)
@@ -2147,11 +2393,11 @@ final class BronzeDrummerPresetStore: ObservableObject {
         }
         return [
             "Kick": [note(36), note(35)],
-            "Snare 1": [note(40), note(38, ceiling: 40)],
+            "Snare 1": [note(40), note(38, ceiling: 40), note(41)],
             "Hihat": [note(42, .hihatClosed), note(44, .hihatSemiOpen), note(46, .hihatOpen)],
             "Extra 3": [note(37)], "FX 2": [note(39)],
-            "Tom 1": [note(48)], "Tom 2": [note(47)], "Tom 3": [note(45)],
-            "Surdo 1": [note(43)], "Surdo 2": [note(41)],
+            "Tom 1": [note(50)], "Tom 2": [note(48)], "Tom 3": [note(47)],
+            "Surdo 1": [note(45)], "Surdo 2": [note(43)],
             "Extra 1": [note(49)], "Extra 2": [note(51)]
         ]
     }()
@@ -2163,6 +2409,10 @@ final class BronzeDrummerPresetStore: ObservableObject {
         return [gm, empty]
     }()
     static func isBuiltInMap(_ preset: BronzeDrummerParameterPreset) -> Bool { builtInMaps.contains { $0.id == preset.id } }
+    /// Categoria Bronze do Edit Map: o GM fixo primeiro, depois os mapas de fábrica (maps.json).
+    static var bronzeMaps: [BronzeDrummerParameterPreset] {
+        builtInMaps.filter { $0.name == gmMapName } + factoryMaps.filter { !isReservedMapName($0.name) }
+    }
 
     /// Envelope de fábrica "Default": sempre primeiro na lista, não pode ser apagado nem sobrescrito.
     static let defaultEnvelopeName = "Default"
@@ -2176,12 +2426,13 @@ final class BronzeDrummerPresetStore: ObservableObject {
         isBuiltInMap(preset) || builtInEnvelopes.contains { $0.id == preset.id }
     }
     static func builtIns(_ kind: BronzeDrummerParameterPreset.Kind) -> [BronzeDrummerParameterPreset] {
-        kind == .map ? builtInMaps : kind == .envelope ? builtInEnvelopes : []
+        kind == .map ? builtInMaps.filter { $0.name == emptyMapName } : kind == .envelope ? builtInEnvelopes : []
     }
     /// Nome reservado de um preset fixo: o Save não aceita (não dá para sobrescrever).
     static func isReservedName(_ name: String, kind: BronzeDrummerParameterPreset.Kind) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return builtIns(kind).contains { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
+        let fixed = kind == .map ? builtInMaps : kind == .kit ? factoryKits : builtIns(kind)
+        return fixed.contains { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
     }
 
     /// Mapas Bronze (de fábrica): BronzeDrummer/maps.json no app, lista de { "name", "map" }. É onde entra o padrão GM.
@@ -2374,7 +2625,7 @@ private struct BronzeDrummerEditMap: View {
             center
             Spacer(minLength: 0)
             if locked {
-                Text("Preset GM: fixo, não pode ser modificado. Para montar o seu mapa, escolha o Empty.")
+                Text("Preset GM: as notas são fixas. Segure no mapeamento (clique direito no Mac) para ajustar a sensibilidade. Para montar o seu mapa, escolha o Empty.")
                     .font(.bronzeUI(10)).foregroundStyle(.secondary).multilineTextAlignment(.center)
             } else if pedal {
                 Text("Pressionado: o hihat sai fechado; solto, aberto. Pedal de expressão (CC) tem também o semi-open. Segure no slot para a curva.")
@@ -2456,8 +2707,12 @@ private struct BronzeDrummerEditMap: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .onLongPressGesture(minimumDuration: 0.45) { if !locked { editVelocity(map.id) } }
-            .accessibilityAction(named: "Curva de velocity") { if !locked { editVelocity(map.id) } }
+            // Até no GM travado: segurar (ou clique direito no Mac) abre a sensibilidade desse mapeamento.
+            .onLongPressGesture(minimumDuration: 0.45) { editVelocity(map.id) }
+            .accessibilityAction(named: "Curva de velocity") { editVelocity(map.id) }
+            #if targetEnvironment(macCatalyst)
+            .overlay(BronzeSecondaryClickSurface { editVelocity(map.id) })
+            #endif
             if !locked {
                 Button { toDelete = map } label: { Image(systemName: "trash").font(.system(size: 15, weight: .bold)) }
                     .buttonStyle(BronzeDeckButtonStyle(palette: .red))
@@ -2716,6 +2971,7 @@ struct BronzeDrummerPackDownloadView: View {
     var pieceKeys: [Int: String?] = [:]
     var sources: [Int: String?] = [:]
     var envelopes: [Int: BronzeDrummerEnvelope] = [:]
+    var monos: [Int: Bool] = [:]
     var mixes: [Int: [Float]] = [:]
     var effects: [Int: Effects] = [:]
 
@@ -2723,7 +2979,7 @@ struct BronzeDrummerPackDownloadView: View {
     func forgetSources() { sources = [:]; pieceKeys = [:] }
 
     func reset() {
-        enabled = []; velocityDepth = [:]; pieceKeys = [:]; sources = [:]; envelopes = [:]; mixes = [:]; effects = [:]
+        enabled = []; velocityDepth = [:]; pieceKeys = [:]; sources = [:]; envelopes = [:]; monos = [:]; mixes = [:]; effects = [:]
         _ = effectsMailbox.take()
     }
 
@@ -2734,6 +2990,7 @@ struct BronzeDrummerPackDownloadView: View {
         sources = sources.filter { !ids.contains($0.key) }
         pieceKeys = pieceKeys.filter { !ids.contains($0.key) }
         envelopes = envelopes.filter { !ids.contains($0.key) }
+        monos = monos.filter { !ids.contains($0.key) }
         mixes = mixes.filter { !ids.contains($0.key) }
         effects = effects.filter { !ids.contains($0.key) }
     }

@@ -16,9 +16,10 @@ public:
   EqSpectrum();
   ~EqSpectrum();
 
-  Levels read(int module, double sampleRate);
+  // channel >= 0: Bronze Drummer (o canal do kit dentro do módulo, ou o Master).
+  Levels read(int module, double sampleRate, int channel = -1);
   // These three methods have a single producer, the audio callback.
-  int captureModule() noexcept;
+  int captureModule(int* channel = nullptr) noexcept;
   void captureInput(const float* left, const float* right, std::size_t count) noexcept;
   void append(const float* left, const float* right, std::size_t count) noexcept;
 

@@ -1125,12 +1125,21 @@ static NSString *describeFormat(AVAudioFormat *format) {
   return levels;
 }
 
++ (double)reverbImpulseSeconds:(NSInteger)impulse {
+  if (impulse < 0 || impulse > 255) return 0;
+  return hook_keys::ModuleEffects::reverbImpulseSeconds(static_cast<std::uint8_t>(impulse));
+}
+
 - (NSData *)eqSpectrum:(NSInteger)moduleIndex {
+  return [self eqSpectrum:moduleIndex drummerChannel:-1];
+}
+
+- (NSData *)eqSpectrum:(NSInteger)moduleIndex drummerChannel:(NSInteger)channel {
   std::unique_lock lock(_controlMutex, std::try_to_lock);
   if (!lock.owns_lock() || !_audioState || !_audioState->runtime) return [NSData data];
   const auto runtime = _audioState->runtime;
   lock.unlock();
-  const auto levels = runtime->readEqSpectrum(static_cast<int>(moduleIndex));
+  const auto levels = runtime->readEqSpectrum(static_cast<int>(moduleIndex), static_cast<int>(channel));
   return [NSData dataWithBytes:levels.data() length:levels.size() * sizeof(float)];
 }
 
@@ -2159,6 +2168,13 @@ static NSString *describeFormat(AVAudioFormat *format) {
   auto *bus = [self drummerBus:moduleIndex];
   if (!bus || channel < 0 || channel >= static_cast<NSInteger>(hook_keys::DrummerBus::kChannels)) return NO;
   bus->setChannelEnvelope(static_cast<std::size_t>(channel), enabled != NO, attackMs, decayMs, sustainDb, sustainMs, releaseMs);
+  return YES;
+}
+
+- (BOOL)configureDrummerMono:(NSInteger)moduleIndex channel:(NSInteger)channel mono:(BOOL)mono {
+  auto *bus = [self drummerBus:moduleIndex];
+  if (!bus || channel < 0 || channel >= static_cast<NSInteger>(hook_keys::DrummerBus::kChannels)) return NO;
+  bus->setChannelMono(static_cast<std::size_t>(channel), mono != NO);
   return YES;
 }
 

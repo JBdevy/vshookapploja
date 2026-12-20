@@ -396,6 +396,10 @@ bool TinySoundFontModule::stealOldestNote() noexcept {
   return active_ != nullptr && hook_keys_tsf_steal_oldest(active_, glide_, kChannel);
 }
 
+void TinySoundFontModule::fadeAllNotes(float seconds) noexcept {
+  if (active_ != nullptr) hook_keys_tsf_fade_channel(active_, glide_, kChannel, seconds);
+}
+
 unsigned int TinySoundFontModule::nextPlayIndex() const noexcept {
   return hook_keys_tsf_next_play_index(active_);
 }

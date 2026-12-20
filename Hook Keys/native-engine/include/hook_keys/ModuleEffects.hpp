@@ -33,6 +33,8 @@ public:
   // thread runs; HookKeysEngine::setModuleConfig calls it for every module.
   void prepareFor(const ModuleEffectsConfig& config) noexcept;
   [[nodiscard]] bool prepareReverbImpulse(std::uint8_t impulse, float tail = 1.0f) noexcept;
+  // Duração do IR inteiro (Time 100%) em segundos; a tela mostra o Time em ms.
+  [[nodiscard]] static double reverbImpulseSeconds(std::uint8_t impulse) noexcept;
   [[nodiscard]] bool prepareDelayLines() noexcept;
   void reset() noexcept;
 
