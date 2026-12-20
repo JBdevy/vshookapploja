@@ -931,6 +931,8 @@ final class BronzeNativeAppModel: ObservableObject {
         engine.unloadSoundFont(fromModule: index)
         moduleEnvelopes[index].selectSound(drum: false)
         moduleSoundFonts[index] = nil
+        // O Bronze Drummer não é um SF2 do módulo: o Clean também tira o kit (o salvo continua guardado).
+        drummerKits[index] = nil
     }
 
     func setModuleFader(_ moduleIndex: Int, value: Double) {

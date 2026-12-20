@@ -320,7 +320,12 @@
           "byteSize": 425791622,
           "sha256": "0ba1c87d5fd4429da55ff3f72d3feac24a0528b69910b4d2b43cfac8c5b3dba2",
           "publishedAt": "2026-12-19T04:07:04.214Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Upright/Felt%20Upright%20Premium.sf2"
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Upright/Felt%20Upright%20Premium.sf2",
+          "moduleSettings": {
+            "modules1To6": {
+              "filterVelocityEnabled": false
+            }
+          }
         },
         {
           "id": "sound-3c0a971a59af237d65e991b4",
