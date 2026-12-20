@@ -69,7 +69,9 @@ enum BronzeDrummerCatalog {
                 let file = (key as NSString).lastPathComponent
                 let name = (file as NSString).deletingPathExtension
                 let folder = key.dropFirst(prefix.count).split(separator: "/").first.map(String.init) ?? ""
+                // Eletrônicas: prefixo Bronze, os toms 808/LD/SDV e a caixa "Snare LD" (sem medida; a "Snare LD 14x5" é acústica).
                 let electronic = name.hasPrefix("Bronze ") || (folder == "Toms" && ["808", "LD", "SDV"].contains(name))
+                    || (folder == "Snare" && name == "Snare LD")
                 // O SideStick tem foto própria: não conta, e as fotos das outras caixas não mudam.
                 let sideStick = name.lowercased().replacingOccurrences(of: " ", with: "").contains("sidestick")
                 defer { if !electronic && !sideStick { acoustic += 1 } }
@@ -1255,6 +1257,14 @@ struct BronzeDrummerEditor: View {
             model.drummerMeterModule = moduleIndex
             model.drummerEngine.forgetSources()
             model.syncDrummerEngine()
+            // Pacote de uma versão anterior: os arquivos novos (até 100 MB) baixam sozinhos e entram no kit.
+            let pack = model.drummerPack
+            if !pack.installed, !pack.downloading, pack.missingBytes <= 100 * 1_048_576 {
+                pack.start { [weak model] in
+                    model?.drummerEngine.forgetSources()
+                    model?.syncDrummerEngine()
+                }
+            }
         }
         .onDisappear { if model.drummerMeterModule == moduleIndex { model.drummerMeterModule = nil } }
         .overlay { if showPieceMenu { pieceMenu } }
@@ -2849,6 +2859,16 @@ private struct BronzeHihatPedalLamp: View {
             guard let url = Self.localURL(file.key),
                   let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return false }
             return Int64(size) == file.size
+        }
+    }
+
+    /// Bytes que faltam no aparelho (arquivos novos ou renomeados numa versão nova do pacote).
+    var missingBytes: Int64 {
+        guard let manifest = Self.manifest else { return 0 }
+        return manifest.files.reduce(0) { total, file in
+            guard let url = Self.localURL(file.key),
+                  let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, Int64(size) == file.size else { return total + file.size }
+            return total
         }
     }
 
