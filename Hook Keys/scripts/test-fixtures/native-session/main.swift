@@ -20,45 +20,87 @@ for mode in BronzeCompatibilityMode.allCases {
 }
 var mxBank = MX61PerformanceBank()
 mxBank.receive(controller: 0, value: 63)
-expect(mxBank.presetSlot(channel: 1, program: 16) == nil, "need both bank bytes")
 mxBank.receive(controller: 32, value: 80)
+let mxLearned = BronzeCCMapping(device: "MX61", channel: 1, controller: 16, program: true, bankMSB: mxBank.msb, bankLSB: mxBank.lsb)
+expect(mxLearned.label == "PC 17 · Banco 63/80", "the learned MX61 code shows bank and program")
+expect(mxLearned.matchesProgram(device: "MX61", channel: 1, program: 16, bank: mxBank), "the learned MX61 code opens the preset")
+expect(!mxLearned.matchesProgram(device: "MX61", channel: 1, program: 16), "no bank, no preset")
+expect(!mxLearned.matchesProgram(device: "MX61", channel: 2, program: 16, bank: mxBank), "other MIDI channel")
+expect(!mxLearned.matchesProgram(device: "MX61", channel: 1, program: 17, bank: mxBank), "other Performance")
+expect(!mxLearned.matchesProgram(device: "Other", channel: 1, program: 16, bank: mxBank), "other input")
+expect(!mxLearned.matches(device: "MX61", channel: 1, controller: 16), "a CC never opens a Program Change mapping")
+expect(try JSONDecoder().decode(BronzeCCMapping.self, from: JSONEncoder().encode(mxLearned)) == mxLearned, "the bank survives restart")
 for slot in 0..<16 {
-    expect(mxBank.presetSlot(channel: 1, program: 16 + slot) == slot, "MX61 Performance number")
     for bank in 0..<BronzePlayerLayout.bankCount {
         expect(BronzePlayerLayout.containsPreset(bank * 16 + slot), "sixteen available presets in every bank")
     }
 }
 expect(BronzePlayerLayout.columns == 8, "two rows of eight")
-expect(mxBank.presetSlot(channel: 2, program: 16) == nil, "other MIDI channel")
-expect(mxBank.presetSlot(channel: 1, program: 15) == nil && mxBank.presetSlot(channel: 1, program: 32) == nil, "outside captured range")
+let padNote = BronzeCCMapping(device: "Pads", channel: 2, controller: 48, note: true)
+expect(padNote.label == "Nota C2", "Learn Note shows the note name")
+expect(padNote.matchesNote(device: "Pads", channel: 2, note: 48), "the learned note opens the preset")
+expect(!padNote.matchesNote(device: "Pads", channel: 1, note: 48) && !padNote.matchesNote(device: "Other", channel: 2, note: 48)
+       && !padNote.matchesNote(device: "Pads", channel: 2, note: 49), "other channel, input or note")
+expect(!padNote.matches(device: "Pads", channel: 2, controller: 48), "a CC never opens a note mapping")
+expect(BronzeCompatibilityMode(rawValue: 3) == .note && BronzeCompatibilityMode.note.title == "Modo Learn Note"
+       && !BronzeCompatibilityMode.note.filtersEngineMessages && BronzeCompatibilityMode.mx61.filtersEngineMessages,
+       "Modo Learn Note keeps Program Change and CC reaching the engine")
 mxBank.receive(controller: 32, value: 81)
-expect(mxBank.presetSlot(channel: 1, program: 16) == nil, "other bank")
+expect(!mxLearned.matchesProgram(device: "MX61", channel: 1, program: 16, bank: mxBank), "other bank")
 
-for (index, voices) in [(0, 64), (1, 64), (2, 64), (3, 64), (6, 128), (7, 64)] {
+for (index, voices) in [(0, 70), (1, 70), (2, 70), (3, 70), (6, 256), (7, 128)] {
     expect(BronzeModuleSnapshot.defaults[index].performance?.polyphony == voices, "factory polyphony at module index \(index)")
+    expect(BronzeModulePerformance.initial(index).routingValues[4] == voices, "the engine gets the default polyphony at module index \(index)")
+    var stored = BronzeModulePerformance.initial(index); stored.polyphony = 5
+    expect(stored.routingValues[4] == 5, "the user can change the polyphony at module index \(index)")
+    expect(BronzeModulePerformance.maximumPolyphony(index) == (index == 6 ? 256 : 128), "polyphony limit at module index \(index)")
 }
 let factorySynth = BronzeModuleSettings.factory(7)
 expect(!factorySynth.reverb.enabled && factorySynth.pulse?.enabled != true
        && !BronzeModuleSnapshot.defaults[7].reverb.enabled && BronzeModuleSnapshot.defaults[7].pulse?.enabled != true,
        "the Bronze Synth factory settings and new presets start with Reverb and Pulse off")
-expect(BronzeModulePerformance.initial(0).pedalNoiseDb == nil && BronzeModulePerformance.pedalNoiseDefaultDb == -20
-       && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[13] == -20 + 60,
-       "Pedal Noise starts at -20 dB")
-expect(BronzeModulePerformance.initial(0).noSensDepth == nil && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true).count == 27
+expect(BronzeModulePerformance.initial(0).pedalNoiseDb == nil && BronzeModulePerformance.pedalNoiseDefaultDb == -14
+       && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[13] == -14 + 60,
+       "Pedal Noise starts at -14 dB")
+expect(BronzeModulePerformance.initial(0).noSensDepth == nil && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true).count == 32
        && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[14] == 50
        && BronzeModulePerformance.initial(6).velocityDepth == 0
        && Array(BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[15..<25]) == BronzeVelocityInputs.grid + BronzeVelocityInputs.grid,
        "Amp starts at 50% with the Middle curve; the Organ (old No Sens) at 0%")
 var releaseNoiseModule = BronzeModulePerformance.initial(0)
-expect(Array(releaseNoiseModule.engineVelocityValues(pedalNoise: true, releaseNoise: true)[25...]) == [0, -20 + 60],
-       "Release Noise starts off at -20 dB")
+expect(Array(releaseNoiseModule.engineVelocityValues(pedalNoise: true, releaseNoise: true)[25..<27]) == [1, -29 + 60]
+       && releaseNoiseModule.engineVelocityValues(pedalNoise: true)[12] == 1 && releaseNoiseModule.releaseNoise == nil,
+       "Pedal Noise and Release Noise start on (nil = padrão ligado) at -12 dB")
+releaseNoiseModule.releaseNoise = false
+expect(releaseNoiseModule.engineVelocityValues(pedalNoise: true, releaseNoise: true)[25] == 0,
+       "only the switched-off state is saved")
 releaseNoiseModule.releaseNoise = true; releaseNoiseModule.releaseNoiseDb = -10
-expect(Array(releaseNoiseModule.engineVelocityValues(pedalNoise: false, releaseNoise: true)[25...]) == [1, 50]
+expect(Array(releaseNoiseModule.engineVelocityValues(pedalNoise: false, releaseNoise: true)[25..<27]) == [1, 50]
        && releaseNoiseModule.engineVelocityValues(pedalNoise: false, releaseNoise: false)[25] == 0
        && (try? releaseNoiseModule.validate()) != nil,
        "Release Noise is sent only where the timbre allows it, with its own volume")
 releaseNoiseModule.releaseNoiseDb = 30
 expect((try? releaseNoiseModule.validate()) == nil, "a Release Noise volume out of range is rejected")
+// Felt: liga/desliga e volume próprios, no fim do contrato do motor (29 valores).
+var feltModule = BronzeModulePerformance.initial(0)
+expect(Array(feltModule.engineVelocityValues(pedalNoise: true, releaseNoise: true, felt: true)[27..<29]) == [1, -10 + 60],
+       "Felt starts on at -10 dB")
+feltModule.felt = true; feltModule.feltDb = -6
+expect(Array(feltModule.engineVelocityValues(pedalNoise: false, felt: true)[27..<29]) == [1, 54]
+       && feltModule.engineVelocityValues(pedalNoise: false, felt: false)[27] == 0
+       && (try? feltModule.validate()) != nil,
+       "Felt is sent only where the timbre allows it, with its own volume")
+feltModule.feltDb = 30
+expect((try? feltModule.validate()) == nil, "a Felt volume out of range is rejected")
+expect(BronzeFelt.accepts(categoryID: "category-01", categoryName: "grand piano", section: nil)
+       && BronzeFelt.accepts(categoryID: "category-02", categoryName: "upright", section: nil)
+       && BronzeFelt.accepts(categoryID: "category-20", categoryName: "premium", section: "Grand Pianos")
+       && BronzeFelt.accepts(categoryID: "category-20", categoryName: "premium", section: "Upright")
+       && BronzeFelt.accepts(categoryID: "category-20", categoryName: "premium", section: "Especiales")
+       && !BronzeFelt.accepts(categoryID: "category-20", categoryName: "premium", section: "Eletric")
+       && !BronzeFelt.accepts(categoryID: "category-03", categoryName: "eletric piano", section: nil)
+       && !BronzeFelt.accepts(categoryID: "category-19", categoryName: "lite", section: nil),
+       "Felt covers Grand Piano and Upright (Pro and Premium) plus the Premium Especiales sounds")
 expect(BronzePedalNoise.accepts(categoryID: "category-20", categoryName: "premium", section: "Grand Pianos")
        && BronzePedalNoise.accepts(categoryID: "category-20", categoryName: "premium", section: "Upright")
        && !BronzePedalNoise.accepts(categoryID: "category-20", categoryName: "premium", section: "Eletric")
@@ -632,6 +674,7 @@ workspaceSession.workspace = workspace
 try store.save(workspaceSession)
 workspace.playlists[0].isLoop = false
 // Toda sessão aberta ganha a playlist fixa Loops (repeat sempre ligado).
+workspace.ensureMyRecord()
 workspace.ensureLoops()
 expect(workspace.playlist(BronzeUserWorkspace.loopsPlaylistID)?.repeatEnabled == true, "fixed Loops playlist keeps repeat on")
 workspaceSession.workspace = workspace
@@ -892,19 +935,55 @@ let returnedCategory = differentCategory.selectingLibrarySound(
     key: "lead.sf2", sound: leadSound, previousSound: accordeonSound, moduleIndex: 0)
 expect(returnedCategory.envelope.releaseMs == 50 && returnedCategory.performance?.glideMs == 8,
        "a category visited earlier gets factory settings again when entered from a different category")
-// Felt Grand Bz e os timbres da Especiales têm ajustes próprios: mesmo vindo de outro timbre
-// do Premium, o cutoff do velocity vem desligado; e voltar a um timbre comum reaplica o padrão.
+// Felt Grand Bz e os timbres da Especiales têm ajustes próprios. O Felt Grand Bz (e o Felt Upright
+// Premium) vêm com o cutoff do velocity ligado; os outros Especiales vêm com ele desligado.
 let premiumSounds = librarySounds("Premium")
+expect(!premiumSounds.contains { $0.name == "Felt" && $0.section == "Especiales" },
+       "the old Felt timbre left the Especiales catalog (it is now the fixed Felt layer)")
 let plainPremium = premiumSounds.first { !$0.hasOwnDefaults }!
 let feltGrand = premiumSounds.first { $0.name == "Felt Grand Bz" && $0.hasOwnDefaults }!
 let onPlainPremium = BronzeModuleSnapshot().selectingLibrarySound(key: "plain.sf2", sound: plainPremium, previousSound: nil, moduleIndex: 0)
 expect(onPlainPremium.tone?.velocityEnabled == true, "Premium starts with the velocity cutoff on")
 let onFelt = onPlainPremium.selectingLibrarySound(key: "felt.sf2", sound: feltGrand, previousSound: plainPremium, moduleIndex: 0)
-expect(onFelt.tone?.velocityEnabled == false, "Felt Grand Bz comes with the velocity cutoff off even from another Premium sound")
+expect(onFelt.tone?.velocityEnabled == true, "Felt Grand Bz comes with the velocity cutoff on")
 let backToPlain = onFelt.selectingLibrarySound(key: "plain.sf2", sound: plainPremium, previousSound: feltGrand, moduleIndex: 0)
 expect(backToPlain.tone?.velocityEnabled == true, "leaving Felt Grand Bz restores the Premium defaults")
-expect(premiumSounds.filter { $0.section == "Especiales" }.allSatisfy { $0.nativeDefaults(moduleIndex: 0).tone?.velocityEnabled == false },
-       "Especiales sounds come with the velocity cutoff off")
+// O volume de Pedal Noise, Release Noise e Felt não muda ao trocar de timbre; o ON/OFF dos quatro segue o
+// resto do Settings e volta ao padrão do timbre novo (ligado).
+var noisy = BronzeModulePerformance.initial(0)
+noisy.pedalNoise = false; noisy.pedalNoiseDb = -3; noisy.releaseNoise = false; noisy.releaseNoiseDb = -9; noisy.felt = false; noisy.feltDb = -1; noisy.rePedaling = false
+let noisyOnPlain = BronzeModuleSnapshot(performance: noisy).selectingLibrarySound(key: "plain.sf2", sound: plainPremium, previousSound: nil, moduleIndex: 0)
+let noisyOnFelt = noisyOnPlain.selectingLibrarySound(key: "felt.sf2", sound: feltGrand, previousSound: plainPremium, moduleIndex: 0)
+for kept in [noisyOnPlain.performance, noisyOnFelt.performance] {
+    expect(kept?.pedalNoiseOn == true && kept?.pedalNoiseDb == -3 && kept?.releaseNoiseOn == true && kept?.releaseNoiseDb == -9
+           && kept?.feltOn == true && kept?.feltDb == -1 && kept?.rePedalingOn == true,
+           "changing the timbre keeps the noise volumes and turns the four switches back to the default (on)")
+}
+expect(premiumSounds.filter { $0.section == "Especiales" && $0.name != "Felt Grand Bz" }.allSatisfy { $0.nativeDefaults(moduleIndex: 0).tone?.velocityEnabled == false },
+       "the other Especiales sounds come with the velocity cutoff off")
+expect(premiumSounds.filter { $0.name.hasPrefix("Felt") }.allSatisfy { $0.nativeDefaults(moduleIndex: 0).tone?.velocityEnabled == true },
+       "every Felt timbre comes with the velocity cutoff on")
+// Mesma tecla de novo: só o módulo Organ = 1; todos os timbres (inclusive Organ da biblioteca) = 2.
+expect(BronzeSameKey.organModule == 1 && BronzeSameKey.monoOnItself == 2, "the same-key modes: Organ module 1, every sound 2")
+let overlapModule = BronzeModulePerformance.initial(0)
+expect(overlapModule.engineVelocityValues(pedalNoise: false, sameKeyMode: 2)[29] == 2
+       && overlapModule.engineVelocityValues(pedalNoise: false, sameKeyMode: 1)[29] == 1
+       && overlapModule.engineVelocityValues(pedalNoise: false)[29] == 0, "the engine gets the same-key mode as the 30th value")
+// Limite Velocity com piso: o 32º valor do motor; o piso nunca passa do topo e 0 não fica salvo.
+var rangeModule = BronzeModulePerformance.initial(0)
+expect(rangeModule.velocityFloor == 0 && rangeModule.engineVelocityValues(pedalNoise: false)[31] == 0, "the Limite Velocity floor starts at 0")
+rangeModule.setVelocityRange(low: 30, high: 100)
+expect(rangeModule.velocityIgnoreBelow == 30 && rangeModule.velocityIgnoreAbove == 100
+       && rangeModule.engineVelocityValues(pedalNoise: false)[31] == 30, "the engine gets the floor as the 32nd value")
+rangeModule.setVelocityRange(low: 120, high: 90)
+expect(rangeModule.velocityFloor == 90 && rangeModule.velocityIgnoreAbove == 90, "the floor never goes above the top")
+rangeModule.setVelocityRange(low: 0, high: 127)
+expect(rangeModule.velocityIgnoreBelow == nil, "no floor is not saved")
+// Re-pedaling: ligado por padrão (31º valor), desligado só quando o usuário desliga, e trocar de timbre não mexe.
+var rePedalModule = BronzeModulePerformance.initial(0)
+expect(rePedalModule.rePedalingOn && rePedalModule.engineVelocityValues(pedalNoise: false)[30] == 1, "re-pedaling comes on by default")
+rePedalModule.rePedaling = false
+expect(!rePedalModule.rePedalingOn && rePedalModule.engineVelocityValues(pedalNoise: false)[30] == 0, "re-pedaling off is the 31st value")
 print("NATIVE_CATALOG_DEFAULTS_OK")
 
 // Velocity editor memories remain optional for older sessions and validate independently.

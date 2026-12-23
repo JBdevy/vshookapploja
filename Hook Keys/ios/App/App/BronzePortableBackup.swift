@@ -11,6 +11,7 @@ struct BronzePortableBackup {
     static let midiKeys: [String: String] = {
         var keys = ["tempo:-": "metronome:decrease", "tempo:+": "metronome:increase", "tap": "metronome:tap",
                     "click": "metronome:toggle", "padLow": "pads:low-cutoff", "padHigh": "pads:high-cutoff",
+                    "transport": "track:play", "rec": "track:rec",
                     "rotary": "module-control:7:rotary:toggle", "bank-step:-1": "bank-step:-1", "bank-step:1": "bank-step:1"]
         for (index, name) in ["output:music", "output:pads", "output:effects", "metronome:volume", "output:master"].enumerated() {
             keys["output:\(index)"] = name
@@ -83,11 +84,36 @@ struct BronzePortableBackup {
     static let exportNotice = "O arquivo salva os 10 módulos. Nos celulares (iPhone e Android), os módulos 5, 6, 7 e 8 não serão lidos: eles usam só os módulos 1 a 4, o Organ e o Synth."
 
     var soundIDs: Set<String> {
-        Set(banks.values.flatMap { bank in
+        let presets = banks.values.flatMap { bank in
             (bank["presets"] as? [Object] ?? []).flatMap { slot in
                 Self.readableModules(slot).compactMap { $0["timbreId"] as? String }
             }
-        }.filter { $0.hasPrefix("fixed:") || $0.hasPrefix("user:") })
+        }
+        // Os timbres dos favoritos também voltam com o backup.
+        let favorites = (state["moduleFavorites"] as? [Object] ?? []).compactMap { ($0["module"] as? Object)?["timbreId"] as? String }
+        let presetFavorites = (state["presetFavorites"] as? [Object] ?? []).flatMap { Self.readableModules($0).compactMap { $0["timbreId"] as? String } }
+        return Set((presets + favorites + presetFavorites).filter { $0.hasPrefix("fixed:") || $0.hasPrefix("user:") })
+    }
+
+    /// Dados do Bronze Drummer (kits de cada módulo, kits salvos e presets de parâmetros), só entre Apple.
+    static let drummerDefaultsKeys = ["kits": "bronze.drummerKits", "savedKits": "bronze.drummerSavedKits",
+                                      "parameterPresets": "bronze.drummerParameterPresets"]
+
+    /// Grava de volta os dados do Bronze Drummer que vieram no backup. Sem a chave, o aparelho fica como está.
+    func restoreDrummer(into defaults: UserDefaults = .standard) -> Bool {
+        guard let drummer = state["appleDrummer"] as? [String: String] else { return false }
+        for (name, key) in Self.drummerDefaultsKeys {
+            if let text = drummer[name], let data = Data(base64Encoded: text) { defaults.set(data, forKey: key) }
+            else { defaults.removeObject(forKey: key) }
+        }
+        return true
+    }
+
+    /// Botão View da biblioteca ("split" = coluna de categorias, "bands" = faixas). Sem a chave, fica como está.
+    func restoreLibraryLayout(into defaults: UserDefaults = .standard) {
+        guard let layout = state["libraryLayout"] as? String,
+              [BronzeLibraryLayout.split, BronzeLibraryLayout.bands].contains(layout) else { return }
+        defaults.set(layout, forKey: BronzeLibraryLayout.defaultsKey)
     }
 
     init(url: URL) throws {
@@ -176,9 +202,14 @@ struct BronzePortableBackup {
             mappingNumbers[key] = mapping.controller
             if mapping.channel > 0 {
                 mappingSources[key] = ["channel": mapping.channel, "device": mapping.device.isEmpty ? NSNull() as Any : mapping.device]
+                if let msb = mapping.bankMSB {
+                    mappingSources[key]?["bankMSB"] = msb
+                    mappingSources[key]?["bankLSB"] = mapping.bankLSB ?? 0
+                }
             }
             mappingOptions[key] = ["minimumPercent": mapping.minimum * 100, "maximumPercent": mapping.maximum * 100, "inverted": mapping.inverted]
             if mapping.program == true { mappingOptions[key]?["program"] = true }
+            if mapping.note == true { mappingOptions[key]?["note"] = true }
         }
         let midi = workspace.midi ?? BronzeMIDISettings()
         for (target, mapping) in midi.controls {
@@ -189,23 +220,24 @@ struct BronzePortableBackup {
             let key = note.kind == 1 ? "pad:\(note.bank == 0 ? "A" : "B"):\(notes[note.item])" : "effect:\(note.bank + 1):\(note.item + 1)"
             mappingNumbers[key] = note.note
         }
+        // Módulo no formato portátil, com o timbre (da biblioteca ou SF2 do User, que vai junto no ZIP).
+        func moduleRow(_ module: BronzeModuleSnapshot, index: Int) throws -> Object {
+            var row = portableModule(module, index: index)
+            if let key = module.soundFontKey {
+                let file = try store.soundFontURL(for: key)
+                let ref = catalog[key] ?? "user:" + file.deletingLastPathComponent().lastPathComponent
+                row["timbreId"] = ref
+                row["timbreName"] = file.deletingPathExtension().lastPathComponent
+                if catalog[key] == nil { try addAsset(ref, file) }
+            }
+            return row
+        }
         var banks: [String: Object] = [:]
         for (i, id) in bankIDs.enumerated() {
             let faders = workspace.bankFaders?[i] ?? BronzeBankFaders()
             var presets: [Object] = []
             for (s, slot) in session.presets[i * 16..<(i + 1) * 16].enumerated() {
-                var modules: [Object] = []
-                for (index, module) in (slot.modules ?? []).enumerated() {
-                    var row = portableModule(module, index: index)
-                    if let key = module.soundFontKey {
-                        let file = try store.soundFontURL(for: key)
-                        let ref = catalog[key] ?? "user:" + file.deletingLastPathComponent().lastPathComponent
-                        row["timbreId"] = ref
-                        row["timbreName"] = file.deletingPathExtension().lastPathComponent
-                        if catalog[key] == nil { try addAsset(ref, file) }
-                    }
-                    modules.append(row)
-                }
+                let modules = try (slot.modules ?? []).enumerated().map { try moduleRow($1, index: $0) }
                 var row: Object = ["name": slot.name, "colorIndex": slot.color, "modules": modules]
                 if let mappings = slot.faderMappings {
                     row["appleFaders"] = try json(mappings)
@@ -246,6 +278,8 @@ struct BronzePortableBackup {
         state["ccMappingOptions"] = mappingOptions
         state["presetCompatibilityMode"] = midi.mode.rawValue
         state["appleMidi"] = try json(midi)
+        // View do Config (botões que aparecem nos módulos).
+        state["moduleView"] = BronzeModuleView.stored.backup
         let media = BronzeUserMediaStore(session: store)
         let library = PlaylistLibrary(workspace)
         for track in workspace.allLibraryTracks { try addAsset("track:" + track.id.uuidString, media.url(track.key)) }
@@ -260,6 +294,21 @@ struct BronzePortableBackup {
             }
         }
         try exportPerformance(session, workspace: workspace, state: &state)
+        // Favorites: os timbres (módulo salvo) e os presets inteiros. Um SF2 que sumiu do aparelho fica de fora.
+        state["moduleFavorites"] = (workspace.moduleFavorites ?? []).compactMap { favorite -> Object? in
+            guard let module = try? moduleRow(favorite.module, index: 0) else { return nil }
+            return ["id": favorite.id.uuidString, "name": favorite.name, "module": module]
+        }
+        state["presetFavorites"] = (workspace.presetFavorites ?? []).compactMap { favorite -> Object? in
+            guard let modules = try? (favorite.preset.modules ?? []).enumerated().map({ try moduleRow($1, index: $0) }) else { return nil }
+            return ["id": favorite.id.uuidString, "name": favorite.name, "colorIndex": favorite.preset.color, "modules": modules]
+        }
+        var drummer: [String: String] = [:]
+        for (name, key) in drummerDefaultsKeys {
+            if let data = UserDefaults.standard.data(forKey: key) { drummer[name] = data.base64EncodedString() }
+        }
+        state["appleDrummer"] = drummer
+        state["libraryLayout"] = UserDefaults.standard.string(forKey: BronzeLibraryLayout.defaultsKey) ?? BronzeLibraryLayout.split
         state["seamlessPresetSwitching"] = seamless
         state["liteMode"] = liteMode
         let meta = try JSONSerialization.data(withJSONObject: ["format": "bronze-keys", "version": 1, "state": state, "assets": assets])
@@ -380,14 +429,15 @@ extension BronzePortableBackup {
             let library = workspace.allLibraryTracks
             let fileIDs = Dictionary(uniqueKeysWithValues: library.map { ($0.key, $0.id.uuidString) })
             tracks = library.map { Track(id: $0.id.uuidString, name: $0.name, fileName: URL(fileURLWithPath: $0.key).lastPathComponent) }
-            playlists = workspace.playlists.map { list in
+            // My Record e Loops ficam só no aparelho (gravações e loops baixados), como no Windows/Android.
+            playlists = workspace.playlists.filter { !BronzeUserWorkspace.isFixed($0.id) }.map { list in
                 List(id: list.id.uuidString, name: list.name, kind: list.isLoop ? "loop" : "normal",
                      trackIds: list.tracks.compactMap { fileIDs[$0.key] }, autoAdvance: list.autoAdvance,
                      repeatEnabled: list.repeatEnabled, numerator: list.numerator, denominator: list.denominator)
             }
             let sidebar = workspace.playlistSidebar ?? BronzePlaylistSidebarSettings()
             var rowsByScope = ["all": library]
-            for list in workspace.playlists { rowsByScope[list.id.uuidString] = list.tracks }
+            for list in workspace.playlists where !BronzeUserWorkspace.isFixed(list.id) { rowsByScope[list.id.uuidString] = list.tracks }
             blocks = sidebar.blocks.enumerated().compactMap { i, block in
                 guard rowsByScope[block.scope] != nil else { return nil }
                 return Block(id: block.id.uuidString, name: block.name, scopeId: block.scope, sequence: i)
@@ -444,7 +494,14 @@ extension BronzePortableBackup {
             }
             var scopeIDs = ["all": "all"]
             var entries = ["all": files.mapValues { $0.id.uuidString }]
-            ws.playlists = playlists.map { row in
+            // As playlists fixas do aparelho (My Record, Loops) continuam como estão. Backups antigos
+            // traziam as duas como playlists comuns e criavam cópias vazias: essas linhas são ignoradas.
+            let fixed = ws.playlists.filter { BronzeUserWorkspace.isFixed($0.id) }
+            for list in fixed { scopeIDs[list.id.uuidString] = list.id.uuidString }
+            let rows = playlists.filter { row in
+                UUID(uuidString: row.id).map(BronzeUserWorkspace.isFixed) != true && row.id != "playlist-my-record" && row.id != "playlist-loops"
+            }
+            ws.playlists = fixed + rows.map { row in
                 var list = BronzeUserPlaylist(name: BronzeUserWorkspace.name(row.name, fallback: "Playlist"), isLoop: row.kind == "loop")
                 list.autoAdvance = !list.isLoop && row.autoAdvance == true
                 list.repeatEnabled = !list.isLoop && row.repeatEnabled == true
@@ -461,13 +518,14 @@ extension BronzePortableBackup {
                 return list
             }
             var sidebar = BronzePlaylistSidebarSettings()
+            for list in fixed { sidebar.order[list.id.uuidString] = ws.playlistSidebar?.order[list.id.uuidString] }
             sidebar.blocks = blocks.sorted { $0.sequence < $1.sequence }.compactMap { row in
                 guard let scope = scopeIDs[row.scopeId] else { return nil }
                 let block = BronzePlaylistBlock(scope: scope, name: BronzeUserWorkspace.name(row.name, fallback: "Bloco"))
                 entries[row.scopeId]?[row.id] = block.id.uuidString
                 return block
             }
-            for (scope, order) in layouts {
+            for (scope, order) in layouts where !fixed.contains(where: { $0.id.uuidString == scope }) {
                 if let key = scopeIDs[scope] { sidebar.order[key] = order.compactMap { entries[scope]?[$0] } }
             }
             let raw = state["tracksActivePlaylistId"] as? String ?? "all"
@@ -506,7 +564,7 @@ extension BronzePortableBackup {
             "glideVelocityEnabled": p.glideVelocityGate, "glideVelocityInverted": p.glideVelocityInverted,
             "glideVelocityThreshold": p.glideVelocityThreshold, "noVelocitySensitivity": p.velocityDepth == 0,
             "velocityAmpDepth": p.velocityDepth,
-            "velocityCeiling": p.velocityCeiling, "velocityLimit": p.velocityIgnoreAbove, "modulationRateHz": p.modulationRate,
+            "velocityCeiling": p.velocityCeiling, "velocityLimit": p.velocityIgnoreAbove, "velocityFloor": p.velocityFloor, "modulationRateHz": p.modulationRate,
             "modulationMode": ["user","lfo","tremolo","pan","rotary"][p.modulationMode],
             "panIntensity": p.modulationIntensity*100, "tremoloIntensity": p.modulationIntensity*100,
             "velocityCurve": ["points": p.velocityCurve, "mode": curves[p.velocityMode ?? 4], "userPoints": p.velocityUserCurve ?? p.velocityCurve, "fixedValue": p.velocityFixedValue ?? 100],
@@ -609,10 +667,18 @@ extension BronzePortableBackup {
         func mapping(_ key: String) -> BronzeCCMapping? {
             guard let cc = numbers?[key] else { return nil }
             let option = options[key], source = sources[key]
+            func midiByte(_ name: String) -> Int? { (source?[name] as? Int).flatMap { (0...127).contains($0) ? $0 : nil } }
+            let bankMSB = midiByte("bankMSB"), bankLSB: Int? = bankMSB == nil ? nil : (midiByte("bankLSB") ?? 0)
             return BronzeCCMapping(device: source?["device"] as? String ?? "", channel: source?["channel"] as? Int ?? 0,
                 controller: cc, minimum: (option?["minimumPercent"] as? Double ?? 0)/100,
                 maximum: (option?["maximumPercent"] as? Double ?? 100)/100, inverted: option?["inverted"] as? Bool ?? false,
-                program: option?["program"] as? Bool == true ? true : nil)
+                program: option?["program"] as? Bool == true ? true : nil,
+                bankMSB: bankMSB, bankLSB: bankLSB,
+                note: option?["note"] as? Bool == true ? true : nil)
+        }
+        if let view = state["moduleView"] as? [String: Any] {
+            let restored = BronzeModuleView(backup: view)
+            Task { @MainActor in BronzeAppearance.shared.moduleView = restored }
         }
         var midi = try state["appleMidi"].map { try Self.decode(BronzeMIDISettings.self, $0) } ?? ws.midi ?? BronzeMIDISettings()
         if let mode = state["presetCompatibilityMode"] as? Int { midi.mode = BronzeCompatibilityMode(rawValue: mode) ?? .off }
@@ -679,6 +745,34 @@ extension BronzePortableBackup {
             }
         }
         if let id = state["activeEffectBank"] as? String, let n = Int(id), (1...BronzePlayerLayout.fxBankCount).contains(n) { ws.fxBank = n-1 }
+        // Favorites: entra só o favorito cujo timbre voltou; sem a chave no backup, ficam os do aparelho.
+        func favoriteID(_ row: Object) -> UUID { (row["id"] as? String).flatMap(UUID.init(uuidString:)) ?? UUID() }
+        func hasSounds(_ modules: [Object]) -> Bool {
+            !modules.compactMap { $0["timbreId"] as? String }.contains { ($0.hasPrefix("user:") || $0.hasPrefix("fixed:")) && soundKeys[$0] == nil }
+        }
+        if let rows = state["moduleFavorites"] as? [Object] {
+            var seen = Set<UUID>()
+            ws.moduleFavorites = try rows.prefix(512).compactMap { row -> BronzeModuleFavorite? in
+                guard let source = row["module"] as? Object, hasSounds([source]) else { return nil }
+                let module = try module(source, index: 0, keys: soundKeys)
+                guard module.soundFontKey != nil else { return nil }
+                var id = favoriteID(row); if !seen.insert(id).inserted { id = UUID(); seen.insert(id) }
+                let name = BronzeUserWorkspace.name(String((row["name"] as? String ?? "").prefix(40)), fallback: "Favorito")
+                return BronzeModuleFavorite(id: id, name: name, module: module)
+            }
+        }
+        if let rows = state["presetFavorites"] as? [Object] {
+            var seen = Set<UUID>()
+            ws.presetFavorites = try rows.prefix(512).compactMap { row -> BronzePresetFavorite? in
+                let modules = row["modules"] as? [Object] ?? []
+                guard !modules.isEmpty, hasSounds(Self.readableModules(row)) else { return nil }
+                var id = favoriteID(row); if !seen.insert(id).inserted { id = UUID(); seen.insert(id) }
+                let name = BronzeUserWorkspace.name(String((row["name"] as? String ?? "").prefix(40)), fallback: "Preset")
+                let slot = BronzePresetSlot(name: name, color: min(15, max(0, row["colorIndex"] as? Int ?? 0)),
+                    modules: BronzeModuleSnapshot.filled(try modules.enumerated().map { try module($1, index: $0, keys: soundKeys) }))
+                return BronzePresetFavorite(id: id, name: name, preset: slot)
+            }
+        }
         try playlistLibrary?.restore(into: &ws, keys: trackKeys, state: state)
         try restorePerformance(session: &result, workspace: &ws)
         result.workspace = ws

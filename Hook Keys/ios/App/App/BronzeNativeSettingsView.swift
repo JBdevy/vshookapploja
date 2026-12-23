@@ -37,6 +37,7 @@ struct BronzeNativeSettingsView: View {
     @ObservedObject private var appearance = BronzeAppearance.shared
     @State private var showingBackgroundColor = false
     @State private var showingFaderColor = false
+    @State private var showingModuleView = false
     @State private var showingModuleColor = false
     @State private var showingRecConfig = false
     @AppStorage("bronze.audioBuffer") private var buffer = 256
@@ -60,7 +61,7 @@ struct BronzeNativeSettingsView: View {
                             HStack(spacing: 8) {
                                 navigationCard("Dispositivos MIDI", detail: "Teclados e controladores MIDI conectados", height: cardHeight) { page = 1 }
                                 navigationCard("Dispositivo de áudio", detail: "Placa de áudio, buffer e canais de saída", height: cardHeight) { page = 2 }
-                                if BronzeRecordingSupport.available {
+                                if BronzeRecordingSupport.available && account.libraryUnlocked {
                                     navigationCard("Config Rec", detail: "O que entra na gravação do botão REC", height: cardHeight) { showingRecConfig = true }
                                         .accessibilityIdentifier("bronze.settings.rec")
                                         .fullScreenCover(isPresented: $showingRecConfig) { recConfig }
@@ -88,7 +89,7 @@ struct BronzeNativeSettingsView: View {
                             }
                             .disabled(account.libraryUnlocked)
                             .accessibilityIdentifier("bronze.settings.libraryUnlock")
-                            .sheet(isPresented: $showingLibraryUnlock) { BronzeLibraryUnlockView(account: account) }
+                            .fullScreenCover(isPresented: $showingLibraryUnlock) { BronzeLibraryUnlockView(account: account) }
                         }
                         HStack(spacing: 8) {
                             // iPhone e celular: fundo fixo em preto, sem a opção Background.
@@ -115,6 +116,9 @@ struct BronzeNativeSettingsView: View {
                                         choices: BronzeAppearance.faderChoices, defaultHex: BronzeAppearance.defaultFader,
                                         hex: $appearance.fader) }.bronzePhoneMargins()
                                 }
+                            navigationCard("View", detail: "Botões que aparecem nos módulos", height: cardHeight) { showingModuleView = true }
+                                .accessibilityIdentifier("bronze.settings.view")
+                                .fullScreenCover(isPresented: $showingModuleView) { BronzeModuleViewDialog().bronzePhoneMargins() }
                         }
                         BronzeBackupControls(model: model, account: account, height: controlHeight)
                     }.frame(maxWidth: 1000)

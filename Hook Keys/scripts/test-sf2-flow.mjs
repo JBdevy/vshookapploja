@@ -127,8 +127,8 @@ for (const [name, source] of [['TypeScript', nativeBridge], ['Android C++', andr
   assert.match(source, /[Cc]loneSoundFont|clone_sound_font|clone_soundfont/,
     `${name} precisa encaminhar a cópia otimizada e independente do SF2`);
 }
-assert.match(nativeBridge, /Array\.from\(\{ length: 24 \}/,
-  'A interface precisa consumir os vinte e quatro níveis sem cortar Playlist, Click ou Pads');
+assert.match(nativeBridge, /Array\.from\(\{ length: 28 \}/,
+  'A interface precisa consumir os vinte e quatro níveis (mais os módulos 9 e 10) sem cortar Playlist, Click ou Pads');
 assert.match(nativeEngine, /compressorInputPeaks_[\s\S]*publishProcessorLevels/,
   'Os medidores do compressor precisam nascer no sinal real do motor');
 assert.match(nativeEngine, /settings_\.sampleRate \* 0\.03/,

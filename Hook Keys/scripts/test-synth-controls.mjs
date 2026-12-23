@@ -70,6 +70,7 @@ const synthView = transpile('../src/features/player/SynthModuleView.ts', {
 const settingsView = transpile('../src/features/player/ModuleSettingsView.ts', {
   './ParameterKnobView': knobView,
   './ModuleNoiseAmp': { createModuleNoiseButtonsMarkup: () => '' },
+  '../../platform/runtime': { isDesktopRuntime: () => false },
   './GlideView': glideView,
   './ModuleEffectsView': {
     createModuleEffectCardsMarkup: () => '',
@@ -90,6 +91,8 @@ const settingsView = transpile('../src/features/player/ModuleSettingsView.ts', {
   './VelocityCurveView': {
     createVelocityCardMarkup: () => '',
     readVelocityLimit: (value) => Number.isFinite(Number(value)) ? Math.round(Math.min(127, Math.max(0, Number(value)))) : 127,
+    readVelocityFloor: (settings) => Math.min(Number.isFinite(Number(settings.velocityLimit)) ? Number(settings.velocityLimit) : 127,
+      Number.isFinite(Number(settings.velocityFloor)) ? Number(settings.velocityFloor) : 0),
   },
 });
 const appSettingsView = transpile('../src/features/player/AppSettingsView.ts', {
@@ -653,6 +656,10 @@ test('Velocity limit remains in Config beside Cutoff for timbres and Synth', () 
   assert.doesNotMatch(markup.slice(markup.indexOf('module-settings-bottom-row')), /data-module-velocity-limit/,
     'a linha do Velocity não tem o Limite');
   assert.match(markup, /value="100"\s+data-module-velocity-limit/);
+  // Slider vertical com duas alças: topo (Limite) e piso, que nasce em 0.
+  assert.match(markup, /data-velocity-range[\s\S]*?value="0"\s+data-module-velocity-floor/);
+  assert.match(settingsView.createModuleSettingsMarkup([], [], null, { velocityLimit: 100, velocityFloor: 30 }, 120, 2, '1+2'),
+    /value="30"\s+data-module-velocity-floor/, 'o piso salvo volta no slider');
   assert.match(settingsView.createModuleSettingsMarkup([], [], null, {}, 120, 2, '1+2'), /value="127"\s+data-module-velocity-limit/, 'Limite Velocity nasce em 127');
   const synthParam = settingsView.createModuleSettingsMarkup([], [], null, {}, 120, 2, '1+2', 'synth');
   assert.match(synthParam, /data-module-velocity-limit/);

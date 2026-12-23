@@ -94,8 +94,8 @@ try {
     'motor pronto continua bloqueado até a animação terminar');
   await player.activateLiveMidi();
   const initialModuleConfigs = calls.filter(({ command }) => command === 'configure_module')
-    .slice(-8);
-  assert.equal(initialModuleConfigs.length, 8, 'a abertura configura os oito módulos no motor');
+    .slice(-10);
+  assert.equal(initialModuleConfigs.length, 10, 'a abertura configura os dez módulos no motor');
   assert(initialModuleConfigs.every(({ args }) => args.config.inputSlot === 0xff),
     'sem dispositivo específico, todos os módulos aceitam qualquer entrada MIDI e o teclado da tela');
   assert(!root.querySelector('.player-next-field'), 'o campo Próxima saiu do topo');
@@ -106,7 +106,9 @@ try {
   assert.equal(root.querySelectorAll('.player-header-knobs__divider').length, 0,
     'os cinco knobs principais ficam sem barras entre eles');
   assert(!root.querySelector('[data-action="open-tracks"]'), 'a Playlist saiu do topo');
-  assert.equal(root.querySelectorAll('.player-module').length, 8, 'mantém os oito módulos');
+  assert.equal(root.querySelectorAll('.player-module').length, 10, 'o desktop mostra os dez módulos como o app nativo');
+  assert.deepEqual([...root.querySelectorAll('.player-module')].map(module => module.dataset.module),
+    ['1', '2', '3', '4', '5', '6', '9', '10', '7', '8'], 'Organ e Synth ficam nas posições 9 e 10');
   assert.deepEqual(
     [...root.querySelectorAll('[data-action="select-pad-bank"]')].map(button => button.textContent.trim()),
     ['Pads 1', 'Pads 2'],
@@ -245,8 +247,8 @@ try {
     'uma oitava geral é enviada ao motor como 12 semitons');
   assert.deepEqual(
     [...root.querySelectorAll('.player-global-pitch__separator')].map((separator) => separator.textContent),
-    ['|', '|', '|'],
-    'barras verticais separam OCT, TRS, STEREO e PANIC',
+    ['|', '|'],
+    'barras verticais separam OCT, TRS e PANIC (STEREO fica na segunda linha do desktop)',
   );
   assert.equal(root.querySelectorAll('.player-global-pitch__group > span').length, 0,
     'não repete os nomes OCT e TRANS ao lado dos botões');
@@ -257,8 +259,8 @@ try {
   await new Promise(resolve => setTimeout(resolve, 80));
   assert.equal(moduleOutputMode.textContent, 'MONO');
   const dualMonoConfigs = calls.slice(beforeDualMono).filter(({ command }) => command === 'configure_module');
-  assert.equal(new Set(dualMonoConfigs.map(({ args }) => args.config.moduleIndex)).size, 8,
-    'Mono atualiza os oito módulos');
+  assert.equal(new Set(dualMonoConfigs.map(({ args }) => args.config.moduleIndex)).size, 10,
+    'Mono atualiza os dez módulos');
   assert(dualMonoConfigs.every(({ args }) => args.config.outputDualMono === true),
     'Mono envia L+R duplicado somente pela configuração dos módulos');
   moduleOutputMode.click();
@@ -422,7 +424,17 @@ try {
   assert(panel.classList.contains('player-presets--combined'));
   assert(!panel.classList.contains('is-keyboard'), 'combined layout must not inherit keyboard-only CSS');
   assert(!panel.querySelector('.player-presets__grid').hidden);
-  assert(!panel.querySelector('[data-performance-keyboard]').hidden);
+  assert(panel.querySelector('[data-performance-keyboard]').hidden, 'como no Mac, o Keyboard só aparece pelo botão Keyboard');
+  assert.equal(root.querySelectorAll('[data-action="show-bank"]').length, 4, 'desktop tem quatro bancos, A a D');
+  {
+    const toggle = root.querySelector('[data-action="toggle-bottom-view"]');
+    toggle.click();
+    assert(!panel.querySelector('[data-performance-keyboard]').hidden && panel.querySelector('.player-presets__grid').hidden,
+      'o botão Keyboard troca a grade de presets pelo teclado');
+    toggle.click();
+    assert(panel.querySelector('[data-performance-keyboard]').hidden && !panel.querySelector('.player-presets__grid').hidden,
+      'o botão Presets volta para a grade');
+  }
   assert(root.querySelector('[data-action="open-app-settings"] svg'), 'Settings é um ícone de engrenagem');
   assert(!root.querySelector('[data-action="open-user"]'), 'o player abre com a biblioteca pública e sem controle de conta');
   assert.equal(root.querySelector('[data-action="open-module-settings"][data-module="1"]').textContent.trim(), 'Settings');
@@ -449,7 +461,7 @@ try {
 
     const compatibility = window.document.querySelector('[data-setting="compatibility-mode"]');
     const callsBeforeCompatibility = calls.length;
-    assert.deepEqual([...compatibility.options].map(option => option.value), ['0', '1', '2']);
+    assert.deepEqual([...compatibility.options].map(option => option.value), ['0', '1', '2', '3']);
     compatibility.value = '1';
     compatibility.dispatchEvent(new window.Event('change', { bubbles: true }));
     assert.equal(player.currentModalKind, 'compatibility-mode',
@@ -824,7 +836,7 @@ try {
     player.closeModal();
     player.openModal('module-settings', 2, master);
     await player.syncNativeEngine();
-    assert.equal(JSON.stringify(lastLimits(1)), JSON.stringify({ moduleIndex: 1, ignoreAbove: 127, ceiling: 127, oscillator1Limit: 127, oscillator2Limit: 127, oscillator3Limit: 127 }),
+    assert.equal(JSON.stringify(lastLimits(1)), JSON.stringify({ moduleIndex: 1, ignoreAbove: 127, ceiling: 127, oscillator1Limit: 127, oscillator2Limit: 127, oscillator3Limit: 127, ignoreBelow: 0 }),
       'os limites nascem em 127');
     const limitKnob = window.document.querySelector('[data-module-velocity-limit]');
     limitKnob.value = '100';
@@ -985,7 +997,7 @@ try {
       await player.syncNativeEngine();
       assert.equal(modeButton().querySelector('strong').textContent, 'Mono');
       assert.equal(lastConfig(module - 1).mono, true, `Mono do módulo ${module} chega ao motor como uma flag`);
-      assert.equal(lastConfig(module - 1).polyphony, module === 7 ? 128 : 64, `Mono não força mais a polifonia a 1 no módulo ${module}`);
+      assert.equal(lastConfig(module - 1).polyphony, module === 7 ? 256 : module === 8 ? 128 : 70, `Mono não força mais a polifonia a 1 no módulo ${module}`);
       assert.equal(player.getActivePresetState().modules[module - 1].settings.glideMode,
         module === 7 ? 'auto' : 'portamento',
         `Mono ${module === 7 ? 'não ativa Glide no Organ' : 'liga o Portamento sozinho'} no módulo ${module}`);
@@ -1007,7 +1019,7 @@ try {
       assert.equal(modeButton().querySelector('strong').textContent, 'Poly',
         `módulo ${module}: o botão Modo mostra Poly na hora, sem reabrir`);
       assert.equal(lastConfig(module - 1).mono, false, `Poly do módulo ${module} desliga a flag de Mono`);
-      assert.equal(lastConfig(module - 1).polyphony, module === 7 ? 128 : 64, `Poly do módulo ${module} volta à polifonia escolhida`);
+      assert.equal(lastConfig(module - 1).polyphony, module === 7 ? 256 : module === 8 ? 128 : 70, `Poly do módulo ${module} volta à polifonia escolhida`);
       player.closeModal();
     }
   }
@@ -1302,13 +1314,10 @@ try {
   player.ccMappings.set('bank-step:-1', 25);
   player.ccMappings.set('bank-step:1', 26);
   player.handleMidiControlChange({ channel: 1, controller: 25, inputId: 'keyboard-a', value: 127 });
-  assert.equal(player.activeBank, 'F', 'seta anterior passa de A para F');
+  assert.equal(player.activeBank, 'D', 'seta anterior passa de A para D');
   player.handleMidiControlChange({ channel: 1, controller: 26, inputId: 'keyboard-a', value: 127 });
-  assert.equal(player.activeBank, 'A', 'seta seguinte passa de F para A');
-  const arrows = [...root.querySelectorAll('[data-action="step-bank"]')];
-  assert.equal(arrows.length, 2);
-  arrows[1].click();
-  assert.equal(player.activeBank, 'B', 'seta também funciona por toque');
+  assert.equal(player.activeBank, 'A', 'seta seguinte passa de D para A');
+  assert.equal(root.querySelectorAll('[data-action="step-bank"]').length, 0, 'como no Mac, o desktop não tem setas de banco na tela');
   player.showBank('A');
   const savedBankPresets = JSON.parse(JSON.stringify(player.createSavedPlayerState()));
   savedBankPresets.ccMappings = { ...savedBankPresets.ccMappings, 'preset:3': 62 };
@@ -1365,20 +1374,18 @@ try {
     const bankButton = (bank) => window.document.querySelector(`[data-action="show-bank"][data-bank="${bank}"]`);
     const presetButton = (number) => window.document.querySelector(`.player-preset-button[data-preset="${number}"]`);
     const header = [...window.document.querySelectorAll('.player-presets__header > button')].map((button) => button.textContent.trim());
-    // Este player roda como desktop, onde o Keyboard fica sempre à mostra e o
-    // botão Presets/Keyboard não existe; no app ele entra no fim da linha.
-    assert.equal(JSON.stringify(header), JSON.stringify(['Copy', 'A', 'B', 'C', 'D', 'E', 'F', '‹', '›']),
-      'as duas setas ficam depois do Banco F');
-    assert.equal(window.document.querySelector('[data-action="toggle-bottom-view"]'), null,
-      'o desktop não tem o botão Presets/Keyboard');
-    assert.equal(window.document.querySelector('[data-performance-keyboard]').hidden, false,
-      'e o Keyboard do desktop continua fixo');
+    // Este player roda como desktop, igual ao Mac: Copy, quatro bancos e o
+    // botão Keyboard/Presets no fim da linha.
+    assert.equal(JSON.stringify(header), JSON.stringify(['Copy', 'A', 'B', 'C', 'D', 'Keyboard']),
+      'a linha tem Copy, os bancos A a D e o botão Keyboard');
+    assert.equal(window.document.querySelector('[data-performance-keyboard]').hidden, true,
+      'o Keyboard do desktop só aparece pelo botão');
     assert.equal(window.document.querySelectorAll('.player-preset-button').length, 16, 'dezesseis presets');
     assert.equal(copyButton().textContent.trim(), 'Copy');
     assert.equal(copyButton().dataset.copyState, 'idle', 'Copy começa vermelho, parado');
-    bankButton('F').click();
-    assert.equal(player.activeBank, 'F', 'cada banco tem o seu botão');
-    assert.equal(bankButton('F').getAttribute('aria-pressed'), 'true');
+    bankButton('D').click();
+    assert.equal(player.activeBank, 'D', 'cada banco tem o seu botão');
+    assert.equal(bankButton('D').getAttribute('aria-pressed'), 'true');
     bankButton('A').click();
     assert.equal(player.activeBank, 'A');
 
@@ -1440,15 +1447,15 @@ try {
 
     // Clique direito é o toque longo do desktop: abre o nome/Advanced do banco,
     // mas continua sem transformar o próprio banco em destino de Learn CC.
-    player.onRootContextMenu({ target: bankButton('E'), preventDefault() {} });
+    player.onRootContextMenu({ target: bankButton('D'), preventDefault() {} });
     assert.equal(player.currentModalKind, 'bank-name', 'clique direito no banco abre o editor');
     const bankNameInput = window.document.querySelector('[data-bank-name-input]');
     assert.equal(bankNameInput.maxLength, 12, 'nome do banco tem no máximo 12 caracteres');
     bankNameInput.value = 'Show Principal';
     bankNameInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     assert.equal(player.currentModalKind, null, 'Enter no desktop aciona o botão OK do modal');
-    assert.equal(player.bankStates.get('E').name, 'Show Princip', 'nome salvo respeita os 12 caracteres');
-    assert.equal(bankButton('E').textContent, 'Show Princip');
+    assert.equal(player.bankStates.get('D').name, 'Show Princip', 'nome salvo respeita os 12 caracteres');
+    assert.equal(bankButton('D').textContent, 'Show Princip');
 
     player.onRootContextMenu({ target: bankButton('B'), preventDefault() {} });
     window.document.querySelector('[data-modal-action="open-bank-advanced"]').click();
@@ -1655,8 +1662,12 @@ try {
   assert(!musicRoute.parentElement.querySelector('[data-app-select-toggle]').disabled);
   musicRoute.value = 'mono:0';
   musicRoute.dispatchEvent(new window.Event('change', { bubbles: true }));
-  assert.equal(player.trackTransport.outputRoute.start, 0);
-  assert.equal(player.trackTransport.outputRoute.count, 1, 'a saída mono é aplicada ao transporte');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  // No desktop a Playlist toca dentro do motor: a rota segue por configure_track_output.
+  const trackOutput = calls.filter(({ command }) => command === 'configure_track_output').at(-1);
+  assert(trackOutput, 'a saída da Playlist chega ao motor');
+  assert.equal(trackOutput.args.channelStart, 0);
+  assert.equal(trackOutput.args.channelCount, 1, 'a saída mono é aplicada ao motor');
   assert.equal(player.createSavedPlayerState().audioRouting.music, 'mono:0', 'a saída da Playlist fica salva');
   musicRoute.value = 'stereo:0';
   musicRoute.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -1955,7 +1966,7 @@ try {
   transitionBarrier = null;
   const switchCalls = calls.slice(beforePresetSwitch);
   assert.equal(switchCalls[0].command, 'begin_preset_transition');
-  assert.equal(new Set(switchCalls.filter(c => c.command === 'configure_module').map(c => c.args.config.moduleIndex)).size, 8,
+  assert.equal(new Set(switchCalls.filter(c => c.command === 'configure_module').map(c => c.args.config.moduleIndex)).size, 10,
     'fresh preset layer receives every module config even if equal to the previous preset');
   assert(switchCalls.some(c => c.command === 'configure_synth'));
   const commitIndex = switchCalls.findIndex(c => c.command === 'commit_preset_transition');
@@ -2066,17 +2077,67 @@ try {
     player.compatibilityMode = 2;
     for (let slot = 1; slot <= 16; slot++) {
       raw([0xb0, 0, 63]); raw([0xb0, 32, 80]); raw([0xc0, 15 + slot]);
-      assert.equal(current(), slot, 'Performance ' + slot + ' no banco B');
+      assert.equal(current(), 16, 'o Modo 2 não vem mais mapeado: Performance ' + slot + ' sem Learn não muda o preset');
     }
-    raw([0xc1, 16]); raw([0xc0, 15]); raw([0xc0, 32]); raw([0xb0, 91, 1]);
-    raw([0xc0, 16], 'another-input'); raw([0xc0, 16], 'unselected');
-    raw([0xb0, 32, 81]); raw([0xc0, 16]);
-    assert.equal(current(), 16, 'canal, faixa, banco e origem são respeitados');
-    raw([0xb0, 32, 80]);
+    player.openModal('preset-name', 3, root.querySelector('.player-preset-button[data-preset="3"]'));
+    const mxActions = window.document.querySelector('.preset-name-editor__cc-actions');
+    assert(!mxActions.classList.contains('is-compatibility-blocked'), 'o Modo 2 permite o Learn do preset');
+    const mxLearn = mxActions.querySelector('[data-modal-action="learn-preset-cc"]');
+    assert.notEqual(mxLearn.getAttribute('aria-disabled'), 'true');
+    assert.match(mxLearn.textContent, /Learn PC/);
+    mxLearn.click();
+    assert.match(window.document.querySelector('.player-modal--cc-learn').textContent, /Learn PC/);
+    raw([0xb0, 74, 90]);
+    assert.notEqual(player.pendingCcController, 74, 'o Learn MX61 ignora CC');
+    raw([0xb0, 0, 63]); raw([0xb0, 32, 80]); raw([0xc0, 20]);
+    assert.equal(player.pendingCcController, 20);
+    assert.match(window.document.querySelector('[data-cc-learn-current]').textContent, /PC 21 · Banco 63\/80/);
+    window.document.querySelector('[data-modal-action="confirm-cc-learn"]').click();
+    player.closeModal();
+    assert.deepEqual({ ...player.ccMappingSources.get('preset:3') },
+      { channel: 1, device: player.midiInput.mappingDeviceKey?.('mx-port-1') ?? 'mx-port-1', bankMSB: 63, bankLSB: 80 });
+    raw([0xc1, 20]); raw([0xc0, 19]); raw([0xb0, 20, 127]);
+    raw([0xc0, 20], 'another-input'); raw([0xc0, 20], 'unselected');
+    raw([0xb0, 32, 81]); raw([0xc0, 20]);
+    assert.equal(current(), 16, 'canal, programa, banco, origem e CC são respeitados');
+    raw([0xb0, 32, 80]); raw([0xc0, 20]);
+    assert.equal(current(), 3, 'o código aprendido do MX61 (banco + Program Change) abre o preset');
+    player.activateMappedPreset('B', 16);
     window.dispatchEvent(new window.CustomEvent('hookkeys:native-midi-program-change', {
-      detail: { channel: 1, inputId: 'mx-port-1', program: 28 },
+      detail: { channel: 1, inputId: 'mx-port-1', program: 20 },
     }));
-    assert.equal(current(), 13, 'o evento da ponte nativa também seleciona o preset');
+    assert.equal(current(), 3, 'o evento da ponte nativa também seleciona o preset');
+    player.ccMappings.delete('preset:3'); player.ccMappingSources.delete('preset:3'); player.ccMappingOptions.delete('preset:3');
+    // Modo Learn Note: o preset aprende Note On (qualquer canal menos o 10) e a nota troca o preset.
+    player.compatibilityMode = 3;
+    const note = (number, channel = 2, port = 'mx-port-1', velocity = 100) =>
+      raw([0x90 + channel - 1, number, velocity], port);
+    player.openModal('preset-name', 5, root.querySelector('.player-preset-button[data-preset="5"]'));
+    const noteLearn = window.document.querySelector('.preset-name-editor__cc-actions [data-modal-action="learn-preset-cc"]');
+    assert.match(noteLearn.textContent, /Learn Note/);
+    noteLearn.click();
+    raw([0xc0, 30]);
+    assert.equal(player.pendingCcController, null, 'o Learn Note ignora Program Change');
+    raw([0xb0, 74, 90]);
+    assert.equal(player.pendingCcController, 74, 'o Learn Note também aceita CC');
+    note(48);
+    assert.equal(player.pendingCcController, 48);
+    assert.match(window.document.querySelector('[data-cc-learn-current]').textContent, /CH 2/);
+    window.document.querySelector('[data-modal-action="confirm-cc-learn"]').click();
+    player.closeModal();
+    assert.equal(player.ccMappingOptions.get('preset:5')?.note, true);
+    note(48, 1); note(48, 2, 'another-input'); note(48, 10); raw([0xb0, 48, 127], 'mx-port-1');
+    assert.equal(current(), 3, 'canal, entrada, canal 10 e CC não trocam o preset');
+    note(48);
+    assert.equal(current(), 5, 'a nota aprendida troca o preset no Modo Learn Note');
+    player.midiInput.emitControlChange({ channel: 1, controller: 70, inputId: 'test-midi', value: 0 });
+    player.midiInput.emitControlChange({ channel: 1, controller: 70, inputId: 'test-midi', value: 127 });
+    assert.equal(current(), 4, 'o Learn CC do preset também vale no Modo Learn Note');
+    player.activateMappedPreset('B', 3);
+    player.compatibilityMode = 0;
+    note(48);
+    assert.equal(current(), 3, 'fora do Modo Learn Note a nota não troca o preset');
+    player.ccMappings.delete('preset:5'); player.ccMappingSources.delete('preset:5'); player.ccMappingOptions.delete('preset:5');
     player.midiInput.setSelectedInputIds(previousInputs);
   }
   player.compatibilityMode = 0;

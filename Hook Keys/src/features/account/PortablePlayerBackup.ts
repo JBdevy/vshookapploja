@@ -47,10 +47,17 @@ function validatePlaylists(value: unknown): asserts value is PortablePlaylists {
   }
 }
 
+// O desktop (Windows/macOS antigo, Tauri) tem os 10 módulos do Mac e lê tudo.
+function tenModuleRuntime(): boolean {
+  return typeof window !== 'undefined'
+    && Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+}
+
 // Backup do Mac (10 módulos): o mobile lê só os módulos 1-4, o Organ e o
 // Synth. Os módulos 5-8 do Mac (posições 4, 5, 8 e 9) ficam sem timbre aqui.
+export { tenModuleRuntime };
 export function mobileModules<T extends Record<string, unknown>>(modules: T[]): T[] {
-  if (modules.length !== 10) return modules;
+  if (modules.length !== 10 || tenModuleRuntime()) return modules;
   return modules.slice(0, 8).map((module, index) => {
     if (index !== 4 && index !== 5) return module;
     const { timbreId: _timbre, timbreName: _name, ...rest } = module;
@@ -67,7 +74,7 @@ function validateState(value: unknown): State {
         || !slot.modules.every(record)) throw invalid();
       slot.modules = mobileModules(slot.modules as Record<string, unknown>[]);
     }
-    if (Array.isArray(bank.masterVolumes) && bank.masterVolumes.length === 10) bank.masterVolumes = bank.masterVolumes.slice(0, 8);
+    if (Array.isArray(bank.masterVolumes) && bank.masterVolumes.length === 10 && !tenModuleRuntime()) bank.masterVolumes = bank.masterVolumes.slice(0, 8);
   }
   if (value.effectPads !== undefined) {
     if (!record(value.effectPads)) throw invalid();
@@ -76,14 +83,37 @@ function validateState(value: unknown): State {
     }
   }
   if (value.playlistLibrary !== undefined) validatePlaylists(value.playlistLibrary);
+  // Favorites: listas de registros; os presets favoritos seguem o mesmo formato dos presets dos bancos.
+  for (const key of ['moduleFavorites', 'presetFavorites'] as const) {
+    if (value[key] === undefined) continue;
+    if (!Array.isArray(value[key]) || (value[key] as unknown[]).length > 512 || !(value[key] as unknown[]).every(record)) throw invalid();
+  }
+  for (const favorite of (value.presetFavorites as Fields[] | undefined) ?? []) {
+    if (!Array.isArray(favorite.modules) || ![8, 10].includes(favorite.modules.length) || !favorite.modules.every(record)) throw invalid();
+    favorite.modules = mobileModules(favorite.modules as Record<string, unknown>[]);
+  }
+  if (value.appleDrummer !== undefined && !record(value.appleDrummer)) throw invalid();
+  if (value.libraryLayout !== undefined && value.libraryLayout !== 'split' && value.libraryLayout !== 'bands') throw invalid();
   return value as State;
 }
 
 function slotSounds(slot: Slot): string[] {
   return slot.modules.flatMap(m => typeof m.timbreId === 'string' && /^(fixed|user):.+/.test(m.timbreId) ? [m.timbreId] : []);
 }
+function favoriteSlots(state: Fields): { modules: Slot[]; presets: Slot[] } {
+  const modules = (Array.isArray(state.moduleFavorites) ? state.moduleFavorites : []).filter(record)
+    .map(favorite => ({ modules: record(favorite.module) ? [favorite.module] : [] }) as Slot);
+  const presets = (Array.isArray(state.presetFavorites) ? state.presetFavorites : []).filter(record)
+    .map(favorite => ({ ...favorite, modules: Array.isArray(favorite.modules) ? favorite.modules.filter(record) : [] }) as Slot);
+  return { modules, presets };
+}
 export function backupSoundIDs(state: State): Set<string> {
-  return new Set(Object.values(state.banks).flatMap(bank => bank.presets.flatMap(slotSounds)));
+  const favorites = favoriteSlots(state);
+  return new Set([
+    ...Object.values(state.banks).flatMap(bank => bank.presets.flatMap(slotSounds)),
+    // Os timbres dos favoritos também vão (SF2 do User no ZIP) e voltam com o backup.
+    ...favorites.modules.flatMap(slotSounds), ...favorites.presets.flatMap(slotSounds),
+  ]);
 }
 
 export function restoreAvailablePresets(incoming: State, previous: unknown, installed: Set<string>): { state: State; skipped: string[] } {
@@ -98,7 +128,18 @@ export function restoreAvailablePresets(incoming: State, previous: unknown, inst
     });
     banks[id] = { ...bank, presets };
   }
-  return { state: { ...(record(previous) ? previous : {}), ...incoming, banks }, skipped };
+  // Favorito sem o timbre no aparelho fica de fora; sem a lista no backup, ficam os do aparelho.
+  const keep = (slot: Slot) => slotSounds(slot).every(key => installed.has(key));
+  const favorites: Fields = {};
+  if (Array.isArray(incoming.moduleFavorites)) {
+    favorites.moduleFavorites = (incoming.moduleFavorites as unknown[]).filter(record)
+      .filter(favorite => keep({ modules: record(favorite.module) ? [favorite.module] : [] } as Slot));
+  }
+  if (Array.isArray(incoming.presetFavorites)) {
+    favorites.presetFavorites = (incoming.presetFavorites as unknown[]).filter(record)
+      .filter(favorite => keep({ modules: Array.isArray(favorite.modules) ? favorite.modules.filter(record) : [] } as Slot));
+  }
+  return { state: { ...(record(previous) ? previous : {}), ...incoming, ...favorites, banks }, skipped };
 }
 
 export function selectPortableState(value: unknown): State {
@@ -106,13 +147,14 @@ export function selectPortableState(value: unknown): State {
   const core: Fields = { version: 1, banks: Object.fromEntries(Object.entries(value.banks).filter(([, bank]) => bank != null)) };
   for (const key of [
     'activeBank', 'activeEffectBank', 'effectBankNames', 'effectPads', 'organModuleSettings',
-    'ccMappings', 'ccMappingOptions', 'ccMappingSources', 'compatibilityMode', 'presetCompatibilityMode',
+    'ccMappings', 'ccMappingOptions', 'ccMappingSources', 'compatibilityMode', 'presetCompatibilityMode', 'moduleView',
     'globalOctaveShift', 'globalTransposeSemitones', 'moduleOutputMono', 'outputLevels', 'outputEnabled',
     'activePadBank', 'padLowCutHz', 'padHighCutHz', 'padBankSelections', 'loopClickEnabled', 'metronome',
     'seamlessPresetSwitching', 'bottomView', 'keyboardMidiSlot', 'keyboardStyle',
     'velocityCurveDefault', 'fixedModuleVelocityDefault', 'filterVelocityDefault', 'moduleGlideDefault',
     'modulationRateDefault', 'organTranceGateDefault', 'organModulationDefault', 'moduleReverbDefault',
     'playlistLibrary', 'tracksActivePlaylistId', 'tracksSelectedId', 'tracksAutoEnabled', 'tracksLoopEnabled', 'appleSettings', 'appleMidi',
+    'moduleFavorites', 'presetFavorites', 'appleDrummer', 'libraryLayout',
   ]) {
     if (value[key] !== undefined) core[key] = value[key];
   }

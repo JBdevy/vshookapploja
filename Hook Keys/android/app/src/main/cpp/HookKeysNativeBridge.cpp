@@ -510,7 +510,7 @@ public:
     config.drumZeroReleaseNoteMasks = {drumZeroReleaseMask0, drumZeroReleaseMask1,
                                       drumZeroReleaseMask2, drumZeroReleaseMask3};
     config.gainLinear = volumeDb <= -90.0f ? 0.0f : std::pow(10.0f, std::min(0.0f, volumeDb) / 20.0f);
-    config.polyphony = static_cast<std::uint16_t>(std::clamp(polyphony, 1, 128));
+    config.polyphony = static_cast<std::uint16_t>(std::clamp(polyphony, 1, 256));
     config.velocityCurve = {
         static_cast<std::uint8_t>(std::clamp(velocityCurve0, 0, 127)),
         static_cast<std::uint8_t>(std::clamp(velocityCurve1, 0, 127)),
@@ -652,16 +652,28 @@ public:
     return runtime != nullptr && runtime->setModuleAmp(moduleIndex, depth, curve);
   }
 
-  bool configureModuleNoise(std::size_t moduleIndex, bool pedal, float pedalDb, bool release, float releaseDb) noexcept {
+  bool configureModuleNoise(std::size_t moduleIndex, bool pedal, float pedalDb, bool release, float releaseDb,
+                            bool felt, float feltDb, std::uint8_t sameKeyMode, bool rePedaling) noexcept {
     auto* runtime = activeRuntime_.load(std::memory_order_acquire);
-    return runtime != nullptr && runtime->setModuleNoise(moduleIndex, pedal, pedalDb, release, releaseDb);
+    return runtime != nullptr && runtime->setModuleNoise(moduleIndex, pedal, pedalDb, release, releaseDb, felt, feltDb,
+                                                         sameKeyMode, rePedaling);
+  }
+
+  bool loadFeltSoundFont(const char* path) noexcept {
+    std::shared_ptr<hook_keys::NativeEngineRuntime> engine;
+    {
+      std::scoped_lock lock(controlMutex_);
+      engine = runtime_;
+    }
+    return engine != nullptr && engine->loadFeltSoundFont(path);
   }
 
   bool configureVelocityLimits(std::size_t moduleIndex, std::uint8_t ignoreAbove, std::uint8_t ceiling,
-      std::uint8_t oscillator1Limit, std::uint8_t oscillator2Limit, std::uint8_t oscillator3Limit) noexcept {
+      std::uint8_t oscillator1Limit, std::uint8_t oscillator2Limit, std::uint8_t oscillator3Limit,
+      std::uint8_t ignoreBelow) noexcept {
     auto* runtime = activeRuntime_.load(std::memory_order_acquire);
     return runtime != nullptr && runtime->setVelocityLimits(
-        moduleIndex, ignoreAbove, ceiling, oscillator1Limit, oscillator2Limit, oscillator3Limit);
+        moduleIndex, ignoreAbove, ceiling, oscillator1Limit, oscillator2Limit, oscillator3Limit, ignoreBelow);
   }
 
   bool configureGlide(std::size_t moduleIndex, hook_keys::GlideBehavior behavior) noexcept {
@@ -1472,20 +1484,29 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModuleAmp(
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModuleNoise(
-    JNIEnv*, jclass, jint moduleIndex, jboolean pedal, jfloat pedalDb, jboolean release, jfloat releaseDb) {
+    JNIEnv*, jclass, jint moduleIndex, jboolean pedal, jfloat pedalDb, jboolean release, jfloat releaseDb,
+    jboolean felt, jfloat feltDb, jint sameKeyMode, jboolean rePedaling) {
   if (moduleIndex < 0) return JNI_FALSE;
   return gEngine.configureModuleNoise(static_cast<std::size_t>(moduleIndex), pedal == JNI_TRUE, pedalDb,
-             release == JNI_TRUE, releaseDb) ? JNI_TRUE : JNI_FALSE;
+             release == JNI_TRUE, releaseDb, felt == JNI_TRUE, feltDb, static_cast<std::uint8_t>(std::clamp<jint>(sameKeyMode, 0, 2)), rePedaling == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeLoadFeltSoundFont(
+    JNIEnv* environment, jclass, jstring path) {
+  const auto nativePath = javaString(environment, path);
+  return gEngine.loadFeltSoundFont(nativePath.c_str()) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureVelocityLimits(
     JNIEnv*, jclass, jint moduleIndex, jint ignoreAbove, jint ceiling,
-    jint oscillator1Limit, jint oscillator2Limit, jint oscillator3Limit) {
+    jint oscillator1Limit, jint oscillator2Limit, jint oscillator3Limit, jint ignoreBelow) {
   if (moduleIndex < 0) return JNI_FALSE;
   const auto limit = [](jint value) { return static_cast<std::uint8_t>(std::clamp(static_cast<int>(value), 0, 127)); };
   return gEngine.configureVelocityLimits(static_cast<std::size_t>(moduleIndex), limit(ignoreAbove),
-             limit(ceiling), limit(oscillator1Limit), limit(oscillator2Limit), limit(oscillator3Limit)) ? JNI_TRUE : JNI_FALSE;
+             limit(ceiling), limit(oscillator1Limit), limit(oscillator2Limit), limit(oscillator3Limit),
+             limit(ignoreBelow)) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -1725,9 +1746,9 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigurePerformance(
   // e a % do amplificador que segue o velocity com o No Sens desligado.
   // Depois, a curva do amplificador (5 alturas e 5 posições) e por fim o Release
   // Noise e o volume dele (dB + 60).
-  std::array<float, 8> route{}; std::array<float, 27> curve{}; std::size_t curveCount = 0;
+  std::array<float, 8> route{}; std::array<float, 31> curve{}; std::size_t curveCount = 0;
   if (runtime == nullptr || moduleIndex < 0 || moduleIndex >= 8 || !readArray(env, routing, route) ||
-      !readArrayOf(env, velocity, curve, curveCount, {7, 12, 13, 14, 15, 25, 27})) return JNI_FALSE;
+      !readArrayOf(env, velocity, curve, curveCount, {7, 12, 13, 14, 15, 25, 27, 29, 30, 31})) return JNI_FALSE;
   const std::array<int, 8> lower{-1, 0, 0, -3, 1, 0, 1, 0}, upper{2, 127, 127, 3, 128, 31, 2, 2};
   for (std::size_t index = 0; index < lower.size(); ++index) {
     if (route[index] < lower[index] || route[index] > upper[index] || std::floor(route[index]) != route[index]) return JNI_FALSE;
@@ -1755,8 +1776,12 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigurePerformance(
     config.ampVelocityCurve[index] = static_cast<std::uint8_t>(curve[15 + index]);
     config.ampVelocityInputs[index] = static_cast<std::uint8_t>(curve[20 + index]);
   }
-  config.releaseNoise = curveCount == 27 && curve[25] > 0;
-  if (curveCount == 27) config.releaseNoiseDb = std::min(72.0f, curve[26]) - 60.0f;
+  config.releaseNoise = curveCount >= 27 && curve[25] > 0;
+  if (curveCount >= 27) config.releaseNoiseDb = std::min(72.0f, curve[26]) - 60.0f;
+  config.felt = curveCount >= 29 && curve[27] > 0;
+  config.sameKeyMode = curveCount >= 30 ? static_cast<std::uint8_t>(std::clamp(static_cast<int>(curve[29]), 0, 2)) : 0;
+  config.rePedaling = curveCount >= 31 ? curve[30] > 0.5f : true;
+  if (curveCount >= 29) config.feltDb = std::min(72.0f, curve[28]) - 60.0f;
   return runtime->setModulePerformance(static_cast<std::size_t>(moduleIndex), config) ? JNI_TRUE : JNI_FALSE;
 }
 

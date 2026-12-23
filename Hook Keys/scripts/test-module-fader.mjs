@@ -53,11 +53,11 @@ test('Panic corta notas, pads, efeitos, música e metrônomo', () => {
   assert.match(engine, /applyAllNotesOff\(\)[\s\S]*?effects_\[index\]\.reset\(\)/);
 });
 
-test('pads de notas e efeitos ficam verdes com contorno branco enquanto ativos', () => {
+test('pads de notas ficam verdes e efeitos com a própria cor mais forte, com contorno branco, enquanto ativos', () => {
   const pads = readFileSync(new URL('../src/features/player/PadsEffectsView.ts', import.meta.url), 'utf8');
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
   assert.match(css, /\.performance-pad--note\.is-active,[\s\S]*?border-color:\s*#fff;[\s\S]*?linear-gradient\(160deg,\s*#24aa58,\s*#07572a\)/);
-  assert.match(css, /\.performance-pad--effect\.is-active\s*\{[\s\S]*?border-color:\s*#fff;[\s\S]*?linear-gradient\(160deg,\s*#28b85e,\s*#075529\)/);
+  assert.match(css, /\.performance-pad--effect\.is-active\s*\{[\s\S]*?border-color:\s*#fff;[\s\S]*?linear-gradient\(160deg,\s*var\(--effect-accent\)/);
   assert.match(css, /\.performance-section\.is-editing \.performance-pad--effect\.is-active\s*\{[\s\S]*?border-color:\s*#fff;/);
   assert.match(player, /notesSection\.dataset\.activePadBank = this\.activePadBank/);
   for (const bank of ['A', 'B']) {
@@ -72,7 +72,7 @@ test('pads de notas e efeitos ficam verdes com contorno branco enquanto ativos',
 test('Playlist e Click chegam sem truncar; não confunde pad selecionado com áudio', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
   const bridge = readFileSync(new URL('../src/platform/native/HookKeysNative.ts', import.meta.url), 'utf8');
-  assert.match(bridge, /Array\.from\(\{ length: 24 \}/);
+  assert.match(bridge, /Array\.from\(\{ length: 28 \}/);
   assert.match(player, /renderOutputMeter\('music', hookKeysNative\.tracksAvailable\(\)[\s\S]*?peaks\.slice\(18, 20\) : this\.trackTransport\?\.getOutputPeaks\(\)/);
   assert.match(player, /renderOutputMeter\('click', peaks\.slice\(20, 22\)\)/);
   assert.match(player, /renderOutputMeter\('effects', this\.effectMeterPeaks\(\)\)/);
@@ -119,7 +119,7 @@ test('botões de timbres mantêm dimensões fixas sem crescer no hover', () => {
   const selectedCategory = css.match(/\.sound-category-button\.is-selected\s*\{([^}]*)\}/)?.[1] ?? '';
   assert.doesNotMatch(selectedCategory, /(?:min-height|padding|font-size)\s*:/);
   assert.match(css, /html\[data-runtime="desktop"\] \.sound-browser :is\(\.fixed-sound-grid button, \.user-sf2-list > button\):hover\s*\{[^}]*filter:\s*brightness\(1\.2\)/);
-  assert.match(css, /\.performance-pad--effect:active\s*\{[^}]*filter:\s*brightness\(1\.25\)/);
+  assert.match(css, /\.performance-pad--effect:active\s*\{[^}]*filter:\s*brightness\(1\.2\) saturate\(1\.35\)/);
 });
 
 test('Rotary do Organ tem ON/OFF no desktop e cursor dos knobs não usa quatro setas', () => {
@@ -258,6 +258,12 @@ test('module fader handles stay inside each rail and clear the separate mobile m
         assert(center * width - half >= 0);
         assert(center * width + half < width * (100 - meterWidth - meterInset) / 100);
       }
+      continue;
+    }
+    if (selector.includes('data-runtime="desktop"') && /#f08a32/.test(declarations)) {
+      // Desktop (Mac-like) handle: centred on the rail, never outside it.
+      assert.match(declarations, /left:\s*calc\(28% - 7px\);/, selector.trim());
+      assert.doesNotMatch(declarations, /(?:left|right):\s*-/, selector.trim());
       continue;
     }
     assert.match(declarations, /left:\s*[01]px;/, selector.trim());
@@ -554,7 +560,7 @@ test('toque não vaza para a tela aberta pelo próprio toque', () => {
 test('lista da Playlist reaproveita linhas e só sincroniza o que mudou', () => {
   const panel = readFileSync(new URL('../src/features/tracks/TracksPanelController.ts', import.meta.url), 'utf8');
   assert.match(panel, /listItemCache\.get\(item\.id\)/);
-  assert.match(panel, /grid\.replaceChildren\(\.\.\.elements\)/);
+  assert.match(panel, /grid\.replaceChildren\(\.\.\.elements, \.\.\.pending\)/);
   assert.match(panel, /button\.dataset\.playbackState !== state/);
   assert.doesNotMatch(css.match(/\n\.track-card__progress i \{[^}]*\}/)[0], /will-change/);
   assert.match(css, /\.track-card:is\(\.is-playing, \.is-queued\) \.track-card__progress i \{\s*will-change: transform;/);
@@ -602,7 +608,7 @@ test('Reset do EQ/compressor no celular fica acima do contorno do painel', () =>
   assert.match(css, /@media \(orientation: landscape\) and \(max-height: 520px\) \{\s*\.module-processor-reset-button \{\s*top: 4px;[^}]*min-height: 26px;/);
 });
 
-test('16 presets em duas filas de oito, quatro bancos no mobile e seis no desktop', () => {
+test('16 presets em duas filas de oito, quatro bancos no app e no desktop, seis na web', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
   for (const native of [true, false]) {
     const layout = transpile('../src/features/player/PlayerLayout.ts', {
@@ -611,7 +617,7 @@ test('16 presets em duas filas de oito, quatro bancos no mobile e seis no deskto
     assert.equal(layout.presetCount, 16);
     assert.equal(layout.presetColumns, 8);
   }
-  assert.match(player, /const BANK_IDS: readonly BankId\[\] = mobilePlayer \? \['A', 'B', 'C', 'D'\] : \['A', 'B', 'C', 'D', 'E', 'F'\];/);
+  assert.match(player, /const BANK_IDS: readonly BankId\[\] = mobilePlayer \|\| desktopPlayer \? \['A', 'B', 'C', 'D'\] : \['A', 'B', 'C', 'D', 'E', 'F'\];/);
   assert.doesNotMatch(player, /VISIBLE_PRESET_COUNT/);
   assert.match(css, /\.player-presets__grid \{\s*display: grid;\s*grid-template-rows: repeat\(2, minmax\(0, 1fr\)\);/);
   // Uma linha só: Copy/Paste, os seis bancos e o botão Presets/Keyboard.
@@ -623,10 +629,10 @@ test('16 presets em duas filas de oito, quatro bancos no mobile e seis no deskto
   // disponíveis para troca e toque longo.
   assert.match(css, /\.player-presets\.is-keyboard \.player-presets__header \.player-preset-copy-button \{\s*opacity: \.34;\s*pointer-events: none;/);
   assert.doesNotMatch(css, /\.player-presets\.is-keyboard[^\{]*player-navigation__bank-button[^\{]*\{[^}]*pointer-events:\s*none/);
-  // No desktop o Keyboard fica fixo, numa linha própria, e não existe o botão.
-  assert.match(css, /\.player-presets--desktop \.performance-keyboard \{\s*grid-row: 3;/);
-  assert.match(player, /\$\{createBankNavigationMarkup\(!this\.desktopRuntime\)\}/);
-  assert.match(player, /const showingKeyboard = !this\.desktopRuntime && this\.bottomView === 'keyboard';/);
+  // O desktop é como o Mac: o botão Keyboard/Presets troca a grade pelo teclado.
+  assert.match(css, /html\[data-runtime="desktop"\] \.player-presets--combined \.performance-keyboard \{\s*grid-row: 2;/);
+  assert.match(player, /\$\{createBankNavigationMarkup\(true\)\}/);
+  assert.match(player, /const showingKeyboard = this\.bottomView === 'keyboard';/);
 });
 
 test('preferências antigas não restauram o teclado compacto no Android', () => {
@@ -805,14 +811,16 @@ test('área do teclado/módulos sem :has() (Safari 16 recalculava tudo a cada te
   assert.match(player, /class="player-bank-view player-bank-view--combined\$\{this\.cellularLayout \? ' player-bank-view--cellular' : ''\}"/);
 });
 
-test('logo alterna os 30% por clique normal ou direito, sem abrir a tela de versão', () => {
+test('logo alterna os 30% no clique normal e o display de acordes no direito, como no Mac', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
   const toggle = /if \(this\.splitTracksController\) this\.closeTracksSplitView\(\);\s*else this\.openTracksSplitView\(\);/;
   const click = player.slice(player.indexOf("if (action === 'open-about')"), player.indexOf("if (action === 'open-app-settings')"));
   assert.match(click, toggle);
   assert.doesNotMatch(click, /openModal/);
   const rightClick = player.match(/const brandButton = target\.closest<HTMLButtonElement>\('\[data-action="open-about"\]'\);[\s\S]*?\n    }/)?.[0] ?? '';
-  assert.match(rightClick, toggle);
+  assert.match(rightClick, /this\.setChordDisplay\(!this\.showChords\)/);
+  assert.match(player, /if \(this\.compatibilityMode === 3[^\n]*\n    this\.receiveChordNote\(input\);/);
+  assert.match(player, /this\.patternPlayback\.handleSustain[^\n]*\n      this\.receiveChordPedal\(input\);/);
 });
 
 test('paisagem dos dois lados no iOS e no Android', () => {
@@ -822,7 +830,9 @@ test('paisagem dos dois lados no iOS e no Android', () => {
   const android = readFileSync(new URL('../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java', import.meta.url), 'utf8');
   assert.match(runtime, /if \(await hookKeysNative\.lockOrientation\(mode\)\) return;/);
   assert.match(runtime, /window\.addEventListener\('resize', refreshNotchSideAfterOrientationChange\)/);
-  assert.match(iosController, /supportedInterfaceOrientations: UIInterfaceOrientationMask \{\s*\.landscape\s*\}/);
+  // Paisagem sempre; só no celular, com uma janela de teclado aberta (desbloquear a biblioteca), vai para a vertical.
+  assert.match(iosController, /supportedInterfaceOrientations: UIInterfaceOrientationMask \{\s*BronzePortraitRequest\.active \? \.portrait : \.landscape\s*\}/);
+  assert.match(iosController, /static var active: Bool \{ count > 0 && UIDevice\.current\.userInterfaceIdiom == \.phone \}/);
   assert.match(iosController, /override var shouldAutorotate: Bool \{ true \}/);
   assert.match(orientationTransition, /await refreshNativeNotchSide\(\);/);
   assert.match(android, /SCREEN_ORIENTATION_SENSOR_LANDSCAPE/);
@@ -963,7 +973,9 @@ test('Cancelar no Android interrompe o lote e preserva timbres instalados e down
   const source = ts.transpileModule(`class Fixture { ${methods} }; Fixture`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const Fixture = vm.runInNewContext(source, { Capacitor: { getPlatform: () => 'android' } });
+  const Fixture = vm.runInNewContext(source, {
+    Capacitor: { getPlatform: () => 'android' }, androidCatalogStorage: { isAvailable: () => true },
+  });
   const ongoing = { source: 'batch', state: 'downloading', abort: new AbortController() };
   const waiting = { source: 'batch', state: 'queued', abort: new AbortController() };
   const manual = { source: 'manual', state: 'queued', abort: new AbortController() };
@@ -1162,4 +1174,67 @@ test('Drum envia Release 0 por tecla e os três chimbais mantêm choke depois do
   for (const bridge of [android, ios]) {
     assert.match(bridge, /drumZeroReleaseNoteMasks/);
   }
+});
+
+test('Play/Stop e REC têm Learn por clique direito/toque longo nos dois apps', () => {
+  const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
+  const recorder = readFileSync(new URL('../src/features/tracks/RecordingController.ts', import.meta.url), 'utf8');
+  const nativeView = readFileSync(new URL('../ios/App/App/BronzeNativePlayerView.swift', import.meta.url), 'utf8');
+  const nativeModel = readFileSync(new URL('../ios/App/App/BronzeNativeAppModel.swift', import.meta.url), 'utf8');
+  const backup = readFileSync(new URL('../ios/App/App/BronzePortableBackup.swift', import.meta.url), 'utf8');
+  assert.match(player, /if \(target\.kind === 'track-play'\) return 'track:play';/);
+  assert.match(player, /if \(target\.kind === 'track-rec'\) return 'track:rec';/);
+  assert.match(player, /if \(value === 'track:play' \|\| value === 'track:rec'\) return true;/);
+  assert.match(player, /if \(risingEdge\) void this\.trackTransport\?\.togglePlayStop\(\);/);
+  assert.match(player, /if \(risingEdge\) void this\.recordingController\?\.toggleFromMidi\(\);/);
+  assert.match(player, /const transportLearn = typeof \(event as MouseEvent\)\.clientX === 'number' \? this\.transportLearnTargetAt\(event as MouseEvent\) : null;/);
+  assert.match(player, /this\.transportHoldGesture\.start\(event,/);
+  assert.match(recorder, /async toggleFromMidi\(\): Promise<void>/);
+  assert.match(nativeView, /BronzeLearnOnHold\(model: model, target: "transport"/);
+  assert.match(nativeView, /BronzeLearnOnHold\(model: model, target: "rec"/);
+  assert.match(nativeModel, /case "rec": toggleRecordingFromMIDI\(\)/);
+  assert.match(backup, /"transport": "track:play", "rec": "track:rec"/);
+});
+
+test('segurar o Keyboard abre Pads + FX no lugar da playlist (desktop, tablet, iPad e Mac)', () => {
+  const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
+  const pads = readFileSync(new URL('../src/features/player/PadsEffectsView.ts', import.meta.url), 'utf8');
+  const nativeView = readFileSync(new URL('../ios/App/App/BronzeNativePlayerView.swift', import.meta.url), 'utf8');
+  const nativeRoot = readFileSync(new URL('../ios/App/App/BronzeNativeRootView.swift', import.meta.url), 'utf8');
+  // Web: clique direito (desktop) ou toque longo (tablet) no Keyboard; celular fica de fora.
+  // Toque normal continua alternando Presets/Keyboard; o toque longo abre e fecha a lateral.
+  assert.match(player, /if \(target\.closest\('\[data-action="toggle-bottom-view"\]'\) && !this\.cellularLayout\) \{\s*this\.togglePadsSplitView\(\);/);
+  assert.match(player, /this\.keyboardHoldGesture\.start\(event,[\s\S]*?this\.togglePadsSplitView\(\);/);
+  assert.match(player, /if \(performance\.now\(\) < this\.suppressBottomViewClickUntil\) return;\s*this\.selectBottomView/);
+  assert.match(player, /screen\.classList\.add\('is-tracks-split', 'is-pads-split'\);/);
+  // Giro infinito entre os bancos de efeitos.
+  assert.match(player, /EFFECT_BANK_IDS\[\(index \+ direction \+ EFFECT_BANK_IDS\.length\) % EFFECT_BANK_IDS\.length\]/);
+  assert.match(pads, /data-action="step-effect-bank" data-direction="-1"/);
+  assert.match(pads, /data-pad-split-knob="\$\{kind\}"/);
+  assert.match(css, /\.pads-split-panel \.performance-grid--notes \{[\s\S]*?repeat\(6, minmax\(0, 1fr\)\) !important;[\s\S]*?repeat\(2, minmax\(0, 1fr\)\) !important;/);
+  assert.match(css, /\.pads-split-panel \.performance-grid--effects \{[\s\S]*?repeat\(4, minmax\(0, 1fr\)\) !important;[\s\S]*?repeat\(3, minmax\(0, 1fr\)\) !important;/);
+  assert.match(css, /\.pads-split-panel \.performance-effect-volume,/);
+  // Swift: só iPad e Mac; tocar no Keyboard fecha.
+  assert.match(nativeView, /private var padsSidebarAvailable: Bool \{ BronzePlayerLayout\.runsOnMac \|\| BronzePlayerLayout\.runsOnIPad \}/);
+  assert.match(nativeView, /private func keyboardTap\(\) \{ showingKeyboard\.toggle\(\) \}/);
+  assert.match(nativeView, /if splitPads \{ splitPads = false; return \}/);
+  // Os botões de efeito acendem ao toque e enquanto tocam, também na lateral.
+  const nativeModel = readFileSync(new URL('../ios/App/App/BronzeNativeAppModel.swift', import.meta.url), 'utf8');
+  assert.equal(nativeRoot.match(/BronzeEffectLight\(level: model\.effectLevels\[index\], pressed: model\.effectPressed\[index\], color: BronzePresetPalette\.colors\[pad\.color\]\)/g)?.length, 2);
+  // Nome do efeito em preto dentro do botão (web e Swift).
+  assert.match(css, /\.player-screen \.performance-pad\.performance-pad--effect span \{\s*color: #000;/);
+  assert.equal(nativeRoot.match(/\.foregroundStyle\(\.black\)\.frame\(maxWidth: \.infinity, maxHeight: \.infinity\)/g)?.length, 2);
+  // Aceso = a própria cor mais forte, também na web (não troca para verde).
+  assert.match(css, /\.performance-pad--effect\.is-active \{[\s\S]*?linear-gradient\(160deg, var\(--effect-accent\), color-mix\(in srgb, var\(--effect-accent\) 80%, #000\)\);/);
+  assert.match(nativeModel, /if self\.page == \.pads \|\| self\.effectMetersInSidebar \{/);
+  assert.match(nativeModel, /pressedEffects\.insert\(index\)\s*effectPressed\[index\]\.update\(true\)/);
+  assert.match(nativeView, /BronzePadsFXSidebar\(model: model\)/);
+  assert.match(nativeRoot, /struct BronzePadsFXSidebar: View/);
+  assert.match(nativeRoot, /model\.selectFXBank\(\(\(model\.workspace\.fxBank \+ delta\) % count \+ count\) % count\)/);
+  // Mapear também na lateral: Learn nos pads e nos knobs do filtro; efeitos pela canetinha.
+  assert.match(pads, /class="pad-bank-button pads-split-fx-edit" type="button" data-action="toggle-effect-edit"/);
+  assert.match(player, /this\.openCcLearn\(\{ kind: 'pad-filter', filter: padSplitKnob\.dataset\.padSplitKnob === 'high' \? 'high' : 'low' \}, padSplitKnob\);/);
+  assert.match(nativeRoot, /BronzeConfigLearn\(model: model, target: low \? "padLow" : "padHigh"\)/);
+  assert.match(nativeRoot, /Button \{ model\.endEffectTouches\(\); editMode\.toggle\(\) \} label: \{ Image\(systemName: "pencil"\) \}/);
+  assert.match(nativeRoot, /BronzeLearnOnHold\(model: model, target: "note:1:\\\(model\.selectedPadBank\):\\\(index\)"/);
 });

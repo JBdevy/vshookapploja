@@ -46,11 +46,16 @@ export function waveformPeaksFromChannels(channels: readonly Float32Array[], cou
   return loudest > 0 ? peaks.map((peak) => Math.round((peak / loudest) * 1000) / 1000) : peaks.map(() => 0);
 }
 
+// No Mac (e no Windows, que copia o Mac) o espaço vazio diz "Selecionar música".
+function emptyTrackLabel(): string {
+  return isDesktopRuntime() ? 'Selecionar música' : 'Nenhuma música selecionada';
+}
+
 export function createTrackTransportMarkup(): string {
   return `
     <section class="track-transport" aria-label="Transporte da música">
       <button type="button" data-transport-action="play-stop" disabled>Play</button>
-      <button class="track-transport__name" type="button" data-transport-track-name><span>Nenhuma música selecionada</span></button>
+      <button class="track-transport__name" type="button" data-transport-track-name><span>${emptyTrackLabel()}</span></button>
       <output data-transport-remaining aria-label="Tempo restante">00:00</output>
       <span class="track-transport__progress" data-top-transport-progress aria-hidden="true"><i></i></span>
     </section>
@@ -219,6 +224,7 @@ export class TrackTransportController {
 
   private applyLoop(): void {
     this.audio.loop = isTempoSyncedLoopTrack(this.selectedTrack)
+      || (this.selectedTrack?.repeatLocked === true && this.queueSource !== 'manual')
       || (this.loopEnabled && this.queueSource !== 'manual');
   }
 
@@ -252,6 +258,7 @@ export class TrackTransportController {
     if (track.id === this.selectedTrack?.id && this.state !== 'empty') {
       this.selectedTrack = track;
       this.applyPlaybackRate(this.audio, track);
+      this.applyLoop();
       this.render();
       return;
     }
@@ -277,6 +284,11 @@ export class TrackTransportController {
 
   async setAutoQueue(track: LocalTrack | null): Promise<void> {
     if (this.queueSource === 'manual') return;
+    // Playlist Loops: repeat travado e sem Auto, igual ao app da loja.
+    if (this.selectedTrack?.repeatLocked) {
+      this.clearAutoQueue();
+      return;
+    }
     if (this.autoQueueSuppressedForTrackId === this.selectedTrack?.id) return;
     if (!track || track.id === this.selectedTrack?.id) {
       this.clearAutoQueue();
@@ -595,7 +607,7 @@ export class TrackTransportController {
       playStop.classList.toggle('is-playing', this.state === 'playing' || this.state === 'paused');
     }
     if (trackName) {
-      const nextName = this.selectedTrack?.name ?? 'Nenhuma música selecionada';
+      const nextName = this.selectedTrack?.name ?? emptyTrackLabel();
       trackName.disabled = false;
       trackName.title = this.selectedTrack?.name ?? '';
       if (trackNameLabel && nextName !== this.renderedTrackName) {

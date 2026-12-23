@@ -28,11 +28,13 @@ export function setRecordSource(bit: number, enabled: boolean): number {
   return next;
 }
 
-export function recordingAvailable(cellularLayout: boolean): boolean {
-  return hookKeysNative.recorder.isAvailable() && !cellularLayout;
+/** O REC existe em tablet e celular, mas só para quem desbloqueou a biblioteca. */
+export function recordingAvailable(libraryUnlocked: boolean): boolean {
+  return libraryUnlocked && hookKeysNative.recorder.isAvailable();
 }
 
-export function createRecordConfigMarkup(): string {
+/** Gravando, a Config Rec fica travada (como no app nativo). */
+export function createRecordConfigMarkup(recording = false): string {
   const sources = recordSources();
   return `
     <section class="app-settings-panel app-settings-panel--record" aria-label="Config Rec">
@@ -42,11 +44,11 @@ export function createRecordConfigMarkup(): string {
             <strong>${source.name}</strong>
             <small>${source.detail}</small>
           </span>
-          <input type="checkbox" data-record-source="${source.bit}"${sources & source.bit ? ' checked' : ''}>
+          <input type="checkbox" data-record-source="${source.bit}"${sources & source.bit ? ' checked' : ''}${recording ? ' disabled' : ''}>
           <i aria-hidden="true"></i>
         </label>
       `).join('')}
-      <p class="app-settings-record-note">Gera um WAV estéreo (L/R) na playlist My Record. Deixe pelo menos uma fonte ligada.</p>
+      <p class="app-settings-record-note">${recording ? 'Pare a gravação para mudar.' : 'Gera um WAV estéreo (L/R) na playlist My Record. Deixe pelo menos uma fonte ligada.'}</p>
     </section>
   `;
 }
@@ -99,6 +101,14 @@ export class RecordingController {
     this.button?.remove();
     this.button = null;
     document.querySelector('[data-record-dialog]')?.remove();
+  }
+
+  /** REC mapeado no MIDI: arma e para direto, sem a confirmação da tela (como no app nativo). */
+  async toggleFromMidi(): Promise<void> {
+    if (this.busy || !this.button) return;
+    document.querySelector('[data-record-dialog]')?.remove();
+    if (this.recordingId) await this.stop();
+    else await this.start();
   }
 
   private async onClick(): Promise<void> {

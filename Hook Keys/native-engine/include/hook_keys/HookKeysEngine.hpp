@@ -63,6 +63,13 @@ public:
   // Audio thread. Bronze Drummer: um sintetizador extra por módulo, somado antes dos
   // efeitos e do fader. Só a camada que está tocando recebe (as caudas não).
   void setAuxiliarySynths(const SynthModules* synths) noexcept { auxiliary_ = synths; }
+  // Felt: um sampler extra por módulo com o SF2 fixo do app. Definido antes de a
+  // camada ir ao ar; o motor só toca os módulos com `felt` ligado.
+  void setFeltSynths(const SynthModules& synths) noexcept { feltSynths_ = synths; }
+  // Release Noise: um sampler por módulo com o SF2 fixo ReleaseNoise.sf2. Como o SF2 só sabe
+  // tocar ao apertar uma nota, o motor dispara a nota quando a tecla SOBE (note off) e nunca
+  // manda o note off para ele: cada amostra é um disparo único que toca até o fim.
+  void setReleaseNoiseSynths(const SynthModules& synths) noexcept { releaseNoiseSynths_ = synths; }
 
   [[nodiscard]] std::uint64_t droppedCommandCount() const noexcept;
   // Audio thread only; includes long attacks, sustain and release voices.
@@ -144,6 +151,21 @@ private:
   std::array<float, kModuleCount> moduleGainSteps_{};
   std::array<std::size_t, kModuleCount> moduleGainRampFrames_{};
   std::array<bool, kModuleCount> moduleGainConfigured_{};
+  std::array<bool, kModuleCount> moduleGainRendered_{}; // audio thread: já houve um bloco renderizado
+  SynthModules feltSynths_{};
+  [[nodiscard]] bool feltActive(std::size_t index) const noexcept {
+    return feltSynths_[index] != nullptr && feltSynths_[index]->hasActiveVoices();
+  }
+  void renderFelt(std::size_t index, float* left, float* right, std::size_t frames) noexcept;
+  SynthModules releaseNoiseSynths_{};
+  // Audio thread. true = o SF2 do Release Noise já está no ar neste módulo.
+  [[nodiscard]] bool releaseNoiseSamplerReady(std::size_t index) const noexcept {
+    return releaseNoiseSynths_[index] != nullptr && releaseNoiseSynths_[index]->hasActiveSoundFont();
+  }
+  [[nodiscard]] bool releaseNoiseSamplerActive(std::size_t index) const noexcept {
+    return releaseNoiseSynths_[index] != nullptr && releaseNoiseSynths_[index]->hasActiveVoices();
+  }
+  void renderReleaseNoiseSampler(std::size_t index, float* left, float* right, std::size_t frames) noexcept;
   std::array<bool, kModuleCount> tailExcludedModules_{};
   std::array<float, kModuleCount> moduleLimiterGains_{};
   float moduleLimiterRelease_ = 0.0f;

@@ -75,8 +75,9 @@ test('Rotary and Chorus stack below Compressor, and the compressor has no previe
     './ParameterKnobView': load('../src/features/player/ParameterKnobView.ts'),
     './GlideView': glide,
     './ModuleNoiseAmp': { createModuleNoiseButtonsMarkup: () => '' },
+    '../../platform/runtime': { isDesktopRuntime: () => false },
     '../audio/AudioOutputService': { createAudioRouteOptions: () => '' },
-    './VelocityCurveView': { createVelocityCardMarkup: () => '', readVelocityLimit: () => 127 },
+    './VelocityCurveView': { createVelocityCardMarkup: () => '', readVelocityLimit: () => 127, readVelocityFloor: () => 0 },
   });
   assert.match(settings.createModuleSettingsMarkup([], [], null, {}, 120, 2, 'stereo:0', 'rotary'), /toggle-voice-mode/);
   // Módulos 1-4 (compressor/chorus), 5 (rotary), 6 (arpeggiator) e 7 (Trance Gate).
@@ -610,6 +611,8 @@ test('User timbres open with the Grand Piano category settings', () => {
   ], {
     createDefaultModuleSettings: () => ({ gainDb: 0, velocityAmpDepth: 100, outputRoute: 'main' }),
     mergeSettings: (base, overrides) => ({ ...base, ...overrides }),
+    moduleNoiseSettings: (settings) => Object.fromEntries(Object.entries(settings)
+      .filter(([key]) => ['pedalNoiseDb', 'releaseNoiseDb', 'feltDb'].includes(key))),
   });
   const grand = { id: 'category-01', name: 'Grand Piano', applyModuleDefaults: true,
     defaultSettings: { modules1To6: { gainDb: 6, velocityAmpDepth: 65, drumZeroReleaseNotes: [] } } };

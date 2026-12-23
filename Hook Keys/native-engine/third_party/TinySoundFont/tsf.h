@@ -242,6 +242,12 @@ TSFDEF int tsf_channel_set_sustain(tsf* f, int channel, int flag_sustain);
 TSFDEF int tsf_channel_note_on(tsf* f, int channel, int key, float vel);
 TSFDEF void tsf_channel_note_off(tsf* f, int channel, int key);
 TSFDEF void tsf_channel_note_off_all(tsf* f, int channel); //end with sustain and release
+// Hook Keys: a tecla voltou a ser pressionada enquanto o pedal prendia a nota; as vozes dela deixam de
+// estar "soltas e presas pelo pedal" e só terminam num novo Note Off, sem tocar nada novo.
+TSFDEF void tsf_channel_rehold_key(tsf* f, int channel, int key);
+// Hook Keys: o pedal de sustain foi pisado com notas ainda caindo no release. Elas deixam de cair: seguem
+// de onde estão, no volume em que estão, sem reiniciar a amostra, presas pelo pedal até ele subir.
+TSFDEF void tsf_channel_catch_releasing(tsf* f, int channel);
 TSFDEF void tsf_channel_sounds_off_all(tsf* f, int channel); //end immediately
 
 // Apply a MIDI control change to the channel (not all controllers are supported!)
@@ -2354,6 +2360,37 @@ TSFDEF void tsf_channel_note_off(tsf* f, int channel, int key)
 			v->heldSustain = 1;
 		else
 			tsf_voice_end(f, v);
+	}
+}
+
+TSFDEF void tsf_channel_rehold_key(tsf* f, int channel, int key)
+{
+	struct tsf_voice *v = f->voices, *vEnd = v + f->voiceNum;
+	for (; v != vEnd; v++)
+		if (v->playingPreset != -1 && v->playingChannel == channel && v->playingKey == key &&
+			v->ampenv.segment < TSF_SEGMENT_RELEASE && v->heldSustain) v->heldSustain = 0;
+}
+
+TSFDEF void tsf_channel_catch_releasing(tsf* f, int channel)
+{
+	struct tsf_voice *v = f->voices, *vEnd = v + f->voiceNum;
+	for (; v != vEnd; v++)
+	{
+		// Release curto (roubo de voz, fim rapido) nao e nota solta pela tecla: nao volta.
+		if (v->playingPreset == -1 || v->playingChannel != channel || v->ampenv.segment != TSF_SEGMENT_RELEASE ||
+			v->ampenv.parameters.release <= TSF_FASTRELEASETIME || v->ampenv.level < 0.0005f) continue;
+		v->ampenv.segment = TSF_SEGMENT_SUSTAIN; // mantem o nivel atual
+		v->ampenv.slope = 0.0f;
+		v->ampenv.segmentIsExponential = TSF_FALSE;
+		v->ampenv.samplesUntilNextSegment = 0x7FFFFFFF;
+		if (v->modenv.segment == TSF_SEGMENT_RELEASE)
+		{
+			v->modenv.segment = TSF_SEGMENT_SUSTAIN;
+			v->modenv.slope = 0.0f;
+			v->modenv.segmentIsExponential = TSF_FALSE;
+			v->modenv.samplesUntilNextSegment = 0x7FFFFFFF;
+		}
+		v->heldSustain = 1;
 	}
 }
 

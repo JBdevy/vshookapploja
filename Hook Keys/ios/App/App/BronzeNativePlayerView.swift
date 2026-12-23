@@ -153,8 +153,16 @@ private struct BronzeHeaderPanel: ViewModifier {
 }
 
 /// Native counterpart of the original player: transport, mixer, eight modules and bank panel.
+extension View {
+    /// Some sem tirar o lugar (View do Config).
+    func bronzeViewHidden(_ hidden: Bool) -> some View {
+        opacity(hidden ? 0 : 1).allowsHitTesting(!hidden).accessibilityHidden(hidden)
+    }
+}
+
 struct BronzeNativePlayerView<Pads: View>: View {
     @ObservedObject var model: BronzeNativeAppModel
+    @ObservedObject private var appearance = BronzeAppearance.shared
     @ObservedObject var phoneLandscapeLayout: BronzePhoneLandscapeLayout
     @Environment(\.layoutDirection) private var layoutDirection
     let openModule: (Int) -> Void
@@ -167,6 +175,9 @@ struct BronzeNativePlayerView<Pads: View>: View {
     @State private var favoriteModule: Int?
     @AppStorage("bronze.showKeyboard") private var showingKeyboard = false
     @State private var splitPlaylist = false
+    // Segurar o Keyboard (iPad e Mac) abre e fecha os Pads + FX no lugar da
+    // playlist lateral; o toque normal continua alternando Presets/Keyboard.
+    @State private var splitPads = false
     // Long press (clique direito no Mac) na logo troca a própria logo pelo
     // display de acordes do MIDI 1; o toque normal continua igual.
     @AppStorage("bronze.chordDisplay") private var showChords = false
@@ -196,7 +207,17 @@ struct BronzeNativePlayerView<Pads: View>: View {
     @State private var transposePages: Set<Int> = []
     // Com a playlist lateral aberta, Mac e iPad escondem os botões internos
     // dos módulos (faixa, Oct/Trs, HLD/MOD) e compactam o cabeçalho.
-    private var compressForPlaylist: Bool { splitPlaylist }
+    private var compressForPlaylist: Bool { splitPlaylist || splitPads }
+    private var sidebarOpen: Bool { splitPlaylist || splitPads }
+    private var padsSidebarAvailable: Bool { BronzePlayerLayout.runsOnMac || BronzePlayerLayout.runsOnIPad }
+    private func toggleSplitPlaylist() { splitPads = false; splitPlaylist.toggle() }
+    private func togglePadsSidebar() {
+        guard padsSidebarAvailable else { return }
+        if splitPads { splitPads = false; return }
+        splitPlaylist = false
+        if showingPads { togglePadsPage() }
+        splitPads = true
+    }
     private let busNames = ["Playlist", "Pads", "Efects", "Click", "Módulos"]
     private let busColors: [UInt32] = [0xff3b5c, 0x35d36f, 0xa855f7, 0x24b8ff, 0xff8a1f]
 
@@ -218,11 +239,12 @@ struct BronzeNativePlayerView<Pads: View>: View {
         // a interface que fica por trás.
         .ignoresSafeArea(.keyboard)
         #if targetEnvironment(macCatalyst)
-        .background(BronzeMacSidebarWindow(expanded: splitPlaylist))
+        .background(BronzeMacSidebarWindow(expanded: sidebarOpen))
         #if DEBUG
         .onReceive(NotificationCenter.default.publisher(for: BronzeMacSmoke.navigate)) { message in
             guard ProcessInfo.processInfo.environment["BRONZE_UI_TEST"] == "1" else { return }
             splitPlaylist = message.object as? String == "sidebar"
+            splitPads = message.object as? String == "padsSidebar"
             showingPads = message.object as? String == "pads"
         }
         #endif
@@ -293,7 +315,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
         // iPad can report only a bottom inset even when used in landscape.
         guard safeArea.bottom > 0 || safeArea.leading > 0 || safeArea.trailing > 0 else { return EdgeInsets() }
         return EdgeInsets(top: max(0, 3 - safeArea.top),
-                         leading: splitPlaylist ? 0 : max(0, 10 - safeArea.leading),
+                         leading: sidebarOpen ? 0 : max(0, 10 - safeArea.leading),
                          bottom: 0, trailing: max(0, 10 - safeArea.trailing))
         #endif
     }
@@ -302,10 +324,13 @@ struct BronzeNativePlayerView<Pads: View>: View {
         GeometryReader { geometry in
             let compact = geometry.size.height < 500
             let gap: CGFloat = 2
-            let panelWidth = splitPlaylist ? max(0, geometry.size.width * 0.70 - gap) : geometry.size.width
+            let panelWidth = sidebarOpen ? max(0, geometry.size.width * 0.70 - gap) : geometry.size.width
             HStack(spacing: gap) {
                 if splitPlaylist {
                     BronzeNativePlaylistSidebar(model: model)
+                        .frame(width: geometry.size.width * 0.30).modifier(BronzeDeckSurface())
+                } else if splitPads {
+                    BronzePadsFXSidebar(model: model)
                         .frame(width: geometry.size.width * 0.30).modifier(BronzeDeckSurface())
                 }
                 VStack(spacing: gap) {
@@ -447,11 +472,11 @@ struct BronzeNativePlayerView<Pads: View>: View {
             }
                 .padding(5).frame(width: brandWidth).frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
-                .bronzeTapHold(tap: { splitPlaylist.toggle() }, hold: { showChords.toggle() })
+                .bronzeTapHold(tap: { toggleSplitPlaylist() }, hold: { showChords.toggle() })
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isButton).accessibilityLabel(showChords ? "Display de acordes" : "Bronze Keys")
                 .accessibilityIdentifier("bronze.logo")
-                .accessibilityAction(named: "Mostrar ou ocultar playlist lateral") { splitPlaylist.toggle() }
+                .accessibilityAction(named: "Mostrar ou ocultar playlist lateral") { toggleSplitPlaylist() }
                 .accessibilityAction(named: showChords ? "Mostrar a logo" : "Mostrar acordes do MIDI 1") { showChords.toggle() }
             transportMedia(compact: compact)
                 .frame(maxWidth: .infinity)
@@ -479,6 +504,9 @@ struct BronzeNativePlayerView<Pads: View>: View {
         let onMac = BronzePlayerLayout.runsOnMac
         let musicFont: CGFloat = onMac ? 17 : (compact ? 8 : 10)
         let shape = RoundedRectangle(cornerRadius: onMac ? 13 : 8, style: .continuous)
+        // No celular Play e REC têm o mesmo tamanho dos botões OCT/TRS do transporte.
+        let onPhone = !onMac && !BronzePlayerLayout.runsOnIPad
+        let deckWidth: CGFloat = onMac ? 55 : (onPhone ? (compact ? 60 : 48) : (compact ? 34 : 44))
         if let name = model.catalogDownloadName {
             VStack(spacing: compact ? 2 : 4) {
                 HStack(spacing: 4) {
@@ -495,9 +523,14 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 .accessibilityElement(children: .combine).accessibilityIdentifier("bronze.transport.download")
         } else {
             HStack(spacing: onMac ? 8 : 4) {
+                // Clique direito (Mac) ou toque longo (iPad) abre o Learn do Play / Stop, mesmo sem música.
                 Button(model.loopPlaying ? "Stop" : "Play") { model.toggleLoopPlayback() }
                     .buttonStyle(BronzeDeckButtonStyle(palette: model.loopPlaying ? .red : .green, size: onMac ? 14 : (compact ? 9 : 11)))
-                    .frame(width: onMac ? 55 : (compact ? 34 : 44)).disabled(model.selectedLoop == nil || model.loadingLoop)
+                    .disabled(model.selectedLoop == nil || model.loadingLoop)
+                    .modifier(BronzeLearnOnHold(model: model, target: "transport", tapAction: {
+                        if model.selectedLoop != nil && !model.loadingLoop { model.toggleLoopPlayback() }
+                    }))
+                    .frame(width: deckWidth)
                 HStack(spacing: 4) {
                     if let name = model.selectedLoop?.name {
                         Text(name).font(.bronzeUI(musicFont)).lineLimit(1).frame(maxWidth: .infinity, alignment: onMac ? .leading : .center)
@@ -516,11 +549,9 @@ struct BronzeNativePlayerView<Pads: View>: View {
                     .accessibilityLabel("Abrir playlist")
                     .accessibilityAction(named: "Abrir posição da música") { showTrackPosition = true }
                 // REC na direita, depois do tempo da música.
-                if BronzeRecordingSupport.available {
-                    BronzeRecButton(model: model, size: onMac ? 14 : (compact ? 9 : 11))
-                        .frame(width: onMac ? 55 : (compact ? 34 : 44))
-                }
-            }.padding(5).padding(.trailing, onMac ? 5 : 0)
+                BronzeRecSlot(model: model, account: model.account, size: onMac ? 14 : (compact ? 9 : 11),
+                              width: deckWidth)
+            }.padding(onPhone ? 1 : 5).padding(.trailing, onMac ? 5 : 0)
                 // Rec armado: o transporte sai do roxo para o vermelho.
                 .background(model.recording ? BronzeTheme.recordingBackground : BronzeTheme.musicBackground)
                 .animation(.easeInOut(duration: 0.2), value: model.recording)
@@ -615,7 +646,11 @@ struct BronzeNativePlayerView<Pads: View>: View {
             .buttonStyle(BronzeDeckButtonStyle(palette: .modOrange, size: 17))
     }
 
+    private func keyboardTap() { showingKeyboard.toggle() }
+
     private func togglePadsPage() {
+        // Com os Pads + FX na lateral, o botão FX fecha a lateral e abre a página cheia.
+        if splitPads { splitPads = false }
         showingPads.toggle()
         model.page = showingPads ? .pads : .modules
     }
@@ -769,17 +804,20 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 }.frame(maxWidth: .infinity)
                 if !compressForPlaylist {
                     VStack(spacing: pairSpacing) {
+                        // View do Config: botão desmarcado some, mas o lugar dele continua.
                         modulePair {
-                            rangeButton(index, low: true, note: config.lowNote, compact: compact)
-                            rangeButton(index, low: false, note: config.highNote, compact: compact)
+                            rangeButton(index, low: true, note: config.lowNote, compact: compact).bronzeViewHidden(!appearance.moduleView.keyRange)
+                            rangeButton(index, low: false, note: config.highNote, compact: compact).bronzeViewHidden(!appearance.moduleView.keyRange)
                         }
                         modulePair {
-                            pitchAction(index, up: true, config: config, compact: compact)
-                            pitchAction(index, up: false, config: config, compact: compact)
+                            pitchAction(index, up: true, config: config, compact: compact).bronzeViewHidden(!appearance.moduleView.octave)
+                            pitchAction(index, up: false, config: config, compact: compact).bronzeViewHidden(!appearance.moduleView.octave)
                         }
                         modulePair {
                             moduleAction("HLD", active: config.sustain, compact: compact) { edit(index) { $0.sustain.toggle() } }
+                                .bronzeViewHidden(!appearance.moduleView.hold)
                             moduleAction("MOD", active: config.modulation, compact: compact) { edit(index) { $0.modulation.toggle() } }
+                                .bronzeViewHidden(!appearance.moduleView.modulation)
                         }
                     }.frame(maxWidth: .infinity)
                 }
@@ -871,9 +909,11 @@ struct BronzeNativePlayerView<Pads: View>: View {
                         .bronzeTapHold(tap: { model.selectPresetBank(bank) }, hold: { bankToRename = bank; bankName = model.presetBankName(bank); bankAdvanced = false; renameBank = true })
                         .accessibilityIdentifier("bronze.bank.\(bank)").accessibilityValue(model.presetBank == bank ? "Selecionado" : "")
                 }
-                Button(showingKeyboard ? "Presets" : "Keyboard") { showingKeyboard.toggle() }
-                    .buttonStyle(BronzeDeckButtonStyle(palette: .grey, selected: showingKeyboard, size: compact ? 9 : 12))
+                Button(showingKeyboard ? "Presets" : "Keyboard") { keyboardTap() }
+                    .buttonStyle(BronzeDeckButtonStyle(palette: splitPads ? .green : .grey, selected: showingKeyboard || splitPads, size: compact ? 9 : 12))
+                    .modifier(BronzeKeyboardHold(enabled: padsSidebarAvailable, tap: keyboardTap, hold: togglePadsSidebar))
                     .accessibilityIdentifier("bronze.keyboardToggle")
+                    .accessibilityAction(named: splitPads ? "Fechar Pads e Efeitos ao lado" : "Abrir Pads e Efeitos ao lado") { togglePadsSidebar() }
             }.frame(height: compact ? 26 : 35)
             if showingKeyboard {
                 performanceKeyboard
@@ -954,6 +994,17 @@ struct BronzeNativePlayerView<Pads: View>: View {
         model.pastePreset(copiedPreset, at: index) { cancelPresetCopy() }
     }
 
+}
+
+/// Keyboard: toque normal alterna Presets/Keyboard; segurar (clique direito no
+/// Mac) abre e fecha a lateral de Pads + FX só no iPad e no Mac. No iPhone continua o botão simples.
+private struct BronzeKeyboardHold: ViewModifier {
+    let enabled: Bool
+    let tap: () -> Void
+    let hold: () -> Void
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled { content.bronzeTapHold(tap: tap, hold: hold) } else { content }
+    }
 }
 
 struct BronzeDial: View {
@@ -1113,6 +1164,8 @@ struct BronzeNativeModal<Content: View>: View {
     let title: String
     var canDismiss = true
     var scrollable = true
+    /// Tela própria: fundo todo preto, sem a interface do app aparecendo por trás.
+    var solidBlack = false
     @ViewBuilder let content: () -> Content
     @Environment(\.dismiss) private var dismiss
     var body: some View {
@@ -1130,7 +1183,7 @@ struct BronzeNativeModal<Content: View>: View {
                 }.environment(\.bronzeContentSize, geometry.size)
             }
         }.padding(12)
-            .font(.bronzeUI(12)).background(BronzeScreenBackground()).preferredColorScheme(.dark)
+            .font(.bronzeUI(12)).background { if solidBlack { Color.black.ignoresSafeArea() } else { BronzeScreenBackground() } }.preferredColorScheme(.dark)
             .interactiveDismissDisabled(!canDismiss)
     }
 }
@@ -1144,19 +1197,39 @@ struct BronzeNativeFieldStyle: TextFieldStyle {
 }
 
 
+/// O REC só aparece com a biblioteca desbloqueada (some ao bloquear, volta ao desbloquear).
+private struct BronzeRecSlot: View {
+    @ObservedObject var model: BronzeNativeAppModel
+    @ObservedObject var account: BronzeNativeAccount
+    let size: CGFloat
+    let width: CGFloat
+    var body: some View {
+        if model.recordingAvailable || model.recording {
+            BronzeRecButton(model: model, size: size).frame(width: width)
+        }
+    }
+}
+
 /// REC: vermelho; armar pede confirmação, parar não. Gravando, pulsa rápido.
 private struct BronzeRecButton: View {
     @ObservedObject var model: BronzeNativeAppModel
     let size: CGFloat
     @State private var confirm = false
+    private var canTap: Bool { model.recording || (model.recordingToName == nil && model.persistenceAvailable) }
+    private func tap() {
+        guard canTap else { return }
+        if model.recording { model.stopRecording() } else { confirm = true }
+    }
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !model.recording)) { context in
             let phase = context.date.timeIntervalSinceReferenceDate * 2 * Double.pi / 0.7
-            Button("REC") { if model.recording { model.stopRecording() } else { confirm = true } }
+            Button("REC") { tap() }
                 .buttonStyle(BronzeDeckButtonStyle(palette: .red, selected: model.recording, size: size))
                 .opacity(model.recording ? 0.6 + 0.4 * cos(phase) : 1)
+                .disabled(!canTap)
         }
-        .disabled(!model.recording && (model.recordingToName != nil || !model.persistenceAvailable))
+        // Clique direito (Mac) ou toque longo (iPad) abre o Learn do REC.
+        .modifier(BronzeLearnOnHold(model: model, target: "rec", tapAction: { tap() }))
         .accessibilityIdentifier("bronze.transport.rec")
         .accessibilityValue(model.recording ? "Gravando" : "Parado")
         .alert("Armar gravação?", isPresented: $confirm) {

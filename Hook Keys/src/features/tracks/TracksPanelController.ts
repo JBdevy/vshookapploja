@@ -7,6 +7,7 @@ import {
 import {
   TrackLibraryStore,
   MY_RECORD_PLAYLIST_ID,
+  isDeviceOnlyTrackId,
   isRecordingTrackId,
   type LocalPlaylist,
   type LocalPlaylistKind,
@@ -22,14 +23,26 @@ import {
   isBundledLoopTrack,
   isFixedLoopsPlaylist,
 } from './BundledLoops';
+import {
+  CATALOG_LOOPS,
+  LOOPS_PLAYLIST_ID,
+  catalogLoopUrl,
+  isCatalogLoopTrackId,
+  isLoopsPlaylist,
+  isWaveBlob,
+  type CatalogLoop,
+} from './CatalogLoops';
 
-// Músicas da biblioteca All: sem os loops fixos e sem as gravações do Rec.
+// Músicas da biblioteca All: sem os loops fixos, sem os loops do R2 e sem as gravações do Rec.
 function isLibraryTrack(track: LocalTrack): boolean {
-  return !isBundledLoopTrack(track) && !isRecordingTrackId(track.id);
+  return !isBundledLoopTrack(track) && !isDeviceOnlyTrackId(track.id);
 }
 function isLockedPlaylist(id: string | null | undefined): boolean {
-  return isFixedLoopsPlaylist(id) || id === MY_RECORD_PLAYLIST_ID;
+  return isFixedLoopsPlaylist(id) || id === MY_RECORD_PLAYLIST_ID || isLoopsPlaylist(id);
 }
+
+const LOCK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3"/><rect x="5" y="10" width="14" height="11" rx="2"/></svg>';
+const DOWNLOAD_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v9"/><path d="M8 12l4 4 4-4"/></svg>';
 
 const BUNDLED_LOOP_CARD_CLASSES = new Map(BUNDLED_LOOP_TRACKS.map((track, index) => [
   track.id,
@@ -80,6 +93,9 @@ interface TracksPanelOptions {
   // Rec: exportar (WAV ou MP3 320) e apagar uma gravação da My Record.
   onRecordingExport?: (track: LocalTrack, format: 'wav' | 'mp3') => Promise<void>;
   onRecordingDelete?: (track: LocalTrack) => Promise<void>;
+  // Playlist Loops: os loops do R2 só baixam e tocam com a biblioteca desbloqueada.
+  isLibraryUnlocked?: () => boolean;
+  downloadCatalogLoop?: (url: string) => Promise<Blob>;
 }
 
 const PLAYLIST_NAME_LIMIT = 40;
@@ -184,6 +200,9 @@ export class TracksPanelController {
   private suppressNextPlaylistClick = false;
   private suppressNextTrackClick = false;
   private managedRecordingId: string | null = null;
+  private managedLoopId: string | null = null;
+  /** Loops do R2 sendo baixados (chave no R2). */
+  private readonly loopDownloads = new Set<string>();
   private managedBlockId: string | null = null;
   private managedBlockNameDraft = '';
   private loopClickEnabled: boolean;
@@ -272,12 +291,23 @@ export class TracksPanelController {
       return;
     }
 
+    const catalogLoopButton = target.closest<HTMLButtonElement>('button[data-catalog-loop-key]');
+    if (catalogLoopButton) {
+      const loop = CATALOG_LOOPS.find(({ key }) => key === catalogLoopButton.dataset.catalogLoopKey);
+      if (loop) void this.downloadCatalogLoop(loop);
+      return;
+    }
+
     const trackButton = target.closest<HTMLButtonElement>('button[data-track-id]');
     if (trackButton) {
       if (this.suppressNextTrackClick) { this.suppressNextTrackClick = false; return; }
       if (this.editMode && this.root.matches('.tracks-split-panel')) return;
       const track = this.tracks.find(({ id }) => id === trackButton.dataset.trackId);
       if (!track) return;
+      if (isCatalogLoopTrackId(track.id) && !this.libraryUnlocked()) {
+        this.setMessage('Desbloqueie a biblioteca para tocar os loops.');
+        return;
+      }
       this.options.onTrackSelected?.(this.asPlaybackTrack(track));
       return;
     }
@@ -303,7 +333,11 @@ export class TracksPanelController {
 
     const action = target.closest<HTMLButtonElement>('button[data-tracks-action]')?.dataset.tracksAction;
     if (!action) return;
-    if (action === 'recording-cancel') {
+    if (action === 'loop-delete-cancel') {
+      this.closeEditor();
+    } else if (action === 'loop-delete-confirm') {
+      void this.deleteManagedLoop();
+    } else if (action === 'recording-cancel') {
       this.closeEditor();
     } else if (action === 'recording-export') {
       this.renderRecordingExport();
@@ -314,7 +348,7 @@ export class TracksPanelController {
     } else if (action === 'recording-delete-confirm') {
       void this.runRecordingAction('delete');
     } else if (action === 'add-music') {
-      if (this.activePlaylistId === MY_RECORD_PLAYLIST_ID) return;
+      if (this.activePlaylistId === MY_RECORD_PLAYLIST_ID || isLoopsPlaylist(this.activePlaylistId)) return;
       const trigger = target.closest<HTMLElement>('[data-tracks-action="add-music"]');
       if (trigger && this.options.onAddMusicRequested?.(trigger)) return;
       this.root.querySelector<HTMLInputElement>('[data-tracks-file]')?.click();
@@ -342,12 +376,12 @@ export class TracksPanelController {
       this.options.onLoopClickChanged?.(this.loopClickEnabled);
       this.renderSplitControlState();
     } else if (action === 'toggle-loop') {
-      if (this.activePlaylistIsLoop()) return;
+      if (this.activePlaylistIsLoop() || isLoopsPlaylist(this.activePlaylistId)) return;
       this.loopEnabled = !this.loopEnabled;
       this.renderSplitControlState();
       this.options.onLoopEnabledChanged?.(this.loopEnabled);
     } else if (action === 'toggle-auto') {
-      if (this.activePlaylistIsLoop()) return;
+      if (this.activePlaylistIsLoop() || isLoopsPlaylist(this.activePlaylistId)) return;
       this.autoEnabled = !this.autoEnabled;
       this.renderSplitControlState();
       this.options.onAutoEnabledChanged?.(this.autoEnabled);
@@ -442,12 +476,22 @@ export class TracksPanelController {
     const recording = this.activePlaylistId === MY_RECORD_PLAYLIST_ID && target instanceof Element
       ? target.closest<HTMLButtonElement>('button[data-track-id]')
       : null;
-    const holdTarget = editableButton ?? block ?? recording;
+    // Loops: segurar um loop baixado oferece apagar (ele volta para a lista de download).
+    const downloadedLoop = isLoopsPlaylist(this.activePlaylistId) && target instanceof Element
+      ? target.closest<HTMLButtonElement>('button[data-track-id]')
+      : null;
+    const holdTarget = editableButton ?? block ?? recording ?? downloadedLoop;
     if (!holdTarget) return;
     if (isDesktopRuntime()) return;
     this.clearHoldGesture();
     const timer = window.setTimeout(() => {
       this.holdGesture = null;
+      if (downloadedLoop && !editableButton && !block) {
+        this.suppressNextTrackClick = true;
+        const id = downloadedLoop.dataset.trackId;
+        if (id) this.openLoopDelete(id);
+        return;
+      }
       if (recording && !editableButton && !block) {
         this.suppressNextTrackClick = true;
         const id = recording.dataset.trackId;
@@ -485,6 +529,15 @@ export class TracksPanelController {
       if (isLockedPlaylist(id)) return;
       this.clearHoldGesture();
       this.openPlaylistManager(id);
+      return;
+    }
+    const downloadedLoop = isLoopsPlaylist(this.activePlaylistId)
+      ? target.closest<HTMLButtonElement>('button[data-track-id]') : null;
+    if (downloadedLoop?.dataset.trackId) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.clearHoldGesture();
+      this.openLoopDelete(downloadedLoop.dataset.trackId);
       return;
     }
     const recording = this.activePlaylistId === MY_RECORD_PLAYLIST_ID
@@ -661,6 +714,8 @@ export class TracksPanelController {
 
   private async refresh(): Promise<void> {
     try {
+      // A playlist Loops existe sempre (como no app da loja), mesmo antes de baixar algum loop.
+      try { await this.library.ensureLoops(); } catch { /* sem a Loops a lista continua funcionando */ }
       const [localTracks, userPlaylists] = await Promise.all([
         this.library.list(),
         this.library.listPlaylists(),
@@ -685,6 +740,7 @@ export class TracksPanelController {
       });
       this.blocksByScope.set(FIXED_LOOPS_PLAYLIST.id, []);
       this.layoutsByScope.set(FIXED_LOOPS_PLAYLIST.id, []);
+      this.blocksByScope.set(LOOPS_PLAYLIST_ID, []);
       if (!this.root.isConnected) return;
       this.renderPlaylists();
       this.renderSplitControlState();
@@ -736,7 +792,9 @@ export class TracksPanelController {
       .filter((item): item is Extract<TrackListItem, { kind: 'track' }> => item.kind === 'track')
       .map(({ track }) => this.asPlaybackTrack(track));
     this.options.onVisibleTracksChanged?.(orderedTracks);
-    if (visibleItems.length === 0) {
+    const loops = isLoopsPlaylist(active?.id);
+    grid.classList.toggle('is-loops-locked', loops && !this.libraryUnlocked());
+    if (visibleItems.length === 0 && !loops) {
       grid.innerHTML = `<p class="tracks-library-grid__empty">${active?.id === MY_RECORD_PLAYLIST_ID
         ? 'Nenhuma gravação ainda. Use o botão REC ao lado do tempo da música.'
         : active ? 'Esta playlist ainda não possui músicas.' : 'Nenhuma música adicionada.'}</p>`;
@@ -774,7 +832,10 @@ export class TracksPanelController {
     for (const id of this.listItemCache.keys()) {
       if (!liveIds.has(id) && !this.tracks.some((track) => track.id === id)) this.listItemCache.delete(id);
     }
-    grid.replaceChildren(...elements);
+    // Loops do R2 ainda não baixados vêm depois dos baixados: tocar baixa (cadeado se a biblioteca está bloqueada).
+    const pending = loops ? this.pendingCatalogLoopElements(visibleTracks) : [];
+    fresh.push(...pending);
+    grid.replaceChildren(...elements, ...pending);
     // Mede só as linhas novas; se a largura da lista mudou, mede todas uma vez.
     const width = grid.clientWidth;
     if (width !== this.marqueeWidth) {
@@ -847,7 +908,7 @@ export class TracksPanelController {
   }
 
   private async addBlock(): Promise<void> {
-    if (isFixedLoopsPlaylist(this.activePlaylistId)) return;
+    if (isFixedLoopsPlaylist(this.activePlaylistId) || isLoopsPlaylist(this.activePlaylistId)) return;
     const scopeId = this.activeScopeId();
     const button = this.root.querySelector<HTMLButtonElement>('[data-tracks-action="add-bl"]');
     if (button) button.disabled = true;
@@ -881,8 +942,9 @@ export class TracksPanelController {
   }
 
   private renderSplitControlState(): void {
+    const loops = isLoopsPlaylist(this.activePlaylistId);
     const states: Record<string, boolean> = {
-      'toggle-loop': this.loopEnabled,
+      'toggle-loop': this.loopEnabled || loops,
       'toggle-auto': this.autoEnabled,
       'toggle-edit': this.editMode,
     };
@@ -900,7 +962,9 @@ export class TracksPanelController {
     if (toolbar) {
       for (const button of toolbar.querySelectorAll<HTMLButtonElement>('button')) {
         const click = button.dataset.tracksAction === 'toggle-loop-click';
-        button.hidden = click ? !loopPlaylist : loopPlaylist;
+        // Loops: sem Auto e sem Add-BL (só o repeat travado e o Edit para mover os baixados).
+        const hiddenInLoops = loops && ['toggle-auto', 'add-bl'].includes(button.dataset.tracksAction ?? '');
+        button.hidden = click ? !loopPlaylist : loopPlaylist || hiddenInLoops;
         if (click) {
           button.textContent = this.loopClickEnabled ? 'Click ON' : 'Click OFF';
           button.classList.toggle('is-selected', this.loopClickEnabled);
@@ -910,8 +974,10 @@ export class TracksPanelController {
     }
     const loopButton = this.root.querySelector<HTMLButtonElement>('[data-tracks-action="toggle-loop"]');
     if (loopButton) {
-      loopButton.disabled = loopPlaylist;
-      loopButton.setAttribute('aria-disabled', String(loopPlaylist));
+      loopButton.disabled = loopPlaylist || loops;
+      loopButton.setAttribute('aria-disabled', String(loopPlaylist || loops));
+      loopButton.classList.toggle('is-repeat-locked', loops);
+      loopButton.setAttribute('aria-label', loops ? 'Repetir música: sempre ligado' : 'Repetir música');
     }
     const autoButton = this.root.querySelector<HTMLButtonElement>('[data-tracks-action="toggle-auto"]');
     if (autoButton) {
@@ -1047,6 +1113,7 @@ export class TracksPanelController {
   }
 
   private asPlaybackTrack(track: LocalTrack): LocalTrack {
+    if (isLoopsPlaylist(this.activePlaylistId)) return { ...track, repeatLocked: true };
     const playlist = this.activePlaylistId
       ? this.playlists.find(({ id }) => id === this.activePlaylistId)
       : null;
@@ -1163,6 +1230,91 @@ export class TracksPanelController {
     if (this.activePlaylistId === playlistId) return;
     this.activePlaylistId = playlistId;
     this.options.onActivePlaylistChanged?.(playlistId);
+  }
+
+  private libraryUnlocked(): boolean {
+    return this.options.isLibraryUnlocked?.() ?? false;
+  }
+
+  /** A biblioteca foi desbloqueada ou bloqueada: cadeados da playlist Loops. */
+  refreshLockState(): void {
+    this.renderLibrary();
+  }
+
+  private pendingCatalogLoopElements(downloaded: readonly LocalTrack[]): HTMLElement[] {
+    const have = new Set(downloaded.map(({ id }) => id));
+    const locked = !this.libraryUnlocked();
+    return CATALOG_LOOPS.filter((loop) => !have.has(loop.trackId)).map((loop) => {
+      const downloading = this.loopDownloads.has(loop.key);
+      const template = document.createElement('template');
+      template.innerHTML = `
+        <button class="track-card track-card--catalog-loop${locked ? ' is-locked' : ''}${downloading ? ' is-downloading' : ''}" type="button"
+          data-catalog-loop-key="${escapeMarkup(loop.key)}" title="${escapeMarkup(loop.name)}"${downloading ? ' disabled' : ''}
+          aria-label="${escapeMarkup(locked ? `${loop.name}, bloqueado` : downloading ? `${loop.name}, baixando` : `Baixar ${loop.name}`)}">
+          <span class="catalog-loop-icon" aria-hidden="true">${downloading ? '<i class="catalog-loop-spinner"></i>' : locked ? LOCK_ICON : DOWNLOAD_ICON}</span>
+          <strong><span class="track-name">${escapeMarkup(loop.name)}</span></strong>
+        </button>`.trim();
+      return template.content.firstElementChild as HTMLElement;
+    });
+  }
+
+  private async downloadCatalogLoop(loop: CatalogLoop): Promise<void> {
+    if (!this.libraryUnlocked()) {
+      this.setMessage('Desbloqueie a biblioteca para baixar os loops.');
+      return;
+    }
+    const download = this.options.downloadCatalogLoop;
+    if (!download || this.loopDownloads.has(loop.key) || this.tracks.some(({ id }) => id === loop.trackId)) return;
+    this.loopDownloads.add(loop.key);
+    this.renderLibrary();
+    try {
+      const file = await download(catalogLoopUrl(loop));
+      if (!(await isWaveBlob(file))) throw new Error('loop_not_wave');
+      await this.library.addCatalogLoop(loop, file);
+      this.loopDownloads.delete(loop.key);
+      await this.refresh();
+    } catch {
+      this.loopDownloads.delete(loop.key);
+      this.renderLibrary();
+      this.setMessage(`Não foi possível baixar "${loop.name}". Confira a internet e tente de novo.`);
+    }
+  }
+
+  private openLoopDelete(trackId: string): void {
+    const track = this.tracks.find(({ id }) => id === trackId);
+    if (!track || !isCatalogLoopTrackId(track.id)) return;
+    this.closeEditor();
+    this.managedLoopId = track.id;
+    const editor = this.getEditor();
+    editor.hidden = false;
+    editor.innerHTML = `
+      <div class="tracks-playlist-manager">
+        <span>Apagar loop baixado?</span>
+        <h3>${escapeMarkup(track.name)}</h3>
+        <p>"${escapeMarkup(track.name)}" sai deste aparelho e pode ser baixado de novo.</p>
+        <p data-playlist-message role="alert"></p>
+        <div class="tracks-playlist-editor__actions">
+          <button type="button" data-tracks-action="loop-delete-cancel">Cancelar</button>
+          <button class="is-danger" type="button" data-tracks-action="loop-delete-confirm">Apagar</button>
+        </div>
+      </div>
+    `;
+  }
+
+  private async deleteManagedLoop(): Promise<void> {
+    const track = this.tracks.find(({ id }) => id === this.managedLoopId);
+    if (!track) return;
+    const buttons = [...this.getEditor().querySelectorAll<HTMLButtonElement>('button')];
+    buttons.forEach((button) => { button.disabled = true; });
+    try {
+      await this.options.onTracksDeleting?.([track]);
+      await this.library.deleteCatalogLoop(track.id);
+      this.closeEditor();
+      await this.refresh();
+    } catch {
+      this.setEditorMessage('Não foi possível apagar o loop.');
+      buttons.forEach((button) => { button.disabled = false; });
+    }
   }
 
   private openRecordingManager(trackId: string): void {
@@ -1440,6 +1592,7 @@ export class TracksPanelController {
     editor.hidden = true;
     editor.innerHTML = '';
     this.managedRecordingId = null;
+    this.managedLoopId = null;
     this.draft = null;
     this.managedBlockId = null;
     this.managedBlockNameDraft = '';

@@ -246,7 +246,7 @@
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Grand%20Pianos/Felt%20Grand%20Bz.sf2",
           "moduleSettings": {
             "modules1To6": {
-              "filterVelocityEnabled": false,
+              "filterVelocityEnabled": true,
               "velocityCeiling": 89,
               "reverbSpace": "shimmer",
               "reverb": {
@@ -323,7 +323,7 @@
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Upright/Felt%20Upright%20Premium.sf2",
           "moduleSettings": {
             "modules1To6": {
-              "filterVelocityEnabled": false
+              "filterVelocityEnabled": true
             }
           }
         },
@@ -614,28 +614,6 @@
           }
         },
         {
-          "id": "sound-225a5cf40fc7d9904bb7ab19",
-          "name": "Felt",
-          "order": 31,
-          "section": "Especiales",
-          "color": "#d4af37",
-          "assetVersion": 1,
-          "byteSize": 13240366,
-          "sha256": "00cc6f45b82306355ecf16702a4ddb15f2e185fe9713d38d7b4cecaca60fec06",
-          "publishedAt": "2026-12-19T04:52:26.000Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Especiales/Felt.sf2",
-          "folder": {
-            "id": "especiales",
-            "name": "Especiales",
-            "color": "#d4af37"
-          },
-          "moduleSettings": {
-            "modules1To6": {
-              "filterVelocityEnabled": false
-            }
-          }
-        },
-        {
           "id": "sound-07a910391cee432af0d53c95",
           "name": "Felt Grand Bz",
           "order": 32,
@@ -648,7 +626,7 @@
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Especiales/Felt%20Grand%20Bz.sf2",
           "moduleSettings": {
             "modules1To6": {
-              "filterVelocityEnabled": false,
+              "filterVelocityEnabled": true,
               "velocityCeiling": 89,
               "reverbSpace": "shimmer",
               "reverb": {

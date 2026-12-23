@@ -130,7 +130,7 @@ private:
 };
 
 // Release Noise: o barulho do abafador quando a tecla sobe
-// (assets/pedal/release-noise.wav), só com o pedal de sustain solto. Cada note off
+// (assets/pedal/release-noise.wav), com o pedal de sustain solto ou pisado. Cada note off
 // toca uma cópia. O volume segue o amplificador do timbre (o velocity da nota pela
 // curva e % do Amp, calculado por quem chama) e o volume do módulo (dB, padrão -22).
 // Teclas soltas no mesmo instante somam em potência numa cópia só: cópias idênticas

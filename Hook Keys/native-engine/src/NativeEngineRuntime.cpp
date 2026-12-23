@@ -7,6 +7,8 @@
 #include <bitset>
 #include <condition_variable>
 #include <deque>
+#include <filesystem>
+#include <system_error>
 #include <thread>
 #include "ProgressiveSamples.hpp"
 
@@ -31,6 +33,8 @@ constexpr float kMasterLimiterReleaseSeconds = 0.08f;
 // vozes dos módulos de timbre aumenta o custo e a memória de trabalho sem
 // benefício, especialmente no Android/iOS.
 constexpr int kPadMaximumVoices = 128;
+// Tempo para o pad anterior desaparecer ao trocar ou parar o pad contínuo.
+constexpr float kPadReleaseMs = 12000.0f;
 
 void prepareRealtimeFloatingPoint() noexcept {
 #if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
@@ -122,12 +126,11 @@ bool NativeEngineRuntime::loadPadBank(std::size_t bankIndex, const char* utf8Pat
   std::scoped_lock lock(soundFontMutex_);
   if (bankIndex >= padModules_.size() || utf8Path == nullptr || *utf8Path == '\0') return false;
   if (!padModules_[bankIndex]->loadStreamedPadBank(utf8Path)) return false;
-  // Preserva o desenho original do SF2, mas garante que desligar/trocar um
-  // pad contínuo não corte seco. O novo pad já entra enquanto o anterior
-  // termina esta cauda curta.
-  // Pads contínuos: ao parar ou trocar, a voz anterior desaparece em 5 s
-  // enquanto o próximo Pad já entra, produzindo uma transição suave.
-  padModules_[bankIndex]->setReleaseOverride(5000.0f);
+  // Pads contínuos: ao parar ou trocar, a voz anterior some devagar enquanto o
+  // próximo já entra. A queda do release é exponencial (cai rápido no começo),
+  // então 5 s deixava um buraco entre um pad e o outro; com 12 s ela perde só
+  // ~7 dB no 1º segundo e ~23 dB aos 3 s, tempo de sobra para o novo pad crescer.
+  padModules_[bankIndex]->setReleaseOverride(kPadReleaseMs);
   return true;
 }
 
@@ -260,11 +263,31 @@ std::unique_ptr<NativeEngineRuntime::PresetLayer> NativeEngineRuntime::createPre
     layer->modules[index] = std::make_unique<TinySoundFontModule>(
         sampleRate_, maximumBlockFrames_, kHookKeysMaximumVoices);
   }
+  // Felt: 128 vozes dão 64 notas (cada nota usa as duas amostras L/R) dentro dos 2 s da gravação.
+  HookKeysEngine::SynthModules feltPointers{};
+  for (std::size_t index = 0; index < layer->felts.size(); ++index) {
+    if (!isSampleModule(index) || !playerHasModule(index)) continue;
+    layer->felts[index] = std::make_unique<TinySoundFontModule>(sampleRate_, maximumBlockFrames_, 128);
+    if (feltSource_ && feltSource_->hasShareableSoundFont()) (void)layer->felts[index]->copySoundFontFrom(*feltSource_);
+    feltPointers[index] = layer->felts[index].get();
+  }
+  // Release Noise: cada nota solta usa duas amostras (L/R) de ~3 s; 128 vozes dão folga para acordes rápidos.
+  HookKeysEngine::SynthModules releaseNoisePointers{};
+  for (std::size_t index = 0; index < layer->releaseNoises.size(); ++index) {
+    if (index >= 4 || !playerHasModule(index)) continue;
+    layer->releaseNoises[index] = std::make_unique<TinySoundFontModule>(sampleRate_, maximumBlockFrames_, 128);
+    if (releaseNoiseSource_ && releaseNoiseSource_->hasShareableSoundFont()) {
+      (void)layer->releaseNoises[index]->copySoundFontFrom(*releaseNoiseSource_);
+    }
+    releaseNoisePointers[index] = layer->releaseNoises[index].get();
+  }
   layer->synth = std::make_unique<CatSynthModule>(sampleRate_);
   EngineSettings settings;
   settings.sampleRate = sampleRate_;
   settings.maximumBlockFrames = maximumBlockFrames_;
   layer->engine = std::make_unique<HookKeysEngine>(modulePointers(layer->modules, layer->synth.get()), settings);
+  layer->engine->setFeltSynths(feltPointers);
+  layer->engine->setReleaseNoiseSynths(releaseNoisePointers);
   // O Synth não depende de SF2 e portanto já consegue produzir áudio assim
   // que o runtime nasce. Mantenha-o mudo até a interface enviar o estado do
   // módulo 8, como já acontece naturalmente com os módulos sem timbre.
@@ -554,11 +577,16 @@ bool NativeEngineRuntime::setModuleConfig(std::size_t moduleIndex, ModuleConfig 
   config.pedalNoiseDb = controlLayer_->configs[moduleIndex].pedalNoiseDb;
   config.releaseNoise = controlLayer_->configs[moduleIndex].releaseNoise;
   config.releaseNoiseDb = controlLayer_->configs[moduleIndex].releaseNoiseDb;
+  config.felt = controlLayer_->configs[moduleIndex].felt;
+  config.feltDb = controlLayer_->configs[moduleIndex].feltDb;
+  config.sameKeyMode = controlLayer_->configs[moduleIndex].sameKeyMode;
+  config.rePedaling = controlLayer_->configs[moduleIndex].rePedaling;
   // O Amp (% e curva do amplificador) também chega pela performance ou por setModuleAmp.
   config.velocityAmpDepth = controlLayer_->configs[moduleIndex].velocityAmpDepth;
   config.ampVelocityCurve = controlLayer_->configs[moduleIndex].ampVelocityCurve;
   config.ampVelocityInputs = controlLayer_->configs[moduleIndex].ampVelocityInputs;
   config.velocityIgnoreAbove = controlLayer_->configs[moduleIndex].velocityIgnoreAbove;
+  config.velocityIgnoreBelow = controlLayer_->configs[moduleIndex].velocityIgnoreBelow;
   config.velocityCeiling = controlLayer_->configs[moduleIndex].velocityCeiling;
   // Tuner e Trs chegam por setModulePitch.
   config.tuningSemitones = controlLayer_->configs[moduleIndex].tuningSemitones;
@@ -566,6 +594,7 @@ bool NativeEngineRuntime::setModuleConfig(std::size_t moduleIndex, ModuleConfig 
   if (moduleIndex == 6) {
     config.noVelocitySensitivity = true;
     config.velocityIgnoreAbove = 127;
+    config.velocityIgnoreBelow = 0;
     config.velocityCeiling = 127;
   }
   config.normalize();
@@ -635,12 +664,15 @@ bool NativeEngineRuntime::setModulePerformance(std::size_t moduleIndex, ModuleCo
   config.transposeSemitones = previous.transposeSemitones;
   if (moduleIndex == 6) {
     config.noVelocitySensitivity = true;
-    config.velocityIgnoreAbove = 127; config.velocityCeiling = 127;
+    config.velocityIgnoreAbove = 127; config.velocityIgnoreBelow = 0; config.velocityCeiling = 127;
     config.mono = false; config.legato = false;
     config.pedalNoise = false;
   }
   // Release Noise só existe nos quatro primeiros módulos.
   if (moduleIndex >= 4) config.releaseNoise = false;
+  // Felt: só nos módulos de timbre (SF2).
+  if (!isSampleModule(moduleIndex)) config.felt = false;
+  config.feltDb = std::isfinite(config.feltDb) ? std::clamp(config.feltDb, -40.0f, 12.0f) : -10.0f;
   config.normalize();
   if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, config)) return false;
   controlLayer_->configs[moduleIndex] = config;
@@ -718,9 +750,50 @@ bool NativeEngineRuntime::setModuleAmp(std::size_t moduleIndex, float velocityAm
   return true;
 }
 
+bool NativeEngineRuntime::loadFeltSoundFont(const char* utf8Path) noexcept {
+  if (utf8Path == nullptr || *utf8Path == '\0') return false;
+  try {
+    {
+      std::scoped_lock lock(soundFontMutex_);
+      auto source = std::make_unique<TinySoundFontModule>(sampleRate_, maximumBlockFrames_, 128);
+      if (!source->loadFromFile(utf8Path)) return false;
+      feltSource_ = std::move(source);
+      // As camadas já criadas (a atual e as que ainda tocam) ganham o mesmo banco.
+      for (auto& layer : layers_) {
+        for (auto& felt : layer->felts) {
+          if (felt) (void)felt->copySoundFontFrom(*feltSource_);
+        }
+      }
+    }
+    // O Release Noise mora na mesma pasta (fora do lock acima); sem ele o motor usa o barulho gravado interno.
+    namespace fs = std::filesystem;
+    const auto sibling = fs::u8path(utf8Path).parent_path() / "ReleaseNoise.sf2";
+    std::error_code error;
+    if (fs::is_regular_file(sibling, error)) (void)loadReleaseNoiseSoundFont(sibling.u8string().c_str());
+    return true;
+  } catch (...) { return false; }
+}
+
+bool NativeEngineRuntime::loadReleaseNoiseSoundFont(const char* utf8Path) noexcept {
+  if (utf8Path == nullptr || *utf8Path == '\0') return false;
+  try {
+    std::scoped_lock lock(soundFontMutex_);
+    auto source = std::make_unique<TinySoundFontModule>(sampleRate_, maximumBlockFrames_, 128);
+    if (!source->loadFromFile(utf8Path)) return false;
+    releaseNoiseSource_ = std::move(source);
+    for (auto& layer : layers_) {
+      for (auto& noise : layer->releaseNoises) {
+        if (noise) (void)noise->copySoundFontFrom(*releaseNoiseSource_);
+      }
+    }
+    return true;
+  } catch (...) { return false; }
+}
+
 bool NativeEngineRuntime::setModuleNoise(std::size_t moduleIndex, bool pedalNoise, float pedalNoiseDb,
-    bool releaseNoise, float releaseNoiseDb) noexcept {
-  if (moduleIndex >= kModuleCount || !std::isfinite(pedalNoiseDb) || !std::isfinite(releaseNoiseDb)) return false;
+    bool releaseNoise, float releaseNoiseDb, bool felt, float feltDb, std::uint8_t sameKeyMode, bool rePedaling) noexcept {
+  if (moduleIndex >= kModuleCount || !std::isfinite(pedalNoiseDb) || !std::isfinite(releaseNoiseDb) ||
+      !std::isfinite(feltDb)) return false;
   std::scoped_lock lock(configMutex_);
   auto next = controlLayer_->configs[moduleIndex];
   // Organ e Synth não têm pedal; o Release Noise é só dos quatro primeiros módulos.
@@ -728,6 +801,10 @@ bool NativeEngineRuntime::setModuleNoise(std::size_t moduleIndex, bool pedalNois
   next.pedalNoiseDb = std::clamp(pedalNoiseDb, -40.0f, 12.0f);
   next.releaseNoise = releaseNoise && moduleIndex < 4;
   next.releaseNoiseDb = std::clamp(releaseNoiseDb, -40.0f, 12.0f);
+  next.felt = felt && isSampleModule(moduleIndex);
+  next.feltDb = std::clamp(feltDb, -40.0f, 12.0f);
+  next.sameKeyMode = std::min<std::uint8_t>(sameKeyMode, 2);
+  next.rePedaling = rePedaling;
   next.normalize();
   if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, next)) return false;
   controlLayer_->configs[moduleIndex] = next;
@@ -967,12 +1044,13 @@ bool NativeEngineRuntime::setGlideBehavior(std::size_t moduleIndex, GlideBehavio
 bool NativeEngineRuntime::setVelocityLimits(
     std::size_t moduleIndex, std::uint8_t ignoreAbove, std::uint8_t ceiling,
     std::uint8_t oscillator1Limit, std::uint8_t oscillator2Limit,
-    std::uint8_t oscillator3Limit) noexcept {
+    std::uint8_t oscillator3Limit, std::uint8_t ignoreBelow) noexcept {
   if (moduleIndex >= kModuleCount) return false;
   std::scoped_lock lock(configMutex_);
   (void)oscillator1Limit; (void)oscillator2Limit; (void)oscillator3Limit;
   auto& config = controlLayer_->configs[moduleIndex];
   config.velocityIgnoreAbove = moduleIndex == 6 ? 127 : ignoreAbove;
+  config.velocityIgnoreBelow = moduleIndex == 6 ? 0 : ignoreBelow;
   config.velocityCeiling = moduleIndex == 6 ? 127 : ceiling;
   config.normalize();
   return controlLayer_->engine->setPreparedModuleConfig(moduleIndex, config);

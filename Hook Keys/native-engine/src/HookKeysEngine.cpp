@@ -152,6 +152,8 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpe
   for (auto* synth : modules_) {
     if (synth != nullptr) synth->beginBlock();
   }
+  for (auto* felt : feltSynths_) if (felt != nullptr) felt->beginBlock();
+  for (auto* noise : releaseNoiseSynths_) if (noise != nullptr) noise->beginBlock();
 
   EngineCommand command;
   while (commands_.tryPop(command)) applyCommand(command);
@@ -176,7 +178,7 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpe
       }
       if (synth->canSkipRenderingWhenIdle() && !synth->hasActiveVoices() &&
           !effects_[index].requiresSilentProcessing() && !pedalNoise_[index].active() &&
-          !releaseNoise_[index].active()) {
+          !releaseNoise_[index].active() && !releaseNoiseSamplerActive(index) && !feltActive(index)) {
         // O relógio do fader pertence ao áudio, não às vozes. Se a rampa
         // congelar durante o silêncio, a primeira nota seguinte começa no
         // ganho antigo e faz um vai-e-volta antes de alcançar o valor salvo.
@@ -197,6 +199,8 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpe
       // Amp/drive, Compressor, Chorus, Reverb...): nenhum efeito mexe neles.
       pedalNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
       releaseNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
+      renderReleaseNoiseSampler(index, scratchLeft_.data(), scratchRight_.data(), blockFrames);
+      renderFelt(index, scratchLeft_.data(), scratchRight_.data(), blockFrames);
       float leftPeak = 0.0f;
       float rightPeak = 0.0f;
       for (std::size_t frame = 0; frame < blockFrames; ++frame) {
@@ -214,6 +218,7 @@ void HookKeysEngine::render(float* left, float* right, std::size_t frames, EqSpe
       publishModulePeak(index, leftPeak, rightPeak);
     }
     advanceArpeggiators(blockFrames);
+    moduleGainRendered_.fill(true);
     rendered += blockFrames;
   }
 }
@@ -227,6 +232,8 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
   if (organOutput) std::fill_n(organOutput, frames * channels, 0.0f);
   if (organLastFrame) std::fill_n(organLastFrame, channels, 0.0f);
   for (auto* synth : modules_) if (synth != nullptr) synth->beginBlock();
+  for (auto* felt : feltSynths_) if (felt != nullptr) felt->beginBlock();
+  for (auto* noise : releaseNoiseSynths_) if (noise != nullptr) noise->beginBlock();
   EngineCommand command;
   while (commands_.tryPop(command)) applyCommand(command);
   pedalNoiseMuted_ = false;
@@ -252,7 +259,7 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
       const bool auxiliaryIdle = auxiliary == nullptr || !auxiliary->hasActiveVoices();
       if (synthIdle && auxiliaryIdle &&
           !effects_[index].requiresSilentProcessing() && !pedalNoise_[index].active() &&
-          !releaseNoise_[index].active()) {
+          !releaseNoise_[index].active() && !releaseNoiseSamplerActive(index) && !feltActive(index)) {
         if (moduleTap) moduleTap->append(nullptr, nullptr, blockFrames);
         advanceSilentModuleGain(index, blockFrames);
         moduleLimiterGains_[index] = 1.0f;
@@ -276,6 +283,8 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
       // Amp/drive, Compressor, Chorus, Reverb...): nenhum efeito mexe neles.
       pedalNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
       releaseNoise_[index].renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames);
+      renderReleaseNoiseSampler(index, scratchLeft_.data(), scratchRight_.data(), blockFrames);
+      renderFelt(index, scratchLeft_.data(), scratchRight_.data(), blockFrames);
       const auto first = static_cast<std::size_t>(config.outputChannelStart);
       const bool stereo = config.outputChannelCount == 2 && first + 1 < channels;
       auto* moduleOutput = index == 6 && organOutput ? organOutput : output;
@@ -312,6 +321,7 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
       publishModulePeak(index, leftPeak, rightPeak);
     }
     advanceArpeggiators(blockFrames);
+    moduleGainRendered_.fill(true);
     rendered += blockFrames;
   }
 }
@@ -447,7 +457,32 @@ void HookKeysEngine::applyModuleLimiter(
   right *= limiterGain;
 }
 
+// O sampler tira 12 dB de folga: o Felt toca como foi gravado a 0 dB (como o Pedal Noise).
+constexpr float kFeltSamplerCompensation = 3.98107171f;
+
+void HookKeysEngine::renderFelt(std::size_t index, float* left, float* right, std::size_t frames) noexcept {
+  auto* felt = feltSynths_[index];
+  if (felt == nullptr || !felt->hasActiveVoices()) return;
+  const float db = std::clamp(configs_[index].feltDb, -40.0f, 12.0f);
+  felt->renderAdd(left, right, frames, std::pow(10.0f, db / 20.0f) * kFeltSamplerCompensation);
+}
+
+void HookKeysEngine::renderReleaseNoiseSampler(std::size_t index, float* left, float* right, std::size_t frames) noexcept {
+  auto* noise = releaseNoiseSynths_[index];
+  if (noise == nullptr || !noise->hasActiveVoices()) return;
+  const float db = std::clamp(configs_[index].releaseNoiseDb, -40.0f, 12.0f);
+  noise->renderAdd(left, right, frames, std::pow(10.0f, db / 20.0f) * kFeltSamplerCompensation);
+}
+
 void HookKeysEngine::setModuleGainTarget(std::size_t index, float target) noexcept {
+  // Camada nova: nasce em 0 dB e o fader chega antes do primeiro bloco. Sem ter
+  // soado ainda, vai direto ao valor (a rampa de 30 ms começava em 0 dB).
+  if (!moduleGainRendered_[index]) {
+    currentModuleGains_[index] = target;
+    moduleGainSteps_[index] = 0.0f;
+    moduleGainRampFrames_[index] = 0;
+    return;
+  }
   if (std::abs(target - currentModuleGains_[index]) < 0.000001f) {
     currentModuleGains_[index] = target;
     moduleGainSteps_[index] = 0.0f;
@@ -490,14 +525,23 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
           // Uma voz iniciada numa oitava não pode sobreviver à troca e perder
           // seu Note Off. Limpa somente este módulo; as demais continuam.
           // Também zera CC64, pois o SF2 pode guardar uma cauda no pedal.
-          if (sustainDown_[index]) modules_[index]->controlChange(kSustainController, 0);
+          if (sustainDown_[index]) {
+            modules_[index]->controlChange(kSustainController, 0);
+            if (feltSynths_[index] != nullptr) feltSynths_[index]->controlChange(kSustainController, 0);
+          }
           sustainDown_[index] = false;
-          if (moduleHasActiveNotes(index)) modules_[index]->allNotesOff();
+          if (moduleHasActiveNotes(index)) {
+            modules_[index]->allNotesOff();
+            if (feltSynths_[index] != nullptr) feltSynths_[index]->allNotesOff();
+          }
           clearActiveNoteState(index);
         } else if (configs_[index].sustainInputEnabled &&
                    !command.moduleConfig.sustainInputEnabled && modules_[index] != nullptr) {
           arpeggiators_[index].releasePedals();
-          if (sustainDown_[index]) modules_[index]->controlChange(kSustainController, 0);
+          if (sustainDown_[index]) {
+            modules_[index]->controlChange(kSustainController, 0);
+            if (feltSynths_[index] != nullptr) feltSynths_[index]->controlChange(kSustainController, 0);
+          }
           sustainDown_[index] = false;
           releaseSustainedNotes(index);
         }
@@ -522,7 +566,12 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
         }
         // Desligar a opção (ou o módulo) cala também o ruído que ainda soava.
         if (!command.moduleConfig.pedalNoise || !command.moduleConfig.enabled) pedalNoise_[index].release();
-        if (!command.moduleConfig.releaseNoise || !command.moduleConfig.enabled) releaseNoise_[index].release();
+        if (!command.moduleConfig.releaseNoise || !command.moduleConfig.enabled) {
+          releaseNoise_[index].release();
+          if (releaseNoiseSynths_[index] != nullptr) releaseNoiseSynths_[index]->allNotesOff();
+        }
+        // Felt desligado solta o que ainda soava (o módulo desligado deixa a cauda terminar).
+        if (!command.moduleConfig.felt && feltSynths_[index] != nullptr) feltSynths_[index]->allNotesOff();
         configs_[index] = command.moduleConfig;
         if (arpChanged && !configs_[index].nativeArpeggiator.enabled && configs_[index].sustainInputEnabled && modules_[index]) {
           bool down = false;
@@ -533,6 +582,7 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
           }
           sustainDown_[index] = down;
           modules_[index]->controlChange(kSustainController, down ? 127 : 0);
+          if (feltSynths_[index] != nullptr) feltSynths_[index]->controlChange(kSustainController, down ? 127 : 0);
         }
         // O Organ tem dinâmica fixa de Hammond e não possui Velocity, Glide
         // ou Cutoff próprios. Presets antigos não podem reativar esses
@@ -541,6 +591,7 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
           configs_[index].nativeArpeggiator.enabled = false;
           configs_[index].noVelocitySensitivity = true;
           configs_[index].velocityIgnoreAbove = 127;
+          configs_[index].velocityIgnoreBelow = 0;
           configs_[index].velocityCeiling = 127;
           configs_[index].effects.cutoff.enabled = false;
         }
@@ -553,6 +604,19 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
         if (modules_[index]) modules_[index]->setAmpVelocityCurve(configs_[index].ampVelocityCurve, configs_[index].ampVelocityInputs);
         if (modules_[index]) modules_[index]->setVoiceMode(configs_[index].mono, configs_[index].legato);
         if (modules_[index]) modules_[index]->setTuning(configs_[index].tuningSemitones);
+        if (auto* noise = releaseNoiseSynths_[index]) {
+          // O Release Noise segue o velocity e o Amp da nota solta; o Tuner não mexe nele.
+          noise->setNoVelocitySensitivity(configs_[index].noVelocitySensitivity);
+          noise->setVelocityDepth(configs_[index].velocityAmpDepth);
+          noise->setAmpVelocityCurve(configs_[index].ampVelocityCurve, configs_[index].ampVelocityInputs);
+        }
+        if (auto* felt = feltSynths_[index]) {
+          // O Felt segue o velocity, o Amp e o Tuner do piano.
+          felt->setNoVelocitySensitivity(configs_[index].noVelocitySensitivity);
+          felt->setVelocityDepth(configs_[index].velocityAmpDepth);
+          felt->setAmpVelocityCurve(configs_[index].ampVelocityCurve, configs_[index].ampVelocityInputs);
+          felt->setTuning(configs_[index].tuningSemitones);
+        }
         auto sharedEffects = configs_[index].effects;
         // Cutoff belongs to each voice, never to the sum of a polyphonic chord.
         sharedEffects.cutoff.enabled = false;
@@ -575,6 +639,7 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
         if (!configs_[index].enabled) {
           pedalNoise_[index].release();
           releaseNoise_[index].release();
+          if (releaseNoiseSynths_[index] != nullptr) releaseNoiseSynths_[index]->allNotesOff();
         }
       }
       break;
@@ -594,7 +659,8 @@ void HookKeysEngine::routeMidi(const MidiMessage& message) noexcept {
       const bool on = type == kNoteOn && message.data2 != 0;
       const bool off = type == kNoteOff || (type == kNoteOn && message.data2 == 0);
       if (on && accepts && config.enabled && message.data1 >= config.lowNote &&
-          message.data1 <= config.highNote && message.data2 <= config.velocityIgnoreAbove) {
+          message.data1 <= config.highNote && message.data2 <= config.velocityIgnoreAbove &&
+          message.data2 >= config.velocityIgnoreBelow) {
         arpeggiators_[index].note(message.inputSlot, message.status & 15, message.data1, message.data2);
       } else if (off) {
         arpeggiators_[index].note(message.inputSlot, message.status & 15, message.data1, 0);
@@ -649,9 +715,15 @@ void HookKeysEngine::routeMidi(const MidiMessage& message) noexcept {
           pedalNoise_[index].setGainDb(config.pedalNoiseDb);
           pedalNoise_[index].trigger(down);
         }
+        // Re-pedalada: pedal pisado com notas ainda caindo no release; elas ficam presas de onde estão.
+        // Só nos módulos normais, o Organ e o Synth ficam de fora.
+        if (down && !sustainDown_[index] && config.rePedaling && isSampleModule(index)) synth->catchReleasingNotes();
+        if (down && !sustainDown_[index] && config.rePedaling && isSampleModule(index) && feltSynths_[index] != nullptr) feltSynths_[index]->catchReleasingNotes();
         sustainDown_[index] = down;
       }
       synth->controlChange(message.data1, message.data2);
+      if (message.data1 == kSustainController && feltSynths_[index] != nullptr)
+        feltSynths_[index]->controlChange(kSustainController, message.data2);
     }
     return;
   }
@@ -665,6 +737,7 @@ void HookKeysEngine::routeMidi(const MidiMessage& message) noexcept {
            message.inputSlot == kKeyboardBroadcastInput ||
            message.inputSlot == config.midiInputSlot)) {
         modules_[index]->pitchBend(value);
+        if (feltSynths_[index] != nullptr) feltSynths_[index]->pitchBend(value);
       }
     }
   }
@@ -687,8 +760,8 @@ void HookKeysEngine::routeNoteOn(
         (inputSlot == kKeyboardBroadcastInput && generatedConfig) ||
         (inputSlot != kKeyboardBroadcastInput && config.midiInputSlot != kAllMidiInputs &&
          inputSlot != config.midiInputSlot));
-    // Limite Velocity reads the raw key: above it the key plays nothing here.
-    if (velocity > config.velocityIgnoreAbove) continue;
+    // Limite Velocity reads the raw key: above the top or below the floor the key plays nothing here.
+    if (velocity > config.velocityIgnoreAbove || velocity < config.velocityIgnoreBelow) continue;
     if (synth == nullptr || synth->suspended() || !config.enabled ||
         generatedForDifferentModule || regularInputMismatch ||
         (generatedModule < 0 && (sourceNote < config.lowNote || sourceNote > config.highNote))) {
@@ -717,6 +790,30 @@ void HookKeysEngine::routeNoteOn(
     }
     const auto targetNote = translatedNote(sourceNote, config.octaveShift,
         static_cast<std::int8_t>(settings_.globalTransposeSemitones + config.transposeSemitones));
+    if (generatedModule < 0 && config.sameKeyMode == 1 && sustainDown_[index]) {
+      // Organ: com o pedal de sustain pisado, tocar de novo uma nota que só o pedal segura não soa
+      // nada (as notas não se sobrepõem). A nota volta a ser tecla pressionada.
+      const auto held = activeNoteCounts_[index][inputSlot][sourceNote];
+      if (held > 0 && held == sustainedNoteCounts_[index][inputSlot][sourceNote] &&
+          activeNotes_[index][inputSlot][sourceNote] == static_cast<std::int16_t>(targetNote)) {
+        sustainedNoteCounts_[index][inputSlot][sourceNote] = 0;
+        synth->reholdNote(static_cast<std::uint8_t>(targetNote));
+        continue;
+      }
+    } else if (generatedModule < 0 && config.sameKeyMode == 2) {
+      // Timbres da biblioteca: polifonia de 2 por tecla. A batida anterior dessa tecla continua
+      // soando junto com a nova; na terceira, a mais antiga (solta, presa pelo pedal ou na cauda do
+      // release) sai com o release rápido. Nunca mais de duas camadas da mesma tecla.
+      constexpr std::size_t kSameKeyPreviousStrikes = 1;
+      synth->keepNoteStrikes(static_cast<std::uint8_t>(targetNote), kSameKeyPreviousStrikes);
+      if (config.felt && feltSynths_[index] != nullptr) {
+        feltSynths_[index]->keepNoteStrikes(static_cast<std::uint8_t>(targetNote), kSameKeyPreviousStrikes);
+      }
+      activeNotes_[index][inputSlot][sourceNote] = -1;
+      activeNoteOrders_[index][inputSlot][sourceNote] = 0;
+      activeNoteCounts_[index][inputSlot][sourceNote] = 0;
+      sustainedNoteCounts_[index][inputSlot][sourceNote] = 0;
+    }
     // Lido antes do roubo: no Mono a nota nova tira a anterior, e o Trance Gate
     // não pode recomeçar o padrão a cada nota tocada ligada.
     const auto startsFromSilence = !moduleHasActiveNotes(index);
@@ -747,6 +844,7 @@ void HookKeysEngine::routeNoteOn(
         std::min(applyVelocityCurve(velocity, config.velocityCurve, config.velocityCurveInputs), config.velocityCeiling);
     activeNoteVelocities_[index][inputSlot][sourceNote] = moduleVelocity;
     synth->noteOnWithFilterVelocity(targetNote, moduleVelocity, velocity);
+    if (config.felt && feltSynths_[index] != nullptr) feltSynths_[index]->noteOn(targetNote, moduleVelocity);
     if (isGmHiHat) hiHatTailNotes_[index][targetNote] = true;
   }
 }
@@ -766,14 +864,23 @@ void HookKeysEngine::routeNoteOff(std::uint8_t inputSlot, std::uint8_t sourceNot
   for (std::size_t index = 0; index < kModuleCount; ++index) {
     const auto targetNote = activeNotes_[index][inputSlot][sourceNote];
     if (targetNote < 0) continue;
-    // Release Noise: a tecla solta toca o barulho do abafador só com o pedal de
-    // sustain solto; com ele pisado o abafador não encosta nas cordas. As notas
-    // geradas pelo arpejador não são teclas físicas.
-    if (!generatedNote && !sustainDown_[index] && configs_[index].releaseNoise &&
+    // Release Noise: a tecla solta toca o barulho do abafador, com o pedal de
+    // sustain solto ou pisado (escolha do usuário). As notas geradas pelo
+    // arpejador não são teclas físicas.
+    if (!generatedNote && configs_[index].releaseNoise &&
         configs_[index].enabled && modules_[index] != nullptr) {
-      releaseNoise_[index].setGainDb(configs_[index].releaseNoiseDb);
-      releaseNoise_[index].trigger(releaseNoiseAmp(configs_[index], activeNoteVelocities_[index][inputSlot][sourceNote]));
+      if (releaseNoiseSamplerReady(index)) {
+        // SF2: a amostra da nota toca AGORA, na soltura da tecla, e nunca recebe note off
+        // (é um disparo único que vai até o fim). O volume do Amp vem do próprio sampler.
+        releaseNoiseSynths_[index]->noteOn(
+            static_cast<std::uint8_t>(targetNote), activeNoteVelocities_[index][inputSlot][sourceNote]);
+      } else {
+        // Sem o SF2 carregado, o barulho gravado dentro do motor continua valendo.
+        releaseNoise_[index].setGainDb(configs_[index].releaseNoiseDb);
+        releaseNoise_[index].trigger(releaseNoiseAmp(configs_[index], activeNoteVelocities_[index][inputSlot][sourceNote]));
+      }
     }
+    if (configs_[index].felt && feltSynths_[index] != nullptr) feltSynths_[index]->noteOff(static_cast<std::uint8_t>(targetNote));
     if (modules_[index] != nullptr) {
       if (generatedNote || (configs_[index].gmDrumHiHatChoke && configs_[index].drumNoteUsesZeroRelease(sourceNote))) {
         // O Gate do arpejador define o comprimento real da nota. Uma soltura
@@ -832,6 +939,8 @@ void HookKeysEngine::applyAllNotesOff() noexcept {
     if (playerHasModule(index)) effects_[index].reset();
     pedalNoise_[index].release();
     releaseNoise_[index].release();
+    if (releaseNoiseSynths_[index] != nullptr) releaseNoiseSynths_[index]->allNotesOff();
+    if (feltSynths_[index] != nullptr) feltSynths_[index]->allNotesOff();
     sustainDown_[index] = false;
     clearActiveNoteState(index);
   }

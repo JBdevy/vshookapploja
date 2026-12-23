@@ -1,6 +1,9 @@
-import { mobilePlayer, moduleNumbers, moduleIndices, presetColumns as PRESETS_PER_ROW, presetCount as PRESET_COUNT } from './PlayerLayout';
+import { desktopPlayer, hasNoiseControls, isTimbreModuleNumber, mobilePlayer, moduleCount, moduleNumbers, moduleIndices, presetColumns as PRESETS_PER_ROW, presetCount as PRESET_COUNT } from './PlayerLayout';
 import type { HookKeysAccount } from '../auth/types';
-import { appearanceTitle, applyAppearance, createAppearanceMarkup, setAppearanceColor, type AppearanceTarget } from './Appearance';
+import {
+  appearanceTitle, applyAppearance, createAppearanceMarkup, createModuleViewMarkup, moduleView, normalizeModuleView,
+  setAppearanceColor, setModuleView, type AppearanceTarget, type ModuleViewOption,
+} from './Appearance';
 import {
   createGlideCardMarkup,
   createGlideVelocityMarkup,
@@ -57,9 +60,16 @@ import {
   createSoundSelectionMarkup,
   findSoundLibraryFolder,
   type FavoriteSummary,
+  type FavoritesKind,
+  type LibraryLayout,
+  type PresetFavoriteSummary,
+  type SoundLibraryView,
   soundLibraryFolders,
   FAVORITES_CATEGORY,
   USER_SOUNDFONT_COLOR,
+  LOCKED_USER_SOUNDFONT_LIMIT,
+  LOCKED_USER_SOUNDFONT_MESSAGE,
+  userSoundfontLimitReached,
   type SoundCategoryId,
 } from './SoundSelectionView';
 import { isSoundCategoryId } from '../sound-library/SoundCategories';
@@ -96,6 +106,7 @@ import {
   readModuleTuning,
   isModuleSettingsPage,
   moduleSettingsPagePower,
+  defaultModuleSettingsPage,
   moduleSettingsPages,
   modulePolyphony,
   createFilterVelocityCutoffMarkup,
@@ -139,6 +150,7 @@ import {
   type ModuleEnvelopeParameter,
   type ModuleModulationMode,
   type ModuleSettingsPage,
+  renderVelocityRangeCard,
 } from './ModuleSettingsView';
 import {
   createModuleCompressorMarkup,
@@ -182,6 +194,7 @@ import {
   VELOCITY_CURVES,
   isVelocityCurveMode,
   readVelocityCurveSettings,
+  readVelocityFloor,
   readVelocityLimit,
   updateVelocityCeilingMarkup,
   updateVelocityCurveMarkup,
@@ -194,17 +207,22 @@ import {
 import {
   createAmpDepthMarkup,
   createModuleNoiseButtonsMarkup,
+  feltAcceptsSound,
   formatNoiseDb,
   isModuleNoiseKind,
   moduleNoiseEngineConfig,
   NOISE_DB_MAX,
   NOISE_DB_MIN,
+  moduleNoiseSettings,
   noiseAcceptsSound,
+  SAME_KEY_MONO_ON_ITSELF,
+  SAME_KEY_ORGAN_MODULE,
   readAmpCurve,
   readAmpDepth,
   setAmpDepth,
   setModuleNoiseDb,
   toggleModuleNoise,
+  toggleRePedaling,
 } from './ModuleNoiseAmp';
 import {
   createOutputKnobMarkup,
@@ -245,7 +263,7 @@ import {
   type AudioBusRouting,
   type AudioOutputDevice,
 } from '../audio/AudioOutputService';
-import { hookKeysNative } from '../../platform/native/HookKeysNative';
+import { androidCatalogStorage, fetchCatalogLoop, hookKeysNative } from '../../platform/native/HookKeysNative';
 import {
   RecordingController,
   createRecordConfigMarkup,
@@ -271,11 +289,14 @@ import {
   type PlayerBottomView,
 } from './PerformanceKeyboard';
 import { ComputerKeyboardController } from './ComputerKeyboardController';
-import { performanceNotesLabel } from './PerformanceChordDisplay';
+import { bronzeChordName, performanceNotesLabel } from './PerformanceChordDisplay';
 import {
   createOrganMarkup, ORGAN_DRAWBAR_MAX, ORGAN_DRAWBARS, readOrganSettings,
 } from './OrganView';
 import moduleFactory from '../../../assets/ModuleFactory.json';
+import { DrummerController } from '../drummer/DrummerController';
+import { DrummerEditor } from '../drummer/DrummerEditor';
+import { drummerPackMessage, runDrummerDownload } from '../drummer/DrummerDownload';
 import { createTranceGateMarkup, readTranceGateSettings, tranceGateStepBeats } from './TranceGateView';
 import {
   createSynthModuleMarkup,
@@ -319,7 +340,7 @@ import {
 } from './PatternPlaybackController';
 
 type LogoutCallback = () => Promise<void>;
-type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-wah' | 'module-phaser' | 'module-amp' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'module-solo-learn-menu' | 'sound-selection' | 'library-unlock' | 'library-terms' | 'library-blocked' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm' | 'module-favorite-save' | 'appearance-background' | 'appearance-fader' | 'appearance-modules' | 'app-settings-record' | 'module-amp-curve';
+type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-wah' | 'module-phaser' | 'module-amp' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'module-solo-learn-menu' | 'sound-selection' | 'library-unlock' | 'library-terms' | 'library-blocked' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm' | 'module-favorite-save' | 'appearance-background' | 'appearance-fader' | 'appearance-modules' | 'module-view' | 'app-settings-record' | 'module-amp-curve';
 type BankId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 const faderModeLabels = { default: 'Default', master: 'Master', bank2: 'Remap' } as const;
 type FaderBehaviorMode = keyof typeof faderModeLabels;
@@ -413,6 +434,14 @@ interface ModuleFavorite {
 
 const MODULE_FAVORITE_LIMIT = 512;
 
+/** Preset inteiro salvo em Favorites › Presets, no mesmo formato dos presets salvos dos bancos. */
+interface PresetFavorite {
+  id: string;
+  name: string;
+  colorIndex: number;
+  modules: Record<string, unknown>[];
+}
+
 type NoteRangeBound = 'low' | 'high';
 
 interface PendingNoteLearn {
@@ -495,6 +524,9 @@ type CcLearnTarget =
   | { kind: 'metronome-volume' }
   | { kind: 'metronome-toggle' }
   | { kind: 'tap-tempo' }
+  // Botões Play/Stop e REC do transporte (clique direito ou toque longo abre o Learn).
+  | { kind: 'track-play' }
+  | { kind: 'track-rec' }
   | { kind: 'tempo-adjust'; direction: -1 | 1 }
   | { kind: 'synth-preset'; presetNumber: number }
   // Preset numbers share one mapping across the selected bank.
@@ -507,10 +539,19 @@ type CcLearnTarget =
 interface CcSource {
   channel: number;
   device: string | null;
+  /** Modo 2 · MX61: o banco (Bank Select MSB/LSB) que veio antes do Program Change aprendido. */
+  bankMSB?: number;
+  bankLSB?: number;
 }
 
 function matchingCcSources(first?: CcSource | null, second?: CcSource | null): boolean {
-  return !first || !second || (first.channel === second.channel && first.device === second.device);
+  return !first || !second || (first.channel === second.channel && first.device === second.device
+    && first.bankMSB === second.bankMSB && first.bankLSB === second.bankLSB);
+}
+
+/** Texto do banco MX61 guardado no Learn (vazio quando o mapeamento não tem banco). */
+function formatCcSourceBank(source?: CcSource | null): string {
+  return source?.bankMSB === undefined ? '' : ` · Banco ${source.bankMSB}/${source.bankLSB ?? 0}`;
 }
 
 interface CcMappingOptions {
@@ -519,6 +560,8 @@ interface CcMappingOptions {
   maximumPercent: number;
   /** Aprendido por Program Change (presets e bancos): o número salvo é o programa. */
   program?: boolean;
+  /** Modo Learn Note: aprendido por Note On (presets); o número salvo é a nota. */
+  note?: boolean;
 }
 
 // Presets e bancos também podem ser trocados por Program Change.
@@ -560,6 +603,7 @@ function normalizeCcMappingOptions(value: unknown): CcMappingOptions {
     minimumPercent: Math.min(minimumPercent, maximumPercent),
     maximumPercent: Math.max(minimumPercent, maximumPercent),
     ...(record.program === true ? { program: true } : {}),
+    ...(record.note === true ? { note: true } : {}),
   };
 }
 
@@ -693,7 +737,7 @@ interface AccountControls {
 }
 
 // Storage width stays compatible with saved Organ and Synth module IDs.
-const MODULE_COUNT = 8;
+const MODULE_COUNT = moduleCount;
 // 0..2 are physical devices, 3 is the on-screen keyboard and 4..11 are
 // generated arpeggiator inputs. 0xff is the engine's explicit "all physical
 // inputs plus the on-screen keyboard" route for a module with no device set.
@@ -717,7 +761,7 @@ const MOBILE_MODULE_METER_INTERVAL_MS = 90;
 const MOBILE_LITE_MODULE_METER_INTERVAL_MS = 180;
 const EFFECT_PAD_MAX_DB = 0;
 const KNOB_FOCUS_IDLE_MS = 2_000;
-const BANK_IDS: readonly BankId[] = mobilePlayer ? ['A', 'B', 'C', 'D'] : ['A', 'B', 'C', 'D', 'E', 'F'];
+const BANK_IDS: readonly BankId[] = mobilePlayer || desktopPlayer ? ['A', 'B', 'C', 'D'] : ['A', 'B', 'C', 'D', 'E', 'F'];
 
 
 const PRESET_COLORS = [
@@ -761,6 +805,8 @@ function ccMappingKey(target: CcLearnTarget): string {
   if (target.kind === 'metronome-volume') return 'metronome:volume';
   if (target.kind === 'metronome-toggle') return 'metronome:toggle';
   if (target.kind === 'tap-tempo') return 'metronome:tap';
+  if (target.kind === 'track-play') return 'track:play';
+  if (target.kind === 'track-rec') return 'track:rec';
   if (target.kind === 'tempo-adjust') return `metronome:${target.direction > 0 ? 'increase' : 'decrease'}`;
   if (target.kind === 'synth-preset') return `synth-preset:${target.presetNumber}`;
   if (target.kind === 'preset') return `preset:${target.presetNumber}`;
@@ -795,6 +841,8 @@ function ccLearnTargetLabel(target: CcLearnTarget): string {
   if (target.kind === 'metronome-volume') return 'Volume do metrônomo';
   if (target.kind === 'metronome-toggle') return 'Ligar / desligar metrônomo';
   if (target.kind === 'tap-tempo') return 'Tap Tempo';
+  if (target.kind === 'track-play') return 'Play / Stop';
+  if (target.kind === 'track-rec') return 'REC';
   if (target.kind === 'tempo-adjust') return `${target.direction > 0 ? 'Aumentar' : 'Diminuir'} BPM em 0,5`;
   if (target.kind === 'synth-preset') return `Synth · Preset ${target.presetNumber}`;
   if (target.kind === 'preset') {
@@ -817,21 +865,22 @@ function remapKeyParts(value: string): RegExpExecArray | null {
 }
 
 function isCcMappingKey(value: string): boolean {
-  if (/^module-bank:[A-F]:([1-9]|1[0-6]):[1-8]$/.test(value)) return true;
+  if (/^module-bank:[A-F]:([1-9]|1[0-6]):(?:[1-9]|10)$/.test(value)) return true;
   const remap = remapKeyParts(value);
   if (remap) return isRemapScopedKey(remap[3] ?? '') && isCcMappingKey(remap[3] ?? '');
-  if (/^module-control:[1-8]:tranceGate:(gate|depth|attackMs|releaseMs|swing)$/.test(value)) return true;
-  if (/^module-control:[1-8]:synth:sustain$/.test(value)) return false;
-  if (/^module:[1-8]$/.test(value)) return true;
+  if (/^module-control:(?:[1-9]|10):tranceGate:(gate|depth|attackMs|releaseMs|swing)$/.test(value)) return true;
+  if (/^module-control:(?:[1-9]|10):synth:sustain$/.test(value)) return false;
+  if (/^module:(?:[1-9]|10)$/.test(value)) return true;
   if (/^module-control:7:rotary:(slowHz|fastHz|rampSeconds|depth|mix|toggle|speed:(brake|slow|fast))$/.test(value)) return true;
   if (/^module-control:7:organ:drawbar:[0-8]$/.test(value)) return true;
-  if (/^module-control:[1-8]:(attackMs|releaseMs|holdMs|decayMs|cutoff|(compressor|reverb|delay|chorus|wah|phaser|amp|lofi|cutoffEnvelope):[A-Za-z]+|synth:(?:cat[0-9]+|holdMs)|arpeggiator:(octaves|gate|swing))$/.test(value)) return true;
-  if (/^octave:[1-8]:(up|down)$/.test(value)) return true;
-  if (/^power:[1-8]$/.test(value)) return true;
-  if (/^solo:[1-8]$/.test(value)) return true;
-  if (/^input:[1-8]:(sustain|modulation)$/.test(value)) return true;
+  if (/^module-control:(?:[1-9]|10):(attackMs|releaseMs|holdMs|decayMs|cutoff|(compressor|reverb|delay|chorus|wah|phaser|amp|lofi|cutoffEnvelope):[A-Za-z]+|synth:(?:cat[0-9]+|holdMs)|arpeggiator:(octaves|gate|swing))$/.test(value)) return true;
+  if (/^octave:(?:[1-9]|10):(up|down)$/.test(value)) return true;
+  if (/^power:(?:[1-9]|10)$/.test(value)) return true;
+  if (/^solo:(?:[1-9]|10)$/.test(value)) return true;
+  if (/^input:(?:[1-9]|10):(sustain|modulation)$/.test(value)) return true;
   if (/^output:(music|pads|effects|master)$/.test(value)) return true;
   if (value === 'pads:low-cutoff' || value === 'pads:high-cutoff') return true;
+  if (value === 'track:play' || value === 'track:rec') return true;
   if (value === 'metronome:volume' || value === 'metronome:tap' || value === 'metronome:toggle'
       || value === 'metronome:increase' || value === 'metronome:decrease') return true;
   if (/^synth-preset:[1-8]$/.test(value)) return true;
@@ -842,7 +891,7 @@ function isCcMappingKey(value: string): boolean {
 
 function ccMappingConflictScope(key: string): string {
   if (key.startsWith('pad:') || key.startsWith('effect:')) return 'notes';
-  const bankFader = /^module-bank:([A-F]):([1-9]|1[0-6]):[1-8]$/.exec(key) ?? remapKeyParts(key);
+  const bankFader = /^module-bank:([A-F]):([1-9]|1[0-6]):(?:[1-9]|10)$/.exec(key) ?? remapKeyParts(key);
   return bankFader ? `bank-faders:${bankFader[1]}:${bankFader[2]}` : 'global';
 }
 
@@ -1171,7 +1220,7 @@ function createBankNavigationMarkup(withViewToggle: boolean): string {
       aria-label="Copiar o preset selecionado"
     >Copy</button>
     ${banks}
-    ${mobilePlayer ? '' : `<button class="player-navigation__button player-navigation__bank-step" type="button" data-action="step-bank" data-direction="-1" aria-label="Banco anterior">‹</button>
+    ${mobilePlayer || desktopPlayer ? '' : `<button class="player-navigation__button player-navigation__bank-step" type="button" data-action="step-bank" data-direction="-1" aria-label="Banco anterior">‹</button>
     <button class="player-navigation__button player-navigation__bank-step" type="button" data-action="step-bank" data-direction="1" aria-label="Próximo banco">›</button>`}
     ${withViewToggle ? `
       <button
@@ -1307,6 +1356,23 @@ export class PlayerScreen {
   private readonly userSoundfontHoldGesture = new LongPressGesture(700, 10);
   private readonly synthPresetHoldGesture = new LongPressGesture(700, 10);
   private readonly bankHoldGesture = new LongPressGesture(560, 10);
+  private readonly transportHoldGesture = new LongPressGesture(560, 10);
+  private suppressTransportClickUntil = 0;
+  // Segurar o Keyboard (clique direito no desktop) abre e fecha os Pads + FX no
+  // lugar da playlist lateral. Só no desktop e no tablet; o toque normal
+  // continua alternando Presets/Keyboard.
+  private readonly keyboardHoldGesture = new LongPressGesture(560, 10);
+  private suppressBottomViewClickUntil = 0;
+  private padsSplitOpen = false;
+  private padsViewHome: { parent: Element; next: Node | null } | null = null;
+  private readonly handleTransportClickCapture = (event: Event) => {
+    // Depois do toque longo que abriu o Learn, o clique que sobra não toca nem arma o REC.
+    if (performance.now() < this.suppressTransportClickUntil && event.target instanceof Element
+        && event.target.closest('.track-transport')) {
+      event.stopPropagation();
+      event.preventDefault();
+    }
+  };
   private readonly moduleConfigHoldGesture = new LongPressGesture(560, 10);
   private readonly noteRangeHoldGesture = new LongPressGesture(560, 10);
   private readonly moduleModulationIntensityHoldGesture = new LongPressGesture(560, 10);
@@ -1354,11 +1420,9 @@ export class PlayerScreen {
   }, (input) => {
     this.handleMidiPitchBend(input);
   }, (input) => {
-    if (this.receiveProgramChange(input)) return;
-    if (this.liveMidiEnabled && this.compatibilityMode === 2 && input.channel === 1
-        && input.bankMSB === 63 && input.bankLSB === 80 && input.program >= 16 && input.program <= 31) {
-      this.activateMappedPreset(this.activeBank, input.program - 15);
-    }
+    // Modo 2 · MX61: os presets não vêm mais mapeados; cada um é aprendido no Learn
+    // com o Program Change e o banco que o MX61 envia (receiveProgramChange).
+    this.receiveProgramChange(input);
   });
   private mounted = false;
   private logoutBusy = false;
@@ -1367,6 +1431,12 @@ export class PlayerScreen {
   private pendingEffectBankEdit: EffectBankId | null = null;
   private moduleConfigCopySource: number | null = null;
   private moduleFavorites: ModuleFavorite[] = [];
+  private presetFavorites: PresetFavorite[] = [];
+  /** Biblioteca: categoria escolhida na segunda coluna (null = a do timbre do módulo) e Timbres/Presets em Favorites. */
+  private librarySection: number | null = null;
+  private favoritesKind: FavoritesKind = 'timbres';
+  /** Botão View da biblioteca: verde = coluna de categorias; amarelo = faixas (o jeito antigo). Vai no backup. */
+  private libraryLayout: LibraryLayout = 'split';
   private suppressNextBankClick = false;
   private suppressNextModuleConfigClick = false;
   private suppressNextNoteRangeClick = false;
@@ -1425,6 +1495,8 @@ export class PlayerScreen {
   private pendingCcController: number | null = null;
   private pendingCcSource: CcSource | null = null;
   private pendingCcProgram = false;
+  private pendingCcNote = false;
+  private lastBlockedNotesKey = '';
   private pendingCcInverted = false;
   private pendingCcMinimumPercent = 0;
   private pendingCcMaximumPercent = 100;
@@ -1433,6 +1505,16 @@ export class PlayerScreen {
   private readonly ccMappings = new Map<string, number>();
   private appleSettings?: Record<string, unknown>;
   private appleMidi?: Record<string, unknown>;
+  private appleDrummer?: Record<string, unknown>;
+  // Bronze Drummer (Windows/macOS antigo): kits por módulo (índice do motor = módulo - 1).
+  private readonly drummer: DrummerController | null = desktopPlayer && DrummerController.available()
+    ? new DrummerController({
+      libraryUnlocked: () => this.libraryUnlock.unlocked,
+      moduleReceives: (index) => this.drummerModuleReceives(index),
+    })
+    : null;
+  private drummerEditor: DrummerEditor | null = null;
+  private drummerStateReady = false;
   private readonly ccMappingOptions = new Map<string, CcMappingOptions>();
   private readonly ccMappingSources = new Map<string, CcSource>();
   private readonly lastCcValues = new Map<string, { value: number; receivedAt: number }>();
@@ -1450,6 +1532,9 @@ export class PlayerScreen {
   private suppressNextTempoClick = false;
   private suppressNextCcControlClick: HTMLElement | null = null;
   private modalHistory: ModalRoute[] = [];
+  /** Android celular: a janela de desbloquear a biblioteca gira a tela para vertical (o teclado em paisagem cobre tudo). */
+  private unlockPortrait = false;
+  private unlockOrientationTimer: number | null = null;
   private currentModalKind: ModalKind | null = null;
   private currentModalModuleNumber: number | null = null;
   private stateChangedBeforeRestore = false;
@@ -1461,7 +1546,7 @@ export class PlayerScreen {
   private selectedAudioDeviceMissCount = 0;
   private moduleMeterTimer: number | null = null;
   private ramMeterTimer: number | null = null;
-  private readonly moduleMeterDb = Array.from({ length: 8 }, () => [MODULE_FADER_MIN_DB, MODULE_FADER_MIN_DB]);
+  private readonly moduleMeterDb = Array.from({ length: MODULE_COUNT }, () => [MODULE_FADER_MIN_DB, MODULE_FADER_MIN_DB]);
   private readonly outputMeterFills = new Map<string, HTMLElement[]>();
   private readonly outputMeterDb: Record<string, number[]> = {
     music: [-60, -60], pads: [-60, -60], effects: [-60, -60], click: [-60, -60], modules: [-60, -60],
@@ -1487,6 +1572,12 @@ export class PlayerScreen {
   private nativePresetTransitionInFlight = false;
   private readonly pendingPatternTransitionReleases = new Map<string, DetachedPatternNote>();
   private selectedMidiInputIds: (string | null)[] = [null, null, null];
+  // Display de acordes na área da logo (clique direito liga/desliga, como no Mac):
+  // só o MIDI 1; soltar as teclas mantém o último acorde e o sustain segura as notas.
+  private showChords = readChordDisplayPreference();
+  private readonly chordNotes = new Map<number, number>();
+  private readonly chordSustained = new Set<number>();
+  private chordPedal = false;
   private readonly audioOutput = new AudioOutputService();
   private audioDevices: AudioOutputDevice[] = [];
   private selectedAudioDeviceId = '';
@@ -1593,13 +1684,14 @@ export class PlayerScreen {
           <div class="player-top-transport">
             <div class="player-top-brand-actions">
               <button
-                class="player-brand"
+                class="player-brand${this.showChords ? ' is-chords' : ''}"
                 type="button"
                 data-action="open-about"
                 aria-label="Mostrar ou ocultar playlist lateral"
               >
                 <img class="player-brand__image" src="/assets/icons/256x256.png" alt="">
                 <span class="player-brand__name"><strong>Bronze</strong> Keys</span>
+                <output class="player-brand__chord" data-brand-chord aria-label="Display de acordes">–</output>
               </button>
             </div>
             ${createTrackTransportMarkup()}
@@ -1640,7 +1732,7 @@ export class PlayerScreen {
                 >${this.globalTransposeSemitones > 0 ? `TRS + ${this.globalTransposeSemitones}` : 'TRS +'}</button>
               </div>
               <span class="player-global-pitch__separator" aria-hidden="true">|</span>
-              ${mobilePlayer ? '' : `${stereoControl}
+              ${mobilePlayer || desktopPlayer ? '' : `${stereoControl}
               <span class="player-global-pitch__separator" aria-hidden="true">|</span>`}
               <button
                 class="player-global-pitch__button player-panic-button"
@@ -1650,7 +1742,7 @@ export class PlayerScreen {
               >PANIC</button>
             </div>
             <div class="player-top-actions">
-              ${mobilePlayer ? '' : settingsControl}
+              ${mobilePlayer || desktopPlayer ? '' : settingsControl}
               ${this.desktopRuntime ? `
               <div class="player-cpu-meter" role="status" data-cpu-meter
                 title="Uso de CPU somente do processo Bronze Keys">
@@ -1675,7 +1767,7 @@ export class PlayerScreen {
               data-default-label="${PADS_EFFECTS_LABEL}"
               aria-pressed="false"
             ><span class="player-navigation__pads-label">${PADS_EFFECTS_LABEL}</span></button>
-            ${mobilePlayer ? stereoControl : ''}
+            ${mobilePlayer || desktopPlayer ? stereoControl : ''}
             <section class="player-header-knobs" aria-label="Volumes principais">
               ${createOutputKnobMarkup('music', 'Playlist', this.outputLevels.music)}
               ${createOutputKnobMarkup('pads', 'Pads', this.outputLevels.pads)}
@@ -1686,7 +1778,7 @@ export class PlayerScreen {
           </nav>
 
           <div class="player-account">
-            ${mobilePlayer ? `<div class="player-transport-signature">
+            ${mobilePlayer || desktopPlayer ? `<div class="player-transport-signature">
               <span>Compasso</span>
               <div>
                 <select data-transport-signature="numerator" aria-label="Numerador do compasso">
@@ -1711,7 +1803,7 @@ export class PlayerScreen {
               </button>
               <button class="player-tempo-step" type="button" data-action="adjust-tempo" data-tempo-step="0.5" aria-label="Aumentar BPM em 0,5">+</button>
             </div>
-            ${mobilePlayer ? settingsControl : ''}
+            ${mobilePlayer || desktopPlayer ? settingsControl : ''}
           </div>
           </header>
 
@@ -1720,9 +1812,9 @@ export class PlayerScreen {
               <div class="player-modules-row">${modules}</div>
             </section>
 
-            <section class="player-presets player-presets--combined${this.desktopRuntime ? ' player-presets--desktop' : ''}${this.cellularLayout ? ' player-presets--cellular' : ''}" data-player-bottom-panel aria-label="${this.cellularLayout ? 'Presets' : 'Presets e Keyboard'}">
+            <section class="player-presets player-presets--combined${this.cellularLayout ? ' player-presets--cellular' : ''}" data-player-bottom-panel aria-label="${this.cellularLayout ? 'Presets' : 'Presets e Keyboard'}">
               <nav class="player-presets__header" aria-label="Bancos e presets">
-                ${createBankNavigationMarkup(!this.desktopRuntime)}
+                ${createBankNavigationMarkup(true)}
               </nav>
               <div class="player-presets__grid">${createPresetRowsMarkup(1)}</div>
               ${createPerformanceKeyboardMarkup(this.keyboardStyle)}
@@ -1812,7 +1904,6 @@ export class PlayerScreen {
       this.syncKeyboardExpressionInput();
     }
     if (this.desktopRuntime) {
-      this.bottomView = 'presets';
       this.computerKeyboard = new ComputerKeyboardController((noteNumber, pressed, velocity) => {
         const inputId = this.keyboardMidiRouter?.note(noteNumber, pressed, velocity) ?? null;
         this.updatePerformanceNoteDisplay(`computer:${noteNumber}`, noteNumber, pressed);
@@ -1837,12 +1928,7 @@ export class PlayerScreen {
     );
     this.trackTransport.setLoopClickEnabled(this.loopClickEnabled);
     this.trackTransport.mount();
-    if (recordingAvailable(this.cellularLayout)) {
-      this.recordingController = new RecordingController(this.root, this.trackLibrary,
-        () => this.refreshTrackPanels(), (message) => this.setStatus(message));
-      this.recordingController.mount();
-      void this.trackLibrary.ensureMyRecord().then(() => this.refreshTrackPanels()).catch(() => {});
-    }
+    this.syncRecordingAvailability();
     if (this.desktopRuntime) {
       document.addEventListener('keydown', this.handleDesktopPlaylistKeydown);
     }
@@ -1854,6 +1940,7 @@ export class PlayerScreen {
     this.root.addEventListener('pointercancel', this.handleRootPointerEnd);
     document.addEventListener('pointerdown', this.handleKnobFocusOutsidePointerDown, true);
     this.root.addEventListener('contextmenu', this.handleRootContextMenu);
+    this.root.addEventListener('click', this.handleTransportClickCapture, true);
     this.root.addEventListener('input', this.handleRootInput);
     window.addEventListener('pagehide', this.handlePageHide);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
@@ -1865,7 +1952,7 @@ export class PlayerScreen {
     this.renderBottomView();
     const restorePromise = this.restoreSavedPlayerState();
     void restorePromise.finally(() => {
-      this.playerBackup.start(() => this.createSavedPlayerState());
+      this.playerBackup.start(() => this.createBackupState());
     });
     const initializePromise = restorePromise.then(async () => {
       await hookKeysNative.setLiteMode(this.liteMode);
@@ -1941,7 +2028,8 @@ export class PlayerScreen {
           if (!this.mounted) return;
           for (const index of moduleIndices) {
             const displayed = [0, 1].map((channel) => {
-              const peak = peaks[index * 2 + channel] ?? 0;
+              // Os módulos 9 e 10 (posições 8 e 9) vêm depois dos outros níveis do motor.
+              const peak = peaks[(index < 8 ? index * 2 : 24 + (index - 8) * 2) + channel] ?? 0;
               // O preenchimento é limitado a 0 dB no fader, mas o valor bruto
               // precisa continuar disponível para detectar clipping real.
               const db = peak > 0 ? Math.max(MODULE_FADER_MIN_DB, 20 * Math.log10(peak)) : MODULE_FADER_MIN_DB;
@@ -2199,7 +2287,9 @@ export class PlayerScreen {
     this.soundfontSelectionRevision += 1;
     void hookKeysNative.setMidiInputEnabled(false);
     this.closeModal(false);
+    this.drummerEditor?.close();
     this.closeTracksSplitView();
+    this.closePadsSplitView();
     this.performanceKeyboard?.destroy();
     this.keyboardExpression?.destroy();
     this.keyboardExpression = null;
@@ -2228,6 +2318,8 @@ export class PlayerScreen {
     this.synthPresetHoldGesture.cancel();
     this.voiceModeHoldGesture.cancel();
     this.bankHoldGesture.cancel();
+    this.transportHoldGesture.cancel();
+    this.keyboardHoldGesture.cancel();
     this.moduleConfigHoldGesture.cancel();
     this.noteRangeHoldGesture.cancel();
     this.soundDownloadAbort?.abort();
@@ -2282,6 +2374,7 @@ export class PlayerScreen {
     this.root.removeEventListener('pointercancel', this.handleRootPointerEnd);
     document.removeEventListener('pointerdown', this.handleKnobFocusOutsidePointerDown, true);
     this.root.removeEventListener('contextmenu', this.handleRootContextMenu);
+    this.root.removeEventListener('click', this.handleTransportClickCapture, true);
     this.root.removeEventListener('input', this.handleRootInput);
     this.root.classList.remove('hook-keys-lite');
     this.root.replaceChildren();
@@ -2433,6 +2526,8 @@ export class PlayerScreen {
     }
 
     if (action === 'show-pads-effects') {
+      // Com os Pads + FX na lateral, o botão fecha a lateral e abre a página cheia.
+      this.closePadsSplitView();
       this.showPadsEffects();
       return;
     }
@@ -2448,7 +2543,21 @@ export class PlayerScreen {
     }
 
     if (action === 'toggle-bottom-view') {
+      // O clique que sobra do toque longo não troca Presets/Keyboard.
+      if (performance.now() < this.suppressBottomViewClickUntil) return;
       this.selectBottomView(this.bottomView === 'keyboard' ? 'presets' : 'keyboard');
+      return;
+    }
+
+    if (action === 'step-effect-bank') {
+      const direction = Number(actionButton.dataset.direction) < 0 ? -1 : 1;
+      const index = EFFECT_BANK_IDS.indexOf(this.activeEffectBank);
+      // Giro infinito: depois do último banco volta para o primeiro.
+      const next = EFFECT_BANK_IDS[(index + direction + EFFECT_BANK_IDS.length) % EFFECT_BANK_IDS.length];
+      if (next) {
+        this.releaseHeldEffectPads();
+        this.selectEffectBank(next);
+      }
       return;
     }
 
@@ -2484,6 +2593,12 @@ export class PlayerScreen {
 
     if (action === 'toggle-effect-edit') {
       this.toggleEffectPadEditing();
+      return;
+    }
+
+    if (action === 'open-pad-filter' && performance.now() < this.suppressBottomViewClickUntil) return;
+    if (action === 'open-pad-filter' || action === 'close-pad-filter') {
+      this.setPadFilterModalOpen(action === 'open-pad-filter');
       return;
     }
 
@@ -2621,14 +2736,19 @@ export class PlayerScreen {
       if (action === 'open-module-settings' && this.moduleConfigCopySource !== null) {
         if (moduleNumber === this.moduleConfigCopySource) {
           this.cancelModuleConfigCopy('Cópia cancelada.');
-        } else if (moduleNumber >= 1 && moduleNumber <= 6) {
+        } else if (isTimbreModuleNumber(moduleNumber)) {
           this.openModal('module-config-copy-confirm', moduleNumber, actionButton);
         } else {
-          this.setStatus('Você pode copiar os ajustes entre os módulos 1 a 6.');
+          this.setStatus(desktopPlayer ? 'Você pode copiar os ajustes entre os módulos de timbre.' : 'Você pode copiar os ajustes entre os módulos 1 a 6.');
         }
         return;
       }
 
+      // Módulo com o Bronze Drummer: o Settings abre a tela dele.
+      if (action === 'open-module-settings' && this.drummer?.isDrummer(moduleNumber - 1)) {
+        this.openDrummerEditor(moduleNumber - 1);
+        return;
+      }
       const kind: ModalKind =
         action === 'open-module-settings' ? 'module-settings' : 'sound-selection';
       this.openModal(kind, moduleNumber, actionButton);
@@ -2875,7 +2995,7 @@ export class PlayerScreen {
     const input = modal.querySelector<HTMLInputElement>('[data-module-polyphony-input]');
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!input || !moduleState) return;
-    const polyphony = modulePolyphony(input.value, moduleNumber === 7);
+    const polyphony = modulePolyphony(input.value, moduleNumber === 7, moduleNumber === 8);
     input.value = String(polyphony);
     moduleState.settings.polyphony = polyphony;
     this.markPlayerStateChanged();
@@ -2953,6 +3073,34 @@ export class PlayerScreen {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     const eventTarget = event.target;
     if (!(eventTarget instanceof Element)) return;
+
+    // Toque longo no Play/Stop ou no REC abre o Learn (no desktop é o clique direito).
+    const transportLearn = this.desktopRuntime ? null : this.transportLearnTargetAt(event);
+    if (transportLearn) {
+      this.transportHoldGesture.start(event, () => {
+        this.suppressTransportClickUntil = performance.now() + 900;
+        this.openCcLearn(transportLearn.target, transportLearn.button);
+      });
+      return;
+    }
+
+    const keyboardButton = this.desktopRuntime || this.cellularLayout
+      ? null : eventTarget.closest<HTMLElement>('[data-action="toggle-bottom-view"]');
+    const padSplitKnob = this.desktopRuntime ? null : eventTarget.closest<HTMLElement>('[data-pad-split-knob]');
+    if (padSplitKnob && this.root.contains(padSplitKnob)) {
+      this.keyboardHoldGesture.start(event, () => {
+        this.suppressBottomViewClickUntil = performance.now() + 900;
+        this.openCcLearn({ kind: 'pad-filter', filter: padSplitKnob.dataset.padSplitKnob === 'high' ? 'high' : 'low' }, padSplitKnob);
+      });
+      return;
+    }
+    if (keyboardButton && this.root.contains(keyboardButton)) {
+      this.keyboardHoldGesture.start(event, () => {
+        this.suppressBottomViewClickUntil = performance.now() + 900;
+        this.togglePadsSplitView();
+      });
+      return;
+    }
 
     const outputKnob = eventTarget.closest('.player-output-knob') ? this.knobInputForTarget(eventTarget) : null;
     if (outputKnob && this.root.contains(outputKnob)) {
@@ -3130,7 +3278,7 @@ export class PlayerScreen {
     const bankButton = eventTarget.closest<HTMLButtonElement>('[data-action="show-bank"]');
     if (bankButton && this.root.contains(bankButton)) {
       const bank = bankButton.dataset.bank;
-      if (this.isBankId(bank) && !this.desktopRuntime) {
+      if (this.isBankId(bank)) {
         this.bankHoldGesture.start(event, () => {
           this.suppressNextBankClick = true;
           window.setTimeout(() => { this.suppressNextBankClick = false; }, 900);
@@ -3202,6 +3350,8 @@ export class PlayerScreen {
     this.tempoHoldGesture.move(event);
     this.ccControlHoldGesture.move(event);
     this.bankHoldGesture.move(event);
+    this.transportHoldGesture.move(event);
+    this.keyboardHoldGesture.move(event);
     this.moduleConfigHoldGesture.move(event);
     this.noteRangeHoldGesture.move(event);
     if (this.tempoDrag?.pointerId === event.pointerId) {
@@ -3277,6 +3427,8 @@ export class PlayerScreen {
     this.tempoHoldGesture.end(event);
     this.ccControlHoldGesture.end(event);
     this.bankHoldGesture.end(event);
+    this.transportHoldGesture.end(event);
+    this.keyboardHoldGesture.end(event);
     this.moduleConfigHoldGesture.end(event);
     this.noteRangeHoldGesture.end(event);
     if (this.tempoDrag?.pointerId === event.pointerId) {
@@ -3413,10 +3565,43 @@ export class PlayerScreen {
     if (output) output.value = formatOutputDb(db);
   }
 
+  /** Play/Stop ou REC sob o ponteiro (pelo retângulo: o Play fica desativado sem música). */
+  private transportLearnTargetAt(event: MouseEvent): { target: CcLearnTarget; button: HTMLElement } | null {
+    const inside = (button: HTMLElement | null) => {
+      if (!button) return false;
+      const box = button.getBoundingClientRect();
+      return box.width > 0 && event.clientX >= box.left && event.clientX <= box.right
+        && event.clientY >= box.top && event.clientY <= box.bottom;
+    };
+    const play = this.root.querySelector<HTMLElement>('.player-top-transport [data-transport-action="play-stop"]');
+    if (inside(play)) return { target: { kind: 'track-play' }, button: play! };
+    const rec = this.root.querySelector<HTMLElement>('.player-top-transport [data-record-action="toggle"]');
+    if (inside(rec)) return { target: { kind: 'track-rec' }, button: rec! };
+    return null;
+  }
+
   private onRootContextMenu(event: Event): void {
     const target = event.target;
     if (!this.desktopRuntime || !(target instanceof Element)) return;
     event.preventDefault();
+
+    const transportLearn = typeof (event as MouseEvent).clientX === 'number' ? this.transportLearnTargetAt(event as MouseEvent) : null;
+    if (transportLearn) {
+      this.openCcLearn(transportLearn.target, transportLearn.button);
+      return;
+    }
+
+    // Knobs do filtro na lateral de Pads + FX: clique direito abre o Learn (toque abre o modal).
+    const padSplitKnob = target.closest<HTMLElement>('[data-pad-split-knob]');
+    if (padSplitKnob) {
+      this.openCcLearn({ kind: 'pad-filter', filter: padSplitKnob.dataset.padSplitKnob === 'high' ? 'high' : 'low' }, padSplitKnob);
+      return;
+    }
+
+    if (target.closest('[data-action="toggle-bottom-view"]') && !this.cellularLayout) {
+      this.togglePadsSplitView();
+      return;
+    }
 
     const voiceModeButton = target.closest<HTMLButtonElement>('button[data-module-setting-action="toggle-voice-mode"]');
     if (voiceModeButton && this.modal && this.currentModalKind === 'module-settings' && this.currentModalModuleNumber !== null) {
@@ -3479,6 +3664,12 @@ export class PlayerScreen {
     if (synthPresetButton && Number.isInteger(synthPresetSlot)
         && this.modal && this.currentModalKind === 'module-synth') {
       this.openChildModal('synth-preset-name', synthPresetSlot, synthPresetButton);
+      return;
+    }
+
+    const presetFavorite = target.closest<HTMLButtonElement>('[data-preset-favorite-id]');
+    if (presetFavorite && this.modal && this.currentModalKind === 'sound-selection') {
+      this.showPresetFavoriteRemoveConfirmation(this.modal, presetFavorite);
       return;
     }
 
@@ -3622,8 +3813,7 @@ export class PlayerScreen {
 
     const brandButton = target.closest<HTMLButtonElement>('[data-action="open-about"]');
     if (brandButton) {
-      if (this.splitTracksController) this.closeTracksSplitView();
-      else this.openTracksSplitView();
+      this.setChordDisplay(!this.showChords);
       return;
     }
 
@@ -3707,8 +3897,61 @@ export class PlayerScreen {
     this.capturedTracksPointer = null;
   }
 
+  private togglePadsSplitView(): void {
+    if (this.padsSplitOpen) this.closePadsSplitView();
+    else this.openPadsSplitView();
+  }
+
+  private padsSplitAvailable(): boolean {
+    return !this.cellularLayout;
+  }
+
+  /** Lateral de Pads + FX: o mesmo espaço da playlist lateral, com a própria
+   *  tela de Pads/Efeitos movida para lá (abas Pad 1/2, 6x2, filtro, ◀ banco ▶, 4x3). */
+  private openPadsSplitView(): void {
+    if (!this.padsSplitAvailable() || this.padsSplitOpen) return;
+    this.closeModal(false);
+    this.closeTracksSplitView();
+    if (this.activeView === 'pads-effects') this.showPadsEffects();
+    const screen = this.root.querySelector<HTMLElement>('.player-screen');
+    const padsView = this.root.querySelector<HTMLElement>('[data-player-view="pads-effects"]');
+    if (!screen || !padsView?.parentElement) return;
+    this.effectEditMode = false;
+    this.padsViewHome = { parent: padsView.parentElement, next: padsView.nextSibling };
+    screen.insertAdjacentHTML('beforeend',
+      '<aside class="tracks-split-panel pads-split-panel" data-pads-split-panel aria-label="Pads e efeitos"></aside>');
+    const panel = screen.querySelector<HTMLElement>('[data-pads-split-panel]');
+    if (!panel) return;
+    panel.append(padsView);
+    padsView.hidden = false;
+    this.padsSplitOpen = true;
+    screen.classList.add('is-tracks-split', 'is-pads-split');
+    this.renderActivePadBank();
+    this.renderActiveEffectBank();
+    this.renderBottomView();
+  }
+
+  private closePadsSplitView(): void {
+    if (!this.padsSplitOpen) return;
+    this.padsSplitOpen = false;
+    this.releaseHeldEffectPads();
+    this.setPadFilterModalOpen(false);
+    const screen = this.root.querySelector<HTMLElement>('.player-screen');
+    const padsView = this.root.querySelector<HTMLElement>('[data-player-view="pads-effects"]');
+    const home = this.padsViewHome;
+    if (padsView && home) {
+      home.parent.insertBefore(padsView, home.next && home.next.parentNode === home.parent ? home.next : null);
+    }
+    this.padsViewHome = null;
+    screen?.querySelector('[data-pads-split-panel]')?.remove();
+    screen?.classList.remove('is-tracks-split', 'is-pads-split');
+    if (padsView) padsView.hidden = this.activeView === 'bank';
+    this.renderBottomView();
+  }
+
   private openTracksSplitView(): void {
     this.closeModal(false);
+    this.closePadsSplitView();
     this.closeTracksSplitView();
     const screen = this.root.querySelector<HTMLElement>('.player-screen');
     if (!screen) return;
@@ -3741,6 +3984,8 @@ export class PlayerScreen {
         onTracksDeleting: (tracks) => this.deleteStoredTracks(tracks),
         onRecordingExport: (track, format) => exportRecording(track, format),
         onRecordingDelete: (track) => this.deleteRecordingTrack(track),
+        isLibraryUnlocked: () => this.libraryUnlock.unlocked,
+        downloadCatalogLoop: (url) => fetchCatalogLoop(url),
       },
     );
     this.splitTracksController.mount();
@@ -4135,16 +4380,14 @@ export class PlayerScreen {
     if (!panel) return;
     // No desktop o Keyboard fica fixo embaixo dos presets. No app os dois
     // dividem o mesmo espaço: o botão Presets/Keyboard troca quem aparece.
-    const showingKeyboard = !this.desktopRuntime && this.bottomView === 'keyboard';
+    const showingKeyboard = this.bottomView === 'keyboard';
     panel.classList.toggle('is-keyboard', showingKeyboard);
-    panel.setAttribute('aria-label', this.desktopRuntime
-      ? 'Presets e Keyboard'
-      : showingKeyboard ? 'Keyboard' : 'Presets');
+    panel.setAttribute('aria-label', showingKeyboard ? 'Keyboard' : 'Presets');
     const presets = panel.querySelector<HTMLElement>('.player-presets__grid');
     const keyboard = panel.querySelector<HTMLElement>('[data-performance-keyboard]');
     if (presets) presets.hidden = showingKeyboard;
     if (keyboard) {
-      const shouldHide = !this.desktopRuntime && !showingKeyboard;
+      const shouldHide = !showingKeyboard;
       if (shouldHide && !keyboard.hidden) this.performanceKeyboard?.releaseTouches();
       keyboard.hidden = shouldHide;
     }
@@ -4153,6 +4396,7 @@ export class PlayerScreen {
       viewButton.dataset.bottomView = showingKeyboard ? 'keyboard' : 'presets';
       viewButton.textContent = showingKeyboard ? 'Presets' : 'Keyboard';
       viewButton.setAttribute('aria-pressed', String(showingKeyboard));
+      viewButton.classList.toggle('is-pads-split', this.padsSplitOpen);
       viewButton.setAttribute('aria-label', showingKeyboard
         ? 'Mostrando o Keyboard. Tocar para mostrar os presets'
         : 'Mostrando os presets. Tocar para mostrar o Keyboard');
@@ -4165,7 +4409,7 @@ export class PlayerScreen {
       button.removeAttribute('aria-disabled');
       button.tabIndex = 0;
     }
-    if (!showingKeyboard && !this.desktopRuntime) this.keyboardExpression?.cancelGestures();
+    if (!showingKeyboard) this.keyboardExpression?.cancelGestures();
   }
 
   private selectKeyboardMidiSlot(modal: HTMLElement, slot: 1 | 2 | 3): void {
@@ -4228,7 +4472,9 @@ export class PlayerScreen {
   }
 
   private renderActiveEffectBank(): void {
-    this.root.querySelector('[data-action="toggle-effect-edit"]')?.setAttribute('aria-pressed', String(this.effectEditMode));
+    for (const editButton of this.root.querySelectorAll('[data-action="toggle-effect-edit"]')) {
+      editButton.setAttribute('aria-pressed', String(this.effectEditMode));
+    }
     for (const button of this.root.querySelectorAll<HTMLButtonElement>('[data-action="select-effect-bank"]')) {
       const isSelected = button.dataset.effectBank === this.activeEffectBank;
       button.classList.toggle('is-selected', isSelected);
@@ -4239,6 +4485,8 @@ export class PlayerScreen {
       const label = button.querySelector<HTMLElement>('span');
       if (label && this.isEffectBankId(bank)) label.textContent = this.effectBankNames.get(bank) ?? `FX ${bank}`;
     }
+    const bankName = this.root.querySelector<HTMLOutputElement>('[data-effect-bank-name]');
+    if (bankName) bankName.value = this.effectBankNames.get(this.activeEffectBank) ?? (this.activeEffectBank === '1' ? 'Church' : `FX ${this.activeEffectBank}`);
     const effectsSection = this.root.querySelector<HTMLElement>('.performance-grid--effects')
       ?.closest<HTMLElement>('.performance-section');
     effectsSection?.classList.toggle('is-editing', this.effectEditMode);
@@ -4298,6 +4546,87 @@ export class PlayerScreen {
     this.renderPadFilters();
   }
 
+  /** Low Cut e High Cut dos pads contínuos ficam juntos no modal flutuante do botão Filter. */
+  private setPadFilterModalOpen(open: boolean): void {
+    const modal = this.root.querySelector<HTMLElement>('[data-pad-filter-modal]');
+    if (!modal) return;
+    if (open && modal.dataset.bound !== 'true') {
+      modal.dataset.bound = 'true';
+      for (const card of modal.querySelectorAll<HTMLElement>('[data-pad-filter-card]')) this.bindPadFilterCard(card);
+    }
+    modal.hidden = !open;
+    this.root.querySelector('[data-pad-filter-button]')?.setAttribute('aria-expanded', String(open));
+  }
+
+  /** Cada metade do Filter é o mesmo modal flutuante dos knobs: +/− (segurar repete),
+   *  knob grande e fader vertical. Os dois mexem no range do próprio card. */
+  private bindPadFilterCard(card: HTMLElement): void {
+    const source = card.querySelector<HTMLInputElement>('[data-pad-low-cut], [data-pad-high-cut]');
+    if (!source) return;
+    const setValue = (value: number): void => {
+      const next = Math.min(100, Math.max(0, Math.round(value * 10) / 10));
+      if (Number(source.value) === next) return;
+      source.value = String(next);
+      source.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    for (const button of card.querySelectorAll<HTMLButtonElement>('[data-pad-filter-step]')) {
+      const direction = button.dataset.padFilterStep === '-1' ? -1 : 1;
+      let timer: number | null = null;
+      let delay = 280;
+      const stop = (): void => {
+        if (timer !== null) window.clearTimeout(timer);
+        timer = null;
+      };
+      const repeat = (): void => {
+        timer = window.setTimeout(() => {
+          setValue(Number(source.value) + direction);
+          delay = Math.max(110, delay - 18);
+          repeat();
+        }, delay);
+      };
+      button.onpointerdown = (event) => {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        event.preventDefault();
+        button.setPointerCapture(event.pointerId);
+        delay = 280;
+        setValue(Number(source.value) + direction);
+        timer = window.setTimeout(repeat, 140);
+      };
+      button.onpointerup = stop;
+      button.onpointercancel = stop;
+      button.onclick = (event) => {
+        event.preventDefault();
+        if (event.detail === 0) setValue(Number(source.value) + direction);
+      };
+    }
+    for (const area of card.querySelectorAll<HTMLElement>('[data-pad-filter-drag]')) {
+      let pointerId: number | null = null;
+      let startY = 0;
+      let startValue = 0;
+      area.onpointerdown = (event) => {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        event.preventDefault();
+        pointerId = event.pointerId;
+        startY = event.clientY;
+        startValue = Number(source.value);
+        area.setPointerCapture(event.pointerId);
+      };
+      area.onpointermove = (event) => {
+        if (pointerId !== event.pointerId) return;
+        event.preventDefault();
+        const travel = Math.max(1, area.getBoundingClientRect().height - 20);
+        setValue(startValue + (startY - event.clientY) / travel * 100);
+      };
+      const end = (event: PointerEvent): void => {
+        if (pointerId !== event.pointerId) return;
+        if (area.hasPointerCapture(event.pointerId)) area.releasePointerCapture(event.pointerId);
+        pointerId = null;
+      };
+      area.onpointerup = end;
+      area.onpointercancel = end;
+    }
+  }
+
   private renderPadFilters(): void {
     const controls = [
       { selector: '[data-pad-low-cut]', output: '[data-pad-low-cut-value]', frequency: this.padLowCutHz },
@@ -4310,12 +4639,21 @@ export class PlayerScreen {
       input.value = String(ratio * 100);
       const formatted = formatCutoffFrequency(control.frequency);
       input.setAttribute('aria-valuetext', formatted);
-      const knob = input.closest<HTMLElement>('.player-output-knob');
-      knob?.style.setProperty('--knob-angle', `${-135 + ratio * 270}deg`);
-      knob?.style.setProperty('--knob-progress', String(ratio));
+      const card = input.closest<HTMLElement>('[data-pad-filter-card]');
+      card?.style.setProperty('--knob-angle', `${-135 + ratio * 270}deg`);
+      card?.style.setProperty('--knob-progress', String(ratio));
+      input.parentElement?.style.setProperty('--focus-fader-progress', String(ratio));
       const output = this.root.querySelector<HTMLOutputElement>(control.output);
       if (output) output.value = formatted;
+      const kind = control.selector === '[data-pad-low-cut]' ? 'low' : 'high';
+      this.root.querySelector<HTMLElement>(`[data-pad-split-knob="${kind}"]`)?.style.setProperty('--knob-angle', `${-135 + ratio * 270}deg`);
+      const splitOutput = this.root.querySelector<HTMLOutputElement>(`[data-pad-split-value="${kind}"]`);
+      if (splitOutput) splitOutput.value = formatted;
     }
+    const filterActive = this.padLowCutHz > 20.5 || this.padHighCutHz < 19_900;
+    const filterButton = this.root.querySelector<HTMLElement>('[data-pad-filter-button]');
+    filterButton?.classList.toggle('is-active', filterActive);
+    filterButton?.setAttribute('aria-pressed', String(filterActive));
   }
 
   private showPadsEffects(): void {
@@ -4441,8 +4779,8 @@ export class PlayerScreen {
 
   /** Long press (right click on a computer) on Settings: save the module in Favorites. */
   private openModuleFavoriteSave(moduleNumber: number, trigger: HTMLElement): void {
-    if (moduleNumber < 1 || moduleNumber > 6) {
-      this.setStatus('Favorites guarda os timbres dos módulos 1 a 6.');
+    if (!isTimbreModuleNumber(moduleNumber)) {
+      this.setStatus(desktopPlayer ? 'Favorites guarda os timbres dos módulos de timbre.' : 'Favorites guarda os timbres dos módulos 1 a 6.');
       return;
     }
     if (this.moduleConfigCopySource !== null) this.cancelModuleConfigCopy();
@@ -4451,7 +4789,7 @@ export class PlayerScreen {
 
   private saveModuleFavorite(moduleNumber: number, customName?: string): boolean {
     const module = this.getActivePresetState()?.modules[moduleNumber - 1];
-    if (!module || moduleNumber > 6) return false;
+    if (!module || !isTimbreModuleNumber(moduleNumber)) return false;
     if (!module.timbreId) {
       this.setStatus('Escolha um timbre neste módulo antes de salvar um favorito.');
       return false;
@@ -4476,7 +4814,7 @@ export class PlayerScreen {
     const favorite = this.moduleFavorites.find(({ id }) => id === favoriteId);
     const preset = this.getActivePresetState();
     const target = preset?.modules[moduleNumber - 1];
-    if (!favorite || !preset || !target || moduleNumber > 6) return;
+    if (!favorite || !preset || !target || !isTimbreModuleNumber(moduleNumber)) return;
     const applied = JSON.parse(JSON.stringify(favorite.module)) as ModulePresetState;
     applied.enabled = target.enabled;
     applied.volumeDb = target.volumeDb;
@@ -4524,8 +4862,117 @@ export class PlayerScreen {
     const content = modal.querySelector<HTMLElement>('.sound-browser__content');
     if (content && content.querySelector('[data-favorites-panel]')) {
       content.innerHTML = createSoundCategoryContentMarkup(FAVORITES_CATEGORY, this.soundCatalog.categories, false, new Set(), null, new Set(),
-        this.favoriteSummaries());
+        this.favoriteSummaries(), new Set(), this.soundLibraryView());
     }
+  }
+
+  private soundLibraryView(): SoundLibraryView {
+    return {
+      section: this.librarySection,
+      favoritesKind: this.favoritesKind,
+      presetFavorites: this.presetFavoriteSummaries(),
+      layout: this.libraryLayout,
+      drummer: this.drummer ? { locked: !this.libraryUnlock.unlocked } : null,
+    };
+  }
+
+  private presetFavoriteSummaries(): PresetFavoriteSummary[] {
+    return this.presetFavorites.map(({ id, name, colorIndex }, index) => ({
+      id,
+      name: favoriteLabel(index, name),
+      color: (PRESET_COLORS[colorIndex] ?? PRESET_COLORS[0])[0],
+    }));
+  }
+
+  /** Menu do preset › Salvar nos Favoritos: o preset inteiro vai para Favorites › Presets. */
+  private savePresetFavorite(modal: HTMLElement, presetNumber: number): void {
+    if (this.presetFavorites.length >= MODULE_FAVORITE_LIMIT) {
+      setPresetTransferMessage(modal, `Favorites aceita até ${MODULE_FAVORITE_LIMIT} presets. Apague algum para salvar outro.`);
+      return;
+    }
+    this.saveActivePresetState();
+    const state = this.createSavedPlayerState() as { banks?: Record<string, { presets?: unknown[] } | null> };
+    const slot = state.banks?.[this.activeBank]?.presets?.[presetNumber - 1];
+    if (!isRecord(slot) || !Array.isArray(slot.modules) || !slot.modules.length) {
+      setPresetTransferMessage(modal, 'Este preset está vazio: salve algo nele antes de colocar em Favorites.');
+      return;
+    }
+    const typed = modal.querySelector<HTMLInputElement>('[data-preset-name-input], input[name="preset-name"]')?.value;
+    const name = (typed?.trim() || (typeof slot.name === 'string' ? slot.name.trim() : '')).slice(0, 40) || 'Preset';
+    const colorIndex = presetColorIndex(slot.colorIndex, presetNumber);
+    const modules = (JSON.parse(JSON.stringify(slot.modules)) as unknown[])
+      .filter(isRecord).map((module) => ({ ...module, midiInputId: null }));
+    this.presetFavorites.push({ id: createFavoriteId(), name, colorIndex, modules });
+    this.markPlayerStateChanged();
+    setPresetTransferMessage(modal, `${favoriteLabel(this.presetFavorites.length - 1, name)} salvo em Favorites › Presets.`);
+  }
+
+  /** O preset favorito entra no lugar do preset que está tocando (nome, cor e todos os módulos). */
+  private applyPresetFavorite(favoriteId: string): void {
+    const favorite = this.presetFavorites.find(({ id }) => id === favoriteId);
+    const presetNumber = this.bankStates.get(this.activeBank)?.selectedPreset ?? null;
+    if (!favorite) return;
+    if (presetNumber === null) {
+      this.setStatus('Escolha um preset antes de aplicar um preset favorito.');
+      return;
+    }
+    this.saveActivePresetState();
+    const state = this.createSavedPlayerState() as { banks?: Record<string, { presets?: unknown[] } | null> };
+    const target = state.banks?.[this.activeBank];
+    if (!target?.presets) return;
+    target.presets[presetNumber - 1] = {
+      name: favorite.name.slice(0, 20) || 'Preset',
+      colorIndex: favorite.colorIndex,
+      modules: JSON.parse(JSON.stringify(favorite.modules)) as unknown[],
+    };
+    if (this.liveMidiEnabled) this.nativePresetTransitionPending = true;
+    this.soundfontSelectionRevision += 1;
+    this.cancelNoteLearn();
+    this.preparePatternPlaybackForPresetTransition();
+    this.closeModal();
+    this.applySavedPlayerState(state);
+    this.restoreActivePresetState();
+    this.updateVisibleView();
+    this.markPlayerStateChanged();
+    this.flushPlayerStateSave(true);
+    this.setStatus(`Preset favorito ${favoriteLabel(this.presetFavorites.indexOf(favorite), favorite.name)} aplicado no ${presetSlotLabel(this.activeBank, presetNumber)}.`);
+  }
+
+  private removePresetFavorite(modal: HTMLElement, id: string): void {
+    this.presetFavorites = this.presetFavorites.filter((favorite) => favorite.id !== id);
+    this.markPlayerStateChanged();
+    modal.querySelector('[data-user-sf2-remove-confirmation]')?.remove();
+    const content = modal.querySelector<HTMLElement>('.sound-browser__content');
+    if (content && content.querySelector('[data-favorites-panel]')) {
+      content.innerHTML = createSoundCategoryContentMarkup(FAVORITES_CATEGORY, this.soundCatalog.categories, false, new Set(), null, new Set(),
+        this.favoriteSummaries(), new Set(), this.soundLibraryView());
+    }
+  }
+
+  private showPresetFavoriteRemoveConfirmation(modal: HTMLElement, button: HTMLButtonElement): void {
+    const id = button.dataset.presetFavoriteId;
+    const name = button.dataset.presetFavoriteName;
+    if (!id || !name) return;
+    modal.querySelector('[data-user-sf2-remove-confirmation]')?.remove();
+    const confirmation = document.createElement('section');
+    confirmation.className = 'user-sf2-remove-confirmation';
+    confirmation.dataset.userSf2RemoveConfirmation = '';
+    confirmation.dataset.presetFavoriteId = id;
+    confirmation.setAttribute('role', 'alertdialog');
+    confirmation.setAttribute('aria-modal', 'true');
+    confirmation.innerHTML = `
+      <div>
+        <small>Favorites › Presets</small>
+        <strong>Apagar ${escapeMarkup(name)}?</strong>
+        <p>O preset sai de Favorites. Os presets dos bancos continuam como estão.</p>
+        <span>
+          <button type="button" data-user-sf2-remove-choice="cancel">Cancelar</button>
+          <button type="button" data-user-sf2-remove-choice="confirm">Apagar</button>
+        </span>
+      </div>
+    `;
+    modal.append(confirmation);
+    confirmation.querySelector<HTMLButtonElement>('[data-user-sf2-remove-choice="cancel"]')?.focus();
   }
 
   private favoriteSummaries(): FavoriteSummary[] {
@@ -4538,8 +4985,8 @@ export class PlayerScreen {
   }
 
   private beginModuleConfigCopy(moduleNumber: number): void {
-    if (moduleNumber < 1 || moduleNumber > 6) {
-      this.setStatus('Você pode copiar os ajustes entre os módulos 1 a 6.');
+    if (!isTimbreModuleNumber(moduleNumber)) {
+      this.setStatus(desktopPlayer ? 'Você pode copiar os ajustes entre os módulos de timbre.' : 'Você pode copiar os ajustes entre os módulos 1 a 6.');
       return;
     }
     this.moduleConfigCopySource = moduleNumber;
@@ -4565,7 +5012,7 @@ export class PlayerScreen {
     const preset = this.getActivePresetState();
     const source = preset?.modules[sourceNumber - 1];
     const target = preset?.modules[targetNumber - 1];
-    if (!preset || !source || !target || sourceNumber > 6 || targetNumber > 6) return;
+    if (!preset || !source || !target || !isTimbreModuleNumber(sourceNumber) || !isTimbreModuleNumber(targetNumber)) return;
     const preservedMidiInputId = target.midiInputId;
     const copied = JSON.parse(JSON.stringify(source)) as ModulePresetState;
     copied.midiInputId = preservedMidiInputId;
@@ -4585,7 +5032,7 @@ export class PlayerScreen {
     const padsView = requiredElement<HTMLElement>(this.root, '[data-player-view="pads-effects"]');
     const showingBank = this.activeView === 'bank';
     bankView.hidden = !showingBank;
-    padsView.hidden = showingBank;
+    padsView.hidden = showingBank && !this.padsSplitOpen;
     const screen = requiredElement<HTMLElement>(this.root, '.player-screen');
     screen.classList.toggle('is-bank-view', showingBank);
     screen.classList.toggle('is-pads-view', !showingBank);
@@ -4681,6 +5128,12 @@ export class PlayerScreen {
         } else if (moduleNumber === 7) {
           soundLabel.textContent = 'Organ';
           soundButton.setAttribute('aria-label', 'Abrir os drawbars do Organ');
+        } else if (this.drummer && this.drummerOnModule(moduleNumber, moduleState.timbreId)) {
+          soundLabel.textContent = 'Bronze Drummer';
+          soundLabel.classList.remove('is-empty');
+          soundButton.classList.add('has-sound-color');
+          soundButton.style.setProperty('--module-sound-color', '#cd7f32');
+          soundButton.setAttribute('aria-label', `Escolher timbre do módulo ${moduleDisplayName(moduleNumber)}. Atual: Bronze Drummer`);
         } else {
           const displayedTimbreName = moduleState.timbreId
             ? moduleState.timbreName
@@ -4846,7 +5299,7 @@ export class PlayerScreen {
 
   private toggleModuleVoiceMode(modal: HTMLElement, button: HTMLButtonElement, moduleNumber: number): void {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
-    if (!moduleState || moduleNumber < 1 || moduleNumber > 7) return;
+    if (!moduleState || moduleNumber < 1 || moduleNumber === 8) return;
     const mono = moduleState.settings.voiceMode !== 'mono';
     moduleState.settings.voiceMode = mono ? 'mono' : 'poly';
     // Mono e Portamento andam sempre juntos, nos dois sentidos.
@@ -4891,7 +5344,7 @@ export class PlayerScreen {
       arpeggiator: {
         moduleEnabled: moduleNumber !== 7 && arpeggiator?.enabled === true,
         // O Synth é interno e não possui timbreId da biblioteca.
-        hasSound: moduleNumber >= 7 || Boolean(arpeggiator?.timbreId),
+        hasSound: moduleNumber === 7 || moduleNumber === 8 || Boolean(arpeggiator?.timbreId),
         midiInputId: arpeggiator?.midiInputId ?? null,
         lowNote: arpeggiator?.lowNote ?? 0,
         highNote: arpeggiator?.highNote ?? 127,
@@ -5287,6 +5740,9 @@ export class PlayerScreen {
 
   private handleMidiNote(input: MidiNoteInput): void {
     if (!this.liveMidiEnabled) return;
+    // Modo Learn Note: a nota mapeada só troca o preset (o motor nativo já não toca ela).
+    if (this.compatibilityMode === 3 && input.channel !== 10 && this.receivePresetNote(input)) return;
+    this.receiveChordNote(input);
     // Canal MIDI 10 é reservado aos pads e FX. Ele nunca acende/toca o
     // keyboard principal; somente a nota aprendida dispara seu botão.
     if (input.channel === 10) {
@@ -5341,6 +5797,64 @@ export class PlayerScreen {
     if (input.pressed) this.learnNoteRangeFrom(input.noteNumber, input.inputId);
   }
 
+  /** Modo Learn Note: Learn do preset por Note On (qualquer canal menos o 10 dos Pads/FX) e troca
+   * de preset pela nota aprendida, na mesma entrada e canal. Devolve true quando a nota foi usada. */
+  private receivePresetNote(input: MidiNoteInput): boolean {
+    const device = this.midiInput?.mappingDeviceKey?.(input.inputId) ?? input.inputId;
+    if (this.pendingCcLearn?.kind === 'preset' && this.modal?.classList.contains('player-modal--cc-learn')) {
+      if (!input.pressed) return false;
+      this.pendingCcController = input.noteNumber;
+      this.pendingCcProgram = false;
+      this.pendingCcNote = true;
+      this.pendingCcSource = { channel: input.channel, device };
+      const label = `${formatMidiNote(input.noteNumber)} · CH ${input.channel}`;
+      const status = this.modal.querySelector<HTMLElement>('[data-cc-learn-status]');
+      if (status) {
+        status.textContent = `Última nota: ${label}. Toque outra ou toque em OK.`;
+        status.classList.add('is-complete');
+      }
+      const current = this.modal.querySelector<HTMLElement>('[data-cc-learn-current]');
+      if (current) current.textContent = `Selecionado: ${label}`;
+      this.modal.querySelector<HTMLButtonElement>('[data-modal-action="confirm-cc-learn"]')?.removeAttribute('disabled');
+      return true;
+    }
+    let handled = false;
+    for (const [key, note] of this.ccMappings) {
+      if (note !== input.noteNumber || !this.ccMappingOptions?.get(key)?.note) continue;
+      const preset = /^preset:([1-9]|1[0-6])$/.exec(key);
+      if (!preset) continue;
+      const source = this.ccMappingSources?.get(key);
+      if (source && (source.channel !== input.channel || source.device !== device)) continue;
+      handled = true;
+      if (input.pressed) this.activateMappedPreset(this.activeBank, Number(preset[1]));
+    }
+    return handled;
+  }
+
+  /** Modo Learn Note: as notas aprendidas pelos presets (e, durante o Learn, todo Note On) não chegam
+   * ao motor nem ao Bronze Drummer. A lista vai para a camada nativa de MIDI de cada plataforma. */
+  private syncBlockedNotes(): void {
+    const notes: Array<{ inputId: string | null; channel: number; note: number }> = [];
+    let learning = false;
+    if (this.compatibilityMode === 3) {
+      learning = this.pendingCcLearn?.kind === 'preset' && !!this.modal?.classList.contains('player-modal--cc-learn');
+      for (const [key, note] of this.ccMappings) {
+        if (!/^preset:([1-9]|1[0-6])$/.test(key) || !this.ccMappingOptions?.get(key)?.note) continue;
+        const source = this.ccMappingSources?.get(key);
+        if (!source?.device) { notes.push({ inputId: null, channel: source?.channel ?? 0, note }); continue; }
+        for (const inputId of this.selectedMidiInputIds) {
+          if (inputId && (this.midiInput?.mappingDeviceKey?.(inputId) ?? inputId) === source.device) {
+            notes.push({ inputId, channel: source.channel, note });
+          }
+        }
+      }
+    }
+    const key = JSON.stringify([notes, learning]);
+    if (key === this.lastBlockedNotesKey) return;
+    this.lastBlockedNotesKey = key;
+    void hookKeysNative.setBlockedNotes(notes, learning).catch(() => undefined);
+  }
+
   // O limite de notas do módulo também se aprende tocando no teclado da tela,
   // do A-1 ao C7, e não só num teclado MIDI ligado.
   private learnNoteRangeFrom(noteNumber: number, inputId: string | null): void {
@@ -5386,7 +5900,56 @@ export class PlayerScreen {
     if (output) output.textContent = '—';
   }
 
+  private setChordDisplay(show: boolean): void {
+    this.showChords = show;
+    try { window.localStorage.setItem(CHORD_DISPLAY_STORAGE_KEY, show ? '1' : '0'); } catch { /* sem storage */ }
+    this.root.querySelector('[data-action="open-about"]')?.classList.toggle('is-chords', show);
+    this.updateChordDisplay();
+  }
+
+  private isChordInput(inputId: string | null): boolean {
+    const first = this.selectedMidiInputIds[0] ?? null;
+    return first !== null && inputId === first;
+  }
+
+  private receiveChordNote(input: MidiNoteInput): void {
+    if (!this.isChordInput(input.inputId) || input.noteNumber < 0 || input.noteNumber > 127) return;
+    const note = input.noteNumber;
+    if (input.pressed && input.velocity > 0) {
+      this.chordNotes.set(note, (this.chordNotes.get(note) ?? 0) + 1);
+      this.chordSustained.delete(note);
+    } else {
+      const count = this.chordNotes.get(note);
+      if (count === undefined) return;
+      if (count > 1) this.chordNotes.set(note, count - 1);
+      else this.chordNotes.delete(note);
+      // Com o sustain pisado a nota solta continua soando e no acorde.
+      if (count === 1 && this.chordPedal) this.chordSustained.add(note);
+    }
+    this.updateChordDisplay();
+  }
+
+  private receiveChordPedal(input: MidiControlChangeInput): void {
+    if (!this.isChordInput(input.inputId)) return;
+    this.chordPedal = input.value >= 64;
+    if (!this.chordPedal) this.chordSustained.clear();
+    this.updateChordDisplay();
+  }
+
+  // Sem nada tocando (nem preso pelo sustain) o display volta para "–".
+  private updateChordDisplay(): void {
+    if (!this.showChords) return;
+    const output = this.root.querySelector<HTMLElement>('[data-brand-chord]');
+    if (!output) return;
+    const sounding = new Set([...this.chordNotes.keys(), ...this.chordSustained]);
+    const text = sounding.size ? bronzeChordName([...sounding]) : '–';
+    if (output.textContent !== text) output.textContent = text;
+  }
+
   private triggerPanic(): void {
+    this.chordNotes.clear();
+    this.chordSustained.clear();
+    this.updateChordDisplay();
     this.pendingPatternTransitionReleases.clear();
     this.patternPlayback.reset();
     this.trackTransport?.stop();
@@ -5420,6 +5983,7 @@ export class PlayerScreen {
     this.pendingCcSource = this.ccMappingSources.get(key) ?? null;
     const options = this.ccMappingOptions.get(key) ?? DEFAULT_CC_MAPPING_OPTIONS;
     this.pendingCcProgram = options.program === true;
+    this.pendingCcNote = options.note === true;
     this.pendingCcInverted = options.inverted;
     this.pendingCcMinimumPercent = options.minimumPercent;
     this.pendingCcMaximumPercent = options.maximumPercent;
@@ -5427,6 +5991,7 @@ export class PlayerScreen {
     if (this.modal) this.openChildModal('cc-learn', null, trigger);
     else this.openModal('cc-learn', null, trigger);
     void this.midiInput.requestAccess();
+    queueMicrotask(() => this.syncBlockedNotes());
   }
 
   private renderPendingCcLimits(modal: HTMLElement): void {
@@ -5468,7 +6033,8 @@ export class PlayerScreen {
     if (controller === undefined) return 'Ainda não mapeado';
     if (isPadNoteTarget(target)) return `${formatMidiNote(controller)} · CH 10`;
     const source = this.ccMappingSources?.get(key);
-    return `${formatMidiMapping(controller, this.ccMappingOptions?.get(key)?.program)}${source ? ` · CH ${source.channel}` : ''}`;
+    if (this.ccMappingOptions?.get(key)?.note) return `${formatMidiNote(controller)}${source ? ` · CH ${source.channel}` : ''}`;
+    return `${formatMidiMapping(controller, this.ccMappingOptions?.get(key)?.program)}${formatCcSourceBank(source)}${source ? ` · CH ${source.channel}` : ''}`;
   }
 
   private ccMappingKeyForTarget(target: CcLearnTarget): string {
@@ -5486,11 +6052,18 @@ export class PlayerScreen {
   private receiveProgramChange(input: MidiProgramChangeInput): boolean {
     const device = this.midiInput?.mappingDeviceKey?.(input.inputId) ?? input.inputId;
     const pending = this.pendingCcLearn;
-    if (acceptsProgramChange(pending) && this.modal?.classList.contains('player-modal--cc-learn')) {
+    // Modo Learn Note: o preset aprende Note On ou CC, não Program Change.
+    const noteLearn = this.compatibilityMode === 3 && pending?.kind === 'preset';
+    if (!noteLearn && acceptsProgramChange(pending) && this.modal?.classList.contains('player-modal--cc-learn')) {
       this.pendingCcController = input.program;
       this.pendingCcProgram = true;
-      this.pendingCcSource = { channel: input.channel, device };
-      const label = formatMidiMapping(input.program, true);
+      this.pendingCcNote = false;
+      // Modo 2 · MX61: o preset guarda também o banco, igual ao código das Performances do MX61.
+      const mx61 = this.compatibilityMode === 2 && pending?.kind === 'preset' && input.bankMSB !== undefined;
+      this.pendingCcSource = mx61
+        ? { channel: input.channel, device, bankMSB: input.bankMSB, bankLSB: input.bankLSB ?? 0 }
+        : { channel: input.channel, device };
+      const label = formatMidiMapping(input.program, true) + formatCcSourceBank(this.pendingCcSource);
       const status = this.modal.querySelector<HTMLElement>('[data-cc-learn-status]');
       if (status) {
         status.textContent = `Último controle: ${label}. Envie outro ou toque em OK.`;
@@ -5507,10 +6080,12 @@ export class PlayerScreen {
       if (program !== input.program || !this.ccMappingOptions?.get(key)?.program) continue;
       const source = this.ccMappingSources?.get(key);
       if (source && (source.channel !== input.channel || source.device !== device)) continue;
+      if (source?.bankMSB !== undefined && (source.bankMSB !== input.bankMSB || source.bankLSB !== (input.bankLSB ?? 0))) continue;
       const bank = /^bank:([A-F])$/.exec(key);
       if (bank && this.isBankId(bank[1])) { this.showBank(bank[1]); handled = true; continue; }
       const preset = /^preset:([1-9]|1[0-6])$/.exec(key);
-      if (preset && !this.compatibilityMode) { this.activateMappedPreset(this.activeBank, Number(preset[1])); handled = true; }
+      // Modo 1 (CC 91) tem os presets fixos e o Modo Learn Note usa notas; no Desligado e no Modo PC Sy vale o Program Change.
+      if (preset && (this.compatibilityMode === 0 || this.compatibilityMode === 2)) { this.activateMappedPreset(this.activeBank, Number(preset[1])); handled = true; }
     }
     return handled;
   }
@@ -5559,6 +6134,7 @@ export class PlayerScreen {
     // as notas-fonte do acorde, não apenas as vozes já geradas no motor nativo.
     if (input.controller === 64) {
       this.patternPlayback.handleSustain(input.inputId, input.channel, input.value >= 64);
+      this.receiveChordPedal(input);
     }
     if (this.compatibilityMode === 1 && input.controller === 91) {
       if (input.value >= 1 && input.value <= PRESET_COUNT) {
@@ -5582,11 +6158,15 @@ export class PlayerScreen {
     // Pads e FX aprendem notas exclusivamente no canal MIDI 10. Um CC não
     // pode substituir sem querer a nota escolhida enquanto o modal está aberto.
     if (isPadNoteTarget(pending)) return;
+    // Modo 2 · MX61: o preset aprende só o código das Performances (banco + Program Change), não CC.
+    if (this.compatibilityMode === 2 && pending?.kind === 'preset'
+        && this.modal?.classList.contains('player-modal--cc-learn')) return;
     if (pending && this.modal?.classList.contains('player-modal--cc-learn')) {
       // A tela continua escutando. Cada mensagem substitui apenas a escolha
       // temporaria; o ultimo CC so e gravado quando o usuario toca em OK.
       this.pendingCcController = input.controller;
       this.pendingCcProgram = false;
+      this.pendingCcNote = false;
       this.pendingCcSource = { channel: input.channel, device: this.midiInput?.mappingDeviceKey?.(input.inputId) ?? input.inputId };
       const status = this.modal.querySelector<HTMLElement>('[data-cc-learn-status]');
       if (status) {
@@ -5610,14 +6190,15 @@ export class PlayerScreen {
     let padFiltersChanged = false;
     for (const [mappingKey, controller] of this.ccMappings) {
       if (mappingKey.startsWith('pad:') || mappingKey.startsWith('effect:')) continue;
-      if (controller !== input.controller || this.ccMappingOptions?.get(mappingKey)?.program) continue;
+      const mappingOptions = this.ccMappingOptions?.get(mappingKey);
+      if (controller !== input.controller || mappingOptions?.program || mappingOptions?.note) continue;
       const source = this.ccMappingSources?.get(mappingKey);
       if (source && (source.channel !== input.channel ||
           source.device !== (this.midiInput?.mappingDeviceKey?.(input.inputId) ?? input.inputId))) continue;
       const continuousRatio = this.mappedCcRatio(mappingKey, input.value);
       const targetKey = this.activeCcTargetKey(mappingKey);
       if (targetKey === null) continue;
-      const bankModuleMatch = /^module-bank:([A-F]):([1-9]|1[0-6]):([1-8])$/.exec(targetKey);
+      const bankModuleMatch = /^module-bank:([A-F]):([1-9]|1[0-6]):([1-9]|10)$/.exec(targetKey);
       if (bankModuleMatch) {
         const bank = bankModuleMatch[1];
         const presetNumber = Number(bankModuleMatch[2]);
@@ -5629,7 +6210,7 @@ export class PlayerScreen {
         }
         continue;
       }
-      const moduleMatch = /^module:([1-8])$/.exec(targetKey);
+      const moduleMatch = /^module:([1-9]|10)$/.exec(targetKey);
       if (moduleMatch) {
         const activeFaderMode = this.bankStates.get(this.activeBank)?.faderMode;
         if (activeFaderMode && faderModeUsesPresetMappings(activeFaderMode)) continue;
@@ -5638,7 +6219,7 @@ export class PlayerScreen {
         continue;
       }
 
-      const moduleControlMatch = /^module-control:([1-8]):(.+)$/.exec(targetKey);
+      const moduleControlMatch = /^module-control:([1-9]|10):(.+)$/.exec(targetKey);
       if (moduleControlMatch) {
         const moduleNumber = Number(moduleControlMatch[1]);
         const control = moduleControlMatch[2] ?? '';
@@ -5657,13 +6238,13 @@ export class PlayerScreen {
         continue;
       }
 
-      const inputMatch = /^input:([1-8]):(sustain|modulation)$/.exec(targetKey);
+      const inputMatch = /^input:([1-9]|10):(sustain|modulation)$/.exec(targetKey);
       if (inputMatch) {
         if (risingEdge) this.toggleModuleInput(Number(inputMatch[1]), inputMatch[2] === 'sustain' ? 'sustain' : 'modulation');
         continue;
       }
 
-      const powerMatch = /^power:([1-8])$/.exec(targetKey);
+      const powerMatch = /^power:([1-9]|10)$/.exec(targetKey);
       if (powerMatch) {
         const powerButton = risingEdge
           ? this.root.querySelector<HTMLButtonElement>(`[data-action="toggle-module"][data-module="${powerMatch[1]}"]`)
@@ -5672,13 +6253,13 @@ export class PlayerScreen {
         continue;
       }
 
-      const soloMatch = /^solo:([1-8])$/.exec(targetKey);
+      const soloMatch = /^solo:([1-9]|10)$/.exec(targetKey);
       if (soloMatch) {
         if (risingEdge) this.toggleModuleSolo(Number(soloMatch[1]));
         continue;
       }
 
-      const octaveMatch = /^octave:([1-8]):(up|down)$/.exec(targetKey);
+      const octaveMatch = /^octave:([1-9]|10):(up|down)$/.exec(targetKey);
       if (octaveMatch && risingEdge) {
         this.shiftModuleOctave(Number(octaveMatch[1]), octaveMatch[2] === 'up' ? 1 : -1);
         continue;
@@ -5702,6 +6283,16 @@ export class PlayerScreen {
         const db = outputDbFromPosition(continuousRatio * 100);
         this.metronome.setVolume(continuousRatio <= 0 ? 0 : 10 ** (db / 20));
         metronomeVolumeChanged = true;
+        continue;
+      }
+
+      if (targetKey === 'track:play') {
+        if (risingEdge) void this.trackTransport?.togglePlayStop();
+        continue;
+      }
+
+      if (targetKey === 'track:rec') {
+        if (risingEdge) void this.recordingController?.toggleFromMidi();
         continue;
       }
 
@@ -5748,7 +6339,8 @@ export class PlayerScreen {
       const bankStepMatch = /^bank-step:(-1|1)$/.exec(targetKey);
       if (bankStepMatch && risingEdge) { this.stepBank(bankStepMatch[1] === '-1' ? -1 : 1); continue; }
       const presetMatch = /^preset:([1-9]|1[0-6])$/.exec(targetKey);
-      if (presetMatch && !this.compatibilityMode && risingEdge) {
+      // O Learn CC do preset vale no Desligado e no Modo Learn Note (que aceita nota e CC).
+      if (presetMatch && (this.compatibilityMode === 0 || this.compatibilityMode === 3) && risingEdge) {
         this.activateMappedPreset(this.activeBank, Number(presetMatch[1]));
       }
     }
@@ -6106,6 +6698,7 @@ export class PlayerScreen {
     this.modalTrigger = trigger;
     this.currentModalKind = kind;
     this.currentModalModuleNumber = moduleNumber;
+    this.syncUnlockOrientation();
 
     const titleId = `player-modal-title-${this.instanceId}`;
     const modal = document.createElement('section');
@@ -6142,6 +6735,7 @@ export class PlayerScreen {
         this.seenSoundIds,
         this.favoriteSummaries(),
         this.lockedLibrarySoundIds(moduleNumber),
+        this.soundLibraryView(),
       );
     } else if (kind === 'library-unlock') {
       bodyMarkup = `
@@ -6184,7 +6778,7 @@ export class PlayerScreen {
       const pages = moduleSettingsPages(replacement);
       const remembered = moduleNumber === null ? undefined : this.moduleConfigPages.get(moduleNumber);
       this.moduleConfigPage = remembered && pages.includes(remembered)
-        ? remembered : pages[0] ?? 'envelope';
+        ? remembered : defaultModuleSettingsPage(pages);
       bodyMarkup = createModuleSettingsMarkup(
         this.midiInput.getInputDevices(),
         this.selectedMidiInputIds,
@@ -6197,18 +6791,18 @@ export class PlayerScreen {
           : 'default',
         replacement,
         this.moduleConfigPage,
-        moduleNumber !== null && moduleNumber <= 4,
-        moduleNumber !== null && moduleNumber <= 4 ? this.moduleNoiseAvailability(moduleNumber) : null,
+        moduleNumber !== null && hasNoiseControls(moduleNumber),
+        moduleNumber !== null && hasNoiseControls(moduleNumber) ? this.moduleNoiseAvailability(moduleNumber) : null,
       );
     } else if (kind === 'module-polyphony') {
-      const polyphony = modulePolyphony(moduleState?.settings.polyphony, moduleNumber === 7);
+      const polyphony = modulePolyphony(moduleState?.settings.polyphony, moduleNumber === 7, moduleNumber === 8);
       bodyMarkup = `
         <section class="module-polyphony-panel">
           <label>
             <span>Quantidade máxima de vozes</span>
-            <input type="number" min="1" max="128" step="1" inputmode="numeric" value="${polyphony}" data-module-polyphony-input>
+            <input type="number" min="1" max="${moduleNumber === 7 ? 256 : 128}" step="1" inputmode="numeric" value="${polyphony}" data-module-polyphony-input>
           </label>
-          <p>Escolha entre 1 e 128 vozes simultâneas para este módulo.</p>
+          <p>Escolha entre 1 e ${moduleNumber === 7 ? 256 : 128} vozes simultâneas para este módulo.</p>
         </section>
       `;
     } else if (kind === 'module-amp-curve') {
@@ -6218,7 +6812,7 @@ export class PlayerScreen {
         { side: createAmpDepthMarkup(readAmpDepth(ampSettings)), variant: 'amp' },
       );
     } else if (kind === 'module-velocity') {
-      bodyMarkup = createVelocityCurveMarkup(moduleState?.settings ?? {}, moduleNumber !== null && moduleNumber <= 7
+      bodyMarkup = createVelocityCurveMarkup(moduleState?.settings ?? {}, moduleNumber !== null && moduleNumber !== 8
         ? { ceiling: readVelocityLimit(moduleState?.settings.velocityCeiling) } : {});
     } else if (kind === 'module-filter-velocity') {
       const filterSettings = moduleState?.settings ?? {};
@@ -6306,15 +6900,17 @@ export class PlayerScreen {
         false,
         this.keyboardMidiSlot,
         this.keyboardStyle,
-        // O celular também escolhe o MIDI e o estilo do teclado.
-        true,
+        // O celular também escolhe o MIDI e o estilo do teclado; no desktop, como no Mac, não há esse card.
+        !this.desktopRuntime,
         this.liteMode,
         !this.desktopRuntime,
         this.libraryUnlock.unlocked,
-        recordingAvailable(this.cellularLayout),
+        recordingAvailable(this.libraryUnlock.unlocked),
       );
     } else if (kind === 'app-settings-record') {
-      bodyMarkup = createRecordConfigMarkup();
+      bodyMarkup = createRecordConfigMarkup(this.recordingController?.recording ?? false);
+    } else if (kind === 'module-view') {
+      bodyMarkup = createModuleViewMarkup();
     } else if (kind === 'appearance-background' || kind === 'appearance-fader' || kind === 'appearance-modules') {
       bodyMarkup = createAppearanceMarkup(appearanceTarget(kind));
     } else if (kind === 'app-settings-midi') {
@@ -6331,8 +6927,15 @@ export class PlayerScreen {
       if (this.pendingCompatibilityMode === 2) {
         bodyMarkup = `
           <section class="compatibility-confirmation">
-            <strong>Modo 2 · MX61</strong>
-            <p>Os botões de Performance 1 a 16 do MX61 selecionam os presets 1 a 16 do banco aberto no Bronze Keys.</p>
+            <strong>Modo PC Sy</strong>
+            <p>Os presets não vêm mapeados: use o Learn PC de cada preset e aperte no teclado o botão que vai abrir ele. O Bronze Keys lê o código de banco + Program Change que o teclado envia, não CC.</p>
+          </section>
+        `;
+      } else if (this.pendingCompatibilityMode === 3) {
+        bodyMarkup = `
+          <section class="compatibility-confirmation">
+            <strong>Modo Learn Note</strong>
+            <p>Os presets são mapeados por nota ou CC: use o Learn Note de cada preset e toque a nota (pad) ou mova o controle CC que vai abrir ele. A nota vale em qualquer canal menos o 10 dos Pads/FX, e a nota mapeada só troca o preset e não toca som.</p>
           </section>
         `;
       } else if (this.pendingCompatibilityMode === 1) {
@@ -6475,14 +7078,14 @@ export class PlayerScreen {
               ></button>
             `).join('')}
           </div>
-          <div class="cc-action-pair preset-name-editor__cc-actions${this.compatibilityMode ? ' is-compatibility-blocked' : ''}">
+          <div class="cc-action-pair preset-name-editor__cc-actions${this.compatibilityMode === 1 ? ' is-compatibility-blocked' : ''}">
             <button class="preset-name-editor__learn" type="button" data-modal-action="learn-preset-cc"${
-  this.compatibilityMode ? ' aria-disabled="true"' : ''}>
-              <span>Learn CC</span>
+  this.compatibilityMode === 1 ? ' aria-disabled="true"' : ''}>
+              <span>${this.compatibilityMode === 2 ? 'Learn PC' : this.compatibilityMode === 3 ? 'Learn Note' : 'Learn CC'}</span>
               <small>${this.ccMappingLabel({ kind: 'preset', bank: this.activeBank, presetNumber: moduleNumber })}</small>
             </button>
             <button class="cc-action-pair__clean" type="button" data-modal-action="clean-preset-cc"${
-  this.compatibilityMode ? ' aria-disabled="true"' : ''}>Clean</button>
+  this.compatibilityMode === 1 ? ' aria-disabled="true"' : ''}>Clean</button>
           </div>
           ${presetTransferMarkup('preset')}
         </section>
@@ -6524,15 +7127,20 @@ export class PlayerScreen {
       const padNoteLearn = isPadNoteTarget(this.pendingCcLearn);
       const ccMinimum = formatCcLimit(this.pendingCcLearn, this.pendingCcMinimumPercent);
       const ccMaximum = formatCcLimit(this.pendingCcLearn, this.pendingCcMaximumPercent);
+      const mx61Learn = this.compatibilityMode === 2 && this.pendingCcLearn.kind === 'preset';
+      const presetNoteLearn = this.compatibilityMode === 3 && this.pendingCcLearn.kind === 'preset';
       bodyMarkup = `
         <section class="cc-learn-panel">
-          <div class="cc-learn-panel__badge" aria-hidden="true">${padNoteLearn ? 'NOTE' : 'CC'}</div>
-          <strong>${padNoteLearn ? 'Learn Note' : 'Learn CC'}</strong>
+          <div class="cc-learn-panel__badge" aria-hidden="true">${padNoteLearn || presetNoteLearn ? 'NOTE' : mx61Learn ? 'PC' : 'CC'}</div>
+          <strong>${padNoteLearn || presetNoteLearn ? 'Learn Note' : mx61Learn ? 'Learn PC' : 'Learn CC'}</strong>
           <p data-cc-learn-status>${padNoteLearn ? 'Toque a nota desejada no canal MIDI 10.'
-            : acceptsProgramChange(this.pendingCcLearn) ? 'Mova o controle MIDI ou envie um Program Change.' : 'Mova o controle MIDI que deseja usar.'}</p>
+            : presetNoteLearn ? 'Toque a nota (pad) ou mova o controle CC que vai abrir este preset. Nota em qualquer canal menos o 10 dos Pads/FX.'
+            : mx61Learn ? 'Aperte no teclado o botão que vai abrir este preset (banco + Program Change).'
+              : acceptsProgramChange(this.pendingCcLearn) ? 'Mova o controle MIDI ou envie um Program Change.' : 'Mova o controle MIDI que deseja usar.'}</p>
           <small data-cc-learn-current>${currentController == null ? 'Ainda não mapeado'
             : padNoteLearn ? `Mapeamento atual: ${formatMidiNote(currentController)} · CH 10`
-              : `${formatMidiMapping(currentController, this.pendingCcProgram)}${this.pendingCcSource ? ` · CH ${this.pendingCcSource.channel}` : ''}`}</small>
+              : this.pendingCcNote ? `${formatMidiNote(currentController)}${this.pendingCcSource ? ` · CH ${this.pendingCcSource.channel}` : ''}`
+              : `${formatMidiMapping(currentController, this.pendingCcProgram)}${formatCcSourceBank(this.pendingCcSource)}${this.pendingCcSource ? ` · CH ${this.pendingCcSource.channel}` : ''}`}</small>
           ${continuous ? `
             <div class="cc-learn-curve" aria-label="Curva do controle contínuo">
               <button class="${this.pendingCcInverted ? 'is-selected' : ''}" type="button"
@@ -6941,7 +7549,7 @@ export class PlayerScreen {
       'module-solo-learn-menu': moduleNumbers.length > 6 ? 340 : 320,
       'module-voice-mode': 300, 'compatibility-mode': 280, 'compatibility-preset-learn-blocked': 240,
       'module-config-copy-confirm': 250, 'module-favorite-save': 430, 'sound-download': 360, 'performance-download': 310,
-      'backup-download': 310, 'glide-config': 330, 'library-unlock': 300, 'library-terms': 330, 'library-blocked': 240,
+      'backup-download': 310, 'glide-config': 330, 'library-terms': 330, 'library-blocked': 240,
     };
     if (mobilePlayer) {
       const height = editorHeights[kind];
@@ -6971,10 +7579,14 @@ export class PlayerScreen {
                 && downloadable.every((sound) => this.installedFixedSoundIds.has(sound.id));
               // Tudo já baixado: o mesmo botão vira "Apagar biblioteca" em vez
               // de ficar travado sem fazer mais nada.
-              return `<button class="sound-library-download-all${done ? ' is-delete' : ''}" type="button" data-modal-action="${
+              const split = this.libraryLayout !== 'bands';
+              return `<span class="sound-library-actions">
+              <button class="sound-library-view${split ? '' : ' is-bands'}" type="button" data-modal-action="toggle-library-layout"
+                aria-label="${split ? 'View: categorias em coluna' : 'View: faixas'}">View</button>
+              <button class="sound-library-download-all${done ? ' is-delete' : ''}" type="button" data-modal-action="${
                 done ? 'delete-all-sounds' : 'download-all-sounds'
               }" aria-live="polite"${downloadable.length === 0 ? ' disabled' : ''
-              }>${done ? 'Apagar biblioteca' : 'Baixar tudo'}</button>`;
+              }>${done ? 'Apagar biblioteca' : 'Baixar tudo'}</button></span>`;
             })()}
           ` : ''}
           ${processorKind ? `
@@ -7072,7 +7684,7 @@ export class PlayerScreen {
       title.textContent = 'Bronze B3';
     } else if (kind === 'sound-selection') {
       eyebrow.textContent = `Módulo ${moduleDisplayName(moduleNumber ?? 0).padStart(2, '0')}`;
-      title.textContent = 'Library';
+      title.textContent = desktopPlayer ? 'Biblioteca' : 'Library';
     } else if (kind === 'library-unlock') {
       title.textContent = 'Desbloquear biblioteca';
     } else if (kind === 'sound-download') {
@@ -7086,12 +7698,15 @@ export class PlayerScreen {
       eyebrow.textContent = 'Backup restaurado';
       title.textContent = 'Baixar timbres usados?';
     } else if (kind === 'about') {
-      eyebrow.textContent = 'Version 1.0.1';
+      eyebrow.textContent = 'Version 1.0.10';
       title.textContent = 'ReiVs';
       description.textContent = 'Copyright 2026';
     } else if (kind === 'app-settings') {
       eyebrow.textContent = 'Bronze Keys';
       title.textContent = 'Settings';
+    } else if (kind === 'module-view') {
+      eyebrow.textContent = 'Settings';
+      title.textContent = 'View';
     } else if (kind === 'appearance-background' || kind === 'appearance-fader' || kind === 'appearance-modules') {
       eyebrow.textContent = 'Settings';
       title.textContent = appearanceTitle(appearanceTarget(kind));
@@ -7142,7 +7757,9 @@ export class PlayerScreen {
       title.textContent = 'SOLO dos módulos';
     } else if (kind === 'cc-learn' && this.pendingCcLearn) {
       eyebrow.textContent = ccLearnTargetLabel(this.pendingCcLearn);
-      title.textContent = mobilePlayer ? ccLearnTargetLabel(this.pendingCcLearn) : isPadNoteTarget(this.pendingCcLearn) ? 'Learn Note · CH 10' : 'Learn CC';
+      const presetLearn = this.pendingCcLearn.kind === 'preset';
+      title.textContent = mobilePlayer ? ccLearnTargetLabel(this.pendingCcLearn) : isPadNoteTarget(this.pendingCcLearn) ? 'Learn Note · CH 10'
+        : presetLearn && this.compatibilityMode === 3 ? 'Learn Note' : presetLearn && this.compatibilityMode === 2 ? 'Learn PC' : 'Learn CC';
     } else if (kind === 'cc-clear-confirm' && this.pendingCcClear) {
       eyebrow.textContent = ccLearnTargetLabel(this.pendingCcClear);
       title.textContent = mobilePlayer ? 'Limpar mapeamento?' : 'Clean CC';
@@ -7178,7 +7795,7 @@ export class PlayerScreen {
     // Cada página do Config é o mesmo editor que antes abria numa janela: os
     // controles continuam sendo roteados como se aquela janela estivesse aberta,
     // enquanto o topo e o rodapé do painel seguem respondendo como Config.
-    const pageKind = (): ModalKind => kind !== 'module-settings' || this.moduleConfigPage === 'envelope' || this.moduleConfigPage === 'general'
+    const pageKind = (): ModalKind => kind !== 'module-settings' || this.moduleConfigPage === 'envelope' || this.moduleConfigPage === 'general' || this.moduleConfigPage === 'config'
       ? kind
       : `module-${this.moduleConfigPage}` as ModalKind;
 
@@ -7238,6 +7855,16 @@ export class PlayerScreen {
       }
       if ((kind === 'module-settings' || kind === 'module-synth' || kind === 'module-voice-mode')
           && moduleNumber !== null && target instanceof Element) {
+        const rePedalButton = kind === 'module-settings' ? target.closest<HTMLButtonElement>('[data-module-repedal]') : null;
+        if (rePedalButton) {
+          const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+          if (!moduleState) return;
+          toggleRePedaling(moduleState.settings);
+          this.renderModuleNoiseButtons(modal, moduleNumber);
+          this.markPlayerStateChanged();
+          this.scheduleNativeEngineSync();
+          return;
+        }
         const noiseButton = kind === 'module-settings' ? target.closest<HTMLButtonElement>('[data-module-noise]') : null;
         const noiseKind = noiseButton?.dataset.moduleNoise;
         if (noiseButton && isModuleNoiseKind(noiseKind)) {
@@ -7413,6 +8040,7 @@ export class PlayerScreen {
         if (page === 'background') this.openChildModal('appearance-background', null, settingsPageButton);
         if (page === 'fader') this.openChildModal('appearance-fader', null, settingsPageButton);
         if (page === 'modules') this.openChildModal('appearance-modules', null, settingsPageButton);
+        if (page === 'view') this.openChildModal('module-view', null, settingsPageButton);
         if (page === 'record') this.openChildModal('app-settings-record', null, settingsPageButton);
         return;
       }
@@ -7456,7 +8084,7 @@ export class PlayerScreen {
           this.showModuleResetConfirmation(modal, moduleNumber);
           return;
         }
-        if (moduleSettingAction === 'toggle-voice-mode' && moduleNumber >= 1 && moduleNumber <= 7) {
+        if (moduleSettingAction === 'toggle-voice-mode' && moduleNumber >= 1 && moduleNumber !== 8) {
           // O toque longo já abriu o Legato/Portamento; o clique que vem
           // junto não deve alternar Mono/Poly por cima.
           if (this.suppressNextVoiceModeClick) {
@@ -7710,6 +8338,11 @@ export class PlayerScreen {
             this.removeModuleFavorite(modal, favoriteId);
             return;
           }
+          const presetFavoriteId = confirmation?.dataset.presetFavoriteId;
+          if (presetFavoriteId) {
+            this.removePresetFavorite(modal, presetFavoriteId);
+            return;
+          }
           const id = confirmation?.dataset.userSoundfontId;
           if (id) void this.removeUserSoundfont(modal, id, userSoundfontRemoveChoice);
         } else {
@@ -7733,14 +8366,50 @@ export class PlayerScreen {
       if (categoryButton && moduleNumber !== null) {
         const category = categoryButton.dataset.soundCategory;
         if (typeof category === 'string' && category.length > 0) {
+          this.librarySection = null;
           this.selectSoundCategory(modal, moduleNumber, category);
         }
+        return;
+      }
+
+      // Segunda coluna da biblioteca: a categoria dentro da pasta, ou Timbres/Presets em Favorites.
+      const sectionButton = kind === 'sound-selection' && target instanceof Element
+        ? target.closest<HTMLButtonElement>('button[data-sound-section], button[data-favorites-kind]') : null;
+      if (sectionButton && moduleNumber !== null) {
+        const favoritesKind = sectionButton.dataset.favoritesKind;
+        if (favoritesKind === 'timbres' || favoritesKind === 'presets') {
+          this.favoritesKind = favoritesKind;
+          this.selectSoundCategory(modal, moduleNumber, FAVORITES_CATEGORY);
+        } else {
+          const folder = sectionButton.closest<HTMLElement>('[data-sound-folder]')?.dataset.soundFolder;
+          this.librarySection = Number(sectionButton.dataset.soundSection);
+          if (folder) this.selectSoundCategory(modal, moduleNumber, folder as SoundCategoryId);
+        }
+        return;
+      }
+
+      const presetFavoriteButton = kind === 'sound-selection' && target instanceof Element
+        ? target.closest<HTMLButtonElement>('button[data-preset-favorite-id]') : null;
+      if (presetFavoriteButton) {
+        if (this.suppressNextUserSoundfontClick) {
+          this.suppressNextUserSoundfontClick = false;
+          return;
+        }
+        const favoriteId = presetFavoriteButton.dataset.presetFavoriteId;
+        if (favoriteId) this.applyPresetFavorite(favoriteId);
         return;
       }
 
       if (kind === 'sound-selection' && moduleNumber !== null &&
           target instanceof Element && target.closest('[data-sound-clean]')) {
         void this.clearModuleTimbre(moduleNumber);
+        return;
+      }
+
+      const drummerButton = kind === 'sound-selection' && target instanceof Element
+        ? target.closest<HTMLButtonElement>('[data-drummer-open]') : null;
+      if (drummerButton && moduleNumber !== null) {
+        void this.chooseDrummer(moduleNumber, drummerButton);
         return;
       }
 
@@ -7836,6 +8505,16 @@ export class PlayerScreen {
       const modalAction = target instanceof Element
         ? target.closest<HTMLButtonElement>('button[data-modal-action]')?.dataset.modalAction
         : null;
+      if (kind === 'sound-selection' && modalAction === 'toggle-library-layout') {
+        this.libraryLayout = this.libraryLayout === 'bands' ? 'split' : 'bands';
+        this.markPlayerStateChanged();
+        const view = modal.querySelector<HTMLButtonElement>('.sound-library-view');
+        view?.classList.toggle('is-bands', this.libraryLayout === 'bands');
+        view?.setAttribute('aria-label', this.libraryLayout === 'bands' ? 'View: faixas' : 'View: categorias em coluna');
+        const current = modal.querySelector<HTMLButtonElement>('.sound-category-button.is-selected')?.dataset.soundCategory;
+        if (moduleNumber !== null && current) this.selectSoundCategory(modal, moduleNumber, current as SoundCategoryId);
+        return;
+      }
       if (kind === 'sound-selection' && modalAction === 'download-all-sounds') {
         const button = target instanceof Element ? target.closest<HTMLButtonElement>('button') : null;
         if (button) this.showDownloadAllConfirmation(modal, button);
@@ -7918,7 +8597,7 @@ export class PlayerScreen {
           return;
         }
       }
-      if (kind === 'preset-name' && moduleNumber !== null && this.compatibilityMode
+      if (kind === 'preset-name' && moduleNumber !== null && this.compatibilityMode === 1
           && (modalAction === 'learn-preset-cc' || modalAction === 'clean-preset-cc')) {
         this.commitPresetName(modal, moduleNumber);
         const button = target instanceof Element
@@ -8060,6 +8739,7 @@ export class PlayerScreen {
           for (const [targetKey, controller] of this.ccMappings) {
             if (controller === this.pendingCcController && targetKey !== pendingKey
                 && (this.ccMappingOptions.get(targetKey)?.program === true) === this.pendingCcProgram
+                && (this.ccMappingOptions.get(targetKey)?.note === true) === this.pendingCcNote
                 && matchingCcSources(this.ccMappingSources.get(targetKey), this.pendingCcSource)
                 && ccMappingConflictScope(targetKey) === ccMappingConflictScope(pendingKey)) {
               this.ccMappings.delete(targetKey);
@@ -8070,7 +8750,9 @@ export class PlayerScreen {
           this.ccMappings.set(pendingKey, this.pendingCcController);
           if (this.pendingCcSource) this.ccMappingSources.set(pendingKey, this.pendingCcSource);
           else this.ccMappingSources.delete(pendingKey);
-          if (this.pendingCcProgram) {
+          if (this.pendingCcNote) {
+            this.ccMappingOptions.set(pendingKey, { ...DEFAULT_CC_MAPPING_OPTIONS, note: true });
+          } else if (this.pendingCcProgram) {
             this.ccMappingOptions.set(pendingKey, { ...DEFAULT_CC_MAPPING_OPTIONS, program: true });
           } else if (isContinuousCcTarget(this.pendingCcLearn)) {
             this.ccMappingOptions.set(pendingKey, {
@@ -8083,6 +8765,10 @@ export class PlayerScreen {
         }
         if (this.modalHistory.length > 0) this.returnToPreviousModal();
         else this.closeModal();
+        return;
+      }
+      if (kind === 'preset-name' && moduleNumber !== null && modalAction === 'save-preset-favorite') {
+        this.savePresetFavorite(modal, moduleNumber);
         return;
       }
       if ((kind === 'preset-name' || kind === 'bank-name')
@@ -8204,7 +8890,7 @@ export class PlayerScreen {
           // interface. Portanto, atualizar apenas o filtro da interface deixa
           // o motor usando o modo anterior até a próxima reinicialização do
           // áudio. Propague a escolha imediatamente para todas as plataformas.
-          void hookKeysNative.setCompatibilityMode(this.compatibilityMode !== 0).catch(() => undefined);
+          void hookKeysNative.setCompatibilityMode(this.compatibilityMode === 1 || this.compatibilityMode === 2).catch(() => undefined);
           this.pendingCompatibilityMode = null;
           this.markPlayerStateChanged();
         }
@@ -8427,7 +9113,7 @@ export class PlayerScreen {
       modal.addEventListener('pointercancel', endVelocityDrag);
       const ceilingSlider = modal.querySelector<HTMLElement>('[data-velocity-ceiling]');
       const ceilingTrack = ceilingSlider?.querySelector<HTMLElement>('[data-velocity-ceiling-track]');
-      if (kind === 'module-velocity' && moduleNumber <= 7 && ceilingSlider && ceilingTrack) {
+      if (kind === 'module-velocity' && moduleNumber !== 8 && ceilingSlider && ceilingTrack) {
         let ceilingPointer: number | null = null;
         const setCeiling = (value: number) => this.setModuleVelocityCeiling(modal, moduleNumber, value);
         ceilingSlider.addEventListener('pointerdown', (event) => {
@@ -8464,6 +9150,7 @@ export class PlayerScreen {
     }
     modal.addEventListener('pointerdown', (event) => {
       if (this.startOrganDrawbarDrag(event, moduleNumber)) return;
+      if (this.startVelocityRangeDrag(event, moduleNumber)) return;
       this.startKnobDrag(event, moduleNumber);
     });
     modal.addEventListener('pointermove', (event) => {
@@ -8471,15 +9158,18 @@ export class PlayerScreen {
       // um arrasto de verdade, já que o retorno antecipado pulava esta linha.
       this.knobCcLearnGesture.move(event);
       if (this.moveOrganDrawbarDrag(event)) return;
+      if (this.moveVelocityRangeDrag(event)) return;
       this.moveKnobDrag(event);
     });
     modal.addEventListener('pointerup', (event) => {
       this.endOrganDrawbarDrag(event);
+      this.endVelocityRangeDrag(event);
       this.knobCcLearnGesture.end(event);
       this.endKnobDrag(event);
     });
     modal.addEventListener('pointercancel', (event) => {
       this.endOrganDrawbarDrag(event);
+      this.endVelocityRangeDrag(event);
       this.knobCcLearnGesture.end(event);
       this.endKnobDrag(event);
     });
@@ -8630,14 +9320,15 @@ export class PlayerScreen {
 
       modal.addEventListener('pointerdown', (event) => {
         const button = event.target instanceof Element
-          ? event.target.closest<HTMLButtonElement>('button[data-user-soundfont-id], button[data-module-favorite-id]')
+          ? event.target.closest<HTMLButtonElement>('button[data-user-soundfont-id], button[data-module-favorite-id], button[data-preset-favorite-id]')
           : null;
         if (!button || (event.pointerType === 'mouse' && event.button !== 0)) return;
         if (!this.desktopRuntime) {
           this.userSoundfontHoldGesture.start(event, () => {
             this.suppressNextUserSoundfontClick = true;
             window.setTimeout(() => { this.suppressNextUserSoundfontClick = false; }, 900);
-            if (button.dataset.moduleFavoriteId) this.showModuleFavoriteRemoveConfirmation(modal, button);
+            if (button.dataset.presetFavoriteId) this.showPresetFavoriteRemoveConfirmation(modal, button);
+            else if (button.dataset.moduleFavoriteId) this.showModuleFavoriteRemoveConfirmation(modal, button);
             else this.showUserSoundfontRemoveConfirmation(modal, button);
           });
         }
@@ -8714,6 +9405,11 @@ export class PlayerScreen {
     modal.addEventListener('input', (event) => {
       const input = event.target;
       if (!(input instanceof HTMLInputElement)) return;
+      if (kind === 'module-view' && input.matches('[data-module-view]')) {
+        setModuleView({ ...moduleView(), [input.dataset.moduleView as ModuleViewOption]: input.checked });
+        this.schedulePlayerStateSave();
+        return;
+      }
       if ((kind === 'appearance-background' || kind === 'appearance-fader' || kind === 'appearance-modules') && input.matches('[data-appearance-custom]')) {
         this.chooseAppearanceColor(modal, appearanceTarget(kind), input.value);
         return;
@@ -8738,7 +9434,8 @@ export class PlayerScreen {
         this.updateGlideControl(modal, input, moduleNumber);
         return;
       }
-      if (kind === 'module-settings' && moduleNumber !== null && moduleNumber <= 7 && input.matches('[data-module-velocity-limit]')) {
+      if (kind === 'module-settings' && moduleNumber !== null && moduleNumber !== 8
+          && input.matches('[data-module-velocity-limit], [data-module-velocity-floor]')) {
         this.updateModuleVelocityLimit(input, moduleNumber);
       }
       if (kind === 'module-settings' && moduleNumber !== null && input.matches('[data-module-modulation-rate]')) {
@@ -8766,7 +9463,7 @@ export class PlayerScreen {
         this.updateModuleSustain(input, moduleNumber);
         return;
       }
-      if (kind === 'module-settings' && moduleNumber !== null && moduleNumber <= 4
+      if (kind === 'module-settings' && moduleNumber !== null && hasNoiseControls(moduleNumber)
           && input.matches('[data-module-tuning], [data-module-low-cut]')) {
         this.updateModulePitchControl(input, moduleNumber);
         return;
@@ -8895,6 +9592,8 @@ export class PlayerScreen {
           onTracksDeleting: (tracks) => this.deleteStoredTracks(tracks),
           onRecordingExport: (track, format) => exportRecording(track, format),
           onRecordingDelete: (track) => this.deleteRecordingTrack(track),
+          isLibraryUnlocked: () => this.libraryUnlock.unlocked,
+          downloadCatalogLoop: (url) => fetchCatalogLoop(url),
           onAddMusicRequested: () => {
             if (!hookKeysNative.audioPicker.isAvailable()) return false;
             void this.importTracksFromNativePicker();
@@ -9004,7 +9703,7 @@ export class PlayerScreen {
     if (message) message.textContent = 'Preparando backup...';
     this.saveActivePresetState();
     try {
-      const zip = await writePortableBackup(this.createSavedPlayerState(), this.soundLibrary, this.effectAudioLibrary, this.trackLibrary);
+      const zip = await writePortableBackup(this.createBackupState(), this.soundLibrary, this.effectAudioLibrary, this.trackLibrary);
       const result = { saved: await hookKeysNative.savePortableBackup(zip, portableBackupName), fileName: portableBackupName };
       if (!modal.isConnected) return;
       if (message) message.textContent = result.saved
@@ -9162,7 +9861,7 @@ export class PlayerScreen {
         if (source.bank && isFaderBehaviorMode(storedFaderMode(source.bank.faderMode))) {
           target.faderMode = storedFaderMode(source.bank.faderMode);
         }
-        if (source.bank?.masterVolumes.length === 8) target.masterVolumes = [...source.bank.masterVolumes];
+        if (source.bank?.masterVolumes.length === MODULE_COUNT) target.masterVolumes = [...source.bank.masterVolumes];
       }
       if (bankId === this.activeBank) {
         if (this.liveMidiEnabled) this.nativePresetTransitionPending = true;
@@ -9294,6 +9993,8 @@ export class PlayerScreen {
         merged.state.tracksSelectedId = ids.get(String(state.tracksSelectedId)) ?? null;
       }
       this.applySavedPlayerState(merged.state);
+      this.drummer?.restoreBackup(state.appleDrummer);
+      if (isRecord(state.moduleView)) setModuleView(normalizeModuleView(state.moduleView));
       if (state.playlistLibrary) {
         await this.restoreSongSelection(merged.state.tracksSelectedId);
         await Promise.all([this.tracksPanelController?.refreshLibrary(), this.splitTracksController?.refreshLibrary()]);
@@ -9323,6 +10024,8 @@ export class PlayerScreen {
       const state = await this.playerBackup.restore(file);
       if (!modal.isConnected) return;
       this.applySavedPlayerState(state);
+      if (isRecord(state)) this.drummer?.restoreBackup(state.appleDrummer);
+      if (isRecord(state) && isRecord(state.moduleView)) setModuleView(normalizeModuleView(state.moduleView));
       const restorePlan = await new PresetBackupPlanner(this.soundCatalog, this.soundLibrary).createPlan(state);
       this.missingUserSoundfonts = restorePlan.missingUserSoundfonts;
       this.restoreActivePresetState();
@@ -9536,6 +10239,12 @@ export class PlayerScreen {
     if (action !== 'choose-file' && action !== 'name') return;
     const fileInput = modal.querySelector<HTMLInputElement>('[data-user-sf2-file]');
     if (!fileInput) return;
+    // Contagem guardada no render: o seletor de arquivo precisa abrir ainda dentro do toque.
+    if (userSoundfontLimitReached(Number(modal.dataset.userSf2Count ?? 0), this.libraryUnlock.unlocked)) {
+      const message = modal.querySelector<HTMLElement>('[data-user-sf2-load-status]');
+      if (message) message.textContent = LOCKED_USER_SOUNDFONT_MESSAGE;
+      return;
+    }
     fileInput.value = '';
     delete fileInput.dataset.restoreSoundfontId;
     delete fileInput.dataset.soundfontName;
@@ -9561,6 +10270,10 @@ export class PlayerScreen {
     const message = modal.querySelector<HTMLElement>('[data-user-sf2-load-status]');
     if (!file.name.toLowerCase().endsWith('.sf2')) {
       if (message) message.textContent = 'Escolha um arquivo SF2.';
+      return;
+    }
+    if (!restoredId && userSoundfontLimitReached(Number(modal.dataset.userSf2Count ?? 0), this.libraryUnlock.unlocked)) {
+      if (message) message.textContent = LOCKED_USER_SOUNDFONT_MESSAGE;
       return;
     }
     modal.dataset.userSf2Importing = 'true';
@@ -9594,6 +10307,12 @@ export class PlayerScreen {
       const soundfonts = await this.soundLibrary.listUser();
       if (!modal.isConnected) return;
       this.renderSoundLibraryTotals(modal, soundfonts);
+      modal.dataset.userSf2Count = String(soundfonts.length);
+      const count = modal.querySelector<HTMLElement>('[data-user-sf2-count]');
+      if (count) {
+        count.hidden = this.libraryUnlock.unlocked;
+        count.textContent = `${soundfonts.length}/${LOCKED_USER_SOUNDFONT_LIMIT}`;
+      }
       const selectedTimbreId = this.currentModalModuleNumber === null
         ? null
         : this.getActivePresetState()?.modules[this.currentModalModuleNumber - 1]?.timbreId ?? null;
@@ -9796,7 +10515,7 @@ export class PlayerScreen {
     const batchActive = batch && active.some(([id]) => batch.has(id));
     if (batchActive) {
       const completed = [...batch].filter((id) => this.installedFixedSoundIds.has(id)).length;
-      const canCancel = Capacitor.getPlatform() === 'android'
+      const canCancel = androidCatalogStorage.isAvailable()
         && active.some(([id, entry]) => batch.has(id) && entry.source === 'batch' && !entry.abort.signal.aborted);
       button.classList.remove('is-delete');
       button.dataset.modalAction = canCancel ? 'cancel-all-sounds' : 'download-all-sounds';
@@ -10224,7 +10943,7 @@ export class PlayerScreen {
     if (target instanceof HTMLSelectElement && target.dataset.setting === 'compatibility-mode') {
       const selected = Number(target.value);
       target.value = String(this.compatibilityMode);
-      if ((selected !== 0 && selected !== 1 && selected !== 2) || selected === this.compatibilityMode) return;
+      if ((selected !== 0 && selected !== 1 && selected !== 2 && selected !== 3) || selected === this.compatibilityMode) return;
       this.pendingCompatibilityMode = selected;
       this.openChildModal('compatibility-mode', null, target);
       return;
@@ -10424,13 +11143,20 @@ export class PlayerScreen {
     if (output) output.value = formatted;
   }
 
-  // Pedal Noise e Release Noise só existem com piano acústico no módulo.
-  private moduleNoiseAvailability(moduleNumber: number): { pedal: boolean; release: boolean } {
+  // Pedal Noise e Release Noise só existem com piano acústico no módulo; o Felt também vale nos Especiales.
+  /** Mesma tecla de novo: só o módulo Organ (7) usa o modo 1; todos os timbres usam o modo 2 (polifonia de 2 por tecla). */
+  private moduleSameKeyMode(moduleIndex: number): number {
+    return moduleIndex === 6 ? SAME_KEY_ORGAN_MODULE : SAME_KEY_MONO_ON_ITSELF;
+  }
+
+  private moduleNoiseAvailability(moduleNumber: number): { pedal: boolean; release: boolean; felt: boolean } {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     const sound = savedCatalogSound(this.soundCatalog, moduleState?.timbreId);
     const category = sound ? this.soundCatalog.getCategory(sound.category) : null;
     const accepted = Boolean(sound && noiseAcceptsSound(sound.category, category?.name ?? '', sound.section));
-    return { pedal: accepted, release: accepted };
+    const feltAccepted = Boolean(sound && feltAcceptsSound(sound.category, category?.name ?? '', sound.section));
+    // O Release Noise do motor vale só para os quatro primeiros módulos.
+    return { pedal: accepted, release: accepted && moduleNumber <= 4, felt: feltAccepted };
   }
 
   private renderModuleNoiseButtons(modal: HTMLElement, moduleNumber: number): void {
@@ -10480,18 +11206,77 @@ export class PlayerScreen {
     this.markPlayerStateChanged();
   }
 
+  // Limite Velocity: o topo nunca desce abaixo do piso e o piso nunca passa do topo.
   private updateModuleVelocityLimit(input: HTMLInputElement, moduleNumber: number): void {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!moduleState) return;
-    const limit = readVelocityLimit(input.value);
-    moduleState.settings.velocityLimit = limit;
-    input.closest<HTMLElement>('.module-envelope-knob')?.style.setProperty('--knob-angle', `${-135 + (limit / 127) * 270}deg`);
-    input.closest<HTMLElement>('.module-envelope-knob')?.style.setProperty('--knob-progress', String(limit / 127));
-    input.setAttribute('aria-valuetext', String(limit));
-    const output = input.closest<HTMLElement>('[data-module-velocity-limit-card]')
-      ?.querySelector<HTMLOutputElement>('[data-module-velocity-limit-value]');
-    if (output) output.value = String(limit);
+    const value = readVelocityLimit(input.value);
+    const floor = readVelocityFloor(moduleState.settings);
+    const limit = readVelocityLimit(moduleState.settings.velocityLimit);
+    if (input.matches('[data-module-velocity-floor]')) {
+      moduleState.settings.velocityFloor = Math.min(value, limit);
+    } else {
+      moduleState.settings.velocityLimit = Math.max(value, floor);
+    }
+    const card = input.closest<HTMLElement>('[data-module-velocity-limit-card]');
+    if (card) renderVelocityRangeCard(card, moduleState.settings);
     this.markPlayerStateChanged();
+  }
+
+  // Arrastar no slider do Limite Velocity move a alça mais perto do toque (topo ou piso).
+  private velocityRangeDrag: { range: HTMLElement; input: HTMLInputElement; pointerId: number; startX: number; startY: number } | null = null;
+
+  private velocityRangeValue(range: HTMLElement, clientY: number): number {
+    const rect = range.getBoundingClientRect();
+    const inset = 9;
+    const ratio = 1 - (clientY - rect.top - inset) / Math.max(1, rect.height - inset * 2);
+    return Math.round(Math.min(1, Math.max(0, ratio)) * 127);
+  }
+
+  private setVelocityRangeInput(input: HTMLInputElement, value: number): void {
+    if (input.value === String(value)) return;
+    input.value = String(value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  private startVelocityRangeDrag(event: PointerEvent, moduleNumber: number | null): boolean {
+    const range = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-velocity-range]') : null;
+    if (!range || !event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return false;
+    const high = range.querySelector<HTMLInputElement>('[data-module-velocity-limit]');
+    const low = range.querySelector<HTMLInputElement>('[data-module-velocity-floor]');
+    if (!high || !low) return false;
+    event.preventDefault();
+    const value = this.velocityRangeValue(range, event.clientY);
+    const top = Number(high.value), bottom = Number(low.value);
+    const toTop = Math.abs(value - top), toBottom = Math.abs(value - bottom);
+    const input = toTop === toBottom ? (value >= top ? high : low) : toTop < toBottom ? high : low;
+    capturePointer(range, event.pointerId);
+    this.velocityRangeDrag = { range, input, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY };
+    this.setVelocityRangeInput(input, value);
+    const learnTarget = moduleNumber === null ? null : this.ccLearnTargetForKnob(high, moduleNumber);
+    if (!this.desktopRuntime && learnTarget) {
+      this.knobCcLearnGesture.start(event, () => {
+        releasePointer(range, event.pointerId);
+        this.velocityRangeDrag = null;
+        this.openCcLearn(learnTarget, high);
+      });
+    }
+    return true;
+  }
+
+  private moveVelocityRangeDrag(event: PointerEvent): boolean {
+    const drag = this.velocityRangeDrag;
+    if (!drag || drag.pointerId !== event.pointerId) return false;
+    if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >= 8) this.knobCcLearnGesture.cancel();
+    this.setVelocityRangeInput(drag.input, this.velocityRangeValue(drag.range, event.clientY));
+    return true;
+  }
+
+  private endVelocityRangeDrag(event: PointerEvent): void {
+    const drag = this.velocityRangeDrag;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    releasePointer(drag.range, drag.pointerId);
+    this.velocityRangeDrag = null;
   }
 
   private setModuleVelocityCeiling(modal: HTMLElement, moduleNumber: number, value: number): void {
@@ -10535,7 +11320,7 @@ export class PlayerScreen {
       moduleState.settings,
       this.metronome.getBpm(),
       moduleNumber === 7 ? 'organ' : moduleNumber === 8 ? 'synth' : 'chorus',
-      moduleNumber <= 4,
+      hasNoiseControls(moduleNumber),
     );
     if (page === 'eq') this.startEqSpectrum(modal, moduleNumber);
     for (const button of row.querySelectorAll<HTMLButtonElement>('[data-module-settings-page]')) {
@@ -11730,6 +12515,7 @@ export class PlayerScreen {
     const catalogDefaults = sound ? this.catalogModuleDefaults(sound) : this.userSoundDefaults();
     return {
       ...(catalogDefaults ? mergeSettings(factory, catalogDefaults) : factory),
+      ...moduleNoiseSettings(module.settings),
       outputRoute: module.settings.outputRoute,
     };
   }
@@ -11847,6 +12633,7 @@ export class PlayerScreen {
       moduleState.settings.gainDb = reference.gainDb;
       moduleState.settings.gainLimiterEnabled = reference.gainLimiterEnabled === true;
       moduleState.settings.velocityLimit = reference.velocityLimit;
+      moduleState.settings.velocityFloor = reference.velocityFloor ?? 0;
     } else if (processor === 'envelope') {
       if (findDrumCatalogSound(this.soundCatalog, moduleState.timbreId)) {
         reference.releaseMs = MODULE_ENVELOPE_LIMITS.releaseMs;
@@ -11856,6 +12643,7 @@ export class PlayerScreen {
       }
       moduleState.settings.cutoffHz = reference.cutoffHz;
       moduleState.settings.velocityLimit = reference.velocityLimit;
+      moduleState.settings.velocityFloor = reference.velocityFloor ?? 0;
     } else if (processor === 'arpeggiator') {
       restore('arpeggiator', readArpeggiatorSettings,
         readArpeggiatorSettings(moduleState.settings.arpeggiator).enabled);
@@ -12076,6 +12864,7 @@ export class PlayerScreen {
   private applySelectedMidiInputs(): void {
     this.syncKeyboardExpressionInput();
     this.midiInput.setSelectedInputIds(this.selectedMidiInputIds);
+    this.syncBlockedNotes();
   }
 
   private scheduleAudioDeviceMonitor(): void {
@@ -12686,6 +13475,7 @@ export class PlayerScreen {
         this.seenSoundIds,
         this.favoriteSummaries(),
         this.lockedLibrarySoundIds(moduleNumber),
+        this.soundLibraryView(),
       );
       if (category === 'user') void this.renderUserSoundfonts(modal);
       else this.syncSoundDownloadButtons(content);
@@ -12696,8 +13486,115 @@ export class PlayerScreen {
 
   // Com várias faixas, a pasta abre já no timbre que está no módulo.
   private showCurrentLibrarySound(container: HTMLElement): void {
-    if (container.querySelectorAll('.fixed-sound-section').length < 2) return;
     container.querySelector('.is-current-timbre')?.scrollIntoView?.({ block: 'center' });
+  }
+
+  /** Backup: o estado do app mais os kits e presets do Bronze Drummer (mesma chave do Mac). */
+  private createBackupState(): object {
+    const state = this.createSavedPlayerState() as Record<string, unknown>;
+    const drummer = this.drummer?.backupPayload();
+    if (drummer) state.appleDrummer = drummer;
+    // View do Config (botões que aparecem nos módulos) também vai no backup.
+    state.moduleView = moduleView();
+    return state;
+  }
+
+  /** Módulo ligado (ou em Solo): só então o MIDI toca o kit dele. */
+  private drummerModuleReceives(index: number): boolean {
+    const moduleNumber = index + 1;
+    if (this.soloedModuleNumber !== null) return this.soloedModuleNumber === moduleNumber;
+    return this.getActivePresetState()?.modules[index]?.enabled === true;
+  }
+
+  /** Um SF2 no módulo tira o Bronze Drummer dele (igual ao Mac). */
+  private drummerOnModule(moduleNumber: number, timbreId: string | null): boolean {
+    if (!this.drummer || !isTimbreModuleNumber(moduleNumber)) return false;
+    if (timbreId && this.drummerStateReady && this.drummer.kits.has(moduleNumber - 1)) this.drummer.remove(moduleNumber - 1);
+    if (timbreId) return false;
+    return this.drummer.isDrummer(moduleNumber - 1);
+  }
+
+  /** Botão Bronze Drummer da biblioteca: cadeado → desbloqueio; sem o pacote → pergunta e baixa. */
+  private async chooseDrummer(moduleNumber: number, button: HTMLButtonElement): Promise<void> {
+    const drummer = this.drummer;
+    if (!drummer) return;
+    if (!this.libraryUnlock.unlocked) {
+      this.openChildModal('library-unlock', null, button);
+      return;
+    }
+    button.disabled = true;
+    const installed = await drummer.packInstalled().catch(() => false);
+    button.disabled = false;
+    if (!installed) {
+      const modal = this.modal;
+      if (!modal) return;
+      modal.querySelector('[data-drummer-pack-confirmation]')?.remove();
+      const confirmation = document.createElement('section');
+      confirmation.className = 'user-sf2-remove-confirmation sound-library-download-confirmation';
+      confirmation.dataset.drummerPackConfirmation = '';
+      confirmation.setAttribute('role', 'alertdialog');
+      confirmation.setAttribute('aria-modal', 'true');
+      confirmation.setAttribute('aria-label', 'Pacote adicional');
+      confirmation.innerHTML = `
+        <div>
+          <small>Bronze Drummer</small>
+          <strong>Pacote adicional</strong>
+          <p>${drummerPackMessage()}</p>
+          <span>
+            <button type="button" data-drummer-pack-choice="cancel">Cancelar</button>
+            <button type="button" data-drummer-pack-choice="confirm">Confirmar</button>
+          </span>
+        </div>`;
+      modal.append(confirmation);
+      confirmation.addEventListener('click', (event) => {
+        const choice = (event.target as Element).closest<HTMLElement>('[data-drummer-pack-choice]')?.dataset.drummerPackChoice;
+        if (!choice) return;
+        event.stopPropagation();
+        confirmation.remove();
+        if (choice !== 'confirm') return;
+        void runDrummerDownload(this.root, drummer).then((done) => {
+          if (done && this.mounted) this.selectDrummer(moduleNumber);
+        });
+      });
+      confirmation.querySelector<HTMLButtonElement>('[data-drummer-pack-choice="cancel"]')?.focus();
+      return;
+    }
+    this.selectDrummer(moduleNumber);
+  }
+
+  /** Coloca o Bronze Drummer no módulo: o SF2 sai antes (o kit volta no último salvo). */
+  private selectDrummer(moduleNumber: number): void {
+    const drummer = this.drummer;
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    if (!drummer || !moduleState) return;
+    if (moduleState.timbreId || moduleState.category) {
+      moduleState.settings = settingsForSoundSelection(moduleState.settings, false);
+      moduleState.category = '' as SoundCategoryId;
+      moduleState.timbreId = null;
+      moduleState.timbreName = moduleEmptySoundName(moduleNumber);
+      moduleState.timbreColor = null;
+      this.markPlayerStateChanged();
+    }
+    drummer.select(moduleNumber - 1);
+    this.closeModal();
+    this.restoreActivePresetState();
+    if (drummer.isDrummer(moduleNumber - 1)) this.setStatus(`Bronze Drummer no módulo ${moduleDisplayName(moduleNumber)}.`);
+    if (hookKeysNative.isAvailable()) void this.syncNativeEngine();
+  }
+
+  private openDrummerEditor(index: number): void {
+    const drummer = this.drummer;
+    if (!drummer || this.drummerEditor) return;
+    this.closeModal();
+    this.drummerEditor = new DrummerEditor({
+      controller: drummer,
+      module: index,
+      parent: this.root,
+      showKnobFocus: (input) => this.showKnobFocus(input),
+      bpm: () => this.metronome.getBpm(),
+      onClose: () => { this.drummerEditor = null; },
+    });
+    this.drummerEditor.open();
   }
 
   // Clean: devolve o modulo ao estado sem timbre. O motor nativo desliga o
@@ -12706,7 +13603,10 @@ export class PlayerScreen {
   private async clearModuleTimbre(moduleNumber: number): Promise<void> {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!moduleState) return;
-    const alreadyEmpty = !moduleState.timbreId && !moduleState.category;
+    // O Bronze Drummer não é um SF2 do módulo: o Clean também tira o kit (o salvo continua guardado).
+    const hadDrummer = this.drummer?.kits.has(moduleNumber - 1) ?? false;
+    this.drummer?.remove(moduleNumber - 1);
+    const alreadyEmpty = !moduleState.timbreId && !moduleState.category && !hadDrummer;
     moduleState.settings = settingsForSoundSelection(moduleState.settings, false);
     moduleState.category = '' as SoundCategoryId;
     moduleState.timbreId = null;
@@ -13062,6 +13962,7 @@ export class PlayerScreen {
 
   private closeModal(restoreFocus = true, preserveHistory = false): void {
     if (!this.modal) return;
+    queueMicrotask(() => this.syncBlockedNotes());
 
     if (this.currentModalKind === 'user') this.userPhotoCrop = null;
     this.eqBandDrag = null;
@@ -13107,6 +14008,21 @@ export class PlayerScreen {
     if (restoreFocus && this.modalTrigger?.isConnected) this.modalTrigger.focus();
     this.modalTrigger = null;
     if (!preserveHistory) this.modalHistory = [];
+    this.syncUnlockOrientation();
+  }
+
+  /** Só no Android celular: com a janela de desbloquear aberta a tela fica na vertical; ao sair volta à paisagem.
+   * O adiamento junta o fechar e abrir seguidos (Voltar, ou ir para os termos) numa rotação só. */
+  private syncUnlockOrientation(): void {
+    if (document.documentElement.dataset.platform !== 'android' || !this.cellularLayout) return;
+    if (this.unlockOrientationTimer !== null) window.clearTimeout(this.unlockOrientationTimer);
+    this.unlockOrientationTimer = window.setTimeout(() => {
+      this.unlockOrientationTimer = null;
+      const wantPortrait = this.currentModalKind === 'library-unlock';
+      if (wantPortrait === this.unlockPortrait) return;
+      this.unlockPortrait = wantPortrait;
+      void hookKeysNative.lockOrientation(wantPortrait ? 'portrait' : 'landscape');
+    }, 0);
   }
 
   private onModalKeydown(event: KeyboardEvent): void {
@@ -13209,9 +14125,11 @@ export class PlayerScreen {
   private async restoreSavedPlayerState(): Promise<void> {
     try {
       const saved = await this.playerState.load();
-      if (this.stateChangedBeforeRestore) return;
+      if (this.stateChangedBeforeRestore) { this.drummerStateReady = true; return; }
       if (saved) this.applySavedPlayerState(saved);
       await this.restoreEffectAudioAssignments();
+      // Só com os presets do usuário carregados um SF2 no módulo pode tirar o Bronze Drummer.
+      this.drummerStateReady = true;
       this.restoreActivePresetState();
       this.renderActivePadBank();
       this.renderActiveEffectBank();
@@ -13219,6 +14137,8 @@ export class PlayerScreen {
       if (isRecord(saved)) await this.restoreSongSelection(saved.tracksSelectedId);
     } catch {
       this.setStatus('Suas configurações serão sincronizadas quando houver conexão.');
+    } finally {
+      this.drummerStateReady = true;
     }
   }
 
@@ -13239,6 +14159,7 @@ export class PlayerScreen {
 
   private markPlayerStateChanged(syncNative = true): void {
     this.persistActiveSynthPreset();
+    this.syncBlockedNotes();
     this.schedulePlayerStateSave();
     if (syncNative) this.scheduleNativeEngineSync();
   }
@@ -13272,6 +14193,7 @@ export class PlayerScreen {
   // and changes made while one is still running merge into a single follow-up
   // instead of queueing a backlog on slower devices.
   private scheduleNativeEngineSync(): void {
+    this.drummer?.refreshRealtime();
     if (!hookKeysNative.isAvailable()) return;
     if (this.nativeSyncInFlight) {
       this.nativeSyncRequested = true;
@@ -13457,7 +14379,7 @@ export class PlayerScreen {
       // Mono/Legato agora é o motor quem decide (substitui e devolve a nota
       // anterior ainda presa): não força mais a polifonia a 1, senão o
       // roteador rouba a nota antes do motor conseguir devolvê-la.
-      const mono = moduleIndex < 7 && moduleState?.settings.voiceMode === 'mono';
+      const mono = moduleIndex !== 7 && moduleState?.settings.voiceMode === 'mono';
       const legato = mono && readLegato(moduleState?.settings ?? {});
       // O Bronze B3 não usa Arpeggiator. Os demais escutam seu próprio slot
       // gerado (base + índice do módulo) — ver arpeggiatorInputSlotForModule.
@@ -13495,7 +14417,7 @@ export class PlayerScreen {
         )
           ? this.bankStates.get(this.activeBank)?.masterVolumes[moduleIndex] ?? 0
           : moduleState?.volumeDb ?? 0,
-        polyphony: modulePolyphony(moduleState?.settings.polyphony, moduleIndex === 6),
+        polyphony: modulePolyphony(moduleState?.settings.polyphony, moduleIndex === 6, moduleIndex === 7),
         velocityCurve0: velocityCurve.points[0],
         velocityCurve1: velocityCurve.points[1],
         velocityCurve2: velocityCurve.points[2],
@@ -13508,15 +14430,22 @@ export class PlayerScreen {
         outputChannelCount: nativeOutputRoute.count,
         outputDualMono: this.moduleOutputMono,
       }));
-      // Pedal Noise, Release Noise e a curva/% do Amp (módulos 1 a 4, como no iPad).
-      if (moduleState && moduleIndex < 4) {
-        const noise = moduleNoiseEngineConfig(moduleState.settings, this.moduleNoiseAvailability(moduleIndex + 1));
-        configurationTasks.push(hookKeysNative.configureModuleNoise({ moduleIndex, ...noise }));
-        configurationTasks.push(hookKeysNative.configureModuleAmp({
-          moduleIndex,
-          depth: readAmpDepth(moduleState.settings),
-          curve: [...readAmpCurve(moduleState.settings.ampCurve).points],
+      // Pedal Noise, Release Noise, Felt e a curva/% do Amp (módulos 1 a 4, como no iPad). O Organ
+      // (módulo 7), o Synth e todos os timbres também recebem o modo da mesma tecla.
+      if (moduleState && (hasNoiseControls(moduleIndex + 1) || moduleIndex === 6 || moduleIndex === 7)) {
+        const noise = hasNoiseControls(moduleIndex + 1)
+          ? moduleNoiseEngineConfig(moduleState.settings, this.moduleNoiseAvailability(moduleIndex + 1))
+          : { ...moduleNoiseEngineConfig({}, { pedal: false, release: false, felt: false }), rePedaling: false };
+        configurationTasks.push(hookKeysNative.configureModuleNoise({
+          moduleIndex, ...noise, sameKeyMode: this.moduleSameKeyMode(moduleIndex),
         }));
+        if (moduleIndex < 4) {
+          configurationTasks.push(hookKeysNative.configureModuleAmp({
+            moduleIndex,
+            depth: readAmpDepth(moduleState.settings),
+            curve: [...readAmpCurve(moduleState.settings.ampCurve).points],
+          }));
+        }
       }
       if (moduleState) {
         const modulationMode = readModuleModulationMode(moduleState.settings);
@@ -13534,12 +14463,14 @@ export class PlayerScreen {
           ? synthSettings as unknown as Readonly<Record<string, unknown>>
           : moduleState.settings;
         const glideVelocity = readGlideVelocity(glideSource);
-        configurationTasks.push(hookKeysNative.configureVelocityLimits(moduleIndex >= 6
+        // Organ e Bronze Synth não têm Limite Velocity; os módulos de timbre (1-6, 9 e 10) têm topo e piso.
+        configurationTasks.push(hookKeysNative.configureVelocityLimits(moduleIndex === 6 || moduleIndex === 7
           ? { moduleIndex, ignoreAbove: 127, ceiling: 127,
-              oscillator1Limit: 127, oscillator2Limit: 127, oscillator3Limit: 127 }
+              oscillator1Limit: 127, oscillator2Limit: 127, oscillator3Limit: 127, ignoreBelow: 0 }
           : { moduleIndex, ignoreAbove: readVelocityLimit(moduleState.settings.velocityLimit),
               ceiling: readVelocityLimit(moduleState.settings.velocityCeiling),
-              oscillator1Limit: 127, oscillator2Limit: 127, oscillator3Limit: 127 }));
+              oscillator1Limit: 127, oscillator2Limit: 127, oscillator3Limit: 127,
+              ignoreBelow: readVelocityFloor(moduleState.settings) }));
         configurationTasks.push(hookKeysNative.configureGlide({
           moduleIndex,
           portamento: moduleIndex === 6 ? false : readGlideMode(glideSource) === 'portamento',
@@ -13565,9 +14496,9 @@ export class PlayerScreen {
         // Tuner e Low Cut existem só nos módulos 1-4; o Trs vale para todos.
         configurationTasks.push(hookKeysNative.configureModulePitch({
           moduleIndex,
-          tuning: moduleIndex < 4 ? readModuleTuning(moduleState.settings) : 0,
+          tuning: hasNoiseControls(moduleIndex + 1) ? readModuleTuning(moduleState.settings) : 0,
           transpose: moduleState.transposeShift ?? 0,
-          lowCutHz: moduleIndex < 4 ? readModuleLowCutHz(moduleState.settings) : MODULE_LOW_CUT_OFF_HZ,
+          lowCutHz: hasNoiseControls(moduleIndex + 1) ? readModuleLowCutHz(moduleState.settings) : MODULE_LOW_CUT_OFF_HZ,
         }));
         if (moduleIndex === 6 && organSettings) {
           configurationTasks.push(hookKeysNative.configureOrgan({ drawbars: organSettings.drawbars }));
@@ -13714,7 +14645,7 @@ export class PlayerScreen {
         this.outputEnabled.pads, this.padLowCutHz, this.padHighCutHz,
       ),
       this.applyNativeMusicOutput(),
-      hookKeysNative.setCompatibilityMode(this.compatibilityMode !== 0),
+      hookKeysNative.setCompatibilityMode(this.compatibilityMode === 1 || this.compatibilityMode === 2),
       hookKeysNative.setSeamlessPresetSwitching(this.seamlessPresetSwitching),
       this.metronome.syncNativeState(),
     );
@@ -13736,7 +14667,7 @@ export class PlayerScreen {
     if (!hookKeysNative.isAvailable()) return;
     const presets = this.bankStates.get(this.activeBank)?.presets ?? [];
     const ids = this.seamlessPresetSwitching ? [...new Set(presets.flatMap(preset =>
-      preset.modules.slice(0, 4).flatMap(module => module.timbreId ? [module.timbreId] : [])))].sort() : [];
+      preset.modules.filter((_, index) => hasNoiseControls(index + 1)).flatMap(module => module.timbreId ? [module.timbreId] : [])))].sort() : [];
     const organ = !this.liteMode && this.seamlessPresetSwitching && presets.some(preset => preset.modules[6]?.enabled);
     const signature = JSON.stringify([this.storageOwner, this.activeBank, this.seamlessPresetSwitching, ids, organ]);
     if (signature === this.nativeBankSignature) return;
@@ -13776,9 +14707,32 @@ export class PlayerScreen {
     return !this.availableOfficialSounds.some(sound => sound.id === id);
   }
 
+  /** REC só com a biblioteca desbloqueada: aparece ao desbloquear e some ao bloquear. */
+  private syncRecordingAvailability(): void {
+    const available = recordingAvailable(this.libraryUnlock.unlocked);
+    if (available && !this.recordingController) {
+      this.recordingController = new RecordingController(this.root, this.trackLibrary,
+        () => this.refreshTrackPanels(), (message) => this.setStatus(message));
+      this.recordingController.mount();
+      void this.trackLibrary.ensureMyRecord().then(() => this.refreshTrackPanels()).catch(() => {});
+    } else if (available) {
+      this.recordingController?.mount();
+    } else if (this.recordingController) {
+      // destroy() ainda para e salva uma gravação em andamento.
+      this.recordingController.destroy();
+      this.recordingController = null;
+    }
+  }
+
   /** Reloads module sounds after the library was locked or unlocked on this device. */
   private refreshLibraryAccess(): void {
     this.soundfontSelectionRevision += 1;
+    // Playlist Loops: cadeados nos loops quando a biblioteca está bloqueada.
+    this.tracksPanelController?.refreshLockState();
+    this.splitTracksController?.refreshLockState();
+    this.syncRecordingAvailability();
+    // Bronze Drummer só toca com a biblioteca desbloqueada.
+    this.drummer?.sync();
     this.scheduleNativeEngineSync();
   }
 
@@ -13948,6 +14902,9 @@ export class PlayerScreen {
       banks: savedBanks,
       seenSoundIds: [...this.seenSoundIds],
       moduleFavorites: JSON.parse(JSON.stringify(this.moduleFavorites)),
+      presetFavorites: JSON.parse(JSON.stringify(this.presetFavorites)),
+      libraryLayout: this.libraryLayout,
+      ...(!this.drummer && this.appleDrummer && { appleDrummer: this.appleDrummer }),
     };
   }
 
@@ -13978,6 +14935,10 @@ export class PlayerScreen {
     const savedSeenSoundIds = Array.isArray(value.seenSoundIds) ? value.seenSoundIds : [];
     this.seenSoundIds = new Set(savedSeenSoundIds.filter((id): id is string => typeof id === 'string'));
     this.moduleFavorites = readModuleFavorites(value.moduleFavorites, createBankState().presets[0]?.modules[0]);
+    this.presetFavorites = readPresetFavorites(value.presetFavorites);
+    this.libraryLayout = value.libraryLayout === 'bands' ? 'bands' : 'split';
+    // Bronze Drummer só existe na Apple: o que veio de lá fica guardado e volta no próximo backup.
+    this.appleDrummer = isRecord(value.appleDrummer) ? value.appleDrummer : undefined;
     const savedMidiInputIds = Array.isArray(value.midiInputIds) ? value.midiInputIds : [];
     this.selectedMidiInputIds = Array.from({ length: 3 }, (_, index) => {
       const deviceId = savedMidiInputIds[index];
@@ -14004,7 +14965,8 @@ export class PlayerScreen {
       metronome: isAudioBusRoute(savedAudioRouting.metronome) ? savedAudioRouting.metronome : 'stereo:0',
     };
     if (!hookKeysNative.tracksAvailable()) void this.applyNativeMusicOutput();
-    if (value.presetCompatibilityMode === 0 || value.presetCompatibilityMode === 1 || value.presetCompatibilityMode === 2) {
+    if (value.presetCompatibilityMode === 0 || value.presetCompatibilityMode === 1 || value.presetCompatibilityMode === 2
+        || value.presetCompatibilityMode === 3) {
       this.compatibilityMode = value.presetCompatibilityMode;
     } else {
       this.compatibilityMode = value.compatibilityMode === true ? 1 : 0;
@@ -14016,7 +14978,8 @@ export class PlayerScreen {
     const savedKeyboardMidiSlot = Number(value.keyboardMidiSlot);
     this.keyboardMidiSlot = savedKeyboardMidiSlot === 2 || savedKeyboardMidiSlot === 3 ? savedKeyboardMidiSlot : 1;
     const savedKeyboardStyle = asString(value.keyboardStyle);
-    this.keyboardStyle = mobilePlayer ? 'black' :
+    // Desktop sem escolha de estilo (igual ao Mac): sempre o teclado padrão.
+    this.keyboardStyle = mobilePlayer ? 'black' : this.desktopRuntime ? 'standard' :
       savedKeyboardStyle === 'black' || savedKeyboardStyle === 'hook' ? savedKeyboardStyle : 'standard';
     this.globalOctaveShift = boundedNumber(value.globalOctaveShift, -3, 3, 0);
     this.globalTransposeSemitones = boundedNumber(value.globalTransposeSemitones, -24, 24, 0);
@@ -14084,7 +15047,11 @@ export class PlayerScreen {
       const channel = source.channel;
       if (typeof channel === 'number' && Number.isInteger(channel) && channel >= 1 && channel <= 16 &&
           (source.device === null || typeof source.device === 'string')) {
-        this.ccMappingSources.set(key, { channel, device: source.device });
+        const bankByte = (raw: unknown) => (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw <= 127 ? raw : undefined);
+        const bankMSB = bankByte(source.bankMSB);
+        this.ccMappingSources.set(key, bankMSB === undefined
+          ? { channel, device: source.device }
+          : { channel, device: source.device, bankMSB, bankLSB: bankByte(source.bankLSB) ?? 0 });
       }
     }
     const mappedTargets = new Map<string, string[]>();
@@ -14252,7 +15219,7 @@ export class PlayerScreen {
             }
             // O Glide dos módulos tinha um ON/OFF. Sem ele, 0 ms é o desligado:
             // quem estava OFF passa a 0 ms (e sem Sync), quem estava ON segue igual.
-            if (migrateModuleGlidePower && moduleIndex < 7) {
+            if (migrateModuleGlidePower && moduleIndex !== 7) {
               if (restoredSettings.glideEnabled !== true) {
                 restoredSettings.glideMs = DEFAULT_MODULE_GLIDE_MS;
                 restoredSettings.glideSync = false;
@@ -14551,7 +15518,7 @@ function createDefaultModuleSettings(moduleIndex = -1): Record<string, unknown> 
     gainLimiterEnabled: true,
     cutoffHz: 20_000,
     eqEnabled: moduleIndex !== 6,
-    polyphony: modulePolyphony(undefined, moduleIndex === 6),
+    polyphony: modulePolyphony(undefined, moduleIndex === 6, moduleIndex === 7),
     voiceMode: 'poly',
     glideMs: DEFAULT_MODULE_GLIDE_MS,
     glideSync: false,
@@ -14562,6 +15529,7 @@ function createDefaultModuleSettings(moduleIndex = -1): Record<string, unknown> 
     tremoloIntensity: 100,
     panIntensity: 100,
     velocityLimit: 127,
+    velocityFloor: 0,
     velocityCeiling: 127,
     reverb: { ...FACTORY_MODULE_REVERB, enabled: moduleIndex !== 6 },
     lofi: { ...readModuleLoFiSettings(undefined) },
@@ -14702,6 +15670,12 @@ function presetSlotLabel(bank: BankId, presetNumber: number): string {
   return `Preset ${presetNumber.toString().padStart(2, '0')} do Banco ${bank}`;
 }
 
+const CHORD_DISPLAY_STORAGE_KEY = 'hookkeys.chordDisplay';
+
+function readChordDisplayPreference(): boolean {
+  try { return window.localStorage.getItem(CHORD_DISPLAY_STORAGE_KEY) === '1'; } catch { return false; }
+}
+
 function moduleDisplayName(moduleNumber: number): string {
   const position = moduleNumbers.indexOf(moduleNumber);
   return String(position < 0 ? moduleNumber : position + 1);
@@ -14729,6 +15703,7 @@ function presetTransferMarkup(kind: PresetTransferKind): string {
     <div class="bank-clipboard-actions preset-transfer-actions" data-preset-transfer-actions>
       <button class="bank-name-editor__advanced" type="button" data-modal-action="export-preset-file">${kind === 'bank' ? 'Exportar banco' : 'Export preset'}</button>
       <button class="bank-name-editor__advanced" type="button" data-modal-action="import-preset-file">${kind === 'bank' ? 'Importar banco' : 'Import preset'}</button>
+      ${kind === 'preset' ? '<button class="bank-name-editor__advanced" type="button" data-modal-action="save-preset-favorite">Salvar nos Favoritos</button>' : ''}
       <input type="file" accept=".zip,application/zip" data-preset-transfer-file hidden aria-label="Arquivo de ${noun}">
     </div>
     <p class="preset-transfer-message" data-preset-transfer-message role="status" aria-live="polite"></p>
@@ -14783,6 +15758,26 @@ function readModuleFavorites(value: unknown, base: ModulePresetState | undefined
         volumeDb: boundedNumber(source.volumeDb, MODULE_FADER_MIN_DB, MODULE_FADER_MAX_DB, fallback.volumeDb),
         settings: isRecord(source.settings) ? { ...fallback.settings, ...source.settings } : fallback.settings,
       },
+    });
+  }
+  return favorites;
+}
+
+/** Presets favoritos salvos: entra o que tem nome e módulos; o resto do preset é lido como os presets dos bancos. */
+function readPresetFavorites(value: unknown): PresetFavorite[] {
+  if (!Array.isArray(value)) return [];
+  const favorites: PresetFavorite[] = [];
+  const ids = new Set<string>();
+  for (const item of value.slice(0, MODULE_FAVORITE_LIMIT)) {
+    if (!isRecord(item) || typeof item.id !== 'string' || !item.id || item.id.length > 100 || ids.has(item.id)) continue;
+    const modules = Array.isArray(item.modules) ? item.modules.filter(isRecord) : [];
+    if (!modules.length) continue;
+    ids.add(item.id);
+    favorites.push({
+      id: item.id,
+      name: (typeof item.name === 'string' ? item.name.trim().slice(0, 40) : '') || 'Preset',
+      colorIndex: Math.round(boundedNumber(item.colorIndex, 0, PRESET_COLORS.length - 1, 0)),
+      modules: modules.map((module) => ({ ...module, midiInputId: null })),
     });
   }
   return favorites;

@@ -56,6 +56,7 @@ public:
   void setGlideBehavior(GlideBehavior behavior) noexcept override;
   void noteOff(std::uint8_t note) noexcept override;
   void stealNote(std::uint8_t note) noexcept override;
+  void reholdNote(std::uint8_t note) noexcept override;
   void controlChange(std::uint8_t controller, std::uint8_t value) noexcept override;
   void pitchBend(std::uint16_t value) noexcept override;
   void allNotesOff() noexcept override;

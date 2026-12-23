@@ -754,162 +754,6 @@ html[data-keyboard="open"][data-app-mode="login"] .form-footnote {
   background: transparent;
 }
 
-.welcome-transition {
-  position: fixed;
-  z-index: 10000;
-  inset: 0;
-  display: grid;
-  overflow: hidden;
-  place-items: center;
-  color: #fff;
-  background:
-    radial-gradient(ellipse at 50% 58%, rgba(255, 104, 20, .14), transparent 34%),
-    radial-gradient(ellipse at 50% 115%, rgba(255, 74, 0, .2), transparent 45%),
-    linear-gradient(145deg, #080604, #010101 55%, #080301);
-  isolation: isolate;
-  opacity: 0;
-  pointer-events: all;
-  transition: opacity 320ms ease, filter 320ms ease;
-}
-
-.welcome-transition::before,
-.welcome-transition::after {
-  position: absolute;
-  inset: 0;
-  content: '';
-  pointer-events: none;
-}
-
-.welcome-transition::before {
-  z-index: -2;
-  opacity: .24;
-  background-image:
-    linear-gradient(rgba(255,255,255,.022) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255,255,255,.016) 1px, transparent 1px);
-  background-size: 48px 48px;
-  -webkit-mask-image: radial-gradient(ellipse at center, #000, transparent 72%);
-  mask-image: radial-gradient(ellipse at center, #000, transparent 72%);
-}
-
-.welcome-transition::after {
-  z-index: 5;
-  width: 25vw;
-  opacity: 0;
-  background: linear-gradient(90deg, transparent, rgba(255, 218, 174, .12), transparent);
-  filter: blur(15px);
-  transform: skewX(-16deg) translateX(-150vw);
-}
-
-.welcome-transition.is-running { opacity: 1; }
-.welcome-transition--handoff { z-index: 9999; }
-.welcome-transition.is-running::after { animation: welcome-cinema-scan 1.35s .22s ease-out both; }
-.welcome-transition.is-leaving { opacity: 0; filter: blur(6px); }
-
-.welcome-transition__light {
-  position: absolute;
-  z-index: -1;
-  width: min(74vw, 920px);
-  height: min(36vh, 260px);
-  border-radius: 50%;
-  background: rgba(255, 96, 14, .1);
-  box-shadow: 0 0 90px 25px rgba(255, 74, 0, .13);
-  filter: blur(30px);
-  transform: scale(.65);
-}
-
-.welcome-transition.is-running .welcome-transition__light {
-  animation: welcome-cinema-glow 2.2s ease-in-out infinite alternate;
-}
-
-.welcome-transition__content {
-  display: grid;
-  grid-template-columns: minmax(0, auto) auto;
-  grid-template-rows: auto auto auto;
-  align-items: center;
-  justify-content: center;
-  width: min(92vw, 1100px);
-  text-align: center;
-}
-
-.welcome-transition__brand,
-.welcome-transition__content small {
-  grid-column: 1 / -1;
-  color: #ff8b31;
-  font-size: clamp(8px, 1vw, 12px);
-  font-weight: 950;
-  font-style: italic;
-  letter-spacing: .42em;
-}
-
-.welcome-transition__brand { margin-bottom: clamp(15px, 3vh, 28px); }
-
-.welcome-transition__content small {
-  margin-top: clamp(17px, 3.2vh, 30px);
-  color: #817871;
-  font-size: clamp(7px, .8vw, 10px);
-  letter-spacing: .28em;
-}
-
-.welcome-transition__text {
-  min-width: 0;
-  min-height: 1.05em;
-  color: #fff7f1;
-  font-size: clamp(32px, 6.4vw, 82px);
-  font-weight: 950;
-  font-style: italic;
-  letter-spacing: -.035em;
-  line-height: 1;
-  text-shadow: 0 0 30px rgba(255, 126, 39, .18), 0 14px 45px #000;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.welcome-transition__caret {
-  width: clamp(2px, .35vw, 5px);
-  height: clamp(34px, 6.4vw, 82px);
-  margin-left: clamp(5px, .8vw, 10px);
-  border-radius: 4px;
-  background: linear-gradient(#ffe3bd, #ff6f13);
-  box-shadow: 0 0 16px rgba(255, 102, 12, .78);
-  animation: welcome-cinema-caret 720ms steps(1, end) infinite;
-}
-
-.welcome-transition__line {
-  position: absolute;
-  right: 12%;
-  bottom: 12%;
-  left: 12%;
-  height: 1px;
-  overflow: hidden;
-  background: rgba(255,255,255,.06);
-}
-
-.welcome-transition__line::after {
-  display: block;
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(90deg, transparent, #ff6410, #ffe3ae, #ff6410, transparent);
-  box-shadow: 0 0 12px #ff5c0d;
-  content: '';
-  transform: scaleX(0);
-}
-
-.welcome-transition.is-running .welcome-transition__line::after {
-  animation: welcome-cinema-line 1.25s .1s cubic-bezier(.22,.8,.2,1) both;
-}
-
-@keyframes welcome-cinema-scan {
-  0% { opacity: 0; transform: skewX(-16deg) translateX(-150vw); }
-  28% { opacity: .8; }
-  100% { opacity: 0; transform: skewX(-16deg) translateX(150vw); }
-}
-@keyframes welcome-cinema-glow {
-  from { opacity: .6; transform: scale(.65); }
-  to { opacity: 1; transform: scale(1.05); }
-}
-@keyframes welcome-cinema-caret { 0%, 48% { opacity: 1; } 49%, 100% { opacity: .12; } }
-@keyframes welcome-cinema-line { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-
 .octave-transition::before {
   position: absolute;
   z-index: -2;
@@ -1548,15 +1392,6 @@ html[data-keyboard="open"][data-app-mode="login"] .form-footnote {
   .octave-transition.is-running .octave-transition__keyboard-glow,
   .octave-transition.is-running .octave-transition__scan {
     animation: none;
-  }
-
-  .welcome-transition,
-  .welcome-transition::after,
-  .welcome-transition__light,
-  .welcome-transition__caret,
-  .welcome-transition__line::after {
-    animation: none !important;
-    transition-duration: 1ms !important;
   }
 }
 
@@ -2265,6 +2100,32 @@ html[data-keyboard="open"][data-app-mode="login"] .form-footnote {
 .player-brand__name strong {
   color: var(--orange-bright);
   font-weight: 900;
+}
+
+.player-brand__chord {
+  display: none;
+}
+
+.player-brand.is-chords {
+  justify-content: center;
+}
+
+.player-brand.is-chords :is(.player-brand__image, .player-brand__name) {
+  display: none;
+}
+
+/* A própria área da logo vira o display dos acordes do MIDI 1. */
+.player-brand.is-chords .player-brand__chord {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--orange-bright);
+  font-size: clamp(16px, 1.9vw, 24px);
+  font-weight: 800;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .player-account {
@@ -3110,25 +2971,26 @@ html[data-keyboard="open"][data-app-mode="login"] .form-footnote {
 }
 
 .performance-pad--effect.is-active {
-  color: #effff3;
+  color: #fff;
   border-color: #fff;
+  /* Aceso: a própria cor do efeito, cheia e mais forte (não troca para verde). */
   background:
-    radial-gradient(circle at 50% 10%, rgba(187, 255, 207, 0.2), transparent 44%),
-    linear-gradient(160deg, #28b85e, #075529);
+    radial-gradient(circle at 50% 10%, rgba(255, 255, 255, 0.24), transparent 46%),
+    linear-gradient(160deg, var(--effect-accent), color-mix(in srgb, var(--effect-accent) 80%, #000));
   box-shadow:
-    0 0 20px rgba(40, 221, 100, 0.3),
-    inset 0 1px rgba(225, 255, 235, 0.3);
+    0 0 20px color-mix(in srgb, var(--effect-accent) 60%, transparent),
+    inset 0 1px rgba(255, 255, 255, 0.3);
   animation: effect-playing-pulse 780ms ease-in-out infinite;
 }
 
 @keyframes effect-playing-pulse {
   0%, 100% {
-    filter: brightness(1);
-    box-shadow: 0 0 14px rgba(40, 221, 100, 0.24), inset 0 1px rgba(225, 255, 235, 0.3);
+    filter: brightness(1.08) saturate(1.25);
+    box-shadow: 0 0 14px color-mix(in srgb, var(--effect-accent) 50%, transparent), inset 0 1px rgba(255, 255, 255, 0.3);
   }
   50% {
-    filter: brightness(1.22);
-    box-shadow: 0 0 30px rgba(40, 221, 100, 0.58), inset 0 1px rgba(240, 255, 245, 0.44);
+    filter: brightness(1.25) saturate(1.4);
+    box-shadow: 0 0 30px color-mix(in srgb, var(--effect-accent) 85%, transparent), inset 0 1px rgba(255, 255, 255, 0.44);
   }
 }
 
@@ -5636,11 +5498,12 @@ html[data-keyboard="open"][data-app-mode="login"] .form-footnote {
 }
 
 .performance-section.is-editing .performance-pad--effect.is-active {
-  color: #effff3;
+  color: #fff;
   border-color: #fff;
+  /* Aceso: a própria cor do efeito, cheia e mais forte (não troca para verde). */
   background:
-    radial-gradient(circle at 50% 10%, rgba(187, 255, 207, 0.2), transparent 44%),
-    linear-gradient(160deg, #28b85e, #075529);
+    radial-gradient(circle at 50% 10%, rgba(255, 255, 255, 0.24), transparent 46%),
+    linear-gradient(160deg, var(--effect-accent), color-mix(in srgb, var(--effect-accent) 80%, #000));
   animation: effect-playing-pulse 780ms ease-in-out infinite;
 }
 
@@ -9823,7 +9686,7 @@ html[data-runtime="desktop"] :is(.module-envelope-knob, .module-effect-knob, .pl
   transition: filter 120ms ease, box-shadow 120ms ease;
 }
 .performance-pad--effect:active {
-  filter: brightness(1.25);
+  filter: brightness(1.2) saturate(1.35);
 }
 
 /* Barra fina verde do único timbre que está usando a fila de download. */
@@ -10209,6 +10072,14 @@ html[data-runtime="desktop"] :is(.module-envelope-knob, .module-effect-knob, .pl
   color: var(--orange-bright);
   font-size: 24px;
 }
+
+.user-sf2-add small {
+  margin-left: auto;
+  margin-right: 12px;
+  font-size: 13px;
+  opacity: 0.8;
+}
+.user-sf2-add small[hidden] { display: none; }
 
 .user-sf2-remove-confirmation {
   position: fixed;
@@ -13232,7 +13103,7 @@ html:not([data-runtime="native"]) .player-module__fader.is-clipping .player-modu
 
 :is(.player-screen, .player-modal) button:is(.is-selected, [aria-pressed="true"], .is-octave-active, .is-learning):not(:where(
   .player-preset-button, .performance-keyboard__key, .performance-pad,
-  .pad-bank-button, .sound-category-button, .fixed-sound-grid button,
+  .pad-bank-button, .sound-category-button, .library-section-button, .fixed-sound-grid button,
   .effect-color-option, .player-module__synth-mode,
   .player-navigation__bank-button, .player-navigation__pads-button,
   .player-module__filter-button,
@@ -15000,6 +14871,10 @@ html[data-keyboard="open"][data-app-mode="login"] .access-card {
 
   html[data-runtime="desktop"] .player-top-brand-actions .player-brand__name {
     font-size: 14px;
+  }
+
+  html[data-runtime="desktop"] .player-top-brand-actions .player-brand.is-chords .player-brand__chord {
+    font-size: 20px;
   }
 
   html[data-runtime="desktop"] .player-screen--tablet :is(
@@ -17141,8 +17016,28 @@ html[data-runtime="native"] .player-screen .player-module__fader-handle {
 }
 
 .player-modal--library-unlock .player-modal__surface {
-  max-width: min(100%, 460px);
+  max-width: none;
 }
+/* Tela própria, toda preta e sem rolagem: os dois campos ficam no topo, acima do teclado. */
+.player-modal--library-unlock,
+.player-modal--library-unlock[data-presentation] {
+  background: #000 !important;
+}
+.player-modal--library-unlock > .player-modal__surface {
+  grid-template-rows: auto auto;
+  align-content: start;
+  height: 100%;
+  gap: 8px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 0;
+  background: #000;
+  box-shadow: none;
+  overflow: hidden;
+}
+.player-modal--library-unlock .player-modal__body { overflow: visible; }
+.player-modal--library-unlock .library-unlock-form { gap: 8px; }
+.player-modal--library-unlock .library-unlock-form > p:first-child { margin: 0; font-size: 13px; }
 
 .library-unlock-form {
   display: grid;
@@ -17709,10 +17604,10 @@ html[data-runtime="native"] .player-screen .player-header .player-tempo-stepper 
   content-visibility: auto;
   contain-intrinsic-size: auto calc(var(--section-rows, 1) * 52px + 34px);
 }
-/* Linha pontilhada à esquerda e o nome numa etiqueta no lado direito. */
+/* Etiqueta retangular de cantos levemente arredondados no meio, com linha pontilhada para a esquerda e para a direita. */
 .sound-browser .fixed-sound-band {
   display: flex;
-  flex-direction: row-reverse;
+  flex-direction: row;
   align-items: center;
   gap: 8px;
   margin: 0;
@@ -17721,19 +17616,19 @@ html[data-runtime="native"] .player-screen .player-header .player-tempo-stepper 
 .sound-browser .fixed-sound-band span {
   flex: 0 1 auto;
   max-width: 60%;
-  padding: 5px 10px 5px 20px;
+  padding: 5px 12px;
   overflow: hidden;
   color: #000;
-  text-align: right;
-  border-radius: 0 5px 5px 0;
-  background: #f5821f;
-  /* Etiqueta deitada: ponta à esquerda, lado direito arredondado. */
-  clip-path: polygon(12px 0, 100% 0, 100% 100%, 12px 100%, 0 50%);
+  text-align: center;
+  border-radius: 6px;
+  /* Nome da categoria em etiqueta branca com letra preta; só os pontilhados ficam laranja. */
+  background: #fff;
   font-size: clamp(11px, 1.2vw, 15px);
   line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sound-browser .fixed-sound-band::before,
 .sound-browser .fixed-sound-band::after {
   content: "";
   flex: 1 1 auto;
@@ -18014,6 +17909,14 @@ html[data-runtime="native"] .player-screen .player-module__sound-button.has-soun
 .player-screen--tablet .track-transport.has-rec {
   grid-template-columns: auto minmax(56px, 1fr) minmax(44px, auto) auto;
 }
+/* Celular: o REC divide a faixa estreita com o nome da música. */
+.player-screen--cellular .track-transport.has-rec {
+  grid-template-columns: auto minmax(40px, 1fr) minmax(36px, auto) auto;
+}
+.player-screen--cellular .track-transport button.track-transport__rec {
+  min-width: 34px;
+  padding: 3px 5px;
+}
 .track-transport button.track-transport__rec {
   color: #fff1ef;
   border-color: rgba(255, 91, 69, 0.85);
@@ -18158,3 +18061,2712 @@ html[data-runtime="native"] .player-modal__reset-button {
 .amp-depth-control input { width: 100%; accent-color: #ffd84d; }
 .amp-depth-control output { font-size: 16px; font-weight: 900; }
 .amp-depth-control p { margin: 0; font-size: 9px; color: rgba(255, 255, 255, .6); }
+
+/* Celular (Android e iOS web): as Configurações têm mais itens do que cabem em paisagem; o corpo rola de verdade. */
+html[data-runtime="native"] .player-modal--app-settings .player-modal__body {
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  align-content: start !important;
+  touch-action: pan-y;
+}
+/* O painel centralizava as linhas na altura do corpo: o que passava dela cortava o topo sem dar para rolar até lá. */
+html[data-runtime="native"] .player-modal--app-settings .player-modal__body > .app-settings-panel {
+  align-content: start !important;
+}
+
+/* ==========================================================================
+   Desktop (Windows/Mac): visual grafite do app nativo e 10 módulos.
+   Só vale com data-runtime="desktop"; Android e iPad não mudam.
+   ========================================================================== */
+html[data-runtime="desktop"] {
+  --interface-background: #1b2233;
+  --desktop-panel: #131722;
+  --desktop-panel-line: #262c3b;
+  --desktop-field: #0b0d13;
+  --desktop-orange-a: #ffb765;
+  --desktop-orange-b: #e8772a;
+  --desktop-green-a: #26925a;
+  --desktop-green-b: #0f5a33;
+  --module-divider-color: #cc6b2e;
+}
+
+html[data-runtime="desktop"] .player-screen--tablet .player-modules-row {
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+}
+
+/* Cartões: grafite com borda fina, sem a moldura laranja. */
+html[data-runtime="desktop"] :is(
+  .player-header,
+  .player-top-brand-actions .player-brand,
+  .player-screen--tablet .track-transport,
+  .player-screen--tablet .track-download,
+  .player-screen--tablet .player-global-pitch,
+  .player-header-knobs,
+  .performance-section,
+  .player-presets,
+  .performance-keyboard
+) {
+  border: 1px solid var(--desktop-panel-line);
+  border-radius: 12px;
+  background: var(--desktop-panel);
+  box-shadow: none;
+}
+
+html[data-runtime="desktop"] .player-screen--tablet .player-module {
+  position: relative;
+  border: 0;
+  border-radius: 14px;
+  background: var(--module-background, var(--desktop-panel));
+  box-shadow: none;
+}
+
+html[data-runtime="desktop"] .player-module__number {
+  color: #d7dce5;
+}
+
+/* Settings: laranja do Mod (degradê diagonal), texto preto, raio 7. */
+html[data-runtime="desktop"] .player-module__settings-button {
+  border: 1px solid #ffc477;
+  border-radius: 7px;
+  color: #000;
+  background: linear-gradient(135deg, #ffad45, #e95b08);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 6%);
+}
+
+/* Botão do timbre: verde clássico, texto preto. */
+html[data-runtime="desktop"] .player-module__sound-button {
+  border: 1px solid #459a6b;
+  border-radius: 7px;
+  color: #000;
+  background: linear-gradient(135deg, #18874e, #064526);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 6%);
+}
+html[data-runtime="desktop"] .player-module__sound-button .player-module__sound-label { color: #000; }
+
+/* Botões pequenos do módulo: raio 4, borda a 45% e filete branco por dentro. */
+html[data-runtime="desktop"] .player-module__action-button,
+html[data-runtime="desktop"] .player-module__power-button {
+  border: 1px solid rgb(52 60 80 / 45%);
+  border-radius: 4px;
+  color: #fff;
+  background: linear-gradient(180deg, #1d2230, #10131b) #151924;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 10%);
+  text-shadow: none;
+}
+
+/* HLD/MOD: ligado = verde; desligado = vermelho (igual ao Mac). */
+html[data-runtime="desktop"] .player-module__action-button.player-module__filter-button {
+  border-color: rgb(111 224 166 / 45%);
+  color: #fff;
+  background: linear-gradient(180deg, #23b26d, #0d6b3f) #151924;
+}
+html[data-runtime="desktop"] .player-module__action-button.player-module__filter-button[aria-pressed="true"] {
+  border-color: rgb(255 154 146 / 45%);
+  color: #fff;
+  background: linear-gradient(180deg, #f0544c, #9a1e1a) #151924;
+}
+
+/* ON verde; OFF na cor "music" do app (roxo escuro). */
+html[data-runtime="desktop"] .player-screen button.player-module__power-button.is-on {
+  border-color: rgb(111 224 166 / 45%) !important;
+  color: #fff !important;
+  background: linear-gradient(180deg, #23b26d, #0d6b3f) #151924 !important;
+  text-shadow: none !important;
+}
+html[data-runtime="desktop"] .player-screen button.player-module__power-button.is-off {
+  border-color: rgb(42 20 48 / 45%) !important;
+  color: #fff !important;
+  background: #2a1430 !important;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 10%) !important;
+}
+
+/* Barra do topo, botões gerais e navegação. */
+html[data-runtime="desktop"] :is(
+  .player-global-pitch__button,
+  .player-tempo-step,
+  .player-navigation__button,
+  .player-metronome-button,
+  .player-cpu-meter
+) {
+  border: 1px solid var(--desktop-panel-line);
+  border-radius: 9px;
+  background: linear-gradient(180deg, #151923, var(--desktop-field));
+  box-shadow: none;
+}
+
+html[data-runtime="desktop"] .player-panic-button {
+  border-color: #7c2a28;
+  background: linear-gradient(180deg, #8a2f2c, #5b1a19);
+  color: #fff;
+}
+
+html[data-runtime="desktop"] :is(.player-navigation__pads-button, .player-navigation__settings-button, .player-tempo-button) {
+  border: 0;
+  border-radius: 9px;
+  color: #1c0e03;
+  background: linear-gradient(180deg, var(--desktop-orange-a), var(--desktop-orange-b));
+}
+
+html[data-runtime="desktop"] .player-metronome-button {
+  border-color: #3a8fa5;
+  background: linear-gradient(180deg, #3aa5be, #217087);
+}
+
+/* Acabamento: vence as regras bronze antigas dos botões e molduras. */
+html[data-runtime="desktop"] .player-screen .player-module .player-module__settings-button {
+  border: 0 !important;
+  color: #1c0e03 !important;
+  background: linear-gradient(180deg, var(--desktop-orange-a), var(--desktop-orange-b)) !important;
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.35), 0 2px 5px rgba(0, 0, 0, 0.35) !important;
+}
+
+html[data-runtime="desktop"] .player-screen .player-module .player-module__sound-button:not(.has-sound-color) {
+  border: 1px solid #36a36c !important;
+  background: linear-gradient(180deg, var(--desktop-green-a), var(--desktop-green-b)) !important;
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.18) !important;
+}
+
+html[data-runtime="desktop"] .player-screen .player-module .player-module__action-button:not(.player-module__filter-button) {
+  border: 1px solid var(--desktop-panel-line) !important;
+  background: linear-gradient(180deg, #11141c, var(--desktop-field)) !important;
+  box-shadow: none !important;
+}
+
+html[data-runtime="desktop"] .player-screen :is(.player-presets, .performance-section, .performance-keyboard, .player-header, .player-presets__header) {
+  border-color: var(--desktop-panel-line) !important;
+  box-shadow: none !important;
+}
+
+html[data-runtime="desktop"] .player-screen :is(.player-header, .player-presets, .performance-section) {
+  background: var(--desktop-panel) !important;
+}
+
+html[data-runtime="desktop"] .player-screen .player-presets__grid .player-preset-button,
+html[data-runtime="desktop"] .player-screen .player-presets__header :is(button) {
+  border-color: var(--desktop-panel-line);
+  border-radius: 9px;
+}
+
+html[data-runtime="desktop"] .player-screen :is(.module-fader, [data-module-fader], .player-module__fader-stack) {
+  border-color: var(--desktop-panel-line);
+}
+
+/* Fader: trilho fino grafite em vez da moldura bronze. */
+html[data-runtime="desktop"] .player-screen .player-module__fader-rail {
+  border: 1px solid var(--desktop-panel-line) !important;
+  border-radius: 7px !important;
+  background: #0a0c11 !important;
+  box-shadow: none !important;
+}
+
+html[data-runtime="desktop"] .player-screen .player-module__fader-label {
+  color: #9aa1b2;
+}
+
+/* Linha 2 como no app nativo: Compasso e engrenagem à direita. */
+html[data-runtime="desktop"] .player-transport-signature {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding: 2px 10px;
+  border: 1px solid var(--desktop-panel-line);
+  border-radius: 9px;
+  background: linear-gradient(180deg, #151923, var(--desktop-field));
+  color: var(--orange-bright);
+  font-size: 9px;
+}
+html[data-runtime="desktop"] .player-transport-signature > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+html[data-runtime="desktop"] .player-transport-signature select {
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+}
+html[data-runtime="desktop"] .player-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+html[data-runtime="desktop"] .player-account > .player-navigation__settings-button {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 100%;
+  min-height: 34px;
+  padding: 0;
+}
+html[data-runtime="desktop"] .player-navigation > .player-global-pitch__output-mode {
+  flex: 0 0 auto;
+  min-height: 34px;
+}
+
+/* Linha 2: Pads - Effects, STEREO com largura própria e os knobs ocupando o resto. */
+html[data-runtime="desktop"] .player-screen--tablet .player-navigation {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+}
+html[data-runtime="desktop"] .player-navigation > .player-global-pitch__output-mode {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 64px;
+  padding-inline: 12px;
+}
+html[data-runtime="desktop"] .player-navigation > .player-header-knobs {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+}
+html[data-runtime="desktop"] .player-screen--tablet .player-header {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+/* Knobs principais: nome em cima, knob no meio e dB embaixo, como no app nativo. */
+html[data-runtime="desktop"] .player-header-knobs .player-output-knob {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  justify-items: center;
+  align-content: center;
+  row-gap: 1px;
+}
+html[data-runtime="desktop"] .player-header-knobs .player-output-knob > input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+html[data-runtime="desktop"] .player-header-knobs .player-output-knob > span:first-child {
+  grid-row: 1;
+  text-align: center;
+}
+html[data-runtime="desktop"] .player-header-knobs .player-output-knob > .player-output-knob__control { grid-row: 2; }
+html[data-runtime="desktop"] .player-header-knobs .player-output-knob > output { grid-row: 3; text-align: center; }
+
+/* ===== Desktop (Windows/Tauri): modais e Settings no visual grafite do app nativo do Mac ===== */
+html[data-runtime="desktop"] .player-modal {
+  background: rgba(0, 0, 0, 0.68);
+}
+
+html[data-runtime="desktop"] .player-modal__surface {
+  border: 1px solid var(--desktop-panel-line);
+  border-radius: 14px;
+  background: #0a0c11;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
+}
+
+html[data-runtime="desktop"] .player-modal__eyebrow {
+  display: none;
+}
+
+html[data-runtime="desktop"] .player-modal__header h2 {
+  color: #f0ad66;
+  font-size: clamp(22px, 3vw, 32px);
+  letter-spacing: -0.02em;
+  text-shadow: none;
+}
+
+html[data-runtime="desktop"] .player-modal__description {
+  color: #aab2c4;
+}
+
+html[data-runtime="desktop"] .player-modal__actions {
+  border-top: 1px solid var(--desktop-panel-line);
+  background: none;
+}
+
+/* Cartões, campos e toggles: fundo #2B3142 a 76%, sem contorno, raio 9. */
+html[data-runtime="desktop"] .app-settings-display-card,
+html[data-runtime="desktop"] .app-settings-navigation-card,
+html[data-runtime="desktop"] .app-settings-toggle,
+html[data-runtime="desktop"] .app-settings-field,
+html[data-runtime="desktop"] .performance-keyboard-settings article,
+html[data-runtime="desktop"] .preset-name-editor__field,
+html[data-runtime="desktop"] .effect-pad-editor__field {
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: rgba(43, 49, 66, 0.76);
+  box-shadow: none;
+  color: #fff;
+}
+
+html[data-runtime="desktop"] .app-settings-field {
+  padding: 8px 10px;
+}
+
+html[data-runtime="desktop"] .app-settings-navigation-card:hover {
+  border-color: #3b4358;
+}
+
+html[data-runtime="desktop"] .app-settings-display-card > strong,
+html[data-runtime="desktop"] .app-settings-navigation-card > strong,
+html[data-runtime="desktop"] .performance-keyboard-settings article > strong,
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-navigation-card > strong {
+  color: #fff !important;
+  text-shadow: none;
+}
+
+html[data-runtime="desktop"] .app-settings-navigation-card small,
+html[data-runtime="desktop"] .app-settings-toggle small {
+  color: #e0e0e0;
+}
+
+html[data-runtime="desktop"] .app-settings-field select,
+html[data-runtime="desktop"] .preset-name-editor__field input,
+html[data-runtime="desktop"] .effect-pad-editor__field input,
+html[data-runtime="desktop"] .player-modal input[type="text"],
+html[data-runtime="desktop"] .player-modal input[type="email"],
+html[data-runtime="desktop"] .player-modal input[type="password"],
+html[data-runtime="desktop"] .player-modal input[type="search"],
+html[data-runtime="desktop"] .player-modal textarea,
+html[data-runtime="desktop"] .player-modal select {
+  border: 1px solid var(--desktop-panel-line);
+  border-radius: 9px;
+  background: var(--desktop-field);
+  color: #fff;
+}
+
+html[data-runtime="desktop"] .player-modal input:focus,
+html[data-runtime="desktop"] .player-modal select:focus,
+html[data-runtime="desktop"] .player-modal textarea:focus {
+  border-color: #cd6b2e;
+  outline: none;
+}
+
+/* Toggle: cápsula laranja quando ligado, cinza quando desligado. */
+html[data-runtime="desktop"] .app-settings-toggle > i {
+  width: 46px;
+  height: 28px;
+  border: 0;
+  background: rgba(128, 128, 128, 0.4);
+}
+
+html[data-runtime="desktop"] .app-settings-toggle > i::after {
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  background: #fff;
+}
+
+html[data-runtime="desktop"] .app-settings-toggle input:checked + i {
+  border: 0;
+  background: #cc6b2e;
+}
+
+html[data-runtime="desktop"] .app-settings-toggle input:checked + i::after {
+  background: #fff;
+  transform: translateX(18px);
+}
+
+/* Botões: cinza escuro (Voltar/Fechar) e laranja (OK/confirmar). */
+html[data-runtime="desktop"] .player-modal__back-button,
+html[data-runtime="desktop"] .player-modal__clean-button,
+html[data-runtime="desktop"] .player-modal__logout-button {
+  border: 1px solid #68768e !important;
+  border-radius: 9px !important;
+  background: linear-gradient(180deg, #343e50, #151c29) !important;
+  color: #fff !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+html[data-runtime="desktop"] .player-modal__confirm-button {
+  border: 1px solid #f08a3a !important;
+  border-radius: 9px !important;
+  background: linear-gradient(180deg, #e77d1c, #803403) !important;
+  color: #fff !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+html[data-runtime="desktop"] .app-settings-display-card button,
+html[data-runtime="desktop"] .performance-keyboard-settings button {
+  border: 1px solid #68768e;
+  border-radius: 9px;
+  background: linear-gradient(180deg, #343e50, #151c29);
+  color: #fff;
+  box-shadow: none;
+}
+
+html[data-runtime="desktop"] .player-modal .app-settings-field select {
+  border: 1px solid var(--desktop-panel-line) !important;
+  border-radius: 9px !important;
+  background-color: var(--desktop-field) !important;
+  background-image: none;
+  color: #fff;
+  box-shadow: none !important;
+}
+
+html[data-runtime="desktop"] .app-settings-display-card button.is-active,
+html[data-runtime="desktop"] .app-settings-display-card button[aria-pressed="true"],
+html[data-runtime="desktop"] .performance-keyboard-settings button.is-active {
+  border-color: #41ea77;
+  background: linear-gradient(180deg, #168b3d, #063c1a);
+}
+
+html[data-runtime="desktop"] .app-select__toggle {
+  min-height: 40px;
+  border: 1px solid var(--desktop-panel-line) !important;
+  border-radius: 9px;
+  background: var(--desktop-field) !important;
+  color: #fff;
+}
+
+html[data-runtime="desktop"] .app-select__toggle i {
+  border-color: #cd6b2e;
+}
+
+html[data-runtime="desktop"] .app-select__toggle[aria-expanded="true"] {
+  border-color: #cd6b2e !important;
+  box-shadow: none;
+}
+
+html[data-runtime="desktop"] .app-select__menu {
+  border: 1px solid #3b4358;
+  border-radius: 9px;
+  background: #131722;
+}
+
+html[data-runtime="desktop"] .app-select__menu button {
+  border-bottom-color: var(--desktop-panel-line);
+  color: #e8ebf2;
+}
+
+html[data-runtime="desktop"] .app-select__menu button.is-selected {
+  color: #fff;
+  background: linear-gradient(180deg, #168b3d, #063c1a);
+}
+
+/* Desktop como o app nativo do Mac: Copy, bancos A–D e o botão Keyboard/Presets
+   numa linha; embaixo, os 16 presets ou o Keyboard dividem o mesmo espaço. */
+html[data-runtime="desktop"] .player-screen--tablet .player-presets--combined,
+html[data-runtime="desktop"] .player-screen--tablet .player-presets--combined:is(.is-keyboard) {
+  grid-template-rows: clamp(22px, 3.5vh, 32px) clamp(82px, 14vh, 175px);
+  row-gap: clamp(3px, .6vh, 6px);
+}
+
+@media (max-height: 800px) {
+  /* Mesma regra para Presets e Keyboard: sem o :is(.is-keyboard) aqui, o teclado ficava com a
+     altura maior de fora do @media e os presets com esta, mais baixa. */
+  html[data-runtime="desktop"] .player-screen--tablet .player-presets--combined,
+  html[data-runtime="desktop"] .player-screen--tablet .player-presets--combined:is(.is-keyboard) {
+    grid-template-rows: clamp(22px, 3.5vh, 32px) clamp(78px, 13.5vh, 155px);
+  }
+}
+
+html[data-runtime="desktop"] .player-presets--combined .performance-keyboard {
+  grid-row: 2;
+}
+
+html[data-runtime="desktop"] .player-presets__view-button {
+  border: 1px solid #68768e;
+  background: linear-gradient(180deg, #4a5160, #2a2f3b);
+  color: #fff;
+}
+
+html[data-runtime="desktop"] .player-presets__view-button[data-bottom-view="keyboard"] {
+  border-color: #cd6b2e;
+}
+
+html[data-runtime="desktop"] .player-header-knobs .player-output-knob > span:first-child,
+html[data-runtime="desktop"] .player-header-knobs .player-output-knob > .player-output-knob__control,
+html[data-runtime="desktop"] .player-header-knobs .player-output-knob > output {
+  width: 100%;
+  justify-self: stretch;
+  justify-content: center;
+  text-align: center;
+}
+
+html[data-runtime="desktop"] .player-presets__view-button,
+html[data-runtime="desktop"] .player-presets__view-button[data-bottom-view="keyboard"] {
+  color: #fff !important;
+  background: linear-gradient(180deg, #4a5160, #2a2f3b) !important;
+  border: 1px solid #68768e !important;
+}
+html[data-runtime="desktop"] .player-presets__view-button[data-bottom-view="keyboard"] {
+  border-color: #cd6b2e !important;
+}
+
+/* Playlist de 30% aberta no desktop: 10 módulos em 70% da largura. Os botões
+   laterais voltam quando a playlist fecha, como no app. */
+html[data-runtime="desktop"] .player-screen--tablet.is-tracks-split .player-module__actions {
+  display: none;
+}
+html[data-runtime="desktop"] .player-screen--tablet.is-tracks-split .player-module__control-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-runtime="desktop"] .player-screen--tablet.is-tracks-split .player-module {
+  padding: 4px;
+  gap: 3px;
+}
+html[data-runtime="desktop"] .player-screen--tablet.is-tracks-split .player-module__sound-label,
+html[data-runtime="desktop"] .player-screen--tablet.is-tracks-split .player-module__settings-button,
+html[data-runtime="desktop"] .player-screen--tablet.is-tracks-split .player-module__sound-button {
+  font-size: clamp(8px, 0.95vw, 11px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-runtime="desktop"] .player-screen--tablet.is-tracks-split .player-header-knobs .player-output-knob__face {
+  flex-basis: 26px;
+  width: 26px;
+  height: 26px;
+}
+html[data-runtime="desktop"] .player-screen--tablet.is-tracks-split .player-navigation {
+  gap: 4px;
+}
+html[data-runtime="desktop"] .tracks-split-panel {
+  border-color: var(--desktop-panel-line);
+  background: #0a0c11;
+}
+
+html[data-runtime="desktop"] .player-screen--tablet.is-tracks-split .player-header-knobs .player-output-knob > output {
+  display: none;
+}
+
+/* ===== Desktop: coluna do módulo com as proporções do app nativo do Mac ===== */
+html[data-runtime="desktop"] {
+  --desktop-orange-a: #f6b768;
+  --desktop-orange-b: #ea9a49;
+}
+
+html[data-runtime="desktop"] .player-screen--tablet:not(.is-tracks-split) .player-module__control-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+  min-height: 0;
+}
+
+html[data-runtime="desktop"] .player-screen--tablet:not(.is-tracks-split) .player-module__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+  min-height: 0;
+}
+
+html[data-runtime="desktop"] .player-screen--tablet:not(.is-tracks-split) .player-module__action-pair {
+  display: contents;
+}
+
+/* A-1 e C7, OCT + e OCT -, HLD e MOD: seis botões de altura igual, com um respiro entre os grupos. */
+html[data-runtime="desktop"] .player-screen--tablet:not(.is-tracks-split) .player-module__action-button {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+}
+html[data-runtime="desktop"] .player-screen--tablet:not(.is-tracks-split) .player-module__action-pair:nth-child(n + 2) > :first-child {
+  margin-top: clamp(8px, 2.4vh, 22px);
+}
+
+html[data-runtime="desktop"] .player-screen .player-module .player-module__action-button:not(.player-module__filter-button) {
+  border: 0 !important;
+  border-radius: 7px;
+  background: #0f131c !important;
+}
+html[data-runtime="desktop"] .player-screen .player-module .player-module__filter-button {
+  border: 0 !important;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #62b682, #3e8058) !important;
+  color: #0b1d12 !important;
+}
+html[data-runtime="desktop"] .player-screen .player-module .player-module__filter-button[aria-pressed="true"] {
+  background: #0f131c !important;
+  color: #8e939c !important;
+}
+
+/* Botão de timbre: verde chapado e baixo. */
+html[data-runtime="desktop"] .player-screen .player-module .player-module__sound-button:not(.has-sound-color) {
+  border: 0 !important;
+  background: #3a7650 !important;
+  box-shadow: none !important;
+}
+/* Com timbre (ou o Bronze Drummer), a cor dele, como no Mac. */
+html[data-runtime="desktop"] .player-screen .player-module .player-module__sound-button.has-sound-color {
+  border: 1px solid var(--module-sound-color) !important;
+  background-color: var(--module-sound-color) !important;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(0, 0, 0, 0.14)) !important;
+  box-shadow: none !important;
+}
+
+/* Fader: trilho fino, alça cinza com marca laranja e medidor preto à direita. */
+html[data-runtime="desktop"] .player-screen--tablet .player-module__fader-rail {
+  width: 100%;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+html[data-runtime="desktop"] .player-screen--tablet .player-module__fader-rail::before { display: none; }
+html[data-runtime="desktop"] .player-screen--tablet .player-module__fader-rail::after {
+  left: 28%;
+  width: 2px;
+  background: #3a2c20;
+  box-shadow: none;
+}
+html[data-runtime="desktop"] .player-screen--tablet .player-module__meter {
+  inset: 0 2px 0 auto;
+  width: 28%;
+  min-width: 10px;
+  border-radius: 3px;
+  background: #000;
+}
+html[data-runtime="desktop"] .player-screen--tablet .player-module__zero-line { display: none; }
+html[data-runtime="desktop"] .player-screen--tablet .player-module__fader-handle {
+  right: auto;
+  left: calc(28% - 7px);
+  width: 14px;
+  height: 27px;
+  border: 0;
+  border-radius: 4px;
+  background:
+    linear-gradient(180deg, transparent 44%, #f08a32 44% 56%, transparent 56%) center / 9px 100% no-repeat,
+    linear-gradient(180deg, #f1f1f3, #b4b4ba);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+html[data-runtime="desktop"] .player-screen--tablet .player-module__fader-output {
+  min-width: 0;
+  border: 0;
+  border-radius: 4px;
+  background: #07090e;
+  color: #fff;
+  font-size: 8px;
+}
+
+/* Bancos: só o nome; o rótulo do modo aparece apenas fora do Default. */
+html[data-runtime="desktop"] .player-navigation__bank-button[data-bank-mode-label="Default"]::after {
+  display: none !important;
+}
+
+html[data-runtime="desktop"] {
+  --desktop-orange-a: #f3ad5c;
+  --desktop-orange-b: #e99a49;
+}
+html[data-runtime="desktop"] .player-screen .player-module .player-module__filter-button { color: #fff !important; }
+html[data-runtime="desktop"] .player-screen .player-module .player-module__filter-button[aria-pressed="true"] { color: #8e939c !important; }
+
+/* Botões laranja do cabeçalho: Pads - Effects, BPM e engrenagem. */
+html[data-runtime="desktop"] .player-screen :is(.player-navigation__pads-button, .player-navigation__settings-button, .player-tempo-button) {
+  border: 0 !important;
+  color: #1c0e03 !important;
+  background: linear-gradient(180deg, var(--desktop-orange-a), var(--desktop-orange-b)) !important;
+  box-shadow: none !important;
+}
+html[data-runtime="desktop"] .player-screen .player-metronome-button {
+  border: 0 !important;
+  color: #fff !important;
+  background: linear-gradient(180deg, #62b8c8, #3f94a6) !important;
+  box-shadow: none !important;
+}
+
+/* Módulos como no Mac: sem cartão, direto sobre o fundo, separados por um fio laranja. */
+html[data-runtime="desktop"] .player-screen--tablet .player-module {
+  position: relative;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+/* O fio fica no vão entre os módulos: o cartão não pode cortar o que sai dele. */
+html[data-runtime="desktop"] .player-screen--tablet .player-module { overflow: visible; }
+html[data-runtime="desktop"] .player-screen--tablet .player-module + .player-module::before {
+  position: absolute;
+  top: 17.5%;
+  bottom: 17.5%;
+  left: -3.5px;
+  width: 1px;
+  background: #cc6b2e;
+  content: "";
+  pointer-events: none;
+}
+html[data-runtime="desktop"] .player-screen--tablet .player-module__number {
+  color: #e9ebf2;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+html[data-runtime="desktop"] .player-screen--tablet .player-module__fader-label {
+  font-size: 7px;
+}
+
+/* ===== Desktop: telas de Settings como no app nativo (tela cheia preta, cartões em três colunas, Voltar largo) ===== */
+html[data-runtime="desktop"] .player-modal:is(.player-modal--app-settings, .player-modal--app-settings-midi, .player-modal--app-settings-audio, .player-modal--app-settings-record) {
+  padding: 0;
+  background: #0a0c11;
+}
+html[data-runtime="desktop"] .player-modal:is(.player-modal--app-settings, .player-modal--app-settings-midi, .player-modal--app-settings-audio, .player-modal--app-settings-record) .player-modal__surface {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: #0a0c11;
+  padding: 18px 16px 12px;
+}
+html[data-runtime="desktop"] .player-modal:is(.player-modal--app-settings, .player-modal--app-settings-midi, .player-modal--app-settings-audio, .player-modal--app-settings-record) .player-modal__header h2 {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-panel--main {
+  width: min(100%, 760px);
+  gap: 8px;
+}
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-navigation-card[data-settings-page="midi"],
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-navigation-card[data-settings-page="audio"],
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-navigation-card[data-settings-page="record"] {
+  grid-column: span 4;
+}
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-navigation-card[data-settings-page="background"],
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-navigation-card[data-settings-page="modules"],
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-navigation-card[data-settings-page="fader"],
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-navigation-card[data-settings-page="view"] {
+  grid-column: span 3;
+}
+html[data-runtime="desktop"] .player-modal :is(.app-settings-navigation-card, .app-settings-toggle, .app-settings-field) {
+  padding: 8px 10px;
+  gap: 4px;
+  min-height: 52px;
+}
+html[data-runtime="desktop"] .player-modal .app-settings-navigation-card > strong {
+  font-size: 13px;
+}
+html[data-runtime="desktop"] .player-modal .app-settings-navigation-card small,
+html[data-runtime="desktop"] .player-modal .app-settings-toggle small {
+  font-size: 9px;
+}
+html[data-runtime="desktop"] .player-modal :is(.app-settings-field, .app-settings-toggle) {
+  font-size: 12px;
+}
+/* Exportar e Importar backup: botões escuros com contorno, uma linha. */
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-navigation-card:has(> strong:only-child) {
+  min-height: 40px;
+  align-content: center;
+  text-align: center;
+  border: 1px solid #3b4358;
+  background: linear-gradient(180deg, #232938, #151a26);
+}
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-navigation-card:disabled {
+  opacity: 0.55;
+}
+
+/* Rodapé: Voltar ocupa a largura toda, cinza claro com texto escuro. */
+html[data-runtime="desktop"] .player-modal:is(.player-modal--app-settings, .player-modal--app-settings-midi, .player-modal--app-settings-audio, .player-modal--app-settings-record) .player-modal__actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-top: 0;
+  padding-top: 8px;
+}
+html[data-runtime="desktop"] .player-modal:is(.player-modal--app-settings, .player-modal--app-settings-midi, .player-modal--app-settings-audio, .player-modal--app-settings-record) .player-modal__confirm-button {
+  display: none;
+}
+html[data-runtime="desktop"] .player-modal:is(.player-modal--app-settings, .player-modal--app-settings-midi, .player-modal--app-settings-audio, .player-modal--app-settings-record) .player-modal__back-button {
+  width: 100%;
+  min-height: 42px;
+  border: 0 !important;
+  color: #17141c !important;
+  background: linear-gradient(180deg, #aaa6b0, #7d7986) !important;
+  font-weight: 800;
+}
+
+/* Ordem e larguras do Settings iguais às do app nativo. */
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-panel--main {
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  align-content: center;
+}
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-panel--main > * { order: 20; grid-column: span 6; }
+html[data-runtime="desktop"] .player-modal--app-settings [data-settings-page="midi"] { order: 1; }
+html[data-runtime="desktop"] .player-modal--app-settings [data-settings-page="audio"] { order: 2; }
+html[data-runtime="desktop"] .player-modal--app-settings [data-settings-page="record"] { order: 3; }
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-field:has([data-setting="compatibility-mode"]) { order: 4; }
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-toggle--seamless-presets { order: 5; }
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-toggle--lite-mode { order: 6; }
+html[data-runtime="desktop"] .player-modal--app-settings [data-settings-page="library"] { order: 7; }
+html[data-runtime="desktop"] .player-modal--app-settings [data-settings-page="background"] { order: 8; }
+html[data-runtime="desktop"] .player-modal--app-settings [data-settings-page="modules"] { order: 9; }
+html[data-runtime="desktop"] .player-modal--app-settings [data-settings-page="fader"] { order: 10; }
+html[data-runtime="desktop"] .player-modal--app-settings [data-settings-page="view"] { order: 10; }
+html[data-runtime="desktop"] .player-modal--app-settings [data-modal-action="make-backup"] { order: 11; }
+html[data-runtime="desktop"] .player-modal--app-settings [data-modal-action="restore-backup"] { order: 12; }
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-backup-result { order: 13; grid-column: 1 / -1; }
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-display-card { order: 14; grid-column: 1 / -1; }
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-field:has([data-setting="compatibility-mode"]) {
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 52px;
+}
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-panel--main > :is([data-settings-page="midi"], [data-settings-page="audio"], [data-settings-page="record"]) {
+  grid-column: span 4;
+}
+/* Background, Background Módulos, Fader e View: os quatro numa linha. */
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-panel--main > :is([data-settings-page="background"], [data-settings-page="modules"], [data-settings-page="fader"], [data-settings-page="view"]) {
+  grid-column: span 3;
+}
+
+/* View do Config: esconde nos módulos os botões que o usuário desmarcou (o lugar deles continua). */
+html.hide-module-key-range .player-module__actions [data-action="learn-note-range"],
+html.hide-module-octave .player-module__actions :is([data-action="octave-up"], [data-action="octave-down"]),
+html.hide-module-hold .player-module__actions [data-action="toggle-sustain-input"],
+html.hide-module-modulation .player-module__actions [data-action="toggle-modulation-input"] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Config do módulo (Organ, Synth, timbres) no padrão do app nativo do Mac: telão grafite,
+   cartões chapados com contorno fino colorido, títulos e valores pequenos. */
+html[data-runtime="desktop"] .player-modal--module-settings .player-modal__surface {
+  gap: 6px;
+  padding: 8px 10px 10px;
+  border: 0;
+  border-radius: 0;
+  background: #0a0c11;
+  box-shadow: none;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .player-modal__header h2 {
+  color: #eef0f5;
+  font-size: 15px;
+  font-weight: 800;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-io-row {
+  --module-io-control-height: 38px;
+  padding: 5px;
+  border-radius: 6px;
+  background: #151a25;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-io-row :is(label, .module-settings-device, .module-settings-audio-route) {
+  gap: 2px;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-io-row :is(select, .app-select__toggle) {
+  border: 0;
+  border-radius: 5px;
+  background: #262b39;
+  box-shadow: none;
+  color: #f2f3f7;
+  font-size: 11px;
+  font-weight: 800;
+  text-align: center;
+  justify-content: center;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-io-row .app-select__toggle::after {
+  display: none;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-io-row .module-polyphony-button {
+  border: 0;
+  background: linear-gradient(180deg, #d9a05f, #b9763a);
+  color: #2b1808;
+  box-shadow: none;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-io-row .module-polyphony-button * {
+  color: #2b1808;
+}
+html[data-runtime="desktop"] .player-modal--module-settings :is(.module-envelope-control, .module-eq-card, .module-effect-card) {
+  border: 1px solid color-mix(in srgb, var(--field-accent, #8a5a2e) 70%, #262c3b);
+  border-radius: 2px;
+  background: #222733;
+  box-shadow: none;
+}
+html[data-runtime="desktop"] .player-modal--module-settings :is(.module-envelope-control, .module-eq-card, .module-effect-card) :is(h3, h4, strong) {
+  color: #eceef4;
+  font-size: 12px;
+  font-weight: 800;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-envelope-control output {
+  color: #e6e8ef;
+  font-size: 10px;
+  font-weight: 800;
+}
+html[data-runtime="desktop"] .player-modal--module-settings :is(.module-envelope-knob, .module-effect-knob) {
+  background: none;
+  box-shadow: none;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .player-modal__actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  min-height: 52px;
+  padding-top: 0;
+  border: 0;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .player-modal__actions > button {
+  min-height: 52px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 800;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .player-modal__actions > button:first-child {
+  background: linear-gradient(180deg, #aaa6b0, #7d7986) !important;
+  color: #17151c !important;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .player-modal__actions > button:not(:first-child) {
+  background: linear-gradient(180deg, #2a1d15, #120c09) !important;
+  color: #e5a866 !important;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .player-modal__actions {
+  display: flex;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .player-modal__actions > button {
+  flex: 1 1 0;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .player-modal__actions > [hidden] {
+  display: none;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-io-row .app-select__toggle i {
+  display: none;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-io-row :is(.module-settings-device, .module-settings-audio-route) > span:first-child,
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-io-row :is(.module-settings-device, .module-settings-audio-route) > label > span:first-child {
+  color: #c9ccd6;
+  font-size: 9px;
+  font-weight: 800;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-mod-card :is(h3, h4, strong, legend, span:first-child) {
+  color: #eceef4;
+  font-size: 12px;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-tabs button,
+html[data-runtime="desktop"] .player-modal--module-settings [data-module-settings-page] {
+  font-size: 11px;
+  border-radius: 4px;
+}
+
+/* Biblioteca no padrão do app nativo do Mac: telão grafite, botões baixos e tiles compactos. */
+html[data-runtime="desktop"] .player-modal--sound-selection .player-modal__surface {
+  gap: 4px;
+  padding: 8px 10px 10px;
+  border: 0;
+  border-radius: 0;
+  background: #0a0c11;
+  box-shadow: none;
+}
+html[data-runtime="desktop"] .player-modal--sound-selection .player-modal__eyebrow { display: none; }
+html[data-runtime="desktop"] .player-modal--sound-selection .player-modal__header h2 {
+  color: #f0ad66;
+  font-size: 22px;
+  letter-spacing: 0;
+}
+html[data-runtime="desktop"] .player-modal--sound-selection .sound-library-total {
+  font-size: 15px;
+}
+html[data-runtime="desktop"] .player-modal--sound-selection .sound-library-total b {
+  font-size: 11px;
+}
+html[data-runtime="desktop"] .sound-browser {
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 10px;
+}
+html[data-runtime="desktop"] .sound-browser__categories { gap: 5px; }
+html[data-runtime="desktop"] .sound-browser .sound-category-button {
+  min-height: 34px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 800;
+  text-align: center;
+  justify-content: center;
+}
+html[data-runtime="desktop"] .sound-browser .sound-category-button :is(small, i, em, b) {
+  display: none;
+}
+html[data-runtime="desktop"] .sound-browser__content {
+  padding: 6px 4px 4px 8px;
+  border: 0;
+  border-radius: 0;
+  background: #090b10;
+}
+html[data-runtime="desktop"] .sound-browser__content h3 {
+  color: #f1f2f6;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+html[data-runtime="desktop"] .sound-browser .fixed-sound-grid {
+  gap: 5px 6px;
+}
+html[data-runtime="desktop"] .sound-browser .fixed-sound-grid button {
+  min-height: 40px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 3px;
+  box-shadow: none;
+}
+html[data-runtime="desktop"] .sound-browser .fixed-sound-grid button span {
+  font-size: 11px;
+  font-weight: 800;
+}
+html[data-runtime="desktop"] .sound-browser .fixed-sound-grid button small {
+  font-size: 8px;
+  font-weight: 800;
+}
+html[data-runtime="desktop"] .sound-browser .fixed-sound-band {
+  gap: 0;
+  margin-bottom: 2px;
+}
+html[data-runtime="desktop"] .sound-browser .fixed-sound-band::after { display: none; }
+html[data-runtime="desktop"] .sound-browser .fixed-sound-band::before { border-top-width: 1.5px; }
+html[data-runtime="desktop"] .sound-browser .fixed-sound-band span {
+  padding: 3px 12px 3px 20px;
+  border-radius: 0 6px 6px 0;
+  background: linear-gradient(180deg, #f59a3c, #e0701f);
+  clip-path: polygon(12px 0, 100% 0, 100% 100%, 12px 100%, 0 50%);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+}
+html[data-runtime="desktop"] .player-modal--sound-selection .player-modal__actions {
+  display: flex;
+  min-height: 44px;
+  padding-top: 2px;
+  border: 0;
+}
+html[data-runtime="desktop"] .player-modal--sound-selection .player-modal__actions > button {
+  flex: 1 1 0;
+  min-height: 44px;
+  border: 0;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #aaa6b0, #7d7986) !important;
+  color: #17151c !important;
+  font-size: 12px;
+  font-weight: 800;
+}
+html[data-runtime="desktop"] .player-modal--sound-selection .player-modal__actions > .player-modal__confirm-button {
+  display: none;
+}
+html[data-runtime="desktop"] .sound-browser .fixed-sound-grid button {
+  min-height: 0 !important;
+  height: 44px;
+  align-content: center;
+}
+html[data-runtime="desktop"] .sound-browser .fixed-sound-grid button span {
+  color: #f4f5f8 !important;
+  font-size: 11px !important;
+}
+html[data-runtime="desktop"] .sound-browser .fixed-sound-grid button small {
+  font-size: 8px !important;
+  margin-top: 1px;
+  color: rgba(255, 255, 255, 0.72);
+}
+html[data-runtime="desktop"] .sound-browser .fixed-sound-grid button.is-installed small { color: #8fe6a0; }
+html[data-runtime="desktop"] .sound-browser .fixed-sound-band span { padding: 3px 14px 3px 22px; }
+html[data-runtime="desktop"] .player-modal--sound-selection .sound-library-download-all {
+  min-height: 0;
+  padding: 7px 18px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+
+/* Parte de baixo (bancos + presets/teclado) na proporção do app do Mac: ~15% da janela. */
+html[data-runtime="desktop"] .player-screen--tablet .player-bank-view {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+html[data-runtime="desktop"] .player-screen--tablet .player-presets--combined {
+  padding: 4px 5px 5px;
+}
+html[data-runtime="desktop"] .player-screen--tablet .player-presets--combined .player-presets__header :is(.player-navigation__button, .player-presets__view-button) {
+  min-height: 0 !important;
+  height: 100%;
+  padding-block: 1px;
+}
+
+/* Pitch e Mod como no app do Mac: trilhos escuros com marcas, alça cinza larga e a letra em laranja. */
+html[data-runtime="desktop"] .performance-keyboard__expression {
+  padding: 1px 4px 1px 1px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  gap: 8px;
+}
+html[data-runtime="desktop"] .keyboard-expression > span:first-child {
+  color: #fff;
+  font-size: 9px;
+  font-weight: 800;
+}
+html[data-runtime="desktop"] .keyboard-expression__track {
+  border: 1px solid #14171d;
+  border-radius: 8px;
+  background:
+    repeating-linear-gradient(180deg, transparent 0 11px, rgba(255, 255, 255, 0.09) 11px 12px),
+    linear-gradient(90deg, #07080b, #23252b 50%, #08090c);
+  box-shadow: inset 0 0 6px #000;
+}
+html[data-runtime="desktop"] .keyboard-expression--mod .keyboard-expression__track::after { display: none; }
+html[data-runtime="desktop"] .keyboard-expression__track i {
+  top: clamp(11px, calc(100% - var(--wheel-position, 0%)), calc(100% - 11px));
+  right: 1px;
+  left: 1px;
+  height: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 5px;
+  background: linear-gradient(180deg, #9b9da3, #4f5157);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.7);
+}
+html[data-runtime="desktop"] .keyboard-expression__track i b {
+  color: #f2ac62;
+  font-size: 11px;
+  font-weight: 900;
+}
+html[data-runtime="desktop"] .keyboard-expression:focus-within .keyboard-expression__track { outline: 0; }
+
+/* Botão Keyboard/Presets: azul-marinho escuro com contorno branco, como no Mac. */
+html[data-runtime="desktop"] .player-presets__view-button,
+html[data-runtime="desktop"] .player-presets__view-button[data-bottom-view="keyboard"] {
+  border: 1.5px solid #e4e6ee;
+  background: linear-gradient(180deg, #1c2236, #10141f) !important;
+  color: #fff !important;
+  font-size: 11px;
+  font-weight: 800;
+}
+html[data-runtime="desktop"] .player-presets__view-button {
+  opacity: 1 !important;
+  text-shadow: none !important;
+  -webkit-text-fill-color: #fff !important;
+  filter: none !important;
+}
+
+/* Aba Config do desktop (igual ao Mac): MIDI, saída do módulo, Polifonia e Modo
+   só aparecem nela; nas outras abas o miolo e o rodapé ocupam a tela. */
+html[data-runtime="desktop"] .module-settings-panel:not(:has([data-module-settings-workspace][data-page="config"])) .module-settings-io-row {
+  display: none;
+}
+html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) {
+  grid-template-rows: auto auto !important;
+  grid-auto-rows: auto;
+  align-content: start !important;
+}
+html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-pages {
+  order: 1;
+}
+html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row {
+  order: 2;
+  --module-io-control-height: 56px;
+  align-self: start;
+  margin-top: 10px;
+  padding: 10px;
+  gap: 10px;
+  align-items: end;
+}
+html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) :is(.module-settings-workspace, .module-settings-bottom-row) {
+  display: none;
+}
+html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row :is(.module-polyphony-button, .module-voice-mode-button) {
+  min-height: var(--module-io-control-height);
+  height: var(--module-io-control-height);
+}
+html[data-runtime="desktop"] .module-settings-pages [role="tablist"] button[data-module-settings-page="config"] {
+  --page-color: #2fbf71;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .player-modal__actions:has([data-reset-processor="config"]) [data-reset-processor="config"] {
+  display: none;
+}
+
+/* Transporte como no Mac: faixa roxa chapada, nome solto à esquerda, filete rosa embaixo. */
+html[data-runtime="desktop"] .player-screen--tablet .track-transport {
+  border: 1px solid rgb(255 59 92 / 42%);
+  background: #2a1430 !important;
+  box-shadow: none;
+}
+html[data-runtime="desktop"] .player-screen--tablet .track-transport__name {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  justify-content: flex-start;
+}
+html[data-runtime="desktop"] .player-screen--tablet .track-transport__name > span {
+  text-align: left;
+}
+
+/* Estados dos botões do módulo como no Mac: HLD/MOD desligado fica vermelho
+   (ligado continua verde) e o ON/OFF desligado fica no roxo "music". */
+html[data-runtime="desktop"] .player-screen .player-module .player-module__filter-button[aria-pressed="true"] {
+  background: linear-gradient(180deg, #c9655e, #8f3b35) !important;
+  color: #fff !important;
+}
+html[data-runtime="desktop"] .player-screen .player-module button.player-module__power-button.is-off {
+  border: 0 !important;
+  border-radius: 4px;
+  background: #2a1430 !important;
+  color: #fff !important;
+}
+
+/* Carregamento e boas-vindas no visual grafite do Mac (BronzeNativeLoadingView /
+   BronzeNativeWelcomeView): fundo #0a0c11, sem brilho laranja; luz e linha cinza. */
+html[data-runtime="desktop"] .octave-transition--enter { background: #0a0c11; }
+html[data-runtime="desktop"] .octave-transition--enter::before { background: #0a0c11; }
+html[data-runtime="desktop"] .octave-transition--enter::after,
+html[data-runtime="desktop"] .octave-transition--enter .octave-transition__atmosphere { display: none; }
+html[data-runtime="desktop"] .octave-transition--enter .octave-transition__deck {
+  border-radius: 30px;
+  background: #0a0c11;
+  box-shadow: 0 22px 40px rgba(0, 0, 0, .75);
+}
+html[data-runtime="desktop"] .octave-transition--enter .octave-transition__identity img {
+  width: 54px;
+  border-radius: 12px;
+  filter: none;
+}
+html[data-runtime="desktop"] .octave-transition--enter .octave-transition__engine-state {
+  padding: 10px;
+  border: 0;
+  background: rgba(0, 0, 0, .35);
+  color: #ff8b31;
+}
+html[data-runtime="desktop"] .octave-transition--enter .octave-transition__engine-state i {
+  background: #ff8b31;
+  box-shadow: none;
+}
+html[data-runtime="desktop"] .octave-transition--enter .octave-transition__stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+}
+html[data-runtime="desktop"] .octave-transition--enter .octave-transition__meter {
+  position: static;
+  height: 90px;
+  gap: 10px;
+  opacity: .4;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+html[data-runtime="desktop"] .octave-transition--enter .octave-transition__meter i {
+  width: 4px;
+  border-radius: 3px;
+  background: linear-gradient(to bottom, #fff0b3, #ff8b31, rgba(255, 165, 0, .5));
+  box-shadow: none;
+}
+
+html[data-runtime="desktop"] .octave-transition--enter .octave-transition__title {
+  gap: 14px;
+  margin-top: 0;
+  text-shadow: none;
+}
+html[data-runtime="desktop"] .octave-transition--enter .octave-transition__title strong b { color: #ff8b31; }
+html[data-runtime="desktop"] .player-screen .player-module button.player-module__power-button.is-on {
+  border: 0 !important;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #62b682, #3e8058) !important;
+  color: #fff !important;
+  text-shadow: none !important;
+}
+
+/* Settings: cada linha preenchida por igual, como as HStacks do Mac. */
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-panel--main {
+  width: min(100%, 1000px);
+}
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-panel--main:not(:has([data-settings-page="record"])) > :is([data-settings-page="midi"], [data-settings-page="audio"]) {
+  grid-column: span 6;
+}
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-panel--main:not(:has(.app-settings-toggle--lite-mode)) > [data-settings-page="library"] {
+  grid-column: 1 / -1;
+}
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-panel--main > :is(.app-settings-navigation-card:not(:has(> strong:only-child)), .app-settings-toggle, .app-settings-field) {
+  min-height: clamp(52px, 11vh, 76px);
+}
+html[data-runtime="desktop"] .player-modal--app-settings .app-settings-panel--main > .app-settings-navigation-card:has(> strong:only-child) {
+  min-height: clamp(36px, 7vh, 48px);
+}
+
+/* Playlist como no Mac (BronzeNativePlaylistLibrary): título branco 22px, lista à esquerda (190px) e
+   músicas em 4 colunas, os dois em painéis escuros da altura toda; rodapé com 4 botões iguais. */
+html[data-runtime="desktop"] .player-modal--tracks .player-modal__surface {
+  gap: 10px;
+  padding: 10px;
+  border: 0;
+  border-radius: 0;
+  background: #0a0c11;
+  box-shadow: none;
+}
+html[data-runtime="desktop"] .player-modal--tracks .player-modal__header {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+html[data-runtime="desktop"] .player-modal--tracks .player-modal__header h2 {
+  margin: 0;
+  color: #fff;
+  font-size: 22px;
+  line-height: 30px;
+}
+html[data-runtime="desktop"] .player-modal--tracks :is(.player-modal__body, .tracks-tools-panel) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-browser {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 10px;
+  min-height: 0;
+  height: 100%;
+  align-items: stretch;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-playlists,
+html[data-runtime="desktop"] .player-modal--tracks .tracks-library-grid {
+  align-self: stretch;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 5px;
+  overflow-y: auto;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, .2);
+  box-shadow: none;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-playlists {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 5px;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-playlists [data-track-playlists] {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-playlists button {
+  flex: 0 0 44px;
+  height: 44px;
+  min-height: 44px;
+  justify-content: center;
+  border: 1px solid rgb(74 85 112 / 45%);
+  border-radius: 9px;
+  color: #fff !important;
+  background: linear-gradient(180deg, #2b3346, #181d29) #151924;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 10%);
+  text-align: center;
+  font-size: 12px;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-playlists button.is-selected {
+  border: 2px solid #fff;
+  background: linear-gradient(180deg, #23b26d, #0d6b3f) #151924;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-playlists__divider {
+  height: 1px;
+  margin: 0;
+  background: rgba(255, 255, 255, .14);
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-library-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: 56px;
+  align-content: start;
+  gap: 5px;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-library-grid__empty {
+  grid-column: 1 / -1;
+  padding: 20px;
+  color: rgba(235, 235, 245, .6);
+  font-size: 12px;
+  text-align: center;
+}
+html[data-runtime="desktop"] .player-modal--tracks .player-modal__actions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  min-height: 50px;
+  margin: 0;
+  padding: 0;
+  border-top: 0;
+}
+html[data-runtime="desktop"] .player-modal--tracks .player-modal__actions > button {
+  width: auto;
+  height: 50px;
+  min-height: 50px;
+  margin: 0;
+  border: 1px solid rgb(255 255 255 / 30%) !important;
+  border-radius: 9px;
+  font-size: 15px;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+html[data-runtime="desktop"] .player-modal--tracks .player-modal__back-button {
+  color: #000 !important;
+  background: linear-gradient(135deg, #aaa6b0, #77737e) !important;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-footer-button--delete-all {
+  color: #fff !important;
+  background: linear-gradient(135deg, #f15a50, #891c18) !important;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-footer-button--add {
+  color: #fff !important;
+  background: linear-gradient(135deg, #38d97b, #087438) !important;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-footer-button--create {
+  border-color: transparent !important;
+  color: #f0ad66 !important;
+  background: linear-gradient(135deg, #322720, #100c0a) !important;
+}
+html[data-runtime="desktop"] .player-modal--tracks .player-modal__actions > button:disabled {
+  opacity: .5;
+}
+html[data-runtime="desktop"] .player-modal--tracks :is(.player-modal__body, .tracks-tools-panel, .tracks-browser) {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-playlists button {
+  border: 1px solid rgb(74 85 112 / 45%) !important;
+  color: #fff !important;
+  -webkit-text-fill-color: #fff !important;
+  background: linear-gradient(180deg, #2b3346, #181d29) #151924 !important;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-playlists button.is-selected {
+  border: 2px solid #fff !important;
+  background: linear-gradient(180deg, #23b26d, #0d6b3f) #151924 !important;
+}
+
+/* Músicas da playlist (BronzePlaylistMusicStyle): texto branco à esquerda, degradê diagonal,
+   contorno de 1,5px (verde vivo na selecionada). Beats: verde, azul e bronze. */
+html[data-runtime="desktop"] .player-modal--tracks .tracks-library-grid .track-card {
+  height: 56px;
+  min-height: 56px;
+  padding: 0 8px;
+  justify-content: flex-start;
+  border: 1.5px solid #65564c !important;
+  border-radius: 9px;
+  outline: 0 !important;
+  color: #fff !important;
+  -webkit-text-fill-color: #fff !important;
+  background: linear-gradient(135deg, #2f2f33, #0f0f11) !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  text-align: left;
+  font-size: 12px;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-library-grid .track-card :is(span, strong, small) {
+  color: #fff !important;
+  -webkit-text-fill-color: #fff !important;
+  text-shadow: none !important;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-library-grid .track-card.is-selected:not(.track-card--loop-green, .track-card--loop-blue, .track-card--loop-orange) {
+  border-color: #41ea77 !important;
+  background: linear-gradient(135deg, #168b3d, #063c1a) !important;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-library-grid .track-card--loop-green {
+  background: linear-gradient(135deg, #23b26d, #0d6b3f) !important;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-library-grid .track-card--loop-blue {
+  background: linear-gradient(135deg, #3b6fe0, #1a3478) !important;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-library-grid .track-card--loop-orange {
+  background: linear-gradient(135deg, #f6b467, #b8642a) !important;
+}
+html[data-runtime="desktop"] .player-modal--tracks .tracks-library-grid .track-card:is(.track-card--loop-green, .track-card--loop-blue, .track-card--loop-orange).is-selected {
+  border-color: #41ea77 !important;
+}
+
+/* Dispositivos MIDI e Dispositivo de áudio como no Mac: grade de 2 colunas (máx. 760px), rótulo bronze
+   15px, menu de 48px na mesma cor do cartão, texto 12px centralizado e sem seta. */
+html[data-runtime="desktop"] .player-modal :is(.app-settings-panel--devices, .app-settings-panel--audio) {
+  width: min(100%, 760px);
+  margin-inline: auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
+  row-gap: clamp(6px, 2.4vh, 24px);
+  align-content: center;
+}
+html[data-runtime="desktop"] .player-modal :is(.app-settings-panel--devices, .app-settings-panel--audio) .app-settings-field {
+  gap: 4px;
+  min-height: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 9px;
+  background: rgb(43 49 66 / 76%);
+  box-shadow: none;
+}
+html[data-runtime="desktop"] .player-modal :is(.app-settings-panel--devices, .app-settings-panel--audio) .app-settings-field > span:first-child {
+  color: #f0ad66;
+  font-size: 15px;
+}
+html[data-runtime="desktop"] .player-modal :is(.app-settings-panel--devices, .app-settings-panel--audio) .app-settings-field :is(select, .app-select__toggle) {
+  height: 48px;
+  min-height: 48px;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+  text-align-last: center;
+}
+html[data-runtime="desktop"] .player-modal :is(.app-settings-panel--devices, .app-settings-panel--audio) .app-select__toggle::after {
+  display: none;
+}
+html[data-runtime="desktop"] .player-modal:is(.player-modal--app-settings-midi, .player-modal--app-settings-audio) .player-modal__header h2 {
+  font-size: clamp(20px, 4.5vh, 30px);
+}
+html[data-runtime="desktop"] .player-modal :is(.app-settings-panel--devices, .app-settings-panel--audio) {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+}
+html[data-runtime="desktop"] .player-modal :is(.app-settings-panel--devices, .app-settings-panel--audio) .app-settings-field {
+  grid-column: auto !important;
+}
+html[data-runtime="desktop"] .player-modal :is(.app-settings-panel--devices, .app-settings-panel--audio) :is(select, .app-select__toggle) {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  font-size: 12px !important;
+}
+html[data-runtime="desktop"] .player-modal :is(.app-settings-panel--devices, .app-settings-panel--audio) .app-select__toggle i {
+  display: none !important;
+}
+
+/* Voltar do Settings igual ao BronzeConfigActionStyle(.back): borda branca 30%, sem anel de foco. */
+html[data-runtime="desktop"] .player-modal:is(.player-modal--app-settings, .player-modal--app-settings-midi, .player-modal--app-settings-audio, .player-modal--app-settings-record) .player-modal__back-button {
+  border: 1px solid rgb(255 255 255 / 30%) !important;
+  background: linear-gradient(180deg, #aaa6b0, #77737e) !important;
+  outline: none !important;
+}
+html[data-runtime="desktop"] .player-modal button:focus:not(:focus-visible) { outline: none; }
+
+/* Keyboard igual ao BronzePerformanceKeyboardView do Mac: brancas escuras (gradiente preto na
+   horizontal), pretas cinza-claro lisas, contorno cinza-escuro, nome da nota cinza à esquerda,
+   tecla tocada verde. Pitch e Mod com 44px cada, 5px entre tudo. */
+html[data-runtime="desktop"] .player-screen .performance-keyboard {
+  grid-template-columns: 93px minmax(0, 1fr) !important;
+  gap: 5px !important;
+  border-radius: 0;
+}
+html[data-runtime="desktop"] .performance-keyboard .performance-keyboard__key {
+  padding: 0;
+  font-weight: 700;
+}
+html[data-runtime="desktop"] .performance-keyboard .performance-keyboard__key--white {
+  align-items: end;
+  justify-items: start;
+  border: 1px solid #555 !important;
+  border-radius: 0 !important;
+  background: linear-gradient(90deg, #050505, #292929, #060606) !important;
+  box-shadow: none !important;
+}
+html[data-runtime="desktop"] .performance-keyboard .performance-keyboard__key--white > span {
+  padding: 0 0 6px 3px;
+  color: #aaa !important;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+html[data-runtime="desktop"] .performance-keyboard .performance-keyboard__key--black {
+  height: 62%;
+  border: 0.8px solid #555 !important;
+  border-radius: 0 0 2px 2px !important;
+  background: #e6e6e6 !important;
+  box-shadow: none !important;
+}
+html[data-runtime="desktop"] .performance-keyboard .performance-keyboard__key--white.is-pressed {
+  background: linear-gradient(90deg, #69f797, #14a64a) !important;
+}
+html[data-runtime="desktop"] .performance-keyboard .performance-keyboard__key--black.is-pressed {
+  background: #57d678 !important;
+}
+html[data-runtime="desktop"] .performance-keyboard .performance-keyboard__key--white.is-pressed > span { color: #aaa !important; }
+
+html[data-runtime="desktop"] .performance-keyboard__expression {
+  grid-template-columns: 44px 44px !important;
+  gap: 5px !important;
+  padding: 0 !important;
+}
+html[data-runtime="desktop"] .keyboard-expression { gap: 3px; }
+html[data-runtime="desktop"] .keyboard-expression > span:first-child {
+  font-size: 10px;
+  line-height: 1.2;
+}
+html[data-runtime="desktop"] .keyboard-expression__track {
+  --thumb: min(34px, 30%);
+  border: 0 !important;
+  border-radius: 5px !important;
+  background: linear-gradient(90deg, #000, #383838, #000) !important;
+  box-shadow: none !important;
+}
+/* 12 riscos brancos 12%, 5px de margem dos lados, por cima do laranja do Mod. */
+html[data-runtime="desktop"] .keyboard-expression__track::before {
+  position: absolute;
+  z-index: 1;
+  inset: 0 5px;
+  background: linear-gradient(180deg, transparent calc(50% - .5px), rgb(255 255 255 / 12%) calc(50% - .5px) calc(50% + .5px), transparent calc(50% + .5px)) 0 0 / 100% calc(100% / 12) repeat-y;
+  content: '';
+  pointer-events: none;
+}
+html[data-runtime="desktop"] .keyboard-expression--mod .keyboard-expression__track::after {
+  display: block !important;
+  z-index: 0;
+  height: var(--wheel-position, 0%);
+  border-radius: 5px;
+  background: linear-gradient(0deg, #e95b08, #ffad45);
+  box-shadow: none;
+}
+html[data-runtime="desktop"] .keyboard-expression__track i {
+  z-index: 2;
+  top: calc((100% - var(--thumb)) * (1 - var(--wheel-value, 0))) !important;
+  right: 0 !important;
+  left: 0 !important;
+  height: var(--thumb) !important;
+  border: 0 !important;
+  border-radius: 4px !important;
+  background: linear-gradient(180deg, #b3b3b3, #333, #808080) !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+html[data-runtime="desktop"] .keyboard-expression__track i b {
+  color: #f0ad66 !important;
+  font-size: 13px !important;
+  font-weight: 800;
+}
+html[data-runtime="desktop"] .performance-keyboard .performance-keyboard__key--white { overflow: visible; }
+html[data-runtime="desktop"] .performance-keyboard .performance-keyboard__key--white > span { white-space: nowrap; }
+
+/* Cabeçalho da categoria igual ao BronzeBandView do Mac: etiqueta branca no meio, letra preta,
+   pontilhado laranja saindo das duas pontas. */
+html[data-runtime="desktop"] .sound-browser .fixed-sound-band { gap: 8px !important; }
+html[data-runtime="desktop"] .sound-browser .fixed-sound-band::before,
+html[data-runtime="desktop"] .sound-browser .fixed-sound-band::after {
+  display: block !important;
+  flex: 1 1 auto;
+  border-top: 2px dotted #f5821f !important;
+}
+html[data-runtime="desktop"] .sound-browser .fixed-sound-band span {
+  padding: 3px 12px !important;
+  border-radius: 6px !important;
+  background: #fff !important;
+  clip-path: none !important;
+  color: #000 !important;
+  font-size: 15px;
+}
+
+/* Transporte largo como no Mac: OCT/TRS/PANIC com largura justa (5,4% da largura, 48 a 88 px,
+   como o transportButtonWidth do Mac) e o transporte com todo o resto do topo. Sem os "|". */
+html[data-runtime="desktop"] .player-screen--tablet .player-top-transport {
+  grid-template-columns: auto minmax(0, 1fr) auto auto !important;
+}
+html[data-runtime="desktop"] .player-screen--tablet .player-top-transport .player-global-pitch {
+  gap: 5px;
+  padding-inline: 6px;
+}
+html[data-runtime="desktop"] .player-screen--tablet .player-global-pitch__group { display: contents; }
+html[data-runtime="desktop"] .player-screen--tablet .player-global-pitch__separator { display: none; }
+html[data-runtime="desktop"] .player-screen--tablet .player-global-pitch :is(.player-global-pitch__button, .player-panic-button) {
+  flex: 0 0 auto;
+  width: clamp(48px, 5.4vw, 88px);
+  min-width: 0;
+  padding-inline: 2px;
+  white-space: nowrap;
+}
+html[data-runtime="desktop"] .player-screen--tablet .player-top-transport .player-global-pitch {
+  display: grid !important;
+  grid-template-columns: repeat(5, clamp(48px, 5.4vw, 88px)) !important;
+  justify-content: start;
+}
+html[data-runtime="desktop"] .player-screen--tablet .player-global-pitch :is(.player-global-pitch__button, .player-panic-button) {
+  width: 100% !important;
+}
+
+/* Pads contínuos: Low Cut e High Cut saíram da coluna dos bancos e ficam
+   juntos no modal flutuante aberto pelo botão Filter. */
+.pad-bank-selector .pad-filter-button.is-active {
+  color: #04150a;
+  border-color: #5ce08a;
+  background: linear-gradient(180deg, #69f797, #14a64a);
+}
+
+.pad-filter-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 6px;
+  padding: 12px;
+  background: #0b0c10;
+}
+
+.pad-filter-modal[hidden] {
+  display: none;
+}
+
+/* Tela própria do Filter, como a do Mac: título à esquerda e Voltar à direita. */
+.pad-filter-modal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pad-filter-modal__header h2 {
+  margin: 0;
+  color: #f0ad66;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.pad-filter-modal__back {
+  width: 90px;
+  height: 36px;
+  color: #fff;
+  border: 1px solid rgb(255 255 255 / 30%);
+  border-radius: 8px;
+  outline: none;
+  background: linear-gradient(180deg, #aaa6b0, #77737e);
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.pad-filter-modal__cards {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+  justify-content: center;
+  gap: 18px;
+  min-height: 0;
+}
+
+/* Mesmo cartão do modal flutuante dos knobs, só que fixo e em par. */
+.pad-filter-modal .pad-filter-card {
+  transform: none;
+  transition: none;
+  pointer-events: auto;
+}
+
+.pad-filter-modal .pad-filter-card [data-pad-filter-drag] {
+  touch-action: none;
+  cursor: ns-resize;
+  pointer-events: auto;
+}
+
+.performance-section--notes .pad-bank-selector {
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+}
+
+/* Transporte como no Mac: OCT/TRS e PANIC ocupam a altura da faixa, com o mesmo raio,
+   a mesma borda visível e o PANIC num vermelho escuro do mesmo peso dos outros. */
+html[data-runtime="desktop"] .player-screen--tablet .player-top-transport .player-global-pitch {
+  align-items: stretch !important;
+  padding-block: 5px;
+}
+html[data-runtime="desktop"] .player-screen--tablet .player-global-pitch :is(.player-global-pitch__button, .player-panic-button) {
+  align-self: stretch;
+  height: auto !important;
+  min-height: 0 !important;
+  border: 1px solid #3a404d !important;
+  border-radius: 9px !important;
+  font-size: clamp(10px, 1vw, 14px) !important;
+}
+html[data-runtime="desktop"] .player-screen--tablet .player-global-pitch .player-global-pitch__button {
+  background: linear-gradient(180deg, #1d222d, #11141b) !important;
+}
+html[data-runtime="desktop"] .player-screen--tablet .player-global-pitch .player-panic-button {
+  border-color: #8e3b37 !important;
+  background-color: #5a201e !important;
+  background-image: linear-gradient(180deg, #7e302c, #57201d) !important;
+}
+
+/* Limite Velocity: slider vertical com duas alças (topo e piso), igual ao iPad e ao Mac. */
+.module-envelope-control.module-velocity-limit-card {
+  display: grid !important;
+  grid-template-rows: auto auto minmax(0, 1fr) auto !important;
+  justify-items: center;
+  align-items: center;
+  gap: 2px;
+  min-height: 0;
+}
+.module-velocity-limit-card .velocity-range__value {
+  font-size: clamp(9px, 0.9vw, 12px);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.module-velocity-limit-card .velocity-range {
+  --range-thumb: 18px;
+  position: relative;
+  width: 48px;
+  height: 100%;
+  min-height: 56px;
+  touch-action: none;
+  cursor: ns-resize;
+}
+.velocity-range__track,
+.velocity-range__fill {
+  position: absolute;
+  left: 50%;
+  width: 8px;
+  border-radius: 4px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.velocity-range__track {
+  top: calc(var(--range-thumb) / 2);
+  bottom: calc(var(--range-thumb) / 2);
+  background: rgb(0 0 0 / 0.55);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.6);
+}
+.velocity-range__fill {
+  top: calc(var(--range-thumb) / 2 + (100% - var(--range-thumb)) * (1 - var(--range-high)));
+  bottom: calc(var(--range-thumb) / 2 + (100% - var(--range-thumb)) * var(--range-low));
+  min-height: 2px;
+  background: #9d8cff;
+}
+.velocity-range__thumb {
+  position: absolute;
+  left: 50%;
+  width: 30px;
+  height: 12px;
+  border-radius: 3px;
+  background: linear-gradient(#e8e4f2, #9a96a6);
+  border: 1px solid rgb(255 255 255 / 0.5);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.55);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.velocity-range__thumb--high {
+  top: calc(var(--range-thumb) / 2 + (100% - var(--range-thumb)) * (1 - var(--range-high)));
+  border-color: #9d8cff;
+}
+.velocity-range__thumb--low {
+  top: calc(var(--range-thumb) / 2 + (100% - var(--range-thumb)) * (1 - var(--range-low)));
+}
+.velocity-range__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Menu do preset/banco: cada botão na sua coluna (antes os dois caíam na mesma área "advanced" e um cobria o outro). */
+.bank-clipboard-actions .bank-name-editor__advanced { grid-area: auto; }
+.preset-transfer-actions { grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }
+
+/* Biblioteca: segunda coluna com as categorias da pasta (ou Timbres/Presets em Favorites) e os timbres em 3 por linha. */
+.sound-browser__content:has(.has-library-split) {
+  overflow: hidden;
+  align-content: stretch;
+  grid-template-rows: minmax(0, 1fr);
+}
+.fixed-sound-panel.has-library-split {
+  grid-template-rows: auto auto minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+.fixed-sound-panel.has-library-split:not(:has(.fixed-sound-notice)) { grid-template-rows: auto minmax(0, 1fr); }
+.library-split {
+  --library-gap: clamp(3px, 0.5vw, 6px);
+  display: grid;
+  grid-template-columns: calc((100% - var(--library-gap) * 3) / 4) minmax(0, 1fr);
+  gap: var(--library-gap);
+  min-height: 0;
+  height: 100%;
+}
+.library-split > .library-sections,
+.library-split > .fixed-sound-sections {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  align-content: start;
+}
+.library-sections {
+  display: grid;
+  gap: 4px;
+  padding-right: 2px;
+}
+.library-section-button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: var(--fixed-sound-button-height, 46px);
+  padding: 5px 9px 5px 15px;
+  color: #f4f1ec;
+  text-align: left;
+  border: 1px solid rgb(255 255 255 / 0.08);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.06);
+  font-size: clamp(10px, 1vw, 13px);
+  font-weight: 820;
+  line-height: 1.15;
+  overflow: hidden;
+}
+.library-section-button::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 7px;
+  bottom: 7px;
+  width: 5px;
+  border-radius: 2px;
+  background: var(--sound-button-color, #ff8a22);
+}
+.library-section-button span { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.library-section-button.is-selected {
+  color: #0d0b08;
+  border: 2px solid #fff;
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.24), rgb(255 255 255 / 0.04) 42%, rgb(0 0 0 / 0.62)), var(--sound-button-color, #ff8a22);
+}
+.library-section-button.is-selected::before { display: none; }
+.library-split .fixed-sound-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.library-split .fixed-sound-section { content-visibility: visible; contain-intrinsic-size: none; }
+.library-split .sound-browser__empty { padding: 12px; }
+.module-velocity-limit-card .velocity-range { align-self: stretch; height: auto; }
+/* Números ao lado do trilho (topo em cima, piso embaixo): o trilho usa a altura toda do cartão. */
+.module-envelope-control.module-velocity-limit-card {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) !important;
+  grid-template-rows: auto minmax(0, 1fr) !important;
+  column-gap: 8px;
+}
+.module-velocity-limit-card > h3 { grid-column: 1 / -1; grid-row: 1; }
+.module-velocity-limit-card > .velocity-range { grid-column: 2; grid-row: 2; }
+.module-velocity-limit-card > .velocity-range__value { grid-column: 3; grid-row: 2; justify-self: start; }
+.module-velocity-limit-card > [data-module-velocity-limit-value] { align-self: start; }
+.module-velocity-limit-card > [data-module-velocity-floor-value] { align-self: end; }
+/* Pastas (User, Favorites, Pro, Premium, Lite, Especiales) no mesmo estilo da lista de categorias:
+   escuras com a faixa da cor, e a escolhida verde com borda branca, igual ao iPad e ao Mac. */
+.sound-browser .sound-category-button,
+html[data-runtime="desktop"] .sound-browser .sound-category-button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 5px 9px 5px 15px;
+  color: #f4f1ec !important;
+  text-shadow: none !important;
+  border: 1px solid rgb(255 255 255 / 0.08) !important;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.06) !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  line-height: 1.15;
+}
+.sound-browser .sound-category-button::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 7px;
+  bottom: 7px;
+  width: 5px;
+  border-radius: 2px;
+  background: var(--sound-button-color, #ff8a22);
+}
+.sound-browser .sound-category-button.is-selected,
+html[data-runtime="desktop"] .sound-browser .sound-category-button.is-selected,
+.library-section-button.is-selected {
+  color: #0d0b08 !important;
+  border: 2px solid #fff !important;
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.24), rgb(255 255 255 / 0.04) 42%, rgb(0 0 0 / 0.62)), #2cf604 !important;
+}
+.sound-browser .sound-category-button.is-selected::before { display: none; }
+.library-section-button.is-selected span { color: #0d0b08 !important; text-shadow: none !important; }
+.library-section-button.is-selected { box-shadow: none !important; }
+/* Botão View à esquerda do Baixar tudo: verde = coluna de categorias, amarelo = faixas (o jeito antigo). */
+.sound-library-actions {
+  position: absolute;
+  right: 0;
+  bottom: clamp(0px, 0.15vw, 3px);
+  display: flex;
+  gap: 8px;
+}
+.sound-library-actions .sound-library-download-all { position: static; }
+.player-modal .sound-library-view {
+  min-width: clamp(60px, 7vw, 84px);
+  min-height: clamp(32px, 4.2vw, 44px);
+  padding: 0 clamp(10px, 1.2vw, 16px);
+  color: #071109 !important;
+  border: 1.5px solid #72ff44 !important;
+  border-radius: 9px;
+  background: linear-gradient(180deg, #65f73a, #23a92b) !important;
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.28) !important;
+  text-shadow: none !important;
+  font: inherit;
+  font-size: clamp(11px, 1.25vw, 16px);
+  font-weight: 950;
+}
+.player-modal .sound-library-view.is-bands {
+  border-color: #ffe25c !important;
+  background: linear-gradient(180deg, #ffe45c, #d9a400) !important;
+}
+html[data-runtime="desktop"] .player-modal--sound-selection .sound-library-view {
+  min-height: 0;
+  padding: 7px 18px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+/* Coluna de categorias encostada nas pastas, com o mesmo espaço da lista de pastas. */
+.sound-browser:has(.has-library-split),
+html[data-runtime="desktop"] .sound-browser:has(.has-library-split) { gap: 5px; }
+.sound-browser__content:has(.has-library-split),
+html[data-runtime="desktop"] .sound-browser__content:has(.has-library-split) { padding-left: 0; }
+/* Playlist Loops (R2): loops ainda não baixados (ícone de download, ou cadeado sem a biblioteca). */
+.track-card.track-card--catalog-loop {
+  display: grid;
+  grid-template-columns: 27px minmax(0, 1fr);
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+}
+.track-card--catalog-loop .catalog-loop-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 27px;
+  height: 20px;
+}
+.track-card--catalog-loop .catalog-loop-icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.track-card--catalog-loop :is(.catalog-loop-icon, strong) { opacity: 0.85; }
+.track-card--catalog-loop.is-locked :is(.catalog-loop-icon, strong) { opacity: 0.55; }
+.catalog-loop-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgb(255 255 255 / 0.3);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: catalog-loop-spin 0.8s linear infinite;
+}
+@keyframes catalog-loop-spin { to { transform: rotate(360deg); } }
+/* Loops baixados com a biblioteca bloqueada: cadeado à direita. */
+.tracks-library-grid.is-loops-locked .track-card[data-track-id] { position: relative; padding-right: 32px; }
+.tracks-library-grid.is-loops-locked .track-card[data-track-id]::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  width: 14px;
+  height: 14px;
+  background: #fff;
+  transform: translateY(-50%);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M7 10V7a5 5 0 0 1 10 0v3'/%3E%3Crect x='5' y='10' width='14' height='11' rx='2'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M7 10V7a5 5 0 0 1 10 0v3'/%3E%3Crect x='5' y='10' width='14' height='11' rx='2'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+/* Repeat travado (armado) na playlist Loops: verde com cadeado, sem apagar. */
+.tracks-split-controls button.is-repeat-locked {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  opacity: 1;
+}
+.tracks-split-controls button.is-repeat-locked::after {
+  content: "";
+  width: 9px;
+  height: 9px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 10V7a5 5 0 0 1 10 0v3h1a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zm2 0h6V7a3 3 0 0 0-6 0z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 10V7a5 5 0 0 1 10 0v3h1a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zm2 0h6V7a3 3 0 0 0-6 0z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+/* Playlist Loops: repeat sempre armado (verde parado, com cadeado), mesmo desabilitado para clique. */
+.player-screen .tracks-split-controls button[data-tracks-action="toggle-loop"].is-repeat-locked,
+.player-screen .tracks-split-controls button[data-tracks-action="toggle-loop"].is-repeat-locked:disabled {
+  --button-color-a: #39db78 !important;
+  --button-color-b: #08783a !important;
+  --button-border: #8bffb3 !important;
+  color: #effff3 !important;
+  border-color: #8bffb3 !important;
+  background-image: linear-gradient(180deg, #39db78, #08783a) !important;
+  opacity: 1 !important;
+  filter: none !important;
+  animation: none;
+  cursor: default;
+}
+
+/* ---- Bronze Drummer (Windows/macOS antigo): a mesma tela do Mac/iPad ---- */
+.drummer-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  color: #f2f4f8;
+  background: #0a0c11;
+  font-family: inherit;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.drummer-hidden-knob {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  pointer-events: none;
+  opacity: 0;
+}
+.drummer-screen button { font-family: inherit; cursor: pointer; }
+.drummer-screen button:disabled { cursor: default; opacity: .45; }
+.drummer-button, .drummer-back {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 36px; padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid #3a4152;
+  color: #f2f4f8;
+  background: linear-gradient(180deg, #2b3142, #1a1e29);
+  font-size: 15px; font-weight: 800;
+}
+.drummer-button.is-grey { background: linear-gradient(180deg, #3a3f4c, #22262f); border-color: #4a5060; }
+.drummer-button.is-green { border-color: #2fb56a; color: #dfffea; background: linear-gradient(180deg, #1f6d43, #124128); }
+.drummer-button.is-green.is-selected { color: #04140a; border-color: #7dffb0; background: linear-gradient(180deg, #59f094, #1fbf62); }
+.drummer-button.is-red { border-color: #c84444; background: linear-gradient(180deg, #8e2727, #561515); }
+.drummer-button.is-red.is-selected { background: linear-gradient(180deg, #e04848, #9c2020); }
+.drummer-back { width: 110px; border-color: #5c6273; background: linear-gradient(180deg, #4a5061, #2b3040); }
+
+/* Cabeçalho */
+.drummer-header { display: flex; align-items: center; gap: 12px; height: 42px; flex: none; }
+.drummer-logo { display: inline-flex; align-items: center; gap: 7px; height: 38px; }
+.drummer-logo svg { width: 38px; height: 38px; }
+.drummer-logo > span { display: grid; line-height: 1; }
+.drummer-logo strong { color: #f0ad66; font-size: 15px; font-weight: 900; letter-spacing: 1.5px; }
+.drummer-logo small { color: #f6e3c6; font-size: 10px; font-weight: 800; letter-spacing: 3.2px; }
+.drummer-header__preset { display: flex; align-items: center; gap: 8px; margin-left: 12px; }
+.drummer-preset-button {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  width: 340px; height: 36px; padding: 0 12px;
+  border: 0; border-radius: 7px;
+  background: #060d11;
+  color: #fff;
+}
+.drummer-preset-button span { overflow: hidden; font-size: 16px; font-weight: 800; white-space: nowrap; text-overflow: ellipsis; }
+.drummer-preset-button span.is-changed { color: #ffd23f; }
+.drummer-preset-button span.is-saved { color: #47e08a; }
+.drummer-preset-button i { font-style: normal; font-size: 11px; }
+.drummer-header__preset .drummer-button { width: 84px; }
+.drummer-header__preset .drummer-button.drummer-save-as { width: 96px; }
+.drummer-header__preset .drummer-button.is-factory { opacity: 0.4; cursor: default; }
+.drummer-screen-menu {
+  display: flex; align-items: center; justify-content: space-between;
+  width: 150px; height: 36px; padding: 0 12px;
+  margin-left: auto;
+  border: 1px solid #f3c48f; border-radius: 8px;
+  color: #1a0f05;
+  background: linear-gradient(180deg, #e8ad70, #c8874a);
+  font-size: 13px; font-weight: 900;
+}
+.drummer-screen-menu i { font-style: normal; font-size: 11px; }
+
+/* Corpo */
+.drummer-body { flex: 1 1 auto; min-height: 0; display: flex; }
+.drummer-body > * { flex: 1 1 auto; min-width: 0; }
+.drummer-split { display: flex; gap: 8px; min-height: 0; }
+.drummer-right { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+
+/* Aba Kit */
+.drummer-kit { position: relative; overflow: hidden; border-radius: 10px; background: #000; }
+.drummer-kit__photo { position: absolute; max-width: none; pointer-events: none; }
+.drummer-kit__spot {
+  position: absolute;
+  border: 0; border-radius: 50%;
+  background: transparent;
+  transition: background-color .18s ease-out, box-shadow .18s ease-out;
+}
+.drummer-kit__spot.is-off { background: rgba(0, 0, 0, .62); }
+.drummer-kit__spot.is-lit { background: rgba(255, 212, 0, .45); box-shadow: 0 0 22px 6px rgba(255, 212, 0, .55); transition: none; }
+
+/* Peça */
+.drummer-piece {
+  display: flex; flex-direction: column; gap: 6px;
+  flex: 0 0 clamp(220px, 28%, 360px);
+  min-height: 0;
+  padding: 8px;
+  border: 1px solid #262c3b; border-radius: 10px;
+  background: #131722;
+}
+.drummer-type { position: relative; height: 34px; flex: none; }
+.drummer-type__button {
+  display: flex; align-items: center; justify-content: space-between;
+  width: 100%; height: 100%; padding: 0 10px;
+  border: 1px solid #3a4152; border-radius: 8px;
+  color: #f0ad66; background: #0d1018;
+  font-size: 13px; font-weight: 800;
+}
+.drummer-type.is-locked .drummer-type__button { opacity: 1; color: #c9ced9; }
+.drummer-type__button i { font-style: normal; font-size: 11px; }
+.drummer-type__select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.drummer-pad {
+  position: relative;
+  flex: 1 1 auto; min-height: 0;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden;
+  border: 1px solid #3a4152; border-radius: 10px;
+  background: radial-gradient(circle at 50% 40%, #232a3a, #0b0e15);
+  touch-action: none;
+}
+.drummer-pad img { max-width: 92%; max-height: 92%; object-fit: contain; pointer-events: none; }
+.drummer-pad img.is-missing { display: none; }
+.drummer-pad__master { color: #f0ad66; font-size: 22px; font-weight: 900; }
+.drummer-pad__ruler {
+  position: absolute; right: 6px; top: 8px; bottom: 8px; width: 4px; border-radius: 2px;
+  background: linear-gradient(180deg, #ff5f45, #ffd23f 50%, #2fb56a);
+  opacity: .55;
+}
+.drummer-pad__velocity { position: absolute; left: 8px; top: 6px; color: #ffd23f; font-size: 12px; font-weight: 800; }
+.drummer-pad.is-lit { box-shadow: inset 0 0 0 2px #ffd400, 0 0 16px rgba(255, 212, 0, .55); }
+.drummer-piece__nav { display: grid; grid-template-columns: 44px 1fr 44px; gap: 6px; height: 46px; flex: none; }
+.drummer-piece__nav .drummer-button { height: 100%; font-size: 22px; padding: 0; }
+.drummer-piece__name {
+  display: grid; align-content: center; justify-items: center; gap: 2px;
+  min-width: 0; padding: 0 6px;
+  border: 1px solid #3a4152; border-radius: 8px;
+  color: #fff; background: #0d1018;
+}
+.drummer-piece__name strong { max-width: 100%; overflow: hidden; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; }
+.drummer-piece__name small { color: #8f97a8; font-size: 10px; }
+
+/* Efeitos */
+.drummer-effects { padding: 8px; border: 1px solid #262c3b; border-radius: 10px; background: #131722; }
+.drummer-effects__tabs { display: flex; align-items: center; gap: 6px; flex: none; }
+.drummer-effects__tabs > strong { min-width: 90px; margin-right: 4px; color: #f0ad66; font-size: 14px; font-weight: 900; }
+.drummer-tab {
+  height: 32px; padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--tab-color) 55%, transparent);
+  border-radius: 8px;
+  color: #e9edf5;
+  background: color-mix(in srgb, var(--tab-color) 18%, #10131b);
+  font-size: 14px; font-weight: 800;
+}
+.drummer-tab.is-selected { color: #0b0d12; border-color: var(--tab-color); background: var(--tab-color); box-shadow: 0 0 10px color-mix(in srgb, var(--tab-color) 55%, transparent); }
+.drummer-power { margin-left: auto; width: 64px; height: 32px; border-radius: 8px; font-size: 14px; font-weight: 900; }
+.drummer-power.is-on { color: #04140a; border: 1px solid #7dffb0; background: linear-gradient(180deg, #59f094, #1fbf62); }
+.drummer-power.is-off { color: #c9ced9; border: 1px solid #4a5060; background: linear-gradient(180deg, #3a3f4c, #22262f); }
+.drummer-preset-strip { display: flex; gap: 6px; height: 34px; flex: none; }
+.drummer-preset-strip > button:first-child {
+  display: flex; align-items: center; gap: 8px;
+  flex: 1 1 auto; min-width: 0; padding: 0 10px;
+  border: 1px solid #3a4152; border-radius: 8px;
+  color: #fff; background: #060d11;
+}
+.drummer-preset-strip strong { flex: 1 1 auto; overflow: hidden; text-align: left; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; }
+.drummer-preset-strip strong.is-empty { color: #8f97a8; font-weight: 600; }
+.drummer-preset-strip i { font-style: normal; font-size: 11px; }
+.drummer-preset-strip .drummer-button { width: 90px; height: 34px; }
+.drummer-effects__editor { flex: 1 1 auto; min-height: 0; display: flex; }
+.drummer-effects__editor > * { flex: 1 1 auto; min-width: 0; }
+.drummer-effects__editor.is-off { opacity: .45; }
+
+.drummer-knobs { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 18px; }
+.drummer-knob { width: 116px; cursor: pointer; }
+.drummer-knob .module-effect-knob__face { border-top-color: var(--knob-accent); border-left-color: var(--knob-accent); }
+.drummer-knob input { display: none; }
+.drummer-segments { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.drummer-segments button {
+  min-width: 64px; height: 34px; padding: 0 10px;
+  border: 1px solid #3a4152; border-radius: 8px;
+  color: #e9edf5; background: #1a1e29;
+  font-size: 12px; font-weight: 800;
+}
+.drummer-segments button.is-selected { color: #0b0d12; border-color: #fff; background: #f2f4f8; }
+.drummer-reverb .drummer-segments button.is-selected { background: #29d37d; border-color: #7dffb0; }
+.drummer-delay .drummer-segments button.is-selected { color: #fff; background: #a855f7; border-color: #d9b3ff; }
+.drummer-reverb, .drummer-delay, .drummer-compressor { display: flex; flex-direction: column; justify-content: center; gap: 18px; }
+.drummer-compressor { flex-direction: row; align-items: stretch; }
+.drummer-compressor__meters { display: flex; gap: 10px; padding: 6px 0; }
+.drummer-compressor__meters .module-compressor-meter { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 10px; color: #8f97a8; }
+.drummer-compressor__meters i { position: relative; flex: 1; width: 12px; overflow: hidden; border-radius: 3px; background: #05070b; }
+.drummer-compressor__meters b {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  height: calc(var(--level, 0) * 100%);
+  background: linear-gradient(0deg, #2fb56a, #ffd23f 75%, #ff4d67);
+}
+.drummer-knobs--six { flex: 1; display: grid; grid-template-columns: repeat(3, auto); justify-content: space-evenly; align-content: center; gap: 16px 28px; }
+
+.drummer-envelope { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.drummer-envelope__graph { flex: 1 1 auto; min-height: 0; border-radius: 8px; background: #05070b; touch-action: none; cursor: grab; }
+.drummer-envelope__graph svg { display: block; width: 100%; height: 100%; }
+.drummer-envelope__grid { fill: none; stroke: rgba(255, 255, 255, .07); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.drummer-envelope__fill { fill: rgba(205, 127, 50, .22); }
+.drummer-envelope__line { fill: none; stroke: #f0ad66; stroke-width: 2.5; vector-effect: non-scaling-stroke; }
+.drummer-envelope__graph circle { fill: #f0ad66; stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.drummer-envelope__values { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; flex: none; }
+.drummer-envelope__values > * {
+  display: grid; justify-items: center; gap: 2px; padding: 5px 0;
+  border: 1px solid #262c3b; border-radius: 8px;
+  color: #fff; background: #0d1018;
+}
+.drummer-envelope__values strong { font-size: 13px; font-variant-numeric: tabular-nums; }
+.drummer-envelope__values small { color: #8f97a8; font-size: 10px; }
+.drummer-envelope__values button { border-color: #f0ad66; }
+.drummer-eq { width: 100%; padding: 8px; gap: 6px; }
+.drummer-eq .module-eq-editor__plot { min-height: 120px; touch-action: none; }
+.drummer-eq .module-eq-editor__gain--low { bottom: 20px; }
+.drummer-eq .module-eq-editor__readouts > div { padding: 4px 7px; }
+.drummer-eq .module-eq-shape { grid-column: 1 / -1; }
+.drummer-eq .module-eq-type-picker { grid-template-columns: auto minmax(0, 1.4fr) auto; }
+.drummer-eq .module-eq-type-picker button { font-size: 10px; }
+.drummer-eq .module-eq-type-picker button { min-height: 22px; padding: 1px 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* Amp */
+.drummer-amp { display: flex; gap: 12px; padding: 10px; border: 1px solid #262c3b; border-radius: 10px; background: #131722; }
+.drummer-amp__graph { flex: 1 1 auto; min-width: 0; border-radius: 8px; background: #05070b; }
+.drummer-amp__graph svg, .drummer-velocity svg { display: block; width: 100%; height: 100%; }
+.drummer-amp__grid { fill: none; stroke: rgba(255, 255, 255, .07); vector-effect: non-scaling-stroke; }
+.drummer-amp__fill { fill: rgba(255, 95, 69, .2); }
+.drummer-amp__line { fill: none; stroke: #ff5f45; stroke-width: 3; vector-effect: non-scaling-stroke; }
+.drummer-amp__graph text { fill: #8f97a8; font-size: 11px; }
+.drummer-amp__side { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 160px; padding-top: 6px; }
+.drummer-amp__side strong { color: #ff5f45; font-size: 15px; }
+.drummer-amp__side input { writing-mode: vertical-lr; direction: rtl; flex: 1; width: 28px; accent-color: #ff5f45; }
+.drummer-amp__side b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.drummer-amp__side small { color: #8f97a8; font-size: 11px; text-align: center; }
+
+/* Edit Map */
+.drummer-map { flex: 1 1 auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 10px; border: 1px solid #262c3b; border-radius: 10px; background: #131722; }
+.drummer-map > header { display: flex; justify-content: space-between; align-items: baseline; }
+.drummer-map > header strong { color: #f0ad66; font-size: 15px; }
+.drummer-map > header small { color: #8f97a8; }
+.drummer-map__slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.drummer-map__slot {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid #3a4152; border-radius: 8px;
+  background: #0d1018;
+  cursor: context-menu;
+}
+.drummer-map__slot > div { display: grid; gap: 3px; min-width: 0; }
+.drummer-map__slot strong { font-size: 15px; }
+.drummer-map__slot small { color: #8f97a8; font-size: 10px; }
+.drummer-map__slot .drummer-button { width: 36px; padding: 0; }
+.drummer-map__center { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; }
+.drummer-map__add {
+  width: 96px; height: 96px;
+  border: 2px solid #cd7f32; border-radius: 50%;
+  color: #f0ad66; background: rgba(205, 127, 50, .12);
+  font-size: 48px; font-weight: 300; line-height: 1;
+}
+.drummer-map__note, .drummer-map__locked { margin: 0; color: #8f97a8; font-size: 12px; text-align: center; }
+.drummer-map__locked { color: #f0ad66; font-size: 14px; }
+.drummer-capture { display: grid; justify-items: center; gap: 10px; text-align: center; }
+.drummer-capture strong { font-size: 18px; }
+.drummer-capture strong.is-waiting { color: #ffd23f; animation: drummer-blink 1s steps(2, start) infinite; }
+.drummer-capture small { color: #8f97a8; }
+.drummer-capture small.is-error { color: #ff6b6b; }
+.drummer-capture > div { display: flex; gap: 8px; }
+.drummer-capture .drummer-button { width: 120px; }
+@keyframes drummer-blink { to { opacity: .35; } }
+
+/* Mixer */
+.drummer-mixer { display: flex; gap: 4px; flex: 0 0 30%; min-height: 0; }
+.drummer-strip {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  flex: 1 1 0; min-width: 0;
+  padding: 5px 3px;
+  border: 1px solid #262c3b; border-radius: 8px;
+  background: #131722;
+  cursor: pointer;
+}
+.drummer-strip.is-master { flex-grow: 1.6; margin-left: 10px; border-color: #5c4326; }
+.drummer-strip.is-active { border-color: #f0ad66; box-shadow: inset 0 0 0 1px #f0ad66; background: #1d1a17; }
+.drummer-strip.is-off > strong { color: #5f6676; }
+.drummer-strip > strong { max-width: 100%; overflow: hidden; color: #e9edf5; font-size: 9px; font-weight: 800; white-space: nowrap; text-overflow: ellipsis; }
+.drummer-strip .drummer-button { width: 100%; max-width: 64px; height: 24px; font-size: 11px; flex: none; }
+.drummer-fader { position: relative; flex: 1 1 auto; width: 100%; min-height: 0; touch-action: none; cursor: ns-resize; }
+.drummer-fader__meter { position: absolute; left: 4px; top: 12px; bottom: 12px; display: flex; gap: 2px; }
+.drummer-fader__meter i { position: relative; width: 4px; overflow: hidden; border-radius: 2px; background: #05070b; }
+.drummer-fader__meter i::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0;
+  height: calc(var(--level, 0) * 100%);
+  background: linear-gradient(0deg, #2fb56a, #ffd23f 78%, #ff4d67);
+}
+.drummer-fader__track { position: absolute; left: 50%; top: 12px; bottom: 12px; width: 4px; transform: translateX(-50%); border-radius: 2px; background: #05070b; }
+.drummer-fader__cap {
+  position: absolute; left: 50%;
+  bottom: calc(var(--fader, 0) * (100% - 24px));
+  display: flex; align-items: center; justify-content: center;
+  width: min(44px, 80%); height: 24px;
+  transform: translateX(-50%);
+  border: 1px solid #f3c48f; border-radius: 5px;
+  background: linear-gradient(180deg, #e8ad70, #8a5527);
+}
+.drummer-fader__cap small { color: #120a03; font-size: 9px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.drummer-fader__pan { position: absolute; right: 2px; top: 0; color: #f0ad66; font-size: 9px; font-style: normal; font-weight: 800; }
+.drummer-pedal-lamp {
+  flex: 1 1 auto; display: grid; align-content: center; justify-items: center; gap: 4px;
+  width: 100%;
+  border-radius: 8px;
+  background: #0d1018;
+}
+.drummer-pedal-lamp b { font-size: 22px; }
+.drummer-pedal-lamp small { font-size: 10px; font-weight: 900; }
+.drummer-pedal-lamp.is-closed { color: #ff5f45; }
+.drummer-pedal-lamp.is-semiOpen { color: #ffd23f; }
+.drummer-pedal-lamp.is-open { color: #47e08a; }
+
+/* Janelas */
+.drummer-overlay {
+  position: absolute; inset: 0; z-index: 2;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, .6);
+}
+.drummer-overlay[hidden] { display: none; }
+.drummer-overlay.is-menu { align-items: flex-start; justify-content: flex-end; background: transparent; }
+.drummer-menu {
+  position: absolute; right: 130px;
+  display: grid; width: 180px; padding: 4px;
+  border: 1px solid #3a4152; border-radius: 10px;
+  background: #1a1e29;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .6);
+}
+.drummer-menu button { height: 34px; padding: 0 12px; border: 0; border-radius: 6px; color: #fff; background: transparent; text-align: left; font-size: 13px; font-weight: 700; }
+.drummer-menu button:hover, .drummer-menu button.is-selected { background: #2b3142; }
+.drummer-dialog {
+  display: flex; flex-direction: column; gap: 10px;
+  width: min(900px, 92%); max-height: 90%;
+  padding: 14px;
+  border: 1px solid #3a4152; border-radius: 12px;
+  background: #131722;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, .7);
+}
+.drummer-dialog--wide { width: min(1100px, 95%); height: 88%; }
+.drummer-dialog--small { width: min(440px, 92%); }
+.drummer-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.drummer-dialog > header strong, .drummer-dialog--small > strong { color: #f0ad66; font-size: 16px; }
+.drummer-dialog p { margin: 0; color: #c9ced9; font-size: 13px; line-height: 1.4; }
+.drummer-dialog__buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.drummer-dialog__buttons .drummer-button { min-width: 100px; }
+.drummer-dialog__tabs { display: flex; gap: 6px; }
+.drummer-dialog__empty { padding: 30px 0; text-align: center; }
+.drummer-dialog input[type="text"] {
+  height: 38px; padding: 0 10px;
+  border: 1px solid #3a4152; border-radius: 8px;
+  color: #fff; background: #060d11;
+  font: inherit; font-size: 14px;
+  user-select: text; -webkit-user-select: text;
+}
+.drummer-dialog__warning { color: #ff6b6b; font-size: 12px; }
+.drummer-preset-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; overflow-y: auto; }
+.drummer-preset-grid > button {
+  position: relative;
+  height: 46px; padding: 0 10px;
+  overflow: hidden;
+  border: 1px solid #3a4152; border-radius: 8px;
+  color: #fff; background: #1a1e29;
+  font-size: 13px; font-weight: 700; white-space: nowrap; text-overflow: ellipsis;
+}
+.drummer-preset-grid > button.is-chosen { color: #04140a; border-color: #7dffb0; background: #47e08a; }
+.drummer-preset-grid__delete {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; background: #c83030;
+  font-weight: 900;
+}
+.drummer-piece-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; overflow-y: auto; }
+.drummer-piece-grid > button {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 6px;
+  border: 1px solid #3a4152; border-radius: 8px;
+  color: #fff; background: #0d1018;
+}
+.drummer-piece-grid > button.is-chosen { border-color: #47e08a; box-shadow: inset 0 0 0 1px #47e08a; }
+.drummer-piece-grid img { width: 100%; aspect-ratio: 1; object-fit: contain; }
+.drummer-piece-grid span { max-width: 100%; overflow: hidden; font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
+.drummer-velocity__modes { display: flex; gap: 6px; flex: none; }
+.drummer-velocity { flex: 1 1 auto; display: flex; gap: 12px; min-height: 0; }
+.drummer-velocity svg { flex: 1 1 auto; min-width: 0; height: 100%; border-radius: 8px; background: #05070b; touch-action: none; }
+.drummer-velocity__line { fill: none; stroke: #a855f7; stroke-width: 3; vector-effect: non-scaling-stroke; }
+.drummer-velocity__ceiling { stroke: #ff5f45; stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+.drummer-velocity circle { fill: #a855f7; stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; cursor: grab; }
+.drummer-velocity__side { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 90px; }
+.drummer-velocity__side strong { color: #ff5f45; font-size: 12px; }
+.drummer-velocity__side input { writing-mode: vertical-lr; direction: rtl; flex: 1; width: 26px; accent-color: #ff5f45; }
+.drummer-velocity__fixed { display: flex; align-items: center; gap: 10px; color: #c9ced9; font-size: 13px; }
+.drummer-velocity__fixed input { flex: 1; accent-color: #a855f7; }
+
+/* Botão da biblioteca: último da coluna, embaixo */
+.sound-browser__categories.has-drummer { display: flex; flex-direction: column; }
+.sound-browser__categories.has-drummer > * { flex: none; }
+.sound-browser__categories .drummer-library-button {
+  position: sticky; bottom: 0;
+  margin-top: auto;
+  color: #fff !important;
+}
+.sound-browser__categories.has-drummer > .sound-category-divider + * { margin-top: 0; }
+
+/* Download do pacote */
+.drummer-download { position: fixed; inset: 0; z-index: 9500; display: flex; align-items: center; justify-content: center; background: #0a0c11; }
+.drummer-download__photos, .drummer-download__shade { position: absolute; inset: 0; }
+.drummer-download__photos img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .9s ease-in-out; }
+.drummer-download__photos img.is-visible { opacity: 1; }
+.drummer-download__shade { background: rgba(0, 0, 0, .62); }
+.drummer-download__content { position: relative; display: grid; justify-items: center; gap: 16px; width: min(480px, 90%); padding: 30px; color: #fff; text-align: center; }
+.drummer-download__content > strong { color: #f0ad66; font-size: 20px; }
+.drummer-download__content p { margin: 0; font-size: 14px; }
+.drummer-download__content p.is-error { color: #ffa53a; font-size: 13px; }
+.drummer-download__content progress { width: 100%; max-width: 420px; height: 6px; overflow: hidden; border: 0; border-radius: 3px; background: rgba(255, 255, 255, .12); appearance: none; -webkit-appearance: none; }
+.drummer-download__content progress::-webkit-progress-bar { border-radius: 3px; background: rgba(255, 255, 255, .12); }
+.drummer-download__content progress::-webkit-progress-value { border-radius: 3px; background: #f0ad66; }
+.drummer-download__content progress::-moz-progress-bar { border-radius: 3px; background: #f0ad66; }
+.drummer-download__content small { color: #a3a9b6; font-size: 12px; font-variant-numeric: tabular-nums; }
+.drummer-download__content .drummer-back { width: 160px; height: 42px; }
+
+/* Lateral de Pads + FX (segurar o Keyboard; clique direito no desktop). Ocupa o
+   mesmo espaço da playlist lateral: abas Pad 1/Pad 2, 12 pads em 6x2, os dois
+   knobs do filtro, a barra ◀ banco ▶ e os 12 efeitos em 4x3, sem volume. */
+.pads-split-filters,
+.pads-split-fx-bar { display: none; }
+.player-screen .pads-split-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+}
+.player-screen .pads-split-panel .pads-effects-view {
+  display: flex !important;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-height: 0;
+}
+.player-screen .pads-split-panel .performance-section.performance-section {
+  display: flex !important;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  padding: 0 !important;
+  border: 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+}
+.player-screen .pads-split-panel .performance-section--notes { flex: 0 0 auto; }
+.player-screen .pads-split-panel .performance-section--effects { flex: 1 1 auto; }
+.player-screen .pads-split-panel .pad-bank-button__plural,
+.player-screen .pads-split-panel .pad-filter-button,
+.player-screen .pads-split-panel .pad-bank-selector--effects,
+.player-screen .pads-split-panel .performance-effect-volume,
+.player-screen .pads-split-panel .performance-effects-edit { display: none !important; }
+.player-screen .pads-split-panel .performance-section--notes .pad-bank-selector {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  flex: 0 0 auto;
+  height: clamp(26px, 4.6vh, 38px);
+}
+.player-screen .pads-split-panel .performance-section--notes .pad-bank-button {
+  grid-column: auto;
+  font-size: clamp(10px, 1vw, 14px);
+}
+.player-screen .pads-split-panel .performance-grid--notes {
+  flex: 0 0 auto;
+  grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+  grid-template-rows: repeat(2, minmax(0, 1fr)) !important;
+  gap: 5px;
+  height: clamp(84px, 25vh, 240px);
+}
+.player-screen .pads-split-panel .performance-grid--notes .performance-pad__note { font-size: clamp(13px, 1.5vw, 22px); }
+.player-screen .pads-split-panel .performance-grid--notes .performance-pad__relative { font-size: clamp(7px, .75vw, 11px); }
+.player-screen .pads-split-panel .pads-split-filters {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 1.6vw, 24px);
+  height: clamp(50px, 8.5vh, 84px);
+}
+.player-screen .pads-split-knob {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  padding: 0 4px;
+  color: #fff;
+  border: 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.pads-split-knob .knob-focus__face {
+  flex: 0 0 auto;
+  width: clamp(32px, 5.6vh, 58px);
+}
+.pads-split-knob__text {
+  display: grid;
+  border: 0 !important;
+  background: none !important;
+  gap: 2px;
+  font-size: clamp(9px, .95vw, 14px);
+  text-align: left;
+  white-space: nowrap;
+}
+.pads-split-knob__text strong { font-weight: 850; }
+.pads-split-knob__text output { color: #ffb02e; font-weight: 800; }
+.player-screen .pads-split-panel .pads-split-fx-bar {
+  display: grid;
+  flex: 0 0 auto;
+  grid-template-columns: clamp(30px, 3vw, 44px) minmax(0, 1fr) clamp(30px, 3vw, 44px) clamp(30px, 3vw, 44px);
+  gap: 5px;
+  height: clamp(26px, 4.6vh, 38px);
+}
+.pads-split-fx-bar .pad-bank-button {
+  padding: 0;
+  color: #fff;
+  font-size: 20px;
+  line-height: 1;
+}
+.pads-split-fx-bar output {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  overflow: hidden;
+  color: #fff;
+  border: 1px solid #3a404d;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #1d222d, #11141b);
+  font-size: clamp(11px, 1.1vw, 15px);
+  font-weight: 850;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.player-screen .pads-split-panel .performance-grid--effects {
+  flex: 1 1 auto;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  grid-template-rows: repeat(3, minmax(0, 1fr)) !important;
+  gap: 5px;
+  min-height: 0;
+}
+.player-screen .pads-split-panel .performance-effect-cell { grid-template-rows: minmax(0, 1fr); }
+.player-screen .pads-split-panel .performance-pad--effect { font-size: clamp(9px, 1vw, 13px); }
+.player-screen [data-action="toggle-bottom-view"].is-pads-split {
+  color: #f1fff5 !important;
+  border-color: rgba(76, 235, 127, 0.84) !important;
+  background: linear-gradient(180deg, rgba(25, 150, 69, 0.98), rgba(7, 76, 32, 0.99)) !important;
+}
+
+.pads-split-fx-bar .pads-split-fx-edit {
+  display: grid;
+  place-items: center;
+}
+.player-screen .pads-split-fx-bar .pads-split-fx-edit[aria-pressed="true"] {
+  color: #2a1800;
+  border-color: #ffe36a;
+  background: linear-gradient(180deg, #ffd84d, #d99c0a);
+}
+
+/* Nome do efeito em preto dentro do botão, apagado ou aceso. */
+.player-screen .performance-pad.performance-pad--effect,
+.player-screen .performance-pad.performance-pad--effect.is-active,
+.player-screen .performance-pad.performance-pad--effect span {
+  color: #000;
+  text-shadow: none;
+}

@@ -1,4 +1,4 @@
-import { mobileModules } from './PortablePlayerBackup';
+import { mobileModules, tenModuleRuntime } from './PortablePlayerBackup';
 import { BlobReader, BlobWriter, TextReader, TextWriter, ZipReader, ZipWriter, type FileEntry } from '@zip.js/zip.js';
 import type { SoundLibraryStore } from '../sound-library/SoundLibraryStore';
 
@@ -107,7 +107,7 @@ export async function readPresetTransfer(file: Blob) {
       const source = record(raw.bank) ? raw.bank : {};
       const volumes = Array.isArray(source.masterVolumes) && [8, 10].includes(source.masterVolumes.length)
         && source.masterVolumes.every(value => typeof value === 'number' && Number.isFinite(value))
-        ? (source.masterVolumes as number[]).slice(0, 8) : [];
+        ? (source.masterVolumes as number[]).slice(0, tenModuleRuntime() ? 10 : 8) : [];
       bank = {
         name: typeof source.name === 'string' ? source.name.slice(0, 12) : '',
         faderMode: typeof source.faderMode === 'string' ? source.faderMode : 'default',

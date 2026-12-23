@@ -43,8 +43,9 @@ inline bool playerHasModule(std::size_t index) noexcept {
          index < 4 || index == kOrganModule || index == kSynthModule;
 }
 
+// Polifonia fixa: módulos de timbre 70 notas, Synth 128 e Organ 256.
 inline constexpr std::uint16_t defaultModulePolyphony(std::size_t index) noexcept {
-  return index == kOrganModule ? 128 : 64;
+  return index == kOrganModule ? 256 : index == kSynthModule ? 128 : 70;
 }
 
 inline constexpr std::size_t kMidiInputCount = 3;
@@ -99,13 +100,25 @@ struct ModuleConfig final {
   std::array<std::uint8_t, 5> velocityCurveInputs{0, 32, 64, 96, 127};
   // Pedal Noise: ruído mecânico ao pisar/soltar o sustain (só pianos).
   bool pedalNoise = false;
-  float pedalNoiseDb = -20.0f; // volume do Pedal Noise, -60..+12 dB (padrão -20)
+  float pedalNoiseDb = -14.0f; // volume do Pedal Noise, -40..+12 dB (padrão -14)
   // Release Noise: o barulho do abafador a cada note off (só pianos), no
   // volume do amplificador do timbre para aquela nota.
   bool releaseNoise = false;
-  float releaseNoiseDb = -20.0f; // volume do Release Noise, -60..+12 dB (padrão -20)
+  float releaseNoiseDb = -29.0f; // volume do Release Noise, -40..+12 dB (padrão -29)
+  // Felt: o feltro do martelo, uma amostra fixa do app tocada junto com cada tecla
+  // (só pianos), no velocity e na altura da nota. Entra depois dos efeitos.
+  // Tocar de novo a mesma tecla: 0 empilha camadas (padrão); 1 (Organ) não soa nada se o pedal de
+  // sustain ainda segura a nota; 2 (Grand/Upright e Especiales) cada tecla é mono sobre ela mesma:
+  // a voz anterior dessa tecla para e a nova soa.
+  std::uint8_t sameKeyMode = 0;
+  // Re-pedalada: pedal pisado com notas ainda caindo no release as prende de onde estão (só módulos normais).
+  bool rePedaling = true;
+  bool felt = false;
+  float feltDb = -10.0f; // volume do Felt, -40..+12 dB (padrão -10)
   // Limite Velocity: a key struck harder than this plays no note at all.
   std::uint8_t velocityIgnoreAbove = 127;
+  // Piso do Limite Velocity: a tecla tocada mais fraca que isto também não toca nota.
+  std::uint8_t velocityIgnoreBelow = 0;
   // Velocity limiter: the curve output never goes above this value.
   std::uint8_t velocityCeiling = 127;
   std::uint16_t polyphony = 128;
@@ -149,8 +162,10 @@ struct ModuleConfig final {
     for (auto& point : velocityCurve) point = std::min<std::uint8_t>(point, 127);
     normalizeVelocityInputs(velocityCurveInputs);
     velocityIgnoreAbove = std::min<std::uint8_t>(velocityIgnoreAbove, 127);
+    velocityIgnoreBelow = std::min<std::uint8_t>(velocityIgnoreBelow, velocityIgnoreAbove);
     velocityCeiling = std::clamp<std::uint8_t>(velocityCeiling, 1, 127);
-    polyphony = std::clamp<std::uint16_t>(polyphony, 1, 128);
+    polyphony = std::clamp<std::uint16_t>(polyphony, 1, 256);
+    sameKeyMode = std::min<std::uint8_t>(sameKeyMode, 2);
     gainLinear = std::clamp(gainLinear, 0.0f, 2.0f);
     velocityAmpDepth = std::isfinite(velocityAmpDepth) ? std::clamp(velocityAmpDepth, 0.0f, 1.0f) : 0.5f;
     for (auto& point : ampVelocityCurve) point = std::min<std::uint8_t>(point, 127);

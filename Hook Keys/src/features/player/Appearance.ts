@@ -49,6 +49,58 @@ export function applyAppearance(root: HTMLElement = document.documentElement): v
   root.style.setProperty('--player-backdrop', appearanceColor('background'));
   root.style.setProperty('--fader-handle-color', appearanceColor('fader'));
   root.style.setProperty('--module-background', appearanceColor('modules'));
+  const view = moduleView();
+  root.classList.toggle('hide-module-key-range', !view.keyRange);
+  root.classList.toggle('hide-module-octave', !view.octave);
+  root.classList.toggle('hide-module-hold', !view.hold);
+  root.classList.toggle('hide-module-modulation', !view.modulation);
+}
+
+/** View do Config: quais botões aparecem nos módulos (todos por padrão). */
+export type ModuleViewOption = 'keyRange' | 'octave' | 'hold' | 'modulation';
+export type ModuleView = Record<ModuleViewOption, boolean>;
+export const MODULE_VIEW_OPTIONS: ReadonlyArray<{ key: ModuleViewOption; title: string; detail: string }> = [
+  { key: 'keyRange', title: 'Key Range', detail: 'A-1 e C7 de todos os módulos' },
+  { key: 'octave', title: 'Octave', detail: 'OCT + e OCT -' },
+  { key: 'hold', title: 'HLD', detail: 'Pedal de sustain' },
+  { key: 'modulation', title: 'MOD', detail: 'Modulation (CC 1)' },
+];
+const MODULE_VIEW_KEY = 'hookkeys.moduleView';
+
+export function normalizeModuleView(value: unknown): ModuleView {
+  const record = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  return {
+    keyRange: record.keyRange !== false,
+    octave: record.octave !== false,
+    hold: record.hold !== false,
+    modulation: record.modulation !== false,
+  };
+}
+
+export function moduleView(): ModuleView {
+  try {
+    const saved = localStorage.getItem(MODULE_VIEW_KEY);
+    if (saved) return normalizeModuleView(JSON.parse(saved));
+  } catch { /* armazenamento indisponível: mostra tudo */ }
+  return normalizeModuleView(null);
+}
+
+export function setModuleView(view: ModuleView): void {
+  try { localStorage.setItem(MODULE_VIEW_KEY, JSON.stringify(normalizeModuleView(view))); } catch { /* segue só na memória */ }
+  applyAppearance();
+}
+
+export function createModuleViewMarkup(): string {
+  const view = moduleView();
+  return `
+    <section class="app-settings-panel module-view-panel" aria-label="View">
+      ${MODULE_VIEW_OPTIONS.map((option) => `<label class="app-settings-toggle">
+        <span><strong>${option.title}</strong><small>${option.detail}</small></span>
+        <input type="checkbox" data-module-view="${option.key}"${view[option.key] ? ' checked' : ''}>
+        <i aria-hidden="true"></i>
+      </label>`).join('')}
+    </section>
+  `;
 }
 
 export function createAppearanceMarkup(target: AppearanceTarget): string {

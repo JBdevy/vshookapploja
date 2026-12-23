@@ -143,6 +143,12 @@ void OrganModule::stealNote(std::uint8_t note) noexcept {
   for (auto& voice : voices_) voice->stealNote(note);
 }
 
+void OrganModule::reholdNote(std::uint8_t note) noexcept {
+  if (note >= heldKeys_.size()) return;
+  heldKeys_[note] = true;
+  for (auto& voice : voices_) voice->reholdNote(note);
+}
+
 void OrganModule::controlChange(std::uint8_t controller, std::uint8_t value) noexcept {
   if (controller == 120 || controller == 123) heldKeys_.fill(false);
   for (auto& voice : voices_) voice->controlChange(controller, value);

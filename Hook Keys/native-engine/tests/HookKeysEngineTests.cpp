@@ -1,5 +1,6 @@
 #include "hook_keys/HookKeysEngine.hpp"
 #include "hook_keys/AnalogSynthModule.hpp"
+#include "hook_keys/DrummerBus.hpp"
 #include "hook_keys/ModuleEffects.hpp"
 #include "hook_keys/NativeEngineRuntime.hpp"
 #include "hook_keys/OrganModule.hpp"
@@ -26,7 +27,7 @@
 namespace {
 
 struct Event final {
-  enum class Type { noteOn, noteOff, controlChange, pitchBend, allNotesOff } type;
+  enum class Type { noteOn, noteOff, controlChange, pitchBend, allNotesOff, rehold } type;
   int data1 = 0;
   int data2 = 0;
 };
@@ -42,6 +43,13 @@ public:
   void stealNote(std::uint8_t note) noexcept override {
     ++stealCount;
     noteOff(note);
+  }
+  void keepNoteStrikes(std::uint8_t, std::size_t previous) noexcept override {
+    ++keepStrikesCount;
+    keptPreviousStrikes = previous;
+  }
+  void reholdNote(std::uint8_t note) noexcept override {
+    events.push_back({Event::Type::rehold, note, 0});
   }
   void controlChange(std::uint8_t controller, std::uint8_t value) noexcept override {
     events.push_back({Event::Type::controlChange, controller, value});
@@ -59,6 +67,8 @@ public:
   std::vector<Event> events;
   bool voicePoolNearlyFull = false;
   int stealCount = 0;
+  int keepStrikesCount = 0;
+  std::size_t keptPreviousStrikes = 0;
   float tuning = 0.0f;
 };
 
@@ -232,6 +242,219 @@ void testSampleModuleOutputTrim() {
     expect(std::abs(stereo[0] - left.back()) < 0.00001f && std::abs(stereo[1] - right.back()) < 0.00001f,
            "both output formats use the same module calibration");
   }
+}
+
+void testNewLayerStartsAtItsFaderGain() {
+  // Uma camada nova nasce com 0 dB e recebe o fader logo depois, antes do primeiro
+  // bloco: o som não pode começar em 0 dB e descer em rampa.
+  StereoSignalSynth reference;
+  hook_keys::HookKeysEngine::SynthModules modules{};
+  modules[0] = &reference;
+  hook_keys::HookKeysEngine engine(modules);
+  hook_keys::ModuleConfig config;
+  expect(engine.setModuleConfig(0, config), "layer starts with the default 0 dB module");
+  config.gainLinear = 0.25f;
+  expect(engine.setPreparedModuleConfig(0, config), "the fader arrives before the first block");
+  std::array<float, 64> left{}, right{};
+  engine.render(left.data(), right.data(), left.size());
+  expect(std::abs(left.front() - left.back()) < 0.00001f,
+         "the first frame already has the fader gain, with no ramp from 0 dB");
+  config.gainLinear = 1.0f;
+  expect(engine.setPreparedModuleConfig(0, config), "a fader moved while playing");
+  engine.render(left.data(), right.data(), left.size());
+  expect(left.front() < left.back() - 0.001f, "a fader moved while playing still ramps smoothly");
+}
+
+class LoudFeltSynth final : public hook_keys::ModuleSynth {
+public:
+  void noteOn(std::uint8_t, std::uint8_t) noexcept override {}
+  void noteOff(std::uint8_t) noexcept override {}
+  void controlChange(std::uint8_t, std::uint8_t) noexcept override {}
+  void pitchBend(std::uint16_t) noexcept override {}
+  void allNotesOff() noexcept override {}
+  bool hasActiveVoices() const noexcept override { return true; }
+  void renderAdd(float* left, float* right, std::size_t frames, float gain) noexcept override {
+    for (std::size_t frame = 0; frame < frames; ++frame) { left[frame] += 0.25f * gain; right[frame] += 0.25f * gain; }
+  }
+};
+
+void testFeltFollowsTheKeysTheSustainPedalAndItsOwnVolume() {
+  RecordingSynth piano, felt;
+  hook_keys::HookKeysEngine::SynthModules modules{}, feltModules{};
+  modules[0] = &piano;
+  feltModules[0] = &felt;
+  hook_keys::HookKeysEngine engine(modules);
+  engine.setFeltSynths(feltModules);
+  hook_keys::ModuleConfig config;
+  config.midiInputSlot = hook_keys::kAllMidiInputs;
+  expect(engine.setModuleConfig(0, config), "Felt off by default");
+  expect(engine.enqueueMidi(midi(0x90, 60, 100)), "queue note on with Felt off");
+  process(engine);
+  expect(std::none_of(felt.events.begin(), felt.events.end(),
+             [](const Event& event) { return event.type == Event::Type::noteOn || event.type == Event::Type::noteOff; }),
+         "Felt off plays nothing");
+  config.felt = true;
+  config.octaveShift = 1;
+  expect(engine.setModuleConfig(0, config), "turn Felt on");
+  expect(engine.enqueueMidi(midi(0x90, 60, 100)), "queue note on with Felt on");
+  expect(engine.enqueueMidi(midi(0xb0, 64, 127)), "pedal down");
+  expect(engine.enqueueMidi(midi(0x80, 60, 0)), "key up");
+  process(engine);
+  const auto onFelt = [&](Event::Type type) {
+    return std::count_if(felt.events.begin(), felt.events.end(), [type](const Event& event) { return event.type == type; });
+  };
+  const auto played = std::find_if(felt.events.begin(), felt.events.end(),
+      [](const Event& event) { return event.type == Event::Type::noteOn; });
+  expect(onFelt(Event::Type::noteOn) == 1 && played != felt.events.end() && played->data1 == 72 &&
+         played->data2 == std::find_if(piano.events.rbegin(), piano.events.rend(),
+             [](const Event& event) { return event.type == Event::Type::noteOn; })->data2,
+         "Felt plays with the key, at the piano's pitch (octave shift) and velocity");
+  expect(onFelt(Event::Type::noteOff) == 1 && onFelt(Event::Type::controlChange) == 1,
+         "Felt gets the key release and the sustain pedal, like the piano");
+  config.felt = false;
+  expect(engine.setModuleConfig(0, config), "turn Felt off while sounding");
+  process(engine);
+  expect(onFelt(Event::Type::allNotesOff) >= 1, "turning Felt off lets what was sounding go");
+
+  LoudFeltSynth loud;
+  StereoSignalSynth reference;
+  hook_keys::HookKeysEngine::SynthModules sound{}, loudModules{};
+  sound[0] = &reference;
+  loudModules[0] = &loud;
+  hook_keys::HookKeysEngine mixed(sound);
+  mixed.setFeltSynths(loudModules);
+  hook_keys::ModuleConfig volume;
+  volume.felt = true;
+  volume.feltDb = -12.0f;
+  volume.gainLinear = 0.25f;
+  expect(mixed.setModuleConfig(0, volume), "Felt volume");
+  std::array<float, 256> left{}, right{};
+  mixed.render(left.data(), right.data(), left.size());
+  // Piano 0,25 + Felt 0,25 x 10^(-12/20) x 3,981 (folga do sampler) = 0,25 x 1,0, com o +4 dB do módulo.
+  const float expected = (0.25f + 0.25f * std::pow(10.0f, -12.0f / 20.0f) * 3.98107171f) * 0.25f * 1.58489319f;
+  expect(std::abs(left.back() - expected) < 0.002f, "Felt is mixed at its own dB, 0 dB being the recording as is");
+}
+
+void testRuntimeFeltPlaysTheBundledSoundFont() {
+  hook_keys::NativeEngineRuntime plain(48000.0, 128), withFelt(48000.0, 128);
+  const char* piano = "third_party/TinySoundFont/examples/florestan-subset.sf2";
+  expect(withFelt.loadFeltSoundFont("assets/felt/Felt.sf2"), "load the fixed Felt SF2");
+  for (auto* runtime : {&plain, &withFelt}) {
+    expect(runtime->loadSoundFont(0, piano), "piano for the Felt test");
+    hook_keys::ModuleConfig config;
+    config.midiInputSlot = hook_keys::kAllMidiInputs;
+    config.gainLinear = 0.1f;
+    expect(runtime->setModuleConfig(0, config), "module for the Felt test");
+  }
+  expect(withFelt.setModuleNoise(0, false, -20.0f, false, -20.0f, true, 0.0f), "Felt on at 0 dB");
+  const auto energy = [](hook_keys::NativeEngineRuntime& runtime) {
+    std::array<float, 128 * 2> audio{};
+    double total = 0.0;
+    for (int block = 0; block < 4; ++block) runtime.renderInterleaved(audio.data(), 128, 2);
+    expect(runtime.sendMidi(0, 0x90, 60, 100), "note for the Felt test");
+    for (int block = 0; block < 40; ++block) {
+      runtime.renderInterleaved(audio.data(), 128, 2);
+      for (float sample : audio) total += static_cast<double>(sample) * sample;
+    }
+    expect(runtime.sendMidi(0, 0x80, 60, 0), "release the Felt test note");
+    for (int block = 0; block < 400; ++block) runtime.renderInterleaved(audio.data(), 128, 2);
+    return total;
+  };
+  const double base = energy(plain), layered = energy(withFelt);
+  // O Felt.sf2 do app é gravado bem baixo (pico perto de -40 dBFS): a 0 dB ele soma pouco, mas soma.
+  expect(base > 0.0 && layered > base * 1.001, "the Felt layer adds its own sound to the piano note");
+  // Troca de preset: a camada nova também leva o Felt.
+  expect(withFelt.beginPresetTransition(true, true), "preset transition keeps the Felt");
+  expect(withFelt.commitPresetTransition(), "commit the preset transition");
+  const double afterSwitch = energy(withFelt);
+  expect(afterSwitch > base * 1.001, "the new preset layer plays the Felt too");
+  expect(withFelt.setModuleNoise(0, false, -20.0f, false, -20.0f, false, 0.0f), "Felt off");
+  const double off = energy(withFelt);
+  expect(off < base * 1.02, "Felt off returns to the plain piano");
+}
+
+void testRuntimeReleaseNoiseSoundFontPlaysOnKeyRelease() {
+  // O ReleaseNoise.sf2 mora ao lado do Felt.sf2. Como SF2, ele só sabe tocar ao apertar uma nota:
+  // o motor dispara a amostra quando a tecla SOBE e deixa ela tocar até o fim.
+  const char* piano = "third_party/TinySoundFont/examples/florestan-subset.sf2";
+  hook_keys::NativeEngineRuntime plain(48000.0, 128), noisy(48000.0, 128);
+  expect(noisy.loadFeltSoundFont("assets/felt/Felt.sf2"), "load the Felt SF2 and the Release Noise SF2 next to it");
+  for (auto* runtime : {&plain, &noisy}) {
+    expect(runtime->loadSoundFont(0, piano), "piano for the Release Noise test");
+    hook_keys::ModuleConfig config;
+    config.midiInputSlot = hook_keys::kAllMidiInputs;
+    config.gainLinear = 0.1f;
+    expect(runtime->setModuleConfig(0, config), "module for the Release Noise test");
+  }
+  expect(noisy.setModuleNoise(0, false, -20.0f, true, 0.0f, false, 0.0f), "Release Noise on at 0 dB");
+  std::array<float, 128 * 2> audio{};
+  const auto energy = [&](hook_keys::NativeEngineRuntime& runtime, int blocks) {
+    double total = 0.0;
+    for (int block = 0; block < blocks; ++block) {
+      runtime.renderInterleaved(audio.data(), 128, 2);
+      for (float sample : audio) total += static_cast<double>(sample) * sample;
+    }
+    return total;
+  };
+  for (auto* runtime : {&plain, &noisy}) (void)energy(*runtime, 8);
+  expect(plain.sendMidi(0, 0x90, 60, 100) && noisy.sendMidi(0, 0x90, 60, 100), "press the key");
+  const double heldPlain = energy(plain, 60), heldNoisy = energy(noisy, 60);
+  expect(heldPlain > 0.0 && std::abs(heldNoisy - heldPlain) <= heldPlain * 1.0e-4,
+      "pressing the key makes no release noise");
+  expect(plain.sendMidi(0, 0x80, 60, 0) && noisy.sendMidi(0, 0x80, 60, 0), "release the key");
+  const double tailPlain = energy(plain, 150), tailNoisy = energy(noisy, 150);
+  expect(tailNoisy > tailPlain * 1.2, "releasing the key plays the Release Noise SF2");
+  // As amostras duram ~3 s e acabam sozinhas, sem note off: depois disso só resta silêncio.
+  (void)energy(plain, 48000 * 6 / 128);
+  (void)energy(noisy, 48000 * 6 / 128);
+  expect(energy(noisy, 100) == 0.0 && energy(plain, 100) == 0.0, "the one-shot Release Noise ends by itself");
+  expect(noisy.setModuleNoise(0, false, -20.0f, false, 0.0f, false, 0.0f), "Release Noise off");
+  expect(noisy.sendMidi(0, 0x90, 64, 100), "second key");
+  (void)energy(noisy, 20);
+  expect(noisy.sendMidi(0, 0x80, 64, 0), "release the second key");
+  expect(energy(noisy, 400) < tailNoisy * 0.5, "Release Noise off keeps the SF2 silent");
+}
+
+void testSustainPedalCatchesNotesStillReleasing() {
+  // Re-pedalada: tecla solta, nota ainda caindo no release, pedal pisado. A nota fica presa de onde estava
+  // (sem tocar de novo) e só cai quando o pedal sobe. O Organ e o Synth não fazem isso.
+  const char* piano = "third_party/TinySoundFont/examples/florestan-subset.sf2";
+  const auto tail = [&](std::size_t module, bool pedalDuringRelease, bool pedalUp, bool rePedaling = true) {
+    hook_keys::NativeEngineRuntime runtime(48000.0, 128);
+    expect(runtime.loadSoundFont(module, piano), "piano for the re-pedal test");
+    hook_keys::ModuleConfig config;
+    config.midiInputSlot = hook_keys::kAllMidiInputs;
+    config.gainLinear = 0.2f;
+    expect(runtime.setModuleConfig(module, config), "module for the re-pedal test");
+    if (!rePedaling) expect(runtime.setModuleNoise(module, false, -14.0f, false, -12.0f, false, -37.0f, 0, false), "re-pedaling off");
+    std::array<float, 128 * 2> audio{};
+    for (int block = 0; block < 4; ++block) runtime.renderInterleaved(audio.data(), 128, 2);
+    expect(runtime.sendMidi(module, 0x90, 60, 100), "note for the re-pedal test");
+    for (int block = 0; block < 100; ++block) runtime.renderInterleaved(audio.data(), 128, 2);
+    expect(runtime.sendMidi(module, 0x80, 60, 0), "release the re-pedal note");
+    for (int block = 0; block < 20; ++block) runtime.renderInterleaved(audio.data(), 128, 2);  // ~53 ms de release
+    if (pedalDuringRelease) expect(runtime.sendMidi(module, 0xB0, 64, 127), "pedal pressed during the release");
+    if (pedalUp) {
+      for (int block = 0; block < 40; ++block) runtime.renderInterleaved(audio.data(), 128, 2);
+      expect(runtime.sendMidi(module, 0xB0, 64, 0), "pedal lifted again");
+    }
+    double energy = 0.0;
+    for (int block = 0; block < 600; ++block) {
+      runtime.renderInterleaved(audio.data(), 128, 2);
+      if (block >= 400) for (float sample : audio) energy += static_cast<double>(sample) * sample;
+    }
+    return energy;
+  };
+  const double fallen = tail(0, false, false);
+  const double caught = tail(0, true, false);
+  expect(caught > fallen * 4.0 + 1e-9, "a note caught by the pedal keeps sounding instead of finishing its release");
+  const double released = tail(0, true, true);
+  expect(released < caught * 0.25, "lifting the pedal lets the caught note fall");
+  const double off = tail(0, true, false, false);
+  expect(off < fallen * 4.0 + 1e-9, "with Re-Pedaling off the pedal does not catch the releasing note");
+  const double organ = tail(hook_keys::kOrganModule, true, false);
+  const double organPlain = tail(hook_keys::kOrganModule, false, false);
+  expect(organ < organPlain * 4.0 + 1e-9, "the Organ module does not catch releasing notes");
 }
 
 void testPerModuleOutputLimiter() {
@@ -487,6 +710,109 @@ void testGmDrumHiHatChoke() {
          }) && piano.events[3].type == Event::Type::noteOff &&
          piano.events[4].type == Event::Type::noteOn,
       "the same GM notes keep normal key behavior outside the Drum category");
+}
+
+void testPianoKeyIsMonoOnItself() {
+  RecordingSynth piano;
+  hook_keys::HookKeysEngine::SynthModules modules{};
+  modules[0] = &piano;
+  hook_keys::HookKeysEngine engine(modules);
+  hook_keys::ModuleConfig config;
+  config.midiInputSlot = hook_keys::kAllMidiInputs;
+  config.sameKeyMode = 2;
+  expect(engine.setModuleConfig(0, config), "configure the two-strikes-per-key module");
+  expect(engine.enqueueMidi(midi(0xB0, 64, 127, 0)), "pedal down");
+  expect(engine.enqueueMidi(midi(0x90, 60, 100, 0)), "first press");
+  expect(engine.enqueueMidi(midi(0x80, 60, 0, 0)), "release under the pedal");
+  expect(engine.enqueueMidi(midi(0x90, 60, 100, 0)), "press the same key again");
+  expect(engine.enqueueMidi(midi(0x90, 64, 100, 0)), "another key is not affected");
+  process(engine);
+  const auto noteOns = std::count_if(piano.events.begin(), piano.events.end(), [](const Event& e) { return e.type == Event::Type::noteOn; });
+  expect(noteOns == 3, "the new strike of the same key does sound");
+  expect(piano.stealCount == 0, "the previous strike of the key is not cut on the second strike");
+  expect(piano.keepStrikesCount == 3 && piano.keptPreviousStrikes == 1,
+      "every strike keeps at most one previous strike of its own key (two per key)");
+  // Soltar a tecla com o pedal solto encerra a tecla normalmente.
+  expect(engine.enqueueMidi(midi(0xB0, 64, 0, 0)), "pedal up");
+  expect(engine.enqueueMidi(midi(0x80, 60, 0, 0)), "release the key");
+  process(engine);
+  const auto offs60 = std::count_if(piano.events.begin(), piano.events.end(), [](const Event& e) {
+    return e.type == Event::Type::noteOff && e.data1 == 60; });
+  expect(offs60 >= 2, "the key ends normally afterwards");
+}
+
+// Com o SF2 de verdade (TinySoundFont), pedal pisado: a segunda batida da mesma tecla soma com a
+// primeira; na terceira, a mais antiga sai e sobram exatamente as duas últimas.
+void testPianoKeyMonoWithRealSoundFont() {
+  // Batidas da tecla 60 nos "slots" first..last (um slot = 44 blocos de 512 amostras).
+  const auto render = [](std::uint8_t sameKeyMode, int first, int last) {
+    hook_keys::TinySoundFontModule synth(48000.0, 512);
+    expect(synth.loadFromFile("third_party/TinySoundFont/examples/florestan-subset.sf2"), "load SF2 for two-strikes test");
+    hook_keys::HookKeysEngine::SynthModules modules{};
+    modules[0] = &synth;
+    hook_keys::HookKeysEngine engine(modules);
+    hook_keys::ModuleConfig config;
+    config.midiInputSlot = hook_keys::kAllMidiInputs;
+    config.sameKeyMode = sameKeyMode;
+    expect(engine.setModuleConfig(0, config), "configure two-strikes SF2 module");
+    std::vector<float> left(512), right(512);
+    const auto block = [&](int count) { for (int i = 0; i < count; ++i) engine.render(left.data(), right.data(), left.size()); };
+    expect(engine.enqueueMidi(midi(0xB0, 64, 127)), "pedal down");
+    for (int slot = 0; slot <= 2; ++slot) {
+      if (slot >= first && slot <= last) expect(engine.enqueueMidi(midi(0x90, 60, 110)), "strike");
+      block(40);
+      if (slot >= first && slot <= last) expect(engine.enqueueMidi(midi(0x80, 60, 0)), "release under the pedal");
+      block(4);
+    }
+    double energy = 0.0;
+    for (int i = 0; i < 20; ++i) {
+      block(1);
+      for (const auto sample : left) energy += static_cast<double>(sample) * sample;
+    }
+    return energy;
+  };
+  const auto lastTwo = render(0, 1, 2);
+  const auto twoStrikes = render(2, 1, 2);
+  const auto threeStrikes = render(2, 0, 2);
+  const auto stacked = render(0, 0, 2);
+  expect(lastTwo > 0.0001, "the reference strikes are audible");
+  expect(std::abs(twoStrikes - lastTwo) < lastTwo * 0.02, "the second strike keeps the first one sounding");
+  expect(std::abs(threeStrikes - lastTwo) < lastTwo * 0.05, "on the third strike only the two latest strikes remain");
+  // Camadas do mesmo sample se somam com fase diferente: sem a regra o resultado muda (não
+  // necessariamente para mais), porque a primeira batida continua misturada.
+  expect(std::abs(stacked - lastTwo) > lastTwo * 0.05, "without the rule the first strike still mixes in");
+}
+
+void testOrganSustainedNoteDoesNotOverlap() {
+  RecordingSynth synth, plain;
+  hook_keys::HookKeysEngine::SynthModules modules{};
+  modules[0] = &synth;
+  modules[1] = &plain;
+  hook_keys::HookKeysEngine engine(modules);
+  hook_keys::ModuleConfig config;
+  config.midiInputSlot = hook_keys::kAllMidiInputs;
+  config.sameKeyMode = 1;
+  expect(engine.setModuleConfig(0, config), "configure the no-overlap module");
+  config.sameKeyMode = 0;
+  expect(engine.setModuleConfig(1, config), "configure a regular module");
+  const auto count = [](const RecordingSynth& s, Event::Type type) {
+    return std::count_if(s.events.begin(), s.events.end(), [type](const Event& e) { return e.type == type; });
+  };
+  expect(engine.enqueueMidi(midi(0xB0, 64, 127, 0)), "pedal down");
+  expect(engine.enqueueMidi(midi(0x90, 60, 100, 0)), "first press");
+  expect(engine.enqueueMidi(midi(0x80, 60, 0, 0)), "release under the pedal");
+  expect(engine.enqueueMidi(midi(0x90, 60, 100, 0)), "press again while the pedal holds it");
+  process(engine);
+  expect(count(synth, Event::Type::noteOn) == 1 && count(synth, Event::Type::rehold) == 1,
+      "a note already held by the pedal plays nothing new, it only becomes a held key again");
+  expect(count(plain, Event::Type::noteOn) == 2, "other modules still stack the repeated note");
+  expect(engine.enqueueMidi(midi(0xB0, 64, 0, 0)), "pedal up while the key is held");
+  process(engine);
+  const auto offsBefore = count(synth, Event::Type::noteOff);
+  expect(engine.enqueueMidi(midi(0x80, 60, 0, 0)), "release the held key");
+  process(engine);
+  expect(count(synth, Event::Type::noteOff) == offsBefore + 1 && count(synth, Event::Type::noteOn) == 1,
+      "the re-held key still ends normally when released, so no note gets stuck");
 }
 
 void testFifoPolyphonySteal() {
@@ -1206,6 +1532,36 @@ void testLiteModeSuspendsOrganOnly() {
   expect(samples.expired(), "Lite releases the Organ sample data");
 }
 
+void testPadReleaseLeavesNoGapBeforeTheNextPad() {
+  // Ao trocar de pad o anterior precisa durar até o novo crescer: depois de
+  // 3 s da troca ele ainda tem que estar acima de -30 dB do nível sustentado.
+  constexpr std::size_t block = 512;
+  constexpr double rate = 48000.0;
+  hook_keys::NativeEngineRuntime runtime(rate, block);
+  expect(runtime.loadPadBank(0, "assets/pads/pads-1.sf2"), "load the pad bank");
+  std::array<float, block * 2> output{};
+  const auto peakOver = [&](double seconds) {
+    float peak = 0.0f;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(rate * seconds / block); ++i) {
+      runtime.renderInterleaved(output.data(), block, 2);
+      for (const auto sample : output) peak = std::max(peak, std::abs(sample));
+      // O pad é lido em streaming: mantém o relógio do teste perto do tempo real.
+      if (i % 16 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return peak;
+  };
+  expect(runtime.setPadNote(0, 60, true, 127), "start the pad");
+  peakOver(4.0);
+  const auto sustained = peakOver(0.5);
+  expect(sustained > 0.0001f, "the pad is audible while held");
+  expect(runtime.setPadNote(0, 60, false, 127), "release the pad");
+  peakOver(2.5);
+  const auto tail = peakOver(0.5);
+  expect(tail > sustained * 0.0316f, "the released pad is still audible 3 s after the switch");
+  peakOver(12.0);
+  expect(peakOver(0.5) < sustained * 0.01f, "the released pad eventually fades out");
+}
+
 void testContinuousPadStreaming() {
   constexpr std::size_t block = 512;
   constexpr double sampleRate = 48000;
@@ -1481,7 +1837,8 @@ void testIndependentPresetTails() {
           "preset transition preserves original SF2/synth voices, effects, gain and output route sample-for-sample");
     }
   };
-  for (int block = 0; block < 16; ++block) compare();
+  // A referência nova só começa a soar depois de configurada, como a camada nova do transition.
+  for (int block = 0; block < 16; ++block) compare(false);
   expect(actual.beginPresetTransition(), "prepare independent preset without panic/restart");
   hook_keys::ModuleConfig newModule;
   newModule.midiInputSlot = 1;
@@ -2202,6 +2559,24 @@ void testVelocityLimits() {
   process(engine);
   expect(synth.events.size() == 1 && synth.events[0].data1 == 60,
       "Limite Velocity plays the limit itself and ignores every harder key, including its release");
+
+  // Piso do Limite Velocity: a tecla mais fraca que o piso também não toca.
+  synth.events.clear();
+  config.velocityIgnoreAbove = 110;
+  config.velocityIgnoreBelow = 40;
+  expect(engine.setModuleConfig(0, config), "configure the Limite Velocity range");
+  expect(engine.enqueueMidi(midi(0x90, 70, 39)), "queue a note under the floor");
+  expect(engine.enqueueMidi(midi(0x80, 70, 0)), "release the note under the floor");
+  expect(engine.enqueueMidi(midi(0x90, 72, 40)), "queue a note at the floor");
+  expect(engine.enqueueMidi(midi(0x90, 74, 110)), "queue a note at the top");
+  expect(engine.enqueueMidi(midi(0x90, 76, 111)), "queue a note above the top");
+  process(engine);
+  expect(synth.events.size() == 2 && synth.events[0].data1 == 72 && synth.events[1].data1 == 74,
+      "the Limite Velocity range plays only keys between the floor and the top");
+  config.velocityIgnoreBelow = 120;
+  config.normalize();
+  expect(config.velocityIgnoreBelow == 110, "the floor never goes above the top");
+  config.velocityIgnoreBelow = 0;
 
   synth.events.clear();
   config.velocityIgnoreAbove = 127;
@@ -3578,7 +3953,7 @@ void testPedalNoiseIsShortAndQuiet() {
   expect(peak(release) > 0.02f && peak(release) < 0.3f && !releaseActive, "releasing the pedal plays its short recording");
   expect(peak(press) > 0.02f && peak(press) < 0.3f && !pressActive, "pressing the pedal plays its recording and ends by itself");
   expect(!std::equal(release.begin(), release.end(), press.begin()), "pressing and releasing the pedal play different recordings");
-  expect(hook_keys::ModuleConfig{}.pedalNoiseDb == -20.0f, "the pedal noise volume starts at -20 dB");
+  expect(hook_keys::ModuleConfig{}.pedalNoiseDb == -14.0f, "the pedal noise volume starts at -14 dB");
   const float quieter = peak(render(-22.0f, true, 48000 * 3).first) / peak(press);
   expect(std::abs(quieter - std::pow(10.0f, -22.0f / 20.0f)) < 0.01f, "-22 dB lowers the pedal noise by 22 dB");
   expect(std::abs(peak(render(6.0f, false, 48000).first) / peak(release) - 1.995f) < 0.05f, "the pedal volume follows the dB setting");
@@ -3618,7 +3993,7 @@ void testReleaseNoisePlaysPerNoteOff() {
   expect(std::all_of(l.begin(), l.end(), [](float v) { return v == 0.0f; }) && !idle.active(), "release noise is silent until a key is released");
   const auto [full, fullActive] = render(0.0f, {1.0f}, 48000 * 3);
   expect(peak(full) > 0.02f && peak(full) < 0.5f && !fullActive, "a note off plays the release recording and it ends by itself");
-  expect(hook_keys::ModuleConfig{}.releaseNoiseDb == -20.0f && !hook_keys::ModuleConfig{}.releaseNoise, "release noise starts off at -20 dB");
+  expect(hook_keys::ModuleConfig{}.releaseNoiseDb == -29.0f && !hook_keys::ModuleConfig{}.releaseNoise, "release noise starts off at -29 dB");
   expect(std::abs(peak(render(-22.0f, {1.0f}, 48000 * 3).first) / peak(full) - std::pow(10.0f, -22.0f / 20.0f)) < 0.01f,
       "the release noise volume follows the dB setting");
   expect(std::abs(peak(render(0.0f, {0.25f}, 48000 * 3).first) / peak(full) - 0.25f) < 0.01f,
@@ -3659,7 +4034,7 @@ public:
   void renderAdd(float*, float*, std::size_t, float) noexcept override {}
 };
 
-void testReleaseNoiseNeedsTheSustainPedalUp() {
+void testReleaseNoisePlaysWithTheSustainPedalDown() {
   SilentSynth synth;
   hook_keys::HookKeysEngine::SynthModules modules{};
   modules[0] = &synth;
@@ -3686,12 +4061,13 @@ void testReleaseNoiseNeedsTheSustainPedalUp() {
   send(0xb0, 64, 127);
   send(0x90, 60, 100);
   send(0x80, 60, 0);
-  expect(peak(100) == 0.0f, "a note off with the pedal down stays silent");
+  expect(peak(4) > 0.02f, "a note off with the pedal down also plays the release noise");
+  (void)peak(400);
   send(0xb0, 64, 0);
   expect(peak(100) == 0.0f, "lifting the pedal is not a key release");
   send(0x90, 60, 100);
   send(0x80, 60, 0);
-  expect(peak(4) > 0.02f, "the release noise returns with the pedal up");
+  expect(peak(4) > 0.02f, "the release noise keeps playing with the pedal up");
   config.releaseNoise = false;
   expect(engine.setModuleConfig(0, config), "disable Release Noise");
   (void)peak(20);
@@ -5927,12 +6303,43 @@ void testNativePerformanceAndTonePreserveEffects() {
   expect(!actual->setModulePerformance(hook_keys::kModuleCount, module), "performance rejects invalid module");
 }
 
+void testDrummerKeepsTwoStrikesPerNote() {
+  // Bronze Drummer: FX Percussion é mono sobre a própria nota com duas vozes (três batidas na mesma
+  // nota soam como duas); pratos e hihat ficam livres (soam as três); Kick, Snare e Toms são mono.
+  const auto level = [](int mode, std::initializer_list<std::uint8_t> keys) {
+    hook_keys::DrummerBus bus(48000.0, 128);
+    std::vector<float> dc(48000 * 2, 0.05f);
+    expect(bus.loadChannelSample(0, dc.data(), 48000, "dc"), "load drummer WAV for same-key test");
+    bus.setChannelStrikeMode(0, mode);
+    bus.beginBlock();
+    for (auto key : keys) expect(bus.trigger(0, key, 127), "queue drummer hit");
+    std::vector<float> left(128), right(128);
+    float last = 0.0f;
+    for (int block = 0; block < 40; ++block) {
+      std::fill(left.begin(), left.end(), 0.0f);
+      std::fill(right.begin(), right.end(), 0.0f);
+      if (block > 0) bus.beginBlock();
+      bus.renderAdd(left.data(), right.data(), left.size(), 1.0f);
+      last = std::abs(left.back());
+    }
+    return last;
+  };
+  using Bus = hook_keys::DrummerBus;
+  const auto one = level(Bus::kStrikeTwoPerNote, {36});
+  expect(one > 0.001f, "the drummer WAV sounds");
+  expect(std::abs(level(Bus::kStrikeTwoPerNote, {36, 36, 36}) - 2.0f * one) < one * 0.02f, "FX Percussion keeps only two strikes per note");
+  expect(std::abs(level(Bus::kStrikeTwoPerNote, {36, 38, 40}) - 3.0f * one) < one * 0.02f, "different notes keep all strikes");
+  expect(std::abs(level(Bus::kStrikeFree, {36, 36, 36}) - 3.0f * one) < one * 0.02f, "cymbals and hihat stack every strike");
+  expect(std::abs(level(Bus::kStrikeMono, {36, 36, 36}) - one) < one * 0.02f, "kick, snare and toms stay mono");
+}
+
 int main() {
+  testDrummerKeepsTwoStrikesPerNote();
   testWahPhaserAmpProcessing();
   testVelocityCurveFreePoints();
   testPedalNoiseIsShortAndQuiet();
   testReleaseNoisePlaysPerNoteOff();
-  testReleaseNoiseNeedsTheSustainPedalUp();
+  testReleaseNoisePlaysWithTheSustainPedalDown();
   testPedalNoiseStopsWhenDisabled();
   testEffectDeclickKeepsTrebleClean();
   testOrganRotaryStaysLinearWhenHot();
@@ -5981,6 +6388,10 @@ int main() {
   testModuleDualMonoOutputRouting();
   testPerModuleOutputLimiter();
   testSampleModuleOutputTrim();
+  testNewLayerStartsAtItsFaderGain();
+  testFeltFollowsTheKeysTheSustainPedalAndItsOwnVolume();
+  testRuntimeFeltPlaysTheBundledSoundFont();
+  testRuntimeReleaseNoiseSoundFontPlaysOnKeyRelease();
   testRangeAndOctaveRouting();
   testKeyboardBroadcastRouting();
   testPatternGeneratorRouting();
@@ -5989,6 +6400,10 @@ int main() {
   testGmDrumHiHatChoke();
   testGmDrumPerNoteZeroRelease();
   testFifoPolyphonySteal();
+  testOrganSustainedNoteDoesNotOverlap();
+  testPianoKeyIsMonoOnItself();
+  testPianoKeyMonoWithRealSoundFont();
+  testSustainPedalCatchesNotesStillReleasing();
   testArpeggiatorRouteClearsSustain();
   testPerModuleControllerFilters();
   testDisableAndPanic();
@@ -6008,6 +6423,7 @@ int main() {
   testSoundFontReleaseDuration();
   testModulesMeterUsesEveryOutput();
   testLiteModeSuspendsOrganOnly();
+  testPadReleaseLeavesNoGapBeforeTheNextPad();
   testContinuousPadStreaming();
   testNativeRuntimeOrganDrawbars();
   testDryOrganPreservesItsSoundFontVoice();

@@ -46,6 +46,9 @@ void hook_keys_tsf_set_min_attack(tsf* synth, float seconds) noexcept;
 // para a nota antiga cruzar com a nova em vez de sumir em 10 ms.
 void hook_keys_tsf_fade_note(tsf* synth, HookKeysGlideState& state,
     int channel, std::uint8_t note, float seconds) noexcept;
+// Deixa no máximo `previous` batidas dessa tecla soando; as mais antigas saem com o fim rápido.
+void hook_keys_tsf_keep_key_strikes(tsf* synth, HookKeysGlideState& state,
+    int channel, std::uint8_t note, std::size_t previous) noexcept;
 void hook_keys_tsf_steal_note(tsf* synth, HookKeysGlideState& state,
     int channel, std::uint8_t note) noexcept;
 // Encerra na hora as vozes que ja estao em release. Para um timbre que esta

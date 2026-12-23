@@ -110,6 +110,12 @@ export function readVelocityLimit(value: unknown): number {
   return Number.isFinite(parsed) ? clampVelocity(parsed) : 127;
 }
 
+// Piso do Limite Velocity: a tecla mais fraca que isto não toca. Nunca passa do topo; padrão 0 (sem piso).
+export function readVelocityFloor(settings: Readonly<Record<string, unknown>>): number {
+  const parsed = Number(settings.velocityFloor);
+  return Math.min(readVelocityLimit(settings.velocityLimit), Number.isFinite(parsed) ? clampVelocity(parsed) : 0);
+}
+
 export function createVelocityCurveMarkup(
   settings: Readonly<Record<string, unknown>>,
   // side: coluna à direita da curva no lugar do limitador (o Cutoff do filtro).

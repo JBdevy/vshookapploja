@@ -68,14 +68,37 @@ extension BronzeHost {
     }
 }
 
+/// Celular: janelas com teclado (como desbloquear a biblioteca) pedem a tela na vertical enquanto estão abertas,
+/// porque o teclado em paisagem cobre quase tudo. Ao fechar a última, volta para a paisagem.
+@MainActor enum BronzePortraitRequest {
+    static var count = 0 { didSet { BronzeNativeHostingController.current?.refreshOrientation() } }
+    static var active: Bool { count > 0 && UIDevice.current.userInterfaceIdiom == .phone }
+}
+
+private struct BronzePortraitWhileShown: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .onAppear { BronzePortraitRequest.count += 1 }
+            .onDisappear { BronzePortraitRequest.count = max(0, BronzePortraitRequest.count - 1) }
+    }
+}
+
+extension View {
+    /// No iPhone gira a tela para a vertical enquanto esta janela estiver aberta.
+    func bronzePortraitWhileShown() -> some View { modifier(BronzePortraitWhileShown()) }
+}
+
 /// Shared native host for iPad/iPhone and macOS via Mac Catalyst.
 final class BronzeNativeHostingController: UIHostingController<BronzeNativeRootView> {
     private let phoneLandscapeLayout: BronzePhoneLandscapeLayout
+    @MainActor static weak var current: BronzeNativeHostingController?
+    func refreshOrientation() { updateOrientation() }
 
     init() {
         let phoneLandscapeLayout = BronzePhoneLandscapeLayout.shared
         self.phoneLandscapeLayout = phoneLandscapeLayout
         super.init(rootView: BronzeNativeRootView(account: BronzeNativeAccount(), phoneLandscapeLayout: phoneLandscapeLayout))
+        Self.current = self
     }
 
     @MainActor required dynamic init?(coder aDecoder: NSCoder) {
@@ -90,10 +113,10 @@ final class BronzeNativeHostingController: UIHostingController<BronzeNativeRootV
         [.bottom]
     }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        .landscape
+        BronzePortraitRequest.active ? .portrait : .landscape
     }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
-        .landscapeRight
+        BronzePortraitRequest.active ? .portrait : .landscapeRight
     }
 
     override func viewDidAppear(_ animated: Bool) {

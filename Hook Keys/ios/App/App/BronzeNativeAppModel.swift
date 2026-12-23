@@ -280,12 +280,18 @@ final class BronzeNativeAppModel: ObservableObject {
         willSet { if !quietUpdate { objectWillChange.send() } }
         didSet {
             if oldValue.catalogDownloads != workspace.catalogDownloads { indexSoundFonts() }
+            if oldValue.midi != workspace.midi { syncBlockedNotes() }
             scheduleSessionSave()
         }
     }
     @Published private(set) var importingMedia = false
     @Published private(set) var loadingFXBank = false
     let effectLevels = (0..<12).map { _ in BronzeLiveValue(0.0) }
+    // Luz do botão do efeito enquanto o dedo/clique está nele (o nível acima
+    // mantém a luz acesa enquanto o som toca).
+    let effectPressed = (0..<12).map { _ in BronzeLiveValue(false) }
+    // Lateral de Pads + FX aberta: os níveis dos efeitos também são lidos fora da página Pads.
+    var effectMetersInSidebar = false
     private var readyFX = Set<Int>()
     private var heldKeyboardNotes = Set<Int>()
     private var keyboardNoteRoutes: [Int: Int] = [:]
@@ -308,7 +314,7 @@ final class BronzeNativeAppModel: ObservableObject {
     @Published var presetTransferExport: BackupExport?
     @Published private(set) var presetTransferBusy = false
     @Published var presetTransferMessage = ""
-    @Published var learningTarget: String?
+    @Published var learningTarget: String? { didSet { if oldValue != learningTarget { syncBlockedNotes() } } }
     @Published var rangeLearnModule: Int?
     @Published var rangeLearnLow = true
     private var tempoTaps: [TimeInterval] = []
@@ -465,6 +471,57 @@ final class BronzeNativeAppModel: ObservableObject {
         guard moduleFavorites.contains(where: { $0.id == id }) else { return }
         workspace.moduleFavorites = moduleFavorites.filter { $0.id != id }
         saveSessionNow()
+    }
+
+    var presetFavorites: [BronzePresetFavorite] { workspace.presetFavorites ?? [] }
+
+    func presetFavoriteLabel(_ favorite: BronzePresetFavorite) -> String {
+        Self.favoriteLabel(presetFavorites.firstIndex { $0.id == favorite.id } ?? presetFavorites.count, name: favorite.name)
+    }
+
+    /// Salva o preset inteiro (todos os módulos) em Favorites, na categoria Presets.
+    @discardableResult
+    func savePresetFavorite(_ index: Int) -> Bool {
+        guard presets.indices.contains(index), persistenceAvailable, !isApplyingSnapshot, !updatingEffects,
+              loadingSoundFontModule == nil else { return false }
+        storeActivePreset()
+        let slot = presets[index]
+        guard slot.modules?.isEmpty == false else {
+            presetTransferMessage = "Este preset está vazio: salve algo nele antes de colocar em Favorites."
+            return false
+        }
+        guard presetFavorites.count < 512 else {
+            presetTransferMessage = "Favorites aceita até 512 presets. Apague algum para salvar outro."
+            return false
+        }
+        let name = String(BronzeUserWorkspace.name(slot.name == "Empty" ? "" : slot.name, fallback: "Preset").prefix(40))
+        let favorite = BronzePresetFavorite(name: name, preset: slot)
+        workspace.presetFavorites = presetFavorites + [favorite]
+        saveSessionNow()
+        presetTransferMessage = "\(presetFavoriteLabel(favorite)) salvo em Favorites › Presets."
+        return true
+    }
+
+    func removePresetFavorite(_ id: UUID) {
+        guard presetFavorites.contains(where: { $0.id == id }) else { return }
+        workspace.presetFavorites = presetFavorites.filter { $0.id != id }
+        saveSessionNow()
+    }
+
+    /// Carrega o preset favorito no preset que está tocando agora (nome, cor e todos os módulos).
+    func applyPresetFavorite(_ favorite: BronzePresetFavorite) {
+        guard persistenceAvailable, !isApplyingSnapshot, !updatingEffects, loadingSoundFontModule == nil, engineState == .ready else {
+            controlError = "Aguarde o motor ficar pronto para aplicar o favorito."
+            return
+        }
+        storeActivePreset()
+        guard let active = activePreset else {
+            controlError = "Escolha um preset antes de aplicar um preset favorito."
+            return
+        }
+        var slot = favorite.preset
+        slot.faderMappings = presets[active].faderMappings
+        pastePreset(slot, at: active)
     }
 
     /// Loads a favorite into the module: its timbre and settings replace the
@@ -671,11 +728,23 @@ final class BronzeNativeAppModel: ObservableObject {
         engine.onMidiProgram = { [weak self] _, device, channel, program in
             DispatchQueue.main.async { self?.receiveProgram(device: device, channel: channel, program: program) }
         }
-        engine.onMidiNote = { [weak self] slot, device, channel, note, velocity in
+        #if targetEnvironment(macCatalyst)
+        // Teclado do computador toca como o teclado da tela (igual ao Windows).
+        BronzeAppWindow.noteHandler = { [weak self] note, pressed in
+            self?.setKeyboardNote(note, pressed: pressed, velocity: pressed ? 110 : 0)
+        }
+        #endif
+        engine.onMidiNote = { [weak self, engine] slot, device, channel, note, velocity in
+            // Modo Learn Note: a nota do preset só troca o preset (o motor já não tocou ela).
+            if engine.isNoteOnBlocked(fromDevice: device, channel: channel, note: note, velocity: velocity) {
+                DispatchQueue.main.async { self?.receivePresetNote(device: device, channel: channel, note: note, velocity: velocity) }
+                return
+            }
             // Bronze Drummer: a batida sai já aqui, na thread do MIDI; a tela só acende a peça depois.
             let played = drummer.note(channel: channel, note: note, velocity: velocity)
             DispatchQueue.main.async {
                 guard let self else { return }
+                self.receivePresetNote(device: device, channel: channel, note: note, velocity: velocity)
                 self.midiKeyboard.receive(device: device, channel: channel, note: note, velocity: velocity)
                 self.publishMIDIKeyboard()
                 self.receiveChordNote(slot: slot, note: note, velocity: velocity)
@@ -1029,9 +1098,22 @@ final class BronzeNativeAppModel: ObservableObject {
         }
     }
 
-    func importSoundFont(_ source: URL, moduleIndex: Int, catalogSound: BronzeCatalogSound? = nil, completion: @escaping () -> Void = {}) {
+    /// Sem a biblioteca desbloqueada, User guarda no máximo 10 SF2: para colocar outro, apaga-se um.
+    static let lockedUserSoundFontLimit = 10
+    static let lockedUserSoundFontMessage = "Sem a biblioteca desbloqueada, User aceita até 10 SF2. Apague um SF2 (segure o botão dele) para adicionar outro."
+    func userSoundFontLimitReached(libraryUnlocked: Bool) -> Bool {
+        !libraryUnlocked && userOnlySoundFonts.count >= Self.lockedUserSoundFontLimit
+    }
+
+    func importSoundFont(_ source: URL, moduleIndex: Int, catalogSound: BronzeCatalogSound? = nil, libraryUnlocked: Bool = true,
+                         completion: @escaping () -> Void = {}) {
         guard source.pathExtension.lowercased() == "sf2" else {
             controlError = "Selecione um arquivo .sf2."
+            completion()
+            return
+        }
+        guard catalogSound != nil || !userSoundFontLimitReached(libraryUnlocked: libraryUnlocked) else {
+            controlError = Self.lockedUserSoundFontMessage
             completion()
             return
         }
@@ -1202,12 +1284,23 @@ final class BronzeNativeAppModel: ObservableObject {
             return BronzeReleaseNoise.accepts(categoryID: sound.categoryID, categoryName: names[sound.categoryID] ?? "",
                 section: sound.section) ? key : nil
         }))
+        BronzeFelt.setFontKeys(Set(catalogIDsByFontKey.compactMap { key, soundID in
+            guard let sound = account.sound(withID: soundID) else { return nil }
+            return BronzeFelt.accepts(categoryID: sound.categoryID, categoryName: names[sound.categoryID] ?? "",
+                section: sound.section) ? key : nil
+        }))
     }
 
     func releaseNoiseAvailable(_ index: Int) -> Bool {
         guard BronzeReleaseNoise.module(index), let sound = catalogSound(forModule: index) else { return false }
         let name = account.categories.first { $0.id == sound.categoryID }?.name.lowercased() ?? ""
         return BronzeReleaseNoise.accepts(categoryID: sound.categoryID, categoryName: name, section: sound.section)
+    }
+
+    func feltAvailable(_ index: Int) -> Bool {
+        guard BronzeReleaseNoise.module(index), let sound = catalogSound(forModule: index) else { return false }
+        let name = account.categories.first { $0.id == sound.categoryID }?.name.lowercased() ?? ""
+        return BronzeFelt.accepts(categoryID: sound.categoryID, categoryName: name, section: sound.section)
     }
 
     func pedalNoiseAvailable(_ index: Int) -> Bool {
@@ -1219,7 +1312,7 @@ final class BronzeNativeAppModel: ObservableObject {
     private func resendPedalNoise() {
         refreshPedalNoiseFonts()
         guard engineState == .ready, !isApplyingSnapshot else { return }
-        for index in BronzePlayerLayout.normalModuleIDs where modulePerformance[index].pedalNoise == true || modulePerformance[index].releaseNoise == true {
+        for index in BronzePlayerLayout.normalModuleIDs {
             _ = Self.sendPerformance(modulePerformance[index], moduleIndex: index,
                 fontKey: moduleSoundFonts[index]?.id, engine: engine)
         }
@@ -1358,6 +1451,17 @@ final class BronzeNativeAppModel: ObservableObject {
         }
         presets = updatedPresets
         var updatedWorkspace = workspace
+        // Presets favoritos perdem o timbre apagado, como os presets.
+        updatedWorkspace.presetFavorites = workspace.presetFavorites?.map { favorite in
+            var favorite = favorite
+            favorite.preset.modules = favorite.preset.modules?.map { module in
+                guard let key = module.soundFontKey, keys.contains(key) else { return module }
+                var module = module
+                module.envelope.selectSound(drum: false); module.soundFontKey = nil; module.enabled = false
+                return module
+            }
+            return favorite
+        }
         for (id, key) in workspace.catalogDownloads ?? [:] where keys.contains(key) {
             updatedWorkspace.catalogDownloads?[id] = nil
             updatedWorkspace.catalogInstalls?[id] = nil
@@ -1754,8 +1858,11 @@ final class BronzeNativeAppModel: ObservableObject {
         moduleIndex: Int, fontKey: String?, engine: HookKeysNativeEngine) -> Bool {
         let pedalNoise = BronzePlayerLayout.isSampleModule(moduleIndex) && BronzePedalNoise.allows(fontKey: fontKey)
         let releaseNoise = BronzeReleaseNoise.module(moduleIndex) && BronzeReleaseNoise.allows(fontKey: fontKey)
+        let felt = BronzeReleaseNoise.module(moduleIndex) && BronzeFelt.allows(fontKey: fontKey)
+        // Só o módulo Organ (7) usa o modo 1; todos os timbres, inclusive Organ da biblioteca, usam o modo 2.
+        let sameKeyMode = moduleIndex == 6 ? BronzeSameKey.organModule : BronzeSameKey.monoOnItself
         guard engine.configurePerformance(moduleIndex, routing: value.routingValues.map { NSNumber(value: $0) },
-            velocity: value.engineVelocityValues(pedalNoise: pedalNoise, releaseNoise: releaseNoise).map { NSNumber(value: $0) }, sustain: value.sustain,
+            velocity: value.engineVelocityValues(pedalNoise: pedalNoise, releaseNoise: releaseNoise, felt: felt, sameKeyMode: sameKeyMode).map { NSNumber(value: $0) }, sustain: value.sustain,
             modulation: value.modulation, noSens: value.velocityDepth == 0, dualMono: value.dualMono) else { return false }
         guard engine.configureModulePitch(moduleIndex, tuning: Float(value.tuningValue), transpose: value.transposeValue,
             lowCutHz: Float(value.lowCut)) else { return false }
@@ -2287,8 +2394,18 @@ final class BronzeNativeAppModel: ObservableObject {
         return String(format: "Rec - %03d", (used.max() ?? 0) + 1)
     }
 
+    /// REC só existe para quem tem a biblioteca desbloqueada.
+    var recordingAvailable: Bool { BronzeRecordingSupport.available && account.libraryUnlocked }
+
+    /// REC mapeado no MIDI: arma e para direto, sem a confirmação da tela.
+    func toggleRecordingFromMIDI() {
+        if recording { stopRecording(); return }
+        guard recordingAvailable, recordingToName == nil, persistenceAvailable else { return }
+        startRecording()
+    }
+
     func startRecording() {
-        guard BronzeRecordingSupport.available, !recording, recordingToName == nil, persistenceAvailable else { return }
+        guard recordingAvailable, !recording, recordingToName == nil, persistenceAvailable else { return }
         do {
             let store = try BronzeUserMediaStore(session: BronzeSessionStore.applicationStore())
             let key = UUID().uuidString + "/Recording.wav"
@@ -2581,12 +2698,14 @@ final class BronzeNativeAppModel: ObservableObject {
                 return
             }
             pressedEffects.insert(index)
+            effectPressed[index].update(true)
             activeEffect = index
         } else {
             if workspace.fxBanks[workspace.fxBank].pads[index].mode(bank: workspace.fxBank) == 2 {
                 _ = engine.triggerEffect(bankIndex: workspace.fxBank, itemIndex: index, enabled: false, gainDb: 0)
             }
             pressedEffects.remove(index)
+            effectPressed[index].update(false)
             if activeEffect == index { activeEffect = pressedEffects.sorted().last }
         }
     }
@@ -2596,6 +2715,7 @@ final class BronzeNativeAppModel: ObservableObject {
             _ = engine.triggerEffect(bankIndex: workspace.fxBank, itemIndex: index, enabled: false, gainDb: 0)
         }
         pressedEffects.removeAll()
+        effectPressed.forEach { $0.update(false) }
         activeEffect = nil
     }
 
@@ -2705,7 +2825,7 @@ final class BronzeNativeAppModel: ObservableObject {
                     if self.memoryPercent != percent { self.memoryPercent = percent }
                 }
             }
-            if self.page == .pads {
+            if self.page == .pads || self.effectMetersInSidebar {
                 let levels = self.engine.effectActivity()
                 let start = self.workspace.fxBank * 12
                 for (index, meter) in self.effectLevels.enumerated() {
@@ -3316,6 +3436,16 @@ final class BronzeNativeAppModel: ObservableObject {
                 adoptModules(session.modules, fonts: fonts, solo: session.soloModule)
                 if let liteMode = backup.state["liteMode"] as? Bool { setLiteMode(liteMode) }
                 adoptSessionSettings(session)
+                // Botão View da biblioteca.
+                backup.restoreLibraryLayout()
+                // Bronze Drummer: kits, kits salvos e presets de parâmetros que vieram no backup.
+                if backup.restoreDrummer() {
+                    drummerSavedKits = BronzeDrummerKit.loadSaved(saved: true)
+                    drummerKits = BronzeDrummerKit.loadSaved()
+                    BronzeDrummerPresetStore.shared.reload()
+                    drummerEngine.forgetSources()
+                    syncDrummerEngine()
+                }
                 readyFX.removeAll(); refreshUserSoundFonts(); loadSelectedFXBank()
                 backupMessage = "Backup importado." + (skipped.isEmpty ? "" : " Presets ignorados por falta de timbre (\(skipped.count)): " + skipped.joined(separator: ", ") + ".")
                     + (skippedEffects.isEmpty ? "" : " Efeitos preservados por falta de espaço: \(skippedEffects.count).")
@@ -3411,7 +3541,19 @@ final class BronzeNativeAppModel: ObservableObject {
         queuedMIDIPreset = nil
         learningTarget = nil
         ccPrevious.removeAll()
-        engine.setCompatibilityMode(next.compatibility)
+        engine.setCompatibilityMode(next.mode.filtersEngineMessages)
+    }
+
+    /// Modo Learn Note: as notas aprendidas pelos presets (e, durante o Learn, todo Note On fora do canal 10)
+    /// não chegam ao motor nem ao Bronze Drummer; a camada de MIDI nativa confere antes de tocar.
+    func syncBlockedNotes() {
+        let settings = midiSettings
+        guard settings.mode == .note else { engine.setBlockedNotes([], learning: false); return }
+        let keys = settings.controls.compactMap { target, mapping -> String? in
+            guard target.hasPrefix("preset-slot:"), mapping.note == true else { return nil }
+            return "\(mapping.device)|\(mapping.channel)|\(mapping.controller)"
+        }
+        engine.setBlockedNotes(keys, learning: learningTarget?.hasPrefix("preset-slot:") == true)
     }
 
     @Published private(set) var midiLearnCandidate: BronzeCCMapping?
@@ -3478,16 +3620,19 @@ final class BronzeNativeAppModel: ObservableObject {
 
     func beginMIDILearn(_ target: String) {
         cancelMIDILearnDraft()
-        if midiSettings.compatibility && target.hasPrefix("preset-slot:") {
+        // Modo 1 (CC 91) tem os presets fixos; no Modo PC Sy e no Modo Learn Note eles são aprendidos aqui.
+        if midiSettings.mode == .cc91 && target.hasPrefix("preset-slot:") {
             midiLearnMessage = "Desative o modo compatibilidade."; return
         }
         learningTarget = target
         midiLearnMessage = target.hasPrefix("note:") ? "Toque a nota no canal MIDI 10."
+            : midiSettings.mode == .mx61 && target.hasPrefix("preset-slot:") ? "Aperte no teclado o botão que vai abrir este preset (banco + Program Change)."
+            : midiSettings.mode == .note && target.hasPrefix("preset-slot:") ? "Toque a nota (pad) ou mova o controle CC que vai abrir este preset. Nota em qualquer canal menos o 10."
             : BronzeCCMapping.acceptsProgram(target) ? "Mova o controle CC ou envie um Program Change." : "Mova o controle CC no teclado."
     }
 
     func clearMIDIMapping(_ target: String) {
-        if midiSettings.compatibility && target.hasPrefix("preset-slot:") { midiLearnMessage = "Desative o modo compatibilidade."; return }
+        if midiSettings.mode == .cc91 && target.hasPrefix("preset-slot:") { midiLearnMessage = "Desative o modo compatibilidade."; return }
         var next = midiSettings
         if target.hasPrefix("note:") {
             let parts = target.split(separator: ":").dropFirst().compactMap { Int($0) }
@@ -3507,7 +3652,8 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     private func applyMIDISettings() {
-        engine.setCompatibilityMode(midiSettings.compatibility)
+        engine.setCompatibilityMode(midiSettings.mode.filtersEngineMessages)
+        syncBlockedNotes()
         engine.clearPerformanceMappings()
         for mapping in midiSettings.notes where mapping.kind != 2 || mapping.bank < BronzePlayerLayout.fxBankCount {
             let gain = mapping.kind == 2 ? workspace.fxBanks[mapping.bank].pads[mapping.item].gainDb : 0
@@ -3536,8 +3682,8 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     private func receiveControl(slot: Int, device: String, channel: Int, cc: Int, value: Int) {
-        if channel == 1, cc == 0 || cc == 32 {
-            mx61Banks[device, default: MX61PerformanceBank()].receive(controller: cc, value: value)
+        if cc == 0 || cc == 32 {
+            mx61Banks["\(device):\(channel)", default: MX61PerformanceBank()].receive(controller: cc, value: value)
         }
         let settings = midiSettings
         if settings.mode == .cc91 && cc == 91 {
@@ -3547,6 +3693,8 @@ final class BronzeNativeAppModel: ObservableObject {
             return
         }
         guard !backupBusy, !isApplyingSnapshot, engineState == .ready else { return }
+        // Modo 2 · MX61: o preset aprende só o código das Performances (banco + Program Change), não CC.
+        if settings.mode == .mx61, let target = learningTarget, target.hasPrefix("preset-slot:") { return }
         let wheelControlsRotary = cc == 1 && receiveOrganModulation(value, from: slot)
         if let target = learningTarget, !target.hasPrefix("note:"), BronzeMIDITarget.available.contains(where: { $0.id == target }) {
             if midiLearnDraftTarget == target {
@@ -3565,15 +3713,22 @@ final class BronzeNativeAppModel: ObservableObject {
         for target in BronzeMIDITarget.available {
             if wheelControlsRotary && target.id == "rotary" { continue }
             guard let mapping = controlMapping(target.id), mapping.matches(device: device, channel: channel, controller: cc),
-                  target.continuous || pressed, !(settings.compatibility && target.id.hasPrefix("preset-slot:")) else { continue }
+                  target.continuous || pressed, !(settings.mode.filtersEngineMessages && target.id.hasPrefix("preset-slot:")) else { continue }
             applyMappedControl(target.id, normalized: mapping.normalized(value))
         }
     }
 
     private func receiveProgram(device: String, channel: Int, program: Int) {
+        let bank = mx61Banks["\(device):\(channel)"] ?? MX61PerformanceBank()
         if let target = learningTarget, BronzeCCMapping.acceptsProgram(target),
+           !(midiSettings.mode == .note && target.hasPrefix("preset-slot:")),
            BronzeMIDITarget.available.contains(where: { $0.id == target }) {
-            let mapping = BronzeCCMapping(device: device, channel: channel, controller: program, program: true)
+            var mapping = BronzeCCMapping(device: device, channel: channel, controller: program, program: true)
+            // Modo 2 · MX61: o preset guarda também o banco, igual ao código das Performances do MX61.
+            if midiSettings.mode == .mx61, target.hasPrefix("preset-slot:"), let msb = bank.msb {
+                mapping.bankMSB = msb
+                mapping.bankLSB = bank.lsb ?? 0
+            }
             if midiLearnDraftTarget == target {
                 midiLearnCandidate = mapping
                 midiLearnMessage = "\(mapping.label) recebido · Canal \(channel)"
@@ -3583,15 +3738,32 @@ final class BronzeNativeAppModel: ObservableObject {
             learningTarget = nil; midiLearnMessage = "\(mapping.label), canal \(channel), mapeado."
             return
         }
-        if midiSettings.mode == .mx61, let slot = mx61Banks[device]?.presetSlot(channel: channel, program: program) {
-            requestMIDIPreset(slot: slot)
+        guard !backupBusy, !isApplyingSnapshot, engineState == .ready else { return }
+        // Presets and banks learned from a Program Change (no Modo 2 · MX61, com o banco das Performances).
+        for target in BronzeMIDITarget.available where BronzeCCMapping.acceptsProgram(target.id) {
+            guard let mapping = controlMapping(target.id), mapping.matchesProgram(device: device, channel: channel, program: program, bank: bank),
+                  !((midiSettings.mode == .cc91 || midiSettings.mode == .note) && target.id.hasPrefix("preset-slot:")) else { continue }
+            applyMappedControl(target.id, normalized: 1)
+        }
+    }
+
+    /// Modo Learn Note: o Learn do preset grava a nota (qualquer canal menos o 10) e a nota aprendida troca o preset.
+    private func receivePresetNote(device: String, channel: Int, note: Int, velocity: Int) {
+        guard midiSettings.mode == .note, channel != 10, velocity > 0 else { return }
+        if let target = learningTarget, target.hasPrefix("preset-slot:"), BronzeMIDITarget.available.contains(where: { $0.id == target }) {
+            let mapping = BronzeCCMapping(device: device, channel: channel, controller: note, note: true)
+            if midiLearnDraftTarget == target {
+                midiLearnCandidate = mapping
+                midiLearnMessage = "\(mapping.label) recebida · Canal \(channel)"
+                return
+            }
+            writeControlMapping(mapping, for: target)
+            learningTarget = nil; midiLearnMessage = "\(mapping.label), canal \(channel), mapeada."
             return
         }
         guard !backupBusy, !isApplyingSnapshot, engineState == .ready else { return }
-        // Presets and banks learned from a Program Change.
-        for target in BronzeMIDITarget.available where BronzeCCMapping.acceptsProgram(target.id) {
-            guard let mapping = controlMapping(target.id), mapping.matchesProgram(device: device, channel: channel, program: program),
-                  !(midiSettings.compatibility && target.id.hasPrefix("preset-slot:")) else { continue }
+        for target in BronzeMIDITarget.available where target.id.hasPrefix("preset-slot:") {
+            guard let mapping = controlMapping(target.id), mapping.matchesNote(device: device, channel: channel, note: note) else { continue }
             applyMappedControl(target.id, normalized: 1)
         }
     }
@@ -3707,6 +3879,7 @@ final class BronzeNativeAppModel: ObservableObject {
         case "tap": tapTempo()
         case "click": toggleMetronome()
         case "transport": toggleLoopPlayback()
+        case "rec": toggleRecordingFromMIDI()
         case "output": setMixerLevel(module, value: n)
         case "fader": setModuleFader(module, value: n * BronzeModuleGain.maximumValue)
         case "on": toggleModuleEnabled(module)
@@ -3722,7 +3895,7 @@ final class BronzeNativeAppModel: ObservableObject {
         case "performance":
             var next = modulePerformance[module]
             switch parts[2] {
-            case "velocity": next.velocityIgnoreAbove = Int((n * 127).rounded())
+            case "velocity": next.setVelocityRange(low: next.velocityFloor, high: Int((n * 127).rounded()))
             case "modRate": next.modulationRate = 0.1 + n * 19.9
             case "modDepth": next.modulationIntensity = n
             default: next.glideMs = n * 5000

@@ -140,14 +140,18 @@ public final class BronzeEngine {
         int moduleIndex, float tuning, int transpose, float lowCutHz
     );
     public static native boolean nativeConfigureModuleNoise(
-        int moduleIndex, boolean pedal, float pedalDb, boolean release, float releaseDb
+        int moduleIndex, boolean pedal, float pedalDb, boolean release, float releaseDb, boolean felt, float feltDb,
+        int sameKeyMode, boolean rePedaling
     );
+    /** Felt: o SF2 fixo do feltro, carregado uma vez e dividido entre os módulos de piano. */
+    public static native boolean nativeLoadFeltSoundFont(String path);
     public static native boolean nativeConfigureModuleAmp(int moduleIndex, float depthPercent, int[] curve);
     public static native boolean nativeConfigureModuleModulation(
         int moduleIndex, int mode, float rateHz, float intensity
     );
     public static native boolean nativeConfigureVelocityLimits(
-        int moduleIndex, int ignoreAbove, int ceiling, int oscillator1Limit, int oscillator2Limit, int oscillator3Limit
+        int moduleIndex, int ignoreAbove, int ceiling, int oscillator1Limit, int oscillator2Limit, int oscillator3Limit,
+        int ignoreBelow
     );
     public static native boolean nativeConfigureGlide(
         int moduleIndex, boolean portamento, boolean velocityGateEnabled,

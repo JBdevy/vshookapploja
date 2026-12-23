@@ -182,7 +182,9 @@ assert.match(nativeModel, /bankIndex: activePadBank, enabled: false/);
 assert.match(nativeModel, /bankIndex: selectedPadBank, enabled: true/);
 assert.match(nativeModel, /guard !pressedEffects\.contains\(index\)/,
   'mover o dedo dentro do FX não pode dispará-lo novamente');
-assert.match(nativeRoot, /model\.setPadFilter\(low: low, normalized: \$0\)/);
+assert.match(nativeRoot, /model\?\.setPadFilter\(low: isLow, normalized: value\)/,
+  'Low Cut e High Cut dos pads ficam nos dois modais flutuantes do Filter');
+assert.match(nativeRoot, /Button\("Filter"\) \{ showPadFilter = true \}/);
 for (const loop of ['Beat 4-4', 'Beat 4-4 2', 'Beat 6-8']) {
   assert.ok(fs.existsSync(path.join(root, 'public/assets/loops', `${loop}.mp3`)),
     `loop nativo precisa estar empacotado: ${loop}`);

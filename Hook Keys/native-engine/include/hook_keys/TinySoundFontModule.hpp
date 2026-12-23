@@ -71,7 +71,7 @@ public:
   [[nodiscard]] bool hasShareableSoundFont() const noexcept { return shareable_ != nullptr; }
 
   // Audio thread only.
-  bool hasActiveSoundFont() const noexcept { return active_ != nullptr; }
+  bool hasActiveSoundFont() const noexcept override { return active_ != nullptr; }
   void beginBlock() noexcept override;
   void noteOn(std::uint8_t note, std::uint8_t velocity) noexcept override;
   void noteOnWithFilterVelocity(std::uint8_t note, std::uint8_t velocity,
@@ -84,6 +84,9 @@ public:
   void setTuning(float semitones) noexcept override;
   void noteOff(std::uint8_t note) noexcept override;
   void stealNote(std::uint8_t note) noexcept override;
+  void keepNoteStrikes(std::uint8_t note, std::size_t previous) noexcept override;
+  void reholdNote(std::uint8_t note) noexcept override;
+  void catchReleasingNotes() noexcept override;
   void controlChange(std::uint8_t controller, std::uint8_t value) noexcept override;
   void pitchBend(std::uint16_t value) noexcept override;
   void allNotesOff() noexcept override;

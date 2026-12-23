@@ -32,7 +32,9 @@ struct BronzeNativeOrganEditor: View {
     private var viewportHeight: CGFloat { size.height + 80 }
     private var drawbarsHeight: CGFloat {
         let available = max(80, size.height - rotaryHeight - 34)
-        return compact ? available : min(available, min(470, max(150, viewportHeight * 0.52)))
+        // No Mac os drawbars ocupam toda a altura que sobra na janela.
+        if compact || BronzePlayerLayout.runsOnMac { return available }
+        return min(available, min(470, max(150, viewportHeight * 0.52)))
     }
     private var rotary: BronzeOrganRotary { model.organRotary }
     var body: some View {
@@ -60,7 +62,7 @@ struct BronzeNativeOrganEditor: View {
                     BronzeOrganDrawbar(index: index, value: Binding(get: { model.organDrawbars[index] }, set: { model.setOrganDrawbar(index, normalized: $0) }), compact: compact, viewportHeight: viewportHeight)
                 }
             }.frame(height: max(60, drawbarsHeight - (compact ? 6 : 18)))
-                .padding(compact ? 3 : 9).frame(maxWidth: 760)
+                .padding(compact ? 3 : 9).frame(maxWidth: BronzePlayerLayout.runsOnMac ? .infinity : 760)
                 .background(Color.black.opacity(0.7)).clipShape(RoundedRectangle(cornerRadius: 9))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }.padding(6).background(BronzeTheme.surface)
@@ -167,65 +169,69 @@ private struct BronzeDrawbarGrip: Shape {
     }
 }
 
-struct BronzeModuleRoutingHeader: View {
-    @State private var showPolyphony = false
+/// Botão Config do módulo: dispositivo MIDI, saída de áudio, polifonia e modo Poly/Mono.
+struct BronzeModuleConfigDialog: View {
     @State private var polyphonyText = ""
+    @State private var editingPolyphony = false
     @State private var channels = max(1, AVAudioSession.sharedInstance().outputNumberOfChannels)
-    @Environment(\.bronzeContentSize) private var contentSize
-    private var compact: Bool { contentSize.height < 480 }
     @ObservedObject var model: BronzeNativeAppModel
     let index: Int
+    let close: () -> Void
     private var config: BronzeModulePerformance { model.modulePerformance[index] }
+    private var maximum: Int { BronzeModulePerformance.maximumPolyphony(index) }
     var body: some View {
-        HStack(spacing: 4) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Dispositivo MIDI").font(.bronzeUI(11)).foregroundStyle(.secondary)
-                BronzeStableMenu(title: config.input < 0 ? "Todos os dispositivos ativos" : "MIDI \(config.input + 1) · \(model.midiSlotName(config.input))",
-                    choices: ["Todos os dispositivos ativos"] + (0..<3).map { "MIDI \($0 + 1) · \(model.midiSlotName($0))" }, selected: config.input + 1) { selected in
-                        edit { $0.input = selected - 1 }
-                    }.frame(height: compact ? 30 : 44)
-            }.padding(.horizontal, 4).padding(.vertical, 2).frame(maxWidth: .infinity)
-                .background(BronzeTheme.configurationField, in: BronzeTheme.buttonShape)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Saída do módulo").font(.bronzeUI(11)).foregroundStyle(.secondary)
-                let routes = BronzeAudioRouteOption.available(channels: channels)
-                BronzeStableMenu(title: config.usesDefaultOutput ? "Padrão" : routes.first(where: { $0.start == config.outputStart && $0.count == config.outputCount })?.title ?? "Saída indisponível",
-                    choices: ["Padrão"] + routes.map(\.title), selected: config.usesDefaultOutput ? 0 : routes.firstIndex(where: { $0.start == config.outputStart && $0.count == config.outputCount }).map { $0 + 1 } ?? -1) { selection in
-                    edit {
-                        $0.outputUsesDefault = selection == 0
-                        if selection == 0 { $0.outputStart = model.mixer.channelStart(4); $0.outputCount = model.mixer.channelCount(4) }
-                        else { $0.outputStart = routes[selection - 1].start; $0.outputCount = routes[selection - 1].count }
+        BronzeEditDialog(title: "Config", height: 440) {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Dispositivo MIDI").font(.bronzeUI(12)).foregroundStyle(.secondary)
+                    BronzeStableMenu(title: config.input < 0 ? "Todos os dispositivos ativos" : "MIDI \(config.input + 1) · \(model.midiSlotName(config.input))",
+                        choices: ["Todos os dispositivos ativos"] + (0..<3).map { "MIDI \($0 + 1) · \(model.midiSlotName($0))" }, selected: config.input + 1) { selected in
+                            edit { $0.input = selected - 1 }
+                        }.frame(height: 44)
+                }.padding(6).background(BronzeTheme.configurationField, in: BronzeTheme.buttonShape)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Saída do módulo").font(.bronzeUI(12)).foregroundStyle(.secondary)
+                    let routes = BronzeAudioRouteOption.available(channels: channels)
+                    BronzeStableMenu(title: config.usesDefaultOutput ? "Padrão" : routes.first(where: { $0.start == config.outputStart && $0.count == config.outputCount })?.title ?? "Saída indisponível",
+                        choices: ["Padrão"] + routes.map(\.title), selected: config.usesDefaultOutput ? 0 : routes.firstIndex(where: { $0.start == config.outputStart && $0.count == config.outputCount }).map { $0 + 1 } ?? -1) { selection in
+                        edit {
+                            $0.outputUsesDefault = selection == 0
+                            if selection == 0 { $0.outputStart = model.mixer.channelStart(4); $0.outputCount = model.mixer.channelCount(4) }
+                            else { $0.outputStart = routes[selection - 1].start; $0.outputCount = routes[selection - 1].count }
+                        }
+                    }.frame(height: 44)
+                }.padding(6).background(BronzeTheme.configurationField, in: BronzeTheme.buttonShape)
+                HStack(spacing: 10) {
+                    Button { polyphonyText = "\(config.polyphony)"; editingPolyphony = true } label: {
+                        VStack(spacing: 2) { Text("Polifonia").font(.bronzeUI(12)); Text("\(config.polyphony)").font(.bronzeUI(20)) }
+                    }.buttonStyle(BronzeDeckButtonStyle(palette: .bronze)).frame(maxWidth: .infinity).frame(height: 60)
+                    if index != 7 {
+                        Button { edit { $0.mode = $0.mode == 0 ? 1 : 0; $0.portamento = $0.mode == 1 } } label: {
+                            VStack(spacing: 0) { Text("Modo").font(.bronzeUI(12)); Text(config.mode == 0 ? "Poly" : "Mono").font(.bronzeUI(20)) }
+                        }.buttonStyle(BronzeDeckButtonStyle(palette: config.mode == 0 ? .blue : .purple))
+                            .frame(maxWidth: .infinity).frame(height: 60)
                     }
-                }.frame(height: compact ? 30 : 44)
-            }.padding(.horizontal, 4).padding(.vertical, 2).frame(maxWidth: .infinity)
-                .background(BronzeTheme.configurationField, in: BronzeTheme.buttonShape)
-            Button { polyphonyText = "\(config.polyphony)"; showPolyphony = true } label: {
-                VStack(spacing: 2) { Text("Polifonia").font(.bronzeUI(compact ? 9 : 12)); Text("\(config.polyphony)").font(.bronzeUI(compact ? 14 : 20)) }
-            }.buttonStyle(BronzeDeckButtonStyle(palette: .bronze))
-                .frame(width: compact ? 76 : 110, height: compact ? 40 : 60)
-            if index != 7 {
-                Button { edit { $0.mode = $0.mode == 0 ? 1 : 0 } } label: {
-                    VStack(spacing: 0) { Text("Modo").font(.bronzeUI(compact ? 9 : 12)); Text(config.mode == 0 ? "Poly" : "Mono").font(.bronzeUI(compact ? 14 : 20)) }
-                }.buttonStyle(BronzeDeckButtonStyle(palette: config.mode == 0 ? .blue : .purple))
-                    .frame(width: compact ? 76 : 110, height: compact ? 40 : 60)
-            }
-        }.padding(compact ? 3 : 8).modifier(BronzeDeckSurface())
-            .fullScreenCover(isPresented: $showPolyphony) { Group {
-                BronzeEditDialog(title: "Polifonia", height: 270) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("Quantidade máxima de vozes").font(.bronzeUI(13))
-                        TextField("1 a 128", text: $polyphonyText).keyboardType(.numberPad).textFieldStyle(BronzeNativeFieldStyle())
-                        Text("Escolha entre 1 e 128 vozes simultâneas para este módulo.").font(.bronzeUI(12))
-                    }
-                } actions: {
-                    Button("Voltar") { showPolyphony = false }.buttonStyle(BronzeConfigActionStyle(kind: .back))
-                    Button("OK") { if let count = Int(polyphonyText), (1...128).contains(count) { edit { $0.polyphony = count }; showPolyphony = false } }
-                        .buttonStyle(BronzeDeckButtonStyle(palette: .green)).disabled(!(1...128).contains(Int(polyphonyText) ?? 0))
                 }
-            }.bronzePhoneMargins() }
-            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { _ in
-                channels = max(1, AVAudioSession.sharedInstance().outputNumberOfChannels)
             }
+        } actions: {
+            Button("Voltar") { close() }.buttonStyle(BronzeConfigActionStyle(kind: .back))
+        }
+        .fullScreenCover(isPresented: $editingPolyphony) { Group {
+            BronzeEditDialog(title: "Polifonia", height: 270) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Quantidade máxima de vozes").font(.bronzeUI(13))
+                    TextField("1 a \(maximum)", text: $polyphonyText).keyboardType(.numberPad).textFieldStyle(BronzeNativeFieldStyle())
+                    Text("Escolha entre 1 e \(maximum) vozes simultâneas para este módulo. O padrão é \(BronzeModulePerformance.defaultPolyphony(index)).").font(.bronzeUI(12))
+                }
+            } actions: {
+                Button("Voltar") { editingPolyphony = false }.buttonStyle(BronzeConfigActionStyle(kind: .back))
+                Button("OK") { if let count = Int(polyphonyText), (1...maximum).contains(count) { edit { $0.polyphony = count }; editingPolyphony = false } }
+                    .buttonStyle(BronzeDeckButtonStyle(palette: .green)).disabled(!(1...maximum).contains(Int(polyphonyText) ?? 0))
+            }
+        }.bronzePhoneMargins() }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { _ in
+            channels = max(1, AVAudioSession.sharedInstance().outputNumberOfChannels)
+        }
     }
     private func edit(_ change: (inout BronzeModulePerformance) -> Void) {
         var next = config; change(&next); model.setPerformance(next, moduleIndex: index)
@@ -279,9 +285,13 @@ struct BronzeModuleEnvelopeGrid: View {
                         } else {
                             cutoffCard(border: .cyan).frame(width: width)
                         }
-                        BronzeParameterCard(title: "Limite Velocity", text: "\(model.modulePerformance[index].velocityIgnoreAbove)", value: Binding(
-                            get: { Double(model.modulePerformance[index].velocityIgnoreAbove) / 127 },
-                            set: { n in var v = model.modulePerformance[index]; v.velocityIgnoreAbove = Int((n * 127).rounded()); model.setPerformance(v, moduleIndex: index) }), tint: .purple, border: .purple, step: 1.0 / 127).frame(width: width).modifier(BronzeConfigLearn(model: model, target: "performance:\(index):velocity"))
+                        // Limite Velocity: slider vertical com topo e piso; fora da faixa a tecla não toca.
+                        BronzeVelocityRangeCard(low: model.modulePerformance[index].velocityFloor,
+                                                high: model.modulePerformance[index].velocityIgnoreAbove) { low, high in
+                            var v = model.modulePerformance[index]; v.setVelocityRange(low: low, high: high); model.setPerformance(v, moduleIndex: index)
+                        }
+                        .frame(width: width).modifier(BronzeConfigLearn(model: model, target: "performance:\(index):velocity"))
+                        .accessibilityIdentifier("bronze.module.\(index).velocityRange")
                     }
                     // O limiter -0.1 dBFS do Gain fica sempre ligado (menos no Órgão).
                     BronzeParameterCard(title: "Gain", text: BronzeToneParameter.gain.definition.text(model.moduleTones[index][.gain]), value: Binding(
@@ -378,16 +388,28 @@ struct BronzeModulePerformanceCards: View {
     let advanced: (Int) -> Void
     @State private var pedalFocus = false
     @State private var releaseFocus = false
+    @State private var feltFocus = false
     private var config: BronzeModulePerformance { model.modulePerformance[index] }
 
     // Volume do Release Noise no knob do modal: -40...+12 dB, como o Pedal Noise.
     private var releaseVolume: Binding<Double> {
         let range = BronzeModulePerformance.pedalNoiseRange
         return Binding(
-            get: { ((config.releaseNoiseDb ?? BronzeModulePerformance.pedalNoiseDefaultDb) - range.lowerBound) / (range.upperBound - range.lowerBound) },
+            get: { ((config.releaseNoiseDb ?? BronzeModulePerformance.releaseNoiseDefaultDb) - range.lowerBound) / (range.upperBound - range.lowerBound) },
             set: { normalized in
                 let db = (range.lowerBound + min(1, max(0, normalized)) * (range.upperBound - range.lowerBound)).rounded()
-                edit { $0.releaseNoiseDb = db == BronzeModulePerformance.pedalNoiseDefaultDb ? nil : db }
+                edit { $0.releaseNoiseDb = db == BronzeModulePerformance.releaseNoiseDefaultDb ? nil : db }
+            })
+    }
+
+    // Volume do Felt no knob do modal: -40...+12 dB, como os ruídos.
+    private var feltVolume: Binding<Double> {
+        let range = BronzeModulePerformance.pedalNoiseRange
+        return Binding(
+            get: { ((config.feltDb ?? BronzeModulePerformance.feltDefaultDb) - range.lowerBound) / (range.upperBound - range.lowerBound) },
+            set: { normalized in
+                let db = (range.lowerBound + min(1, max(0, normalized)) * (range.upperBound - range.lowerBound)).rounded()
+                edit { $0.feltDb = db == BronzeModulePerformance.feltDefaultDb ? nil : db }
             })
     }
 
@@ -404,9 +426,24 @@ struct BronzeModulePerformanceCards: View {
     var body: some View {
         HStack(spacing: 4) {
             if BronzePlayerLayout.isSampleModule(index) {
+                // Re-pedaling: pedal pisado com a nota ainda caindo no release a prende de onde está.
+                let rePedalOn = config.rePedalingOn
+                Button {} label: {
+                    VStack(spacing: 1) {
+                        Text("Re").font(.bronzeUI(compact ? 9 : 12))
+                        Text("Pedaling").font(.bronzeUI(compact ? 9 : 12))
+                        Text(rePedalOn ? "ON" : "OFF").font(.bronzeUI(compact ? 10 : 14))
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                    .buttonStyle(BronzeDeckButtonStyle(palette: rePedalOn ? .green : .red))
+                    .bronzeTapHold(tap: { edit { $0.rePedaling = $0.rePedalingOn ? false : nil } }, hold: {})
+                    .frame(width: compact ? 54 : 76)
+                    .accessibilityLabel("Re Pedaling \(rePedalOn ? "ligado" : "desligado")")
+                    .accessibilityHint("Pisar o pedal com a nota ainda caindo no release a mantém de onde está")
+                    .accessibilityIdentifier("bronze.module.rePedaling")
                 // Pedal Noise: ruído do pedal ao pisar no sustain, só com pianos.
                 let available = model.pedalNoiseAvailable(index)
-                let on = available && config.pedalNoise == true
+                let on = available && config.pedalNoiseOn
                 // Toque liga/desliga; long press (clique direito no Mac) abre o volume.
                 Button {} label: {
                     VStack(spacing: 1) {
@@ -416,7 +453,7 @@ struct BronzeModulePerformanceCards: View {
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                     .buttonStyle(BronzeDeckButtonStyle(palette: on ? .green : .red))
-                    .bronzeTapHold(tap: { edit { $0.pedalNoise = $0.pedalNoise == true ? nil : true } }, hold: { pedalFocus = true })
+                    .bronzeTapHold(tap: { edit { $0.pedalNoise = $0.pedalNoiseOn ? false : nil } }, hold: { pedalFocus = true })
                     .background(BronzeKnobFocusPresenter(isPresented: $pedalFocus, value: pedalVolume, label: "Pedal Noise",
                         displayValue: String(format: "%+.0f dB", config.pedalNoiseDb ?? BronzeModulePerformance.pedalNoiseDefaultDb), step: 1 / 52, tint: .green))
                     .frame(width: compact ? 54 : 76)
@@ -430,7 +467,7 @@ struct BronzeModulePerformanceCards: View {
                 // Release Noise: o barulho do abafador a cada note off, no volume do
                 // amplificador do timbre. Só com Grand Piano, Upright ou Premium.
                 let available = model.releaseNoiseAvailable(index)
-                let on = available && config.releaseNoise == true
+                let on = available && config.releaseNoiseOn
                 Button {} label: {
                     VStack(spacing: 1) {
                         Text("Release").font(.bronzeUI(compact ? 9 : 12))
@@ -439,15 +476,35 @@ struct BronzeModulePerformanceCards: View {
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                     .buttonStyle(BronzeDeckButtonStyle(palette: on ? .green : .red))
-                    .bronzeTapHold(tap: { edit { $0.releaseNoise = $0.releaseNoise == true ? nil : true } }, hold: { releaseFocus = true })
+                    .bronzeTapHold(tap: { edit { $0.releaseNoise = $0.releaseNoiseOn ? false : nil } }, hold: { releaseFocus = true })
                     .background(BronzeKnobFocusPresenter(isPresented: $releaseFocus, value: releaseVolume, label: "Release Noise",
-                        displayValue: String(format: "%+.0f dB", config.releaseNoiseDb ?? BronzeModulePerformance.pedalNoiseDefaultDb), step: 1 / 52, tint: .green))
+                        displayValue: String(format: "%+.0f dB", config.releaseNoiseDb ?? BronzeModulePerformance.releaseNoiseDefaultDb), step: 1 / 52, tint: .green))
                     .frame(width: compact ? 54 : 76)
                     .disabled(!available).opacity(available ? 1 : 0.4)
                     .accessibilityLabel("Release Noise \(on ? "ligado" : "desligado")")
                     .accessibilityHint(available ? "Segure para ajustar o volume" : "Disponível só com Grand Piano, Upright ou Premium")
                     .accessibilityAction(named: "Volume do Release Noise") { releaseFocus = true }
                     .accessibilityIdentifier("bronze.module.releaseNoise")
+                // Felt: o feltro do martelo, uma amostra fixa do app tocada com cada tecla
+                // (Grand Piano e Upright da Pro e da Premium, e Premium > Especiales).
+                let feltAvailable = model.feltAvailable(index)
+                let feltOn = feltAvailable && config.feltOn
+                Button {} label: {
+                    VStack(spacing: 1) {
+                        Text("Felt").font(.bronzeUI(compact ? 9 : 12))
+                        Text(feltOn ? "ON" : "OFF").font(.bronzeUI(compact ? 10 : 14))
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                    .buttonStyle(BronzeDeckButtonStyle(palette: feltOn ? .green : .red))
+                    .bronzeTapHold(tap: { edit { $0.felt = $0.feltOn ? false : nil } }, hold: { feltFocus = true })
+                    .background(BronzeKnobFocusPresenter(isPresented: $feltFocus, value: feltVolume, label: "Felt",
+                        displayValue: String(format: "%+.0f dB", config.feltDb ?? BronzeModulePerformance.feltDefaultDb), step: 1 / 52, tint: .green))
+                    .frame(width: compact ? 54 : 76)
+                    .disabled(!feltAvailable).opacity(feltAvailable ? 1 : 0.4)
+                    .accessibilityLabel("Felt \(feltOn ? "ligado" : "desligado")")
+                    .accessibilityHint(feltAvailable ? "Segure para ajustar o volume" : "Disponível só com Grand Piano, Upright ou Especiales")
+                    .accessibilityAction(named: "Volume do Felt") { feltFocus = true }
+                    .accessibilityIdentifier("bronze.module.felt")
             }
             Button(action: { advanced(1) }) {
                 HStack(spacing: 3) {
@@ -551,6 +608,81 @@ struct BronzeEffectSurface: ViewModifier {
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(tint.opacity(0.7), lineWidth: 1.5))
     }
 }
+/// Limite Velocity: um slider vertical com duas alças. A de cima é o topo (acima dele a tecla não toca) e a
+/// de baixo é o piso (abaixo dele a tecla também não toca). Arrastar perto de uma alça move essa alça.
+struct BronzeVelocityRangeCard: View {
+    let low: Int
+    let high: Int
+    let change: (Int, Int) -> Void
+    @State private var dragging: Bool?  // true = topo, false = piso
+    @Environment(\.bronzeLearnAction) private var learn
+    private let tint = Color(bronzeHex: 0x9d8cff)
+
+    var body: some View {
+        GeometryReader { g in
+            let small = g.size.height < 120
+            let label: CGFloat = small ? 9 : 12
+            VStack(spacing: 4) {
+                Text("Limite Velocity").font(.bronzeUI(label)).foregroundStyle(.white.opacity(0.8)).lineLimit(1).minimumScaleFactor(0.6)
+                // Trilho no meio com a altura toda; o topo fica ao lado em cima e o piso ao lado embaixo.
+                HStack(spacing: 8) {
+                    Color.clear.frame(maxWidth: .infinity)
+                    GeometryReader { track in
+                        let thumb: CGFloat = small ? 14 : 18
+                        let travel = max(1, track.size.height - thumb)
+                        let y: (Int) -> CGFloat = { thumb / 2 + travel * (1 - CGFloat($0) / 127) }
+                        let x = track.size.width / 2
+                        ZStack {
+                            Capsule().fill(Color.black.opacity(0.55)).frame(width: 8, height: travel).position(x: x, y: track.size.height / 2)
+                            Capsule().fill(tint).frame(width: 8, height: max(2, y(low) - y(high))).position(x: x, y: (y(low) + y(high)) / 2)
+                            thumbView(size: thumb, top: true).position(x: x, y: y(high))
+                            thumbView(size: thumb, top: false).position(x: x, y: y(low))
+                        }
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0).onChanged { gesture in
+                            let value = Int((127 * (1 - (gesture.location.y - thumb / 2) / travel)).rounded())
+                            let clamped = min(127, max(0, value))
+                            // Primeiro toque escolhe a alça mais perto; empatadas, a de cima se o dedo está acima.
+                            if dragging == nil {
+                                let toTop = abs(gesture.startLocation.y - y(high)), toBottom = abs(gesture.startLocation.y - y(low))
+                                dragging = toTop == toBottom ? gesture.startLocation.y <= y(high) : toTop < toBottom
+                            }
+                            if dragging == true { change(low, max(clamped, low)) }
+                            else { change(min(clamped, high), high) }
+                        }.onEnded { _ in dragging = nil })
+                    }
+                    .frame(width: (small ? 14 : 18) * 1.7 + 6)
+                    VStack(alignment: .leading) {
+                        Text("\(high)").font(.bronzeUI(label - 1)).foregroundStyle(Color.bronzeLight).monospacedDigit()
+                        Spacer(minLength: 0)
+                        Text("\(low)").font(.bronzeUI(label - 1)).foregroundStyle(Color.bronzeLight).monospacedDigit()
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(5).frame(width: g.size.width, height: g.size.height)
+            .background(BronzeTheme.configurationField)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.purple.opacity(0.6), lineWidth: 1))
+        }
+        // Segurar parado abre o MIDI Learn (o CC move o topo), como nos knobs.
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in learn?() })
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Limite Velocity")
+        .accessibilityValue("de \(low) a \(high)")
+        .accessibilityAdjustableAction { direction in
+            change(low, min(127, max(low, high + (direction == .increment ? 1 : -1))))
+        }
+    }
+
+    private func thumbView(size: CGFloat, top: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 3)
+            .fill(LinearGradient(colors: [Color(bronzeHex: 0xe8e4f2), Color(bronzeHex: 0x9a96a6)], startPoint: .top, endPoint: .bottom))
+            .frame(width: size * 1.7, height: size * 0.7)
+            .overlay(RoundedRectangle(cornerRadius: 3).stroke(top ? tint : Color.white.opacity(0.5), lineWidth: 1))
+            .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
+    }
+}
+
 struct BronzeParameterCard: View {
     let title: String
     let text: String

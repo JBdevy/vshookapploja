@@ -166,9 +166,16 @@ public:
     }
   }
 
-  // Peça mono (Kick, Snare e Toms): a batida nova tira a anterior da mesma peça em 30 ms.
-  void setChannelMono(std::size_t index, bool mono) noexcept {
-    if (index < kChannels) mono_[index].store(mono, std::memory_order_relaxed);
+  // Como as batidas da mesma peça se somam. Livre: pratos e hihat soam todas por cima.
+  // Duas por nota: FX Percussion (na terceira batida da mesma nota a mais antiga sai em 10 ms).
+  // Mono: Kick, Snare e Toms (a batida nova tira a anterior da mesma peça em 30 ms).
+  static constexpr int kStrikeFree = 0;
+  static constexpr int kStrikeTwoPerNote = 1;
+  static constexpr int kStrikeMono = 2;
+  void setChannelStrikeMode(std::size_t index, int mode) noexcept {
+    if (index >= kChannels) return;
+    const int bounded = mode < kStrikeFree ? kStrikeFree : mode > kStrikeMono ? kStrikeMono : mode;
+    strikeMode_[index].store(static_cast<std::uint8_t>(bounded), std::memory_order_relaxed);
   }
 
   // Quanto do velocity chega ao volume (0..1; 0,5 = linear), para todos os canais.
@@ -383,7 +390,8 @@ private:
     }
     const auto& envelope = envelopes_[event.channel];
     const bool shaped = envelope.enabled.load(std::memory_order_relaxed);
-    if (mono_[event.channel].load(std::memory_order_relaxed)) {
+    const int strikeMode = strikeMode_[event.channel].load(std::memory_order_relaxed);
+    if (strikeMode == kStrikeMono) {
       // Sem corte seco: o que soava desce em 30 ms enquanto a batida nova entra.
       channel.synth->fadeAllNotes(kMonoFadeMs / 1000.0f);
       channel.pendingCount = 0;
@@ -392,6 +400,11 @@ private:
         if (voice.sample == nullptr || (voice.stage == 4 && voice.stageFrames <= fade)) continue;
         startRelease(voice, kMonoFadeMs);
       }
+    } else if (strikeMode == kStrikeTwoPerNote) {
+      // Mono sobre a própria nota com duas vozes (como os timbres da biblioteca): a batida anterior
+      // dessa nota segue soando junto com a nova; na terceira, a mais antiga sai em 10 ms.
+      keepSampleStrikes(channel, event.key, kSameKeyPreviousStrikes);
+      channel.synth->keepNoteStrikes(event.key, kSameKeyPreviousStrikes);
     }
     if (const auto* sample = channel.sample.load(std::memory_order_acquire)) {
       auto* selected = &channel.voices[0];
@@ -434,6 +447,25 @@ private:
       const auto hold = envelope.attackMs.load(std::memory_order_relaxed) + envelope.decayMs.load(std::memory_order_relaxed)
           + envelope.sustainMs.load(std::memory_order_relaxed);
       channel.pending[channel.pendingCount++] = {playIndex, framesFor(hold)};
+    }
+  }
+
+  // WAV: deixa só as `previous` batidas mais novas da nota; as outras saem no fim rápido.
+  void keepSampleStrikes(Channel& channel, std::uint8_t key, std::size_t previous) noexcept {
+    const auto fade = framesFor(kSameKeyFadeMs);
+    const auto alive = [&](const SampleVoice& voice) {
+      return voice.sample != nullptr && voice.key == key && !(voice.stage == 4 && voice.stageFrames <= fade);
+    };
+    for (;;) {
+      std::size_t count = 0;
+      SampleVoice* oldest = nullptr;
+      for (auto& voice : channel.voices) {
+        if (!alive(voice)) continue;
+        ++count;
+        if (oldest == nullptr || voice.serial < oldest->serial) oldest = &voice;
+      }
+      if (count <= previous || oldest == nullptr) return;
+      startRelease(*oldest, kSameKeyFadeMs);
     }
   }
 
@@ -598,8 +630,11 @@ private:
   std::array<Envelope, kChannels> envelopes_{};
   std::array<ModuleEffects, kChannels + 1> effects_{};
   std::array<bool, kChannels + 1> effectsActive_{};
-  std::array<std::atomic<bool>, kChannels> mono_{};
+  std::array<std::atomic<std::uint8_t>, kChannels> strikeMode_{};
   static constexpr float kMonoFadeMs = 30.0f;
+  // Batidas anteriores da mesma nota que continuam soando junto com a nova (2 vozes por nota).
+  static constexpr std::size_t kSameKeyPreviousStrikes = 1;
+  static constexpr float kSameKeyFadeMs = 10.0f;
   EqSpectrum* spectrumTap_ = nullptr;
   std::size_t spectrumChannel_ = kChannels + 1;
   std::array<std::atomic<float>, kPeakCount> peaks_{};

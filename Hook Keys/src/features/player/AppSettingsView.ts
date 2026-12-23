@@ -50,7 +50,7 @@ const KEYBOARD_STYLE_CHOICES: ReadonlyArray<readonly [PerformanceKeyboardStyle, 
   ['hook', 'Bronze'],
 ];
 
-export type PresetCompatibilityMode = 0 | 1 | 2;
+export type PresetCompatibilityMode = 0 | 1 | 2 | 3;
 
 export function createAppSettingsMarkup(
   compatibilityMode: PresetCompatibilityMode,
@@ -87,7 +87,8 @@ export function createAppSettingsMarkup(
         <select data-setting="compatibility-mode">
           <option value="0"${compatibilityMode === 0 ? ' selected' : ''}>Desligado</option>
           <option value="1"${compatibilityMode === 1 ? ' selected' : ''}>Modo 1 · CC 91</option>
-          <option value="2"${compatibilityMode === 2 ? ' selected' : ''}>Modo 2 · MX61</option>
+          <option value="2"${compatibilityMode === 2 ? ' selected' : ''}>Modo PC Sy</option>
+          <option value="3"${compatibilityMode === 3 ? ' selected' : ''}>Modo Learn Note</option>
         </select>
       </label>
 
@@ -113,6 +114,11 @@ export function createAppSettingsMarkup(
       <button class="app-settings-navigation-card" type="button" data-settings-page="fader">
         <strong>Fader</strong>
         <small>Cor da alça dos faders de volume</small>
+      </button>
+
+      <button class="app-settings-navigation-card" type="button" data-settings-page="view">
+        <strong>View</strong>
+        <small>Botões que aparecem nos módulos</small>
       </button>
 
       <button class="app-settings-navigation-card" type="button" data-modal-action="make-backup"><strong>Exportar backup</strong></button>

@@ -113,7 +113,7 @@ typedef void (^HKHostTempoHandler)(double bpm);
 // outputCount, mode (0 poly/1 mono/2 legato). velocity: five curve points,
 // ignoreAbove, ceiling; optional: five inputs, Pedal Noise, its dB + 60 and
 // the amplifier velocity depth in % (used while No Sens is off), the amplifier
-// curve (five heights, five inputs), Release Noise and its dB + 60. Does not change ON/OFF, Solo, fader or effects.
+// curve (five heights, five inputs), Release Noise and its dB + 60, then Felt and its dB + 60. Does not change ON/OFF, Solo, fader or effects.
 - (BOOL)configurePerformance:(NSInteger)moduleIndex routing:(NSArray<NSNumber *> *)routing
                    velocity:(NSArray<NSNumber *> *)velocity sustain:(BOOL)sustain modulation:(BOOL)modulation
                      noSens:(BOOL)noSens dualMono:(BOOL)dualMono
@@ -286,6 +286,10 @@ typedef void (^HKHostTempoHandler)(double bpm);
                                   gainDb:(float)gainDb
                                  enabled:(BOOL)enabled;
 - (void)setCompatibilityMode:(BOOL)enabled;
+/// Modo Learn Note: chaves "aparelho|canal|nota" (aparelho vazio = qualquer; canal 0 = qualquer) cujo Note On
+/// não chega ao motor. Com learning, nenhum Note On fora do canal 10 chega.
+- (void)setBlockedNotes:(NSArray<NSString *> *)keys learning:(BOOL)learning;
+- (BOOL)isNoteOnBlockedFromDevice:(NSString *)device channel:(NSInteger)channel note:(NSInteger)note velocity:(NSInteger)velocity;
 - (void)setLiteMode:(BOOL)enabled;
 - (void)setSeamlessPresetSwitching:(BOOL)enabled;
 - (void)setPresetBankSounds:(NSArray<NSString *> *)paths usesOrgan:(BOOL)usesOrgan NS_SWIFT_NAME(setPresetBankSounds(_:usesOrgan:));
@@ -318,8 +322,9 @@ typedef void (^HKHostTempoHandler)(double bpm);
                        sustainMs:(float)sustainMs releaseMs:(float)releaseMs
     NS_SWIFT_NAME(configureDrummerEnvelope(_:channel:enabled:attackMs:decayMs:sustainDb:sustainMs:releaseMs:));
 - (BOOL)configureDrummerVelocityDepth:(NSInteger)moduleIndex depth:(float)depth NS_SWIFT_NAME(configureDrummerVelocityDepth(_:depth:));
-/// Peça mono (Kick, Snare, Toms): a batida nova tira a anterior do mesmo canal em 30 ms.
-- (BOOL)configureDrummerMono:(NSInteger)moduleIndex channel:(NSInteger)channel mono:(BOOL)mono NS_SWIFT_NAME(configureDrummerMono(_:channel:mono:));
+/// Batidas da mesma peça: 0 livre (pratos e hihat), 1 duas vozes por nota (FX Percussion),
+/// 2 mono (Kick, Snare, Toms: a batida nova tira a anterior do mesmo canal em 30 ms).
+- (BOOL)configureDrummerStrikeMode:(NSInteger)moduleIndex channel:(NSInteger)channel mode:(NSInteger)mode NS_SWIFT_NAME(configureDrummerStrikeMode(_:channel:mode:));
 /// EQ (5 bandas), Compressor (6 valores, como o configureSoundEffects), Reverb e Delay de um canal ou do Master.
 - (BOOL)configureDrummerEffects:(NSInteger)moduleIndex channel:(NSInteger)channel
                       eqEnabled:(BOOL)eqEnabled types:(NSArray<NSNumber *> *)types frequencies:(NSArray<NSNumber *> *)frequencies

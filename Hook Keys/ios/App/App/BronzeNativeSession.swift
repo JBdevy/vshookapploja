@@ -732,6 +732,33 @@ enum BronzePedalNoise {
     }
 }
 
+// Felt: o feltro do martelo, uma amostra fixa do app tocada junto com cada tecla.
+// Vale onde há Pedal/Release Noise (Grand Piano e Upright, Pro e Premium) e também
+// nos timbres da Premium > Especiales.
+enum BronzeFelt {
+    static func accepts(categoryID: String, categoryName: String, section: String?) -> Bool {
+        if BronzePedalNoise.accepts(categoryID: categoryID, categoryName: categoryName, section: section) { return true }
+        guard categoryID == BronzeReleaseNoise.premiumCategoryID || categoryName == "premium" else { return false }
+        return section?.lowercased() == "especiales"
+    }
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var fontKeys = Set<String>()
+    static func setFontKeys(_ keys: Set<String>) { lock.lock(); fontKeys = keys; lock.unlock() }
+    static func allows(fontKey: String?) -> Bool {
+        guard let fontKey else { return false }
+        lock.lock(); defer { lock.unlock() }
+        return fontKeys.contains(fontKey)
+    }
+}
+
+/// O que acontece ao tocar de novo a mesma tecla: só o módulo Organ usa o modo 1 (não soa nada enquanto o pedal
+/// de sustain ainda segura a nota). Todos os timbres, inclusive os da categoria Organ da biblioteca, usam o
+/// modo 2: polifonia de 2 por tecla; a batida anterior soa junto com a nova e, na terceira, a mais antiga sai.
+enum BronzeSameKey {
+    static let organModule = 1
+    static let monoOnItself = 2
+}
+
 struct BronzeModulePerformance: Codable, Equatable, Sendable {
     var input = -1
     var lowNote = 0
@@ -760,12 +787,26 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     // Volume do Pedal Noise em dB (nil = 0 dB, a gravação como está).
     var pedalNoiseDb: Double?
     static let pedalNoiseRange = -40.0...12.0
-    /// Level used while the module keeps no volume of its own (nil).
-    static let pedalNoiseDefaultDb = -20.0
+    /// Volume padrão enquanto o módulo não guarda um próprio (nil): Pedal Noise -14 dB,
+    /// Release Noise -29 dB e Felt -10 dB.
+    static let pedalNoiseDefaultDb = -14.0
+    static let releaseNoiseDefaultDb = -29.0
+    static let feltDefaultDb = -10.0
     // Release Noise: o barulho do abafador a cada note off, no volume que o
     // amplificador do timbre deu à nota. Mesma faixa e padrão do Pedal Noise.
     var releaseNoise: Bool?
     var releaseNoiseDb: Double?
+    // Felt: ligado/desligado e volume (mesma faixa e padrão dos ruídos).
+    var felt: Bool?
+    var feltDb: Double?
+    /// Re-pedaling: o pedal pisado prende a nota que ainda cai no release. Vem ligado (nil); só desligado fica salvo.
+    var rePedaling: Bool?
+    var rePedalingOn: Bool { rePedaling != false }
+    /// Pedal Noise, Release Noise e Felt seguem a mesma regra do Re-Pedaling: vêm ligados (nil) e só o
+    /// desligado fica salvo. O timbre novo e o Reset voltam ao padrão (ligado).
+    var pedalNoiseOn: Bool { pedalNoise != false }
+    var releaseNoiseOn: Bool { releaseNoise != false }
+    var feltOn: Bool { felt != false }
     // Amp: % do amplificador que segue o velocity. 0% = toda nota no mesmo
     // volume (o antigo No Sens), 50% = linear (padrão), 100% = curva SF2.
     // nil = padrão: 0% para quem tinha No Sens ligado, 50% para os outros.
@@ -790,6 +831,14 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
         set { ampCurve = newValue == BronzeVelocityInputs.grid ? nil : newValue }
     }
     var velocityIgnoreAbove = 127
+    /// Piso do Limite Velocity: a tecla mais fraca que isto não toca. nil = 0 (sem piso).
+    var velocityIgnoreBelow: Int?
+    var velocityFloor: Int { min(velocityIgnoreAbove, max(0, velocityIgnoreBelow ?? 0)) }
+    mutating func setVelocityRange(low: Int, high: Int) {
+        let top = min(127, max(0, high)), bottom = min(top, max(0, low))
+        velocityIgnoreAbove = top
+        velocityIgnoreBelow = bottom == 0 ? nil : bottom
+    }
     var velocityCeiling = 127
     // Trs (Oct+/Oct- segurados): transposição em semitons, -12...12. nil = 0.
     var transpose: Int?
@@ -829,9 +878,16 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     var glideVelocityInverted = false
     var glideVelocityThreshold = 64
     func glideTime(bpm: Double) -> Double { glideSync ? (60000 / min(600, max(60, bpm.isFinite ? bpm : 120)).rounded()).rounded() : glideMs }
+    /// Polifonia padrão: módulos de timbre 70 notas, Synth 128 e Organ 256. O usuário pode mudar na tela Config.
+    static func defaultPolyphony(_ moduleIndex: Int) -> Int { moduleIndex == 6 ? 256 : moduleIndex == 7 ? 128 : 70 }
+    /// Maior polifonia que a tela Config aceita: Organ 256, os demais 128.
+    static func maximumPolyphony(_ moduleIndex: Int) -> Int { moduleIndex == 6 ? 256 : 128 }
+    var routingValues: [Int] { [input, lowNote, highNote, octave, polyphony, outputStart, outputCount, mode] }
     static func initial(_ moduleIndex: Int) -> Self {
         var value = Self()
-        if moduleIndex != 6 { value.polyphony = 64 }
+        // Key Range de fábrica de todos os módulos (Organ e Bronze Synth inclusos): A-1 a C7.
+        value.lowNote = 21; value.highNote = 108
+        value.polyphony = defaultPolyphony(moduleIndex)
         if moduleIndex == 6 { value.modulationMode = 4; value.noSens = true }
         return value
     }
@@ -839,7 +895,6 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
         guard modulation, modulationMode == 4, input == -1 || input == slot || slot == 3 else { return nil }
         return value >= 64 ? 2 : 1
     }
-    var routingValues: [Int] { [input, lowNote, highNote, octave, polyphony, outputStart, outputCount, mode] }
     // No Fixed toda nota toca no mesmo valor, mesmo que a curva salva não esteja plana.
     var engineVelocityCurve: [Int] {
         velocityMode == 3 ? Array(repeating: min(127, max(0, velocityFixedValue ?? velocityCurve.max() ?? 100)), count: 5) : velocityCurve
@@ -848,16 +903,20 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
         ampMode == 3 ? Array(repeating: min(127, max(0, ampFixedValue ?? ampCurveValues.max() ?? 100)), count: 5) : ampCurveValues
     }
     var velocityValues: [Int] { engineVelocityCurve + [velocityIgnoreAbove, velocityCeiling] }
-    // Contrato do motor: alturas, Limite, Teto, posições, Pedal Noise, Amp e Release Noise.
-    func engineVelocityValues(pedalNoise allowed: Bool, releaseNoise releaseAllowed: Bool = false) -> [Int] {
-        velocityValues + (velocityMode == 3 ? BronzeVelocityInputs.grid : velocityInputs ?? BronzeVelocityInputs.grid) + [allowed && pedalNoise == true ? 1 : 0,
+    // Contrato do motor: alturas, Limite, Teto, posições, Pedal Noise, Amp, Release Noise, Felt, Same Key,
+    // Re-Pedaling e o piso do Limite Velocity (posição 31).
+    func engineVelocityValues(pedalNoise allowed: Bool, releaseNoise releaseAllowed: Bool = false,
+                              felt feltAllowed: Bool = false, sameKeyMode: Int = 0) -> [Int] {
+        velocityValues + (velocityMode == 3 ? BronzeVelocityInputs.grid : velocityInputs ?? BronzeVelocityInputs.grid) + [allowed && pedalNoiseOn ? 1 : 0,
             Int((pedalNoiseDb ?? Self.pedalNoiseDefaultDb).rounded()) + 60, min(100, max(0, velocityDepth))]
             + engineAmpCurve + (ampMode == 3 ? BronzeVelocityInputs.grid : ampInputs ?? BronzeVelocityInputs.grid)
-            + [releaseAllowed && releaseNoise == true ? 1 : 0, Int((releaseNoiseDb ?? Self.pedalNoiseDefaultDb).rounded()) + 60]
+            + [releaseAllowed && releaseNoiseOn ? 1 : 0, Int((releaseNoiseDb ?? Self.releaseNoiseDefaultDb).rounded()) + 60]
+            + [feltAllowed && feltOn ? 1 : 0, Int((feltDb ?? Self.feltDefaultDb).rounded()) + 60]
+            + [min(2, max(0, sameKeyMode)), rePedalingOn ? 1 : 0, velocityFloor]
     }
     func validate() throws {
         guard (-1...2).contains(input), (0...127).contains(lowNote), (lowNote...127).contains(highNote),
-              (-3...3).contains(octave), (1...128).contains(polyphony), (0...31).contains(outputStart),
+              (-3...3).contains(octave), (1...256).contains(polyphony), (0...31).contains(outputStart),
               (1...2).contains(outputCount), outputStart + outputCount <= 32, (0...2).contains(mode),
               velocityCurve.count == 5, velocityCurve.allSatisfy({ (0...127).contains($0) }),
               velocityMode.map({ (0...4).contains($0) }) ?? true,
@@ -866,12 +925,14 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
               BronzeVelocityInputs.valid(velocityInputs), BronzeVelocityInputs.valid(velocityUserInputs),
               pedalNoiseDb.map { $0.isFinite && Self.pedalNoiseRange.contains($0) } ?? true,
               releaseNoiseDb.map { $0.isFinite && Self.pedalNoiseRange.contains($0) } ?? true,
+              feltDb.map { $0.isFinite && Self.pedalNoiseRange.contains($0) } ?? true,
               noSensDepth.map { (0...100).contains($0) } ?? true,
               ampCurve.map({ $0.count == 5 && $0.allSatisfy { (0...127).contains($0) } }) ?? true,
               ampUserCurve.map({ $0.count == 5 && $0.allSatisfy { (0...127).contains($0) } }) ?? true,
               ampMode.map({ (0...4).contains($0) }) ?? true, ampFixedValue.map({ (0...127).contains($0) }) ?? true,
               BronzeVelocityInputs.valid(ampInputs), BronzeVelocityInputs.valid(ampUserInputs),
               (0...127).contains(velocityIgnoreAbove), (1...127).contains(velocityCeiling),
+              velocityIgnoreBelow.map { (0...127).contains($0) } ?? true,
               transpose.map { Self.transposeRange.contains($0) } ?? true,
               tuning.map { $0.isFinite && (-12...12).contains($0) } ?? true,
               lowCutHz.map { $0.isFinite && (20...1000).contains($0) } ?? true,
@@ -990,6 +1051,12 @@ struct BronzeModuleSettings: Codable, Equatable, Sendable {
             result.performance?.lowNote = original.lowNote
             result.performance?.highNote = original.highNote
             result.performance?.octave = original.octave
+            // O volume de Pedal Noise, Release Noise e Felt é do módulo: trocar de timbre, ou restaurar
+            // uma página, não mexe nele. O ON/OFF dos quatro (Re-Pedaling incluso) segue o resto do
+            // Settings e volta ao padrão do timbre (ligado).
+            result.performance?.pedalNoiseDb = original.pedalNoiseDb
+            result.performance?.releaseNoiseDb = original.releaseNoiseDb
+            result.performance?.feltDb = original.feltDb
         }
         return result
     }
@@ -1083,10 +1150,8 @@ struct BronzeModuleSnapshot: Codable, Equatable, Sendable {
         (0..<BronzePlayerLayout.moduleCount).map { index in
             var module = BronzeModuleSettings.factory(index).applying(to: Self())
             if index == 7 { module.useFactorySynth() }
-            // Módulos 5-8 do Mac nascem na faixa A-1 a C7, como os outros.
-            if BronzePlayerLayout.macOnlyModuleIDs.contains(index) {
-                module.performance?.lowNote = 21; module.performance?.highNote = 108
-            }
+            // Todos os módulos nascem na faixa A-1 a C7.
+            module.performance?.lowNote = 21; module.performance?.highNote = 108
             module.enabled = index == 6
             return module
         }
@@ -1125,13 +1190,13 @@ extension BronzeModuleSnapshot {
         }
     }
 
-    /// Módulos 5-8 do Mac ainda vazios e com a faixa cheia (C-2 a G8) passam
-    /// para a faixa padrão A-1 a C7, como os outros.
+    /// Módulos ainda com a faixa cheia de fábrica antiga (C-2 a G8) passam para a
+    /// faixa padrão A-1 a C7, que é a de todos os módulos.
     static func rangedMacModules(_ modules: [Self]) -> [Self] {
         var result = modules
-        for index in BronzePlayerLayout.macOnlyModuleIDs where result.indices.contains(index) {
+        for index in result.indices {
             let performance = result[index].performance ?? BronzeModulePerformance.initial(index)
-            guard result[index].soundFontKey == nil, performance.lowNote == 0, performance.highNote == 127 else { continue }
+            guard performance.lowNote == 0, performance.highNote == 127 else { continue }
             result[index].performance = performance
             result[index].performance?.lowNote = 21; result[index].performance?.highNote = 108
         }

@@ -16,6 +16,8 @@ public:
   // Called at the beginning of the real-time callback, before MIDI commands
   // are dispatched. Implementations may only perform bounded, lock-free work.
   virtual void beginBlock() noexcept {}
+  // Audio thread. false = sampler ainda sem banco SF2 no ar (o resto dos synths não depende de SF2).
+  virtual bool hasActiveSoundFont() const noexcept { return true; }
   // Bronze Drummer: o RTA do EQ de um canal do kit lê dentro do synth. Áudio só.
   virtual void setSpectrumTap(EqSpectrum* /*spectrum*/, int /*channel*/) noexcept {}
 
@@ -45,6 +47,16 @@ public:
   // Voice stealing must release the selected note even while sustain is down.
   // The default keeps simple/test synths source-compatible.
   virtual void stealNote(std::uint8_t note) noexcept { noteOff(note); }
+  // Mesma tecla de novo (polifonia de 2 por tecla): antes da nova batida, deixa soando no máximo
+  // `previous` batidas anteriores dessa tecla e tira as mais antigas com o fim rápido, pedal
+  // pisado ou não. O padrão (synths sem controle de batidas) tira todas as vozes dessa tecla.
+  virtual void keepNoteStrikes(std::uint8_t note, std::size_t /*previous*/) noexcept { stealNote(note); }
+  // A tecla desta nota foi pressionada de novo enquanto o pedal de sustain ainda
+  // segurava a nota: nada novo soa, mas a nota volta a ser "tecla pressionada".
+  virtual void reholdNote(std::uint8_t /*note*/) noexcept {}
+  // O pedal de sustain foi pisado: as notas ainda caindo no release ficam presas de onde estão, no volume
+  // em que estão, sem tocar de novo. O padrão não faz nada (Organ, Synth e synths de teste).
+  virtual void catchReleasingNotes() noexcept {}
   virtual void controlChange(std::uint8_t controller, std::uint8_t value) noexcept = 0;
   virtual void pitchBend(std::uint16_t value) noexcept = 0;
   virtual void allNotesOff() noexcept = 0;

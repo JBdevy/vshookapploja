@@ -35,7 +35,7 @@ function fixture(t) {
   const app = path.join(temp, 'App.app');
   fs.mkdirSync(app);
   for (const [folder, source] of Object.entries({
-    'hook-b3': 'native-engine/assets/hook-b3', pads: 'native-engine/assets/pads',
+    'hook-b3': 'native-engine/assets/hook-b3', pads: 'native-engine/assets/pads', felt: 'native-engine/assets/felt',
     'fx-1': 'public/assets/fx/fx-1',
   })) {
     fs.mkdirSync(path.join(app, folder));

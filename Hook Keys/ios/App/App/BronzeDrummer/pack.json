@@ -1,5 +1,5 @@
 {
- "version": 1797744777,
+ "version": 1797744778,
  "files": [
   {
    "key": "22-Bronze Drummer/China-Splash/China Peiste 18.sf2",
@@ -466,72 +466,136 @@
    "size": 3347618
   },
   {
+   "key": "22-Bronze Drummer/Snare/SideStick.sf2",
+   "size": 58022
+  },
+  {
    "key": "22-Bronze Drummer/Snare/Snare 10x4.sf2",
-   "size": 3347618
+   "size": 2190428
   },
   {
    "key": "22-Bronze Drummer/Snare/Snare ACRO 14x5.sf2",
-   "size": 3347624
+   "size": 2190432
   },
   {
    "key": "22-Bronze Drummer/Snare/Snare CT 12x6.5.sf2",
-   "size": 3347624
+   "size": 2190432
   },
   {
    "key": "22-Bronze Drummer/Snare/Snare DW 12x4.sf2",
-   "size": 3347622
+   "size": 2190430
   },
   {
    "key": "22-Bronze Drummer/Snare/Snare DW 14x3.5.sf2",
-   "size": 3347624
+   "size": 2190432
   },
   {
    "key": "22-Bronze Drummer/Snare/Snare DW 14x5.5.sf2",
-   "size": 3347624
+   "size": 2190432
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare DW 14x5.sf2",
+   "size": 2405982
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare DW C 14x5.sf2",
+   "size": 2190432
   },
   {
    "key": "22-Bronze Drummer/Snare/Snare GB 14x6.5.sf2",
-   "size": 3347624
+   "size": 2190432
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare GH 14x5.sf2",
+   "size": 2190430
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare HC 14x6.sf2",
+   "size": 2190430
   },
   {
    "key": "22-Bronze Drummer/Snare/Snare LD 14x5.sf2",
-   "size": 3347622
+   "size": 2190430
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare LD B 14x5.sf2",
+   "size": 2190432
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare LD S 14x5.sf2",
+   "size": 2190432
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare LD V 14x5.sf2",
+   "size": 2190432
   },
   {
    "key": "22-Bronze Drummer/Snare/Snare LD.sf2",
-   "size": 3347618
+   "size": 2190426
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare LS 14x5.5.sf2",
+   "size": 2190432
   },
   {
    "key": "22-Bronze Drummer/Snare/Snare PL 14x4.sf2",
-   "size": 3347622
+   "size": 2190430
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare PP 14x4.sf2",
+   "size": 2190430
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare PP 14x6.5.sf2",
+   "size": 2190432
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare PS 14x5.5.sf2",
+   "size": 2193564
   },
   {
    "key": "22-Bronze Drummer/Snare/Snare SG 14x6.5.sf2",
    "size": 3347624
   },
   {
+   "key": "22-Bronze Drummer/Snare/Snare SN 14x5.sf2",
+   "size": 2356910
+  },
+  {
    "key": "22-Bronze Drummer/Snare/Snare SN 14x6.sf2",
-   "size": 3347622
+   "size": 2190430
   },
   {
    "key": "22-Bronze Drummer/Snare/Snare SND 14x6.sf2",
-   "size": 3347622
+   "size": 2190432
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare SP 14x6.5.sf2",
+   "size": 2190432
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare TM 14x5.5.sf2",
+   "size": 2190432
   },
   {
    "key": "22-Bronze Drummer/Snare/Snare TM 15x8.sf2",
-   "size": 3347622
+   "size": 2190430
+  },
+  {
+   "key": "22-Bronze Drummer/Snare/Snare TP 14x5.sf2",
+   "size": 2190430
   },
   {
    "key": "22-Bronze Drummer/Snare/Snare YM 14x3.5.sf2",
-   "size": 3347624
+   "size": 2190432
   },
   {
    "key": "22-Bronze Drummer/Snare/Snare YM 14x5.5.sf2",
-   "size": 3347624
+   "size": 2190432
   },
   {
    "key": "22-Bronze Drummer/Snare/Snare Zdj 14x5.sf2",
-   "size": 3347622
+   "size": 2190432
   },
   {
    "key": "22-Bronze Drummer/Toms/808.sf2",
@@ -572,10 +636,6 @@
   {
    "key": "22-Bronze Drummer/Toms/YM Hibrid.sf2",
    "size": 24981658
-  },
-  {
-   "key": "22-Bronze Drummer/Snare/SideStick.sf2",
-   "size": 58022
   }
  ]
 }

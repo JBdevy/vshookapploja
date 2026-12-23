@@ -9,6 +9,7 @@
 #include "tsf.h"
 #include "hook_keys/TinySoundFontExtensions.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 
@@ -226,6 +227,40 @@ void hook_keys_tsf_steal_note(tsf* synth, HookKeysGlideState& state,
     voice.heldSustain = 0;
     tsf_voice_endquick(synth, &voice);
     state.voices[i] = {};
+  }
+}
+
+void hook_keys_tsf_keep_key_strikes(tsf* synth, HookKeysGlideState& state,
+    int channel, std::uint8_t note, std::size_t previous) noexcept {
+  if (!synth) return;
+  const auto count = std::min(synth->voiceNum, static_cast<int>(state.voices.size()));
+  // Cada Note On do TSF dá o mesmo playIndex a todas as suas vozes: uma batida = um playIndex.
+  // Voz já no fim rápido (roubada antes) não conta mais como batida.
+  const auto alive = [&](const tsf_voice& voice) {
+    return voice.playingPreset >= 0 && voice.playingChannel == channel && voice.playingKey == note &&
+        !(voice.ampenv.segment == TSF_SEGMENT_RELEASE && voice.ampenv.parameters.release <= TSF_FASTRELEASETIME);
+  };
+  for (;;) {
+    std::array<unsigned int, 32> strikes{};
+    std::size_t strikeCount = 0;
+    for (int i = 0; i < count; ++i) {
+      const auto& voice = synth->voices[i];
+      if (!alive(voice)) continue;
+      const auto end = strikes.begin() + static_cast<std::ptrdiff_t>(strikeCount);
+      if (std::find(strikes.begin(), end, voice.playIndex) == end && strikeCount < strikes.size()) {
+        strikes[strikeCount++] = voice.playIndex;
+      }
+    }
+    if (strikeCount <= previous) return;
+    const auto oldest = *std::min_element(strikes.begin(), strikes.begin() + static_cast<std::ptrdiff_t>(strikeCount));
+    for (int i = 0; i < count; ++i) {
+      auto& voice = synth->voices[i];
+      if (!alive(voice) || voice.playIndex != oldest) continue;
+      // Fim rápido de 10 ms, mesmo com o pedal pisado (como no roubo de voz).
+      voice.heldSustain = 0;
+      tsf_voice_endquick(synth, &voice);
+      state.voices[i] = {};
+    }
   }
 }
 

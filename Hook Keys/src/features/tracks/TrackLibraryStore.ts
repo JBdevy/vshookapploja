@@ -1,4 +1,5 @@
 import { bundledLoopBlob } from './BundledLoops';
+import { LOOPS_NAME, LOOPS_PLAYLIST_ID, isCatalogLoopTrackId, type CatalogLoop } from './CatalogLoops';
 
 export interface LocalTrack {
   id: string;
@@ -14,6 +15,8 @@ export interface LocalTrack {
   // Presente somente durante a reprodução por uma playlist de loop. O arquivo
   // foi preparado neste BPM e acompanha o BPM global sem afetar músicas comuns.
   loopSourceBpm?: number;
+  // Presente somente durante a reprodução pela playlist Loops: repete sempre e não chama a próxima (Auto).
+  repeatLocked?: true;
 }
 
 export type LocalPlaylistKind = 'normal' | 'loop';
@@ -25,10 +28,16 @@ export const MY_RECORD_NAME = 'My Record';
 export function isRecordingTrackId(id: string | null | undefined): boolean {
   return typeof id === 'string' && /^rec-[0-9a-f-]{36}$/.test(id);
 }
+// Gravações e loops baixados ficam só no aparelho: restaurar um backup não apaga nenhum dos dois.
 function keptOnRestore(value: { id?: unknown; scopeId?: unknown }): boolean {
   const id = String(value.id ?? '');
-  return isRecordingTrackId(id) || id === MY_RECORD_PLAYLIST_ID
-    || value.scopeId === MY_RECORD_PLAYLIST_ID || id.endsWith('::' + MY_RECORD_PLAYLIST_ID);
+  return isRecordingTrackId(id) || isCatalogLoopTrackId(id)
+    || [MY_RECORD_PLAYLIST_ID, LOOPS_PLAYLIST_ID].some((fixed) => id === fixed
+      || value.scopeId === fixed || id.endsWith('::' + fixed));
+}
+/** Fica fora de All, do Delete All e do backup: gravações do Rec e loops do R2. */
+export function isDeviceOnlyTrackId(id: string): boolean {
+  return isRecordingTrackId(id) || isCatalogLoopTrackId(id);
 }
 
 export interface LocalPlaylist {
@@ -145,7 +154,7 @@ export class TrackLibraryStore {
   }
 
   async deleteAllTracks(): Promise<LocalTrack[]> {
-    const tracks = (await this.list()).filter((track) => !isRecordingTrackId(track.id));
+    const tracks = (await this.list()).filter((track) => !isDeviceOnlyTrackId(track.id));
     if (tracks.length === 0) return [];
     const deletedIds = new Set(tracks.map(({ id }) => id));
     const database = await this.openDatabase();
@@ -371,6 +380,57 @@ export class TrackLibraryStore {
     return playlist;
   }
 
+  /** Playlist fixa Loops, logo depois da My Record (repeat travado e sem Auto, igual ao app da loja). */
+  async ensureLoops(): Promise<LocalPlaylist> {
+    const current = (await this.listPlaylists()).find((list) => list.id === LOOPS_PLAYLIST_ID);
+    if (current) return current;
+    const playlist: StoredLocalPlaylist = {
+      id: LOOPS_PLAYLIST_ID, accountKey: this.accountKey, name: LOOPS_NAME, trackIds: [],
+      createdAt: new Date(1).toISOString(), updatedAt: new Date().toISOString(), kind: 'normal', repeatEnabled: true,
+    };
+    await this.putPlaylist(playlist);
+    return playlist;
+  }
+
+  /** Guarda um loop baixado do R2 e coloca no fim da playlist Loops. */
+  async addCatalogLoop(loop: CatalogLoop, file: Blob): Promise<LocalTrack> {
+    const record: StoredLocalTrack = {
+      id: loop.trackId, accountKey: this.accountKey, name: loop.name, fileName: loop.fileName,
+      mimeType: 'audio/wav', size: file.size, addedAt: new Date().toISOString(), file,
+    };
+    const playlist = await this.ensureLoops();
+    const database = await this.openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction([STORE_NAME, PLAYLIST_STORE_NAME], 'readwrite');
+      transaction.objectStore(STORE_NAME).put(record);
+      transaction.objectStore(PLAYLIST_STORE_NAME).put({ ...playlist, accountKey: this.accountKey,
+        trackIds: uniqueTrackIds([...playlist.trackIds, loop.trackId]), updatedAt: new Date().toISOString() });
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error('Falha ao guardar o loop.'));
+      transaction.onabort = () => reject(transaction.error ?? new Error('Falha ao guardar o loop.'));
+    });
+    const { accountKey: _accountKey, file: _file, ...track } = record;
+    return track;
+  }
+
+  /** Apaga um loop baixado: ele volta para a lista de download. */
+  async deleteCatalogLoop(id: string): Promise<void> {
+    if (!isCatalogLoopTrackId(id)) return;
+    const playlist = (await this.listPlaylists()).find((list) => list.id === LOOPS_PLAYLIST_ID);
+    const database = await this.openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction([STORE_NAME, PLAYLIST_STORE_NAME], 'readwrite');
+      transaction.objectStore(STORE_NAME).delete(id);
+      if (playlist) {
+        transaction.objectStore(PLAYLIST_STORE_NAME).put({ ...playlist, accountKey: this.accountKey,
+          trackIds: playlist.trackIds.filter((trackId) => trackId !== id), updatedAt: new Date().toISOString() });
+      }
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error('Falha ao apagar o loop.'));
+      transaction.onabort = () => reject(transaction.error ?? new Error('Falha ao apagar o loop.'));
+    });
+  }
+
   async addRecording(id: string, name: string, size: number): Promise<LocalTrack> {
     if (!isRecordingTrackId(id)) throw new Error('recording_invalid');
     const track = await this.addNativeFile({ id, name: `${name.trim().slice(0, 80) || 'Rec'}.wav`, mimeType: 'audio/wav', size });
@@ -422,8 +482,8 @@ export class TrackLibraryStore {
 
   async backupLibrary(): Promise<PortablePlaylists> {
     const [allTracks, allPlaylists] = await Promise.all([this.list(), this.listPlaylists()]);
-    const tracks = allTracks.filter((track) => !isRecordingTrackId(track.id));
-    const playlists = allPlaylists.filter((list) => list.id !== MY_RECORD_PLAYLIST_ID);
+    const tracks = allTracks.filter((track) => !isDeviceOnlyTrackId(track.id));
+    const playlists = allPlaylists.filter((list) => list.id !== MY_RECORD_PLAYLIST_ID && list.id !== LOOPS_PLAYLIST_ID);
     const blocks: PortablePlaylists['blocks'] = [];
     const layouts: Record<string, string[]> = {};
     const scopes = ['all', ...playlists.map(list => list.id)];
@@ -439,7 +499,17 @@ export class TrackLibraryStore {
       playlists: playlists.map(list => ({ ...list, trackIds: list.trackIds.filter(id => trackIds.has(id)) })), blocks, layouts };
   }
 
-  async restoreLibrary(library: PortablePlaylists, files: ReadonlyMap<string, File>): Promise<Map<string, string>> {
+  async restoreLibrary(incoming: PortablePlaylists, files: ReadonlyMap<string, File>): Promise<Map<string, string>> {
+    // My Record e Loops ficam só no aparelho. Backups do iPad/Mac antigos traziam as duas (com os ids fixos
+    // de lá) como playlists comuns: essas linhas são ignoradas para não criar cópias vazias.
+    const fixed = new Set([MY_RECORD_PLAYLIST_ID, LOOPS_PLAYLIST_ID,
+      '00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000003']);
+    const library: PortablePlaylists = {
+      ...incoming,
+      playlists: incoming.playlists.filter((list) => !fixed.has(list.id.toLowerCase())),
+      blocks: incoming.blocks.filter((block) => !fixed.has(block.scopeId.toLowerCase())),
+      layouts: Object.fromEntries(Object.entries(incoming.layouts).filter(([scope]) => !fixed.has(scope.toLowerCase()))),
+    };
     const now = new Date().toISOString();
     // New media IDs also invalidate any decoded file cached by the native playlist engine.
     const ids = new Map<string, string>();

@@ -73,7 +73,14 @@ public:
   // Tuner (semitons, -12..+12), Trs (semitons, -12..+12) e Low Cut (Hz, 20 = desligado).
   [[nodiscard]] bool setModulePitch(std::size_t moduleIndex, float tuningSemitones, int transposeSemitones, float lowCutHz) noexcept;
   /// Pedal Noise e Release Noise sem mexer no resto do módulo (tela do Android).
-  [[nodiscard]] bool setModuleNoise(std::size_t moduleIndex, bool pedalNoise, float pedalNoiseDb, bool releaseNoise, float releaseNoiseDb) noexcept;
+  [[nodiscard]] bool setModuleNoise(std::size_t moduleIndex, bool pedalNoise, float pedalNoiseDb, bool releaseNoise, float releaseNoiseDb,
+      bool felt = false, float feltDb = -10.0f, std::uint8_t sameKeyMode = 0, bool rePedaling = true) noexcept;
+  /// Felt: o SF2 fixo do app (feltro do martelo), carregado uma vez e dividido entre
+  /// todas as camadas de preset. Sem ele o botão Felt não toca nada.
+  /// Também carrega o ReleaseNoise.sf2 que fica na mesma pasta do Felt.sf2 (se existir).
+  [[nodiscard]] bool loadFeltSoundFont(const char* utf8Path) noexcept;
+  /// Release Noise: o SF2 fixo do barulho do abafador, tocado quando a tecla sobe.
+  [[nodiscard]] bool loadReleaseNoiseSoundFont(const char* utf8Path) noexcept;
   // Amp: % do amplificador que segue o velocity (0..1) e a curva dele (5 alturas na grade).
   [[nodiscard]] bool setModuleAmp(std::size_t moduleIndex, float velocityAmpDepth, const std::array<std::uint8_t, 5>& curve) noexcept;
   [[nodiscard]] bool setModuleReverb(std::size_t moduleIndex, bool enabled,
@@ -103,7 +110,7 @@ public:
   [[nodiscard]] bool setVelocityLimits(
       std::size_t moduleIndex, std::uint8_t ignoreAbove, std::uint8_t ceiling,
       std::uint8_t oscillator1Limit = 127, std::uint8_t oscillator2Limit = 127,
-      std::uint8_t oscillator3Limit = 127) noexcept;
+      std::uint8_t oscillator3Limit = 127, std::uint8_t ignoreBelow = 0) noexcept;
   [[nodiscard]] bool setTempo(float bpm) noexcept;
   [[nodiscard]] bool setGlobalTranspose(int semitones) noexcept;
   void setMetronome(
@@ -228,6 +235,10 @@ private:
   HookKeysEngine::SynthModules auxiliarySynths_{}; // audio thread only
   struct PresetLayer final {
     std::array<std::unique_ptr<TinySoundFontModule>, kModuleCount> modules{};
+    // Felt: um sampler por módulo de piano, com as amostras do SF2 fixo compartilhadas.
+    std::array<std::unique_ptr<TinySoundFontModule>, kModuleCount> felts{};
+    // Release Noise: um sampler por módulo (só os quatro primeiros usam), amostras compartilhadas.
+    std::array<std::unique_ptr<TinySoundFontModule>, kModuleCount> releaseNoises{};
     std::array<std::shared_ptr<ProgressiveSamples>, kModuleCount> pendingSamples{};
     std::unique_ptr<CatSynthModule> synth;
     std::unique_ptr<HookKeysEngine> engine;
@@ -247,6 +258,8 @@ private:
   void processRuntimeCommands() noexcept;
   void collectLayersLocked() noexcept;
   std::vector<std::unique_ptr<PresetLayer>> layers_;
+  std::unique_ptr<TinySoundFontModule> feltSource_; // guarded by soundFontMutex_
+  std::unique_ptr<TinySoundFontModule> releaseNoiseSource_; // guarded by soundFontMutex_
   PresetLayer* controlLayer_ = nullptr; // guarded by control mutexes
   PresetLayer* pendingTransitionLayer_ = nullptr;
   PresetLayer* previousControlLayer_ = nullptr;

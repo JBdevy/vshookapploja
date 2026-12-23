@@ -61,7 +61,7 @@ test('mobile and desktop share the same filtered library and show locked sounds 
   assert.match(player, /sounds: demo \? \[demo\] : \[\]/);
   // A lista mostra a biblioteca inteira (igual ao iPad); o que está bloqueado vem com cadeado.
   assert.match(player, /const categories = this\.soundCatalog\.categoriesForModule\(moduleNumber\);[\s\S]{0,120}findSoundLibraryFolder\(soundLibraryFolders\(categories\), category\);\s*if \(category !== 'user' && category !== FAVORITES_CATEGORY && !folder\) return;/);
-  assert.match(player, /this\.lockedLibrarySoundIds\(moduleNumber\),\n\s*\);\n\s*} else if \(kind === 'library-unlock'\)/);
+  assert.match(player, /this\.lockedLibrarySoundIds\(moduleNumber\),\n\s*this\.soundLibraryView\(\),\n\s*\);\n\s*} else if \(kind === 'library-unlock'\)/);
   // Tocar num timbre bloqueado abre o desbloqueio, nunca o download nem a seleção.
   assert.match(player, /if \(this\.isLockedLibrarySound\(soundId\)\) \{\n\s*this\.openChildModal\('library-unlock', null, fixedSoundButton\);\n\s*return;/);
   const view = readFileSync(new URL('../src/features/player/SoundSelectionView.ts', import.meta.url), 'utf8');
@@ -226,7 +226,7 @@ test('a biblioteca instalada mostra todos os timbres desde a primeira abertura o
 test('a biblioteca Premium inclui os novos SF2 nos caminhos do R2', () => {
   const data = JSON.parse(readFileSync(new URL('../assets/InstrumentCatalog.json', import.meta.url), 'utf8'));
   const premium = new catalog.SoundCatalog(data).getCategory('category-20');
-  assert.equal(premium.sounds.length, 36);
+  assert.equal(premium.sounds.length, 35); // o Felt saiu: agora é fixo, como o Pedal Noise
   for (const sound of premium.sounds) {
     assert.equal(new Date(sound.publishedAt).toISOString(), sound.publishedAt);
     assert.equal(decodeURIComponent(new URL(sound.sf2ObjectKey).pathname), `/20-Premium/${sound.section}/${sound.name}.sf2`);
@@ -252,9 +252,10 @@ test('a biblioteca tem as pastas Pro, Premium, Lite e Especiales, com faixas e a
   // Especiales fica fora do Premium, depois da Lite, sem faixa.
   assert.deepEqual(Array.from(especiales.sections, ({ name }) => name), [null]);
   assert(especiales.sections[0].sounds.length >= 4 && especiales.sections[0].sounds.every(sound => sound.section === 'Especiales'));
-  // Os timbres da Especiales vêm com o cutoff do velocity desligado.
+  // Os timbres da Especiales vêm com o cutoff do velocity desligado, menos o Felt Grand Bz.
   for (const sound of especiales.sections[0].sounds) {
-    assert.equal(sound.moduleSettings?.modules1To6?.filterVelocityEnabled, false, `${sound.name} vem com o cutoff do velocity desligado`);
+    assert.equal(sound.moduleSettings?.modules1To6?.filterVelocityEnabled, sound.name === 'Felt Grand Bz',
+      `${sound.name} vem com o cutoff do velocity ${sound.name === 'Felt Grand Bz' ? 'ligado' : 'desligado'}`);
   }
   const shown = folders.flatMap(folder => folder.sections.flatMap(section => section.sounds));
   assert.equal(shown.length, library.sounds.length);
@@ -268,8 +269,20 @@ test('a biblioteca tem as pastas Pro, Premium, Lite e Especiales, com faixas e a
   const especial = especiales.sections[0].sounds[0];
   assert.match(view.createSoundSelectionMarkup(especial.category, library.categories, false, new Set(), `fixed:${especial.id}`),
     /is-selected[^>]*data-sound-category="especiales"/);
-  assert.equal(markup.match(/class="fixed-sound-band"/g).length, normal.length);
-  assert.doesNotMatch(view.createSoundCategoryContentMarkup(lite.id, library.categories), /fixed-sound-band/);
+  // As categorias ficam numa segunda coluna (lista) e os timbres da escolhida em grade de 3.
+  assert.equal(markup.match(/class="library-section-button/g).length, normal.length);
+  assert.doesNotMatch(markup, /fixed-sound-band/);
+  const liteMarkup = view.createSoundCategoryContentMarkup(lite.id, library.categories);
+  assert.equal(liteMarkup.match(/class="library-section-button/g).length, 1);
+  // Escolher outra categoria mostra só os timbres dela.
+  const second = view.createSoundCategoryContentMarkup(pro.id, library.categories, false, new Set(), null, new Set(), [], new Set(), { section: 1 });
+  assert.match(second, /library-section-button is-selected"[^>]*data-sound-section="1"/);
+  assert.equal(second.match(/data-fixed-sound-id=/g).length, pro.sections[1].sounds.length);
+  // View amarelo: o jeito antigo, com todas as categorias em faixas e sem a segunda coluna.
+  const banded = view.createSoundCategoryContentMarkup(pro.id, library.categories, false, new Set(), null, new Set(), [], new Set(), { layout: 'bands' });
+  assert.equal(banded.match(/class="fixed-sound-band"/g).length, normal.length);
+  assert.doesNotMatch(banded, /library-section-button/);
+  assert.equal(banded.match(/data-fixed-sound-id=/g).length, pro.sections.reduce((total, item) => total + item.sounds.length, 0));
 
   // Favorites usa as mesmas faixas; Premium e Pro da mesma categoria ficam juntos.
   const pick = (folder, name) => folder.sections.find(section => section.name === name).sounds[0];
@@ -284,7 +297,19 @@ test('a biblioteca tem as pastas Pro, Premium, Lite e Especiales, com faixas e a
   assert.deepEqual(Array.from(groups, group => [group.name, Array.from(group.favorites, ({ id }) => id).join('')].join(':')),
     ['Grand Piano:cd', 'Eletric:b', 'Especiales:e', 'User:a']);
   const favoritesMarkup = view.createSoundCategoryContentMarkup('favorites', library.categories, false, new Set(), null, new Set(), favorites);
-  assert.equal(favoritesMarkup.match(/class="fixed-sound-band"/g).length, 4);
+  // Favorites tem as categorias Timbres e Presets na segunda coluna.
+  assert.deepEqual(Array.from(favoritesMarkup.matchAll(/data-favorites-kind="(\w+)"/g), ([, kind]) => kind), ['timbres', 'timbres', 'presets']);
+  assert.equal(favoritesMarkup.match(/data-module-favorite-id=/g).length, 5);
+  const presetMarkup = view.createSoundCategoryContentMarkup('favorites', library.categories, false, new Set(), null, new Set(), favorites, new Set(),
+    { favoritesKind: 'presets', presetFavorites: [{ id: 'p1', name: '001 - Show', color: '#ff0000' }] });
+  assert.match(presetMarkup, /data-preset-favorite-id="p1"[\s\S]*?class="favorite-origin">Preset</);
+  assert.doesNotMatch(presetMarkup, /data-module-favorite-id=/);
+  // No View amarelo, Favorites volta às faixas e os presets ficam numa faixa Presets no fim.
+  const bandedFavorites = view.createSoundCategoryContentMarkup('favorites', library.categories, false, new Set(), null, new Set(), favorites, new Set(),
+    { layout: 'bands', presetFavorites: [{ id: 'p1', name: '001 - Show', color: '#ff0000' }] });
+  assert.deepEqual(Array.from(bandedFavorites.matchAll(/class="fixed-sound-band"><span>([^<]+)</g), ([, name]) => name),
+    ['Grand Piano', 'Eletric', 'Especiales', 'User', 'Presets']);
+  assert.match(bandedFavorites, /data-preset-favorite-id="p1"/);
   // Cada favorito leva o selo da pasta de onde o timbre vem.
   const badges = Array.from(favoritesMarkup.matchAll(/data-module-favorite-id="(\w)"[\s\S]*?class="favorite-origin">([^<]+)</g), ([, id, name]) => `${id}:${name}`);
   assert.deepEqual(badges.sort(), ['a:User', 'b:Pro', 'c:Premium', 'd:Pro', 'e:Especiales']);

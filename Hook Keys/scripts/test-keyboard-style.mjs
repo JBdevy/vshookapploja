@@ -60,23 +60,17 @@ try {
     assert.deepEqual(selected.map(candidate => candidate.dataset.keyboardStyle), [wanted],
       `só o botão ${wanted} fica marcado`);
   }
-  // No desktop o modal de Mostrar nao existe, entao o estilo precisa estar
-  // alcancavel pelas Configuracoes - era esse o caminho que faltava.
+  // No desktop (igual ao Mac) as Configuracoes nao mostram o card do teclado:
+  // nem estilo nem MIDI do teclado.
   player.closeModal();
   player.openModal('app-settings', null, window.document.createElement('button'));
   const settings = player.modal;
-  const desktopChoices = [...settings.querySelectorAll('[data-keyboard-style]')];
-  assert.deepEqual(desktopChoices.map(button => button.textContent.trim()), ['Default', 'Black', 'Bronze'],
-    'as Configuracoes do desktop oferecem os tres estilos');
-  assert.deepEqual([...settings.querySelectorAll('[data-desktop-keyboard-midi-slot]')].map(b => b.textContent.trim()),
-    ['MIDI 1', 'MIDI 2', 'MIDI 3'], 'o grupo de cima diz que roteia MIDI, nao que muda o visual');
-  for (const wanted of ['black', 'hook', 'standard']) {
-    desktopChoices.find(c => c.dataset.keyboardStyle === wanted)
-      .dispatchEvent(new window.Event('click', { bubbles: true }));
-    assert.deepEqual(styleOf(), [wanted], `pelas Configuracoes, ${wanted} tambem se aplica`);
-  }
+  assert.equal(settings.querySelectorAll('[data-keyboard-style]').length, 0,
+    'as Configuracoes do desktop nao oferecem troca de estilo do teclado');
+  assert.equal(settings.querySelectorAll('[data-desktop-keyboard-midi-slot]').length, 0,
+    'as Configuracoes do desktop nao mostram o card Keyboard');
 
-  console.log('KEYBOARD_STYLE_OK: os tres estilos trocam no modal do teclado e nas Configuracoes do desktop');
+  console.log('KEYBOARD_STYLE_OK: os tres estilos trocam no modal do teclado; Configuracoes do desktop sem card do teclado');
 } finally {
   await window.happyDOM.abort();
 }

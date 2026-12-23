@@ -143,7 +143,11 @@ export class KeyboardExpressionController {
     const input = this.root.querySelector<HTMLInputElement>(`[data-keyboard-expression="${kind}"]`);
     if (input) {
       input.value = String(safeValue);
-      input.closest<HTMLElement>('.keyboard-expression')?.style.setProperty('--wheel-position', `${safeValue / (kind === 'pitch' ? 16383 : 127) * 100}%`);
+      const wheel = input.closest<HTMLElement>('.keyboard-expression');
+      const fraction = safeValue / (kind === 'pitch' ? 16383 : 127);
+      wheel?.style.setProperty('--wheel-position', `${fraction * 100}%`);
+      // Sem unidade: o desktop posiciona a alça como no Mac, em (1 - valor) × curso.
+      wheel?.style.setProperty('--wheel-value', String(fraction));
       input.setAttribute('aria-valuetext', kind === 'mod' ? String(safeValue)
         : `${Math.round((safeValue - 8192) / (safeValue >= 8192 ? 8191 : 8192) * 100)}%`);
     }

@@ -108,6 +108,11 @@ struct BronzePresetTransferControls: View {
                 }.accessibilityIdentifier(isBank ? "bronze.bank.export" : "bronze.preset.export")
                 Button(isBank ? "Importar banco" : "Import preset") { model.presetTransferMessage = ""; importing = true }
                     .accessibilityIdentifier(isBank ? "bronze.bank.import" : "bronze.preset.import")
+                // Preset inteiro em Favorites › Presets.
+                if case .preset(let index) = target {
+                    Button("Salvar nos Favoritos") { model.savePresetFavorite(index) }
+                        .accessibilityIdentifier("bronze.preset.favorite")
+                }
             }.buttonStyle(BronzeDeckButtonStyle(palette: .grey)).frame(height: height)
                 .disabled(model.presetTransferBusy || inspecting || !model.persistenceAvailable || model.isApplyingSnapshot)
             if !model.presetTransferMessage.isEmpty {
@@ -166,13 +171,13 @@ struct BronzeNativeMIDIPanel: View {
     }
     private var selectedTarget: String { section == 0 ? target : "note:\(section):\(bank):\(item)" }
     private var mapping: BronzeCCMapping? { model.controlMapping(target) }
-    private var locked: Bool { section == 0 && target.hasPrefix("preset-slot:") && model.midiSettings.compatibility }
+    private var locked: Bool { section == 0 && target.hasPrefix("preset-slot:") && model.midiSettings.mode == .cc91 }
     var body: some View {
         BronzeNativeModal(title: "MIDI Learn") {
             VStack(alignment: .leading, spacing: 16) {
                 BronzeCompatibilityPicker(mode: Binding(get: { model.midiSettings.mode }, set: model.setCompatibility))
                     .frame(height: 40)
-                Text("O modo 1 usa os valores 1 a 16 do CC 91. O modo 2 usa os botões de Performance do MX61 para selecionar os mesmos 16 presets no banco aberto.").font(.bronzeUI(12))
+                Text("O modo 1 usa os valores 1 a 16 do CC 91. No Modo PC Sy os presets não vêm mapeados: use o Learn PC de cada preset e aperte no teclado o botão que vai abrir ele (banco + Program Change, não CC). No Modo Learn Note use o Learn Note de cada preset e toque a nota (pad) ou mova o CC que vai abrir ele (nota em qualquer canal menos o 10); a nota mapeada só troca o preset e não toca som.").font(.bronzeUI(12))
                 Picker("Tipo", selection: $section) {
                     Text("Controles CC").tag(0); Text("Pads contínuos").tag(1); Text("FX").tag(2)
                 }.pickerStyle(.segmented)
@@ -898,7 +903,9 @@ struct BronzeLearnOnHold: ViewModifier {
                 content.bronzeTapHold(tap: tapAction, hold: { open = true })
             } else {
                 #if targetEnvironment(macCatalyst)
-                content.contextMenu { Button("Mapear MIDI") { open = true } }
+                // Clique direito abre o MIDI Learn direto (sem menu "Mapear MIDI"): quem pega o clique é a
+                // janela (BronzeAppWindow), antes do arrasto do fader, que segue no clique normal.
+                content.background(BronzeSecondaryClickArea { open = true })
                 #else
                 content.simultaneousGesture(LongPressGesture(minimumDuration: 0.56, maximumDistance: 8).onEnded { _ in open = true })
                 #endif

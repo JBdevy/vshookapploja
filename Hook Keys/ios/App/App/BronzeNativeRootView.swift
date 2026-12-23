@@ -18,6 +18,8 @@ struct BronzeNativeRootView: View {
     @State private var smokeLearn = false
     #endif
     @State private var showModuleEditor = false
+    @State private var showModuleIO = false
+    @State private var showPadFilter = false
     @State private var showOrgan = false
     @State private var showDrummer = false
     @State private var showTracks = false
@@ -157,7 +159,11 @@ struct BronzeNativeRootView: View {
             }
         }.bronzePhoneMargins() }
         .fullScreenCover(isPresented: $showDrummer) { Group {
-            BronzeDrummerEditor(model: model, moduleIndex: model.selectedModule)
+            if BronzePlayerLayout.runsOnMac || BronzePlayerLayout.runsOnIPad {
+                BronzeDrummerEditor(model: model, moduleIndex: model.selectedModule)
+            } else {
+                BronzeDrummerPhoneFit { BronzeDrummerEditor(model: model, moduleIndex: model.selectedModule) }
+            }
         }.bronzePhoneMargins() }
         .fullScreenCover(isPresented: $showOrgan) { Group {
             BronzeNativeModal(title: "Organ · Bronze B3", scrollable: false) { BronzeFittedEditor { organEditor } }
@@ -174,10 +180,13 @@ struct BronzeNativeRootView: View {
         VStack(spacing: compact ? 4 : 10) {
             Text(model.selectedModule == 6 ? "Organ" : model.selectedModule == 7 ? BronzeSynth.displayName : model.moduleSoundFonts[model.selectedModule]?.name ?? "Módulo \(model.selectedModule + 1)")
                 .font(.bronzeUI(compact ? 12 : 17)).lineLimit(1).frame(height: compact ? 16 : 24)
-            BronzeModuleRoutingHeader(model: model, index: model.selectedModule)
             // 12 páginas não cabem lado a lado: a barra rola na horizontal e os botões só
             // esticam quando sobra largura. Ela é uma view própria: rolar não redesenha a tela toda.
             BronzeScrollingTabBar(selectedID: String(describing: modulePage)) {
+                Button("Config") { showModuleIO = true }
+                    .buttonStyle(BronzeConfigTabStyle(palette: .green, selected: false))
+                    .frame(minWidth: compact ? 74 : 96, maxWidth: .infinity, maxHeight: .infinity)
+                    .id("module-config")
                 if model.selectedModule == 7 { moduleTab("Geral", page: .general, color: .bronze, compact: compact) }
                 else { moduleTab("Envelope", page: .envelope, color: .bronze, compact: compact) }
                 moduleTab("EQ", page: .equalizer, color: .cyan, compact: compact)
@@ -247,6 +256,9 @@ struct BronzeNativeRootView: View {
         }
         .environment(\.bronzeContentSize, bounds.size)
         }.padding(10).background(BronzeScreenBackground()).preferredColorScheme(.dark)
+            .fullScreenCover(isPresented: $showModuleIO) { Group {
+                BronzeModuleConfigDialog(model: model, index: model.selectedModule) { showModuleIO = false }
+            }.bronzePhoneMargins() }
             .alert(modulePage == .synth ? "Restaurar o preset “\(model.workspace.synthPresets[synthResetIndex].displayName(at: synthResetIndex))”?" : "Restaurar os parâmetros desta página?", isPresented: $confirmModuleReset) {
                 Button("Cancelar", role: .cancel) {}
                 Button("Restaurar", role: .destructive) { resetModulePage() }
@@ -307,7 +319,9 @@ struct BronzeNativeRootView: View {
             tone.gainLimiterEnabled = initial.gainLimiterEnabled
             model.setTone(tone, moduleIndex: i)
             var performance = model.modulePerformance[i]
-            performance.velocityIgnoreAbove = (factory.performance ?? BronzeModulePerformance.initial(i)).velocityIgnoreAbove
+            let initialPerformance = factory.performance ?? BronzeModulePerformance.initial(i)
+            performance.velocityIgnoreAbove = initialPerformance.velocityIgnoreAbove
+            performance.velocityIgnoreBelow = initialPerformance.velocityIgnoreBelow
             model.setPerformance(performance, moduleIndex: i)
         case .envelope:
             var initial = factory.envelope
@@ -390,7 +404,8 @@ struct BronzeNativeRootView: View {
     private var performancePads: some View {
         GeometryReader { geometry in
             let compact = geometry.size.height < 360
-            let contentWidth: CGFloat = BronzePlayerLayout.runsOnMac ? min(geometry.size.width * 0.90, 1350) : .infinity
+            // No Mac a tela de Pads/Efeitos ocupa a janela inteira, como a dos módulos.
+            let contentWidth: CGFloat = .infinity
             VStack(spacing: 10) {
                 HStack(spacing: 10) {
                     VStack(spacing: 5) {
@@ -402,10 +417,12 @@ struct BronzeNativeRootView: View {
                                     .frame(height: compact ? 32 : 38)
                             }
                         }
-                        HStack(spacing: 4) {
-                            padFilter(low: true, compact: compact).frame(maxWidth: .infinity)
-                            padFilter(low: false, compact: compact).frame(maxWidth: .infinity)
-                        }
+                        // Low Cut e High Cut dos pads contínuos ficam no modal flutuante do Filter.
+                        Button("Filter") { showPadFilter = true }
+                            .buttonStyle(BronzeDeckButtonStyle(palette: padFilterActive ? .green : .grey, selected: padFilterActive, size: BronzePlayerLayout.performanceButtonFontSize(compact ? 8 : 10)))
+                            .frame(maxWidth: BronzePlayerLayout.runsOnMac ? 116 : .infinity)
+                            .frame(height: compact ? 32 : 38)
+                            .accessibilityIdentifier("bronze.pad.filter")
                     }.frame(width: compact ? 110 : 140)
                     VStack(spacing: 7) {
                         ForEach(0..<2, id: \.self) { row in
@@ -457,17 +474,24 @@ struct BronzeNativeRootView: View {
                     .padding(10).modifier(BronzeDeckSurface()).frame(maxHeight: .infinity)
             }
         }.onDisappear { model.endEffectTouches() }
+            .fullScreenCover(isPresented: $showPadFilter) { Group { BronzePadFilterDialog(model: model) }.bronzePhoneMargins() }
     }
+
+    private var padFilterActive: Bool { model.padFilterLow > 0.001 || model.padFilterHigh < 0.999 }
 
     private func effectPad(_ index: Int, compact: Bool) -> some View {
         let pad = model.workspace.fxBanks[model.workspace.fxBank].pads[index]
         let face = Text(pad.name).font(.bronzeUI(BronzePlayerLayout.performanceButtonFontSize(compact ? 11 : 16))).lineLimit(2)
             .multilineTextAlignment(.center).minimumScaleFactor(BronzePlayerLayout.runsOnMac ? 0.85 : 1)
             .padding(.horizontal, BronzePlayerLayout.runsOnMac ? 4 : 0)
-            .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(LinearGradient(colors: [BronzePresetPalette.colors[pad.color], BronzePresetPalette.colors[pad.color].opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .foregroundStyle(.black).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                ZStack {
+                    LinearGradient(colors: [BronzePresetPalette.colors[pad.color], BronzePresetPalette.colors[pad.color].opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    BronzeEffectLight(level: model.effectLevels[index], pressed: model.effectPressed[index], color: BronzePresetPalette.colors[pad.color])
+                }
+            }
             .clipShape(BronzeTheme.buttonShape)
-            .overlay { BronzeLiveContent(source: model.effectLevels[index]) { if $0 > 0 { BronzePresetHighlight() } } }
             .overlay(alignment: .top) { if effectEditMode { editBadge } }
         return Group {
             if effectEditMode {
@@ -501,20 +525,6 @@ struct BronzeNativeRootView: View {
         Text("EDIT").font(.bronzeUI(8)).foregroundStyle(Color(bronzeHex: 0x2a1800))
             .padding(.horizontal, 5).padding(.vertical, 1).background(Color.yellow)
             .clipShape(RoundedRectangle(cornerRadius: 3)).offset(y: -4).allowsHitTesting(false)
-    }
-
-    private func padFilter(low: Bool, compact: Bool = false) -> some View {
-        VStack(spacing: 2) {
-            Text(low ? "Low" : "High").font(.bronzeUI(compact ? 8 : 10))
-            BronzeSkiaControl(kind: .knob, value: Binding(
-                get: { low ? model.padFilterLow : model.padFilterHigh },
-                set: { model.setPadFilter(low: low, normalized: $0) }
-            ), accessibilityLabel: low ? "Filtro passa-altas dos pads" : "Filtro passa-baixas dos pads",
-                displayValue: model.padFilterText(low ? model.padFilterLow : model.padFilterHigh))
-                .frame(width: compact ? 24 : 32, height: compact ? 24 : 32)
-            Text(model.padFilterText(low ? model.padFilterLow : model.padFilterHigh))
-                .font(.bronzeUI(10))
-        }
     }
 
     private var presetGrid: some View {
@@ -669,6 +679,167 @@ struct BronzeNativeReverbEditor: View {
     private func change(_ edit: (inout BronzeReverb) -> Void) {
         var next = reverb; edit(&next)
         if let channel { channel.wrappedValue = next } else { model.setReverb(next, moduleIndex: moduleIndex) }
+    }
+}
+
+/// Filter dos pads contínuos: os dois cartões do modal de knob (Low Cut e High Cut)
+/// juntos numa tela própria, que fecha pelo Voltar.
+struct BronzePadFilterDialog: View {
+    @ObservedObject var model: BronzeNativeAppModel
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var low = BronzeKnobFocusState()
+    @StateObject private var high = BronzeKnobFocusState()
+    var body: some View {
+        // Tela própria (fundo do app) com título e Voltar, como a do Organ.
+        BronzeNativeModal(title: "Filter · Pads", scrollable: false) {
+            HStack(spacing: 18) {
+                BronzeKnobFocusCard(state: low)
+                BronzeKnobFocusCard(state: high)
+            }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.onAppear { configure(low, isLow: true); configure(high, isLow: false) }
+    }
+    private func configure(_ state: BronzeKnobFocusState, isLow: Bool) {
+        let tint = Color(bronzeHex: 0xffb02e)
+        state.label = isLow ? "Low Cut" : "High Cut"
+        state.tint = tint
+        state.step = 0.01
+        state.format = { [weak model] value in model?.padFilterText(value) ?? "" }
+        state.write = { [weak model] value in model?.setPadFilter(low: isLow, normalized: value) }
+        state.close = { dismiss() }
+        state.value = isLow ? model.padFilterLow : model.padFilterHigh
+        state.text = model.padFilterText(state.value)
+    }
+}
+
+/// Lateral de Pads + FX (segurar o Keyboard): ocupa o lugar da playlist lateral
+/// com as abas Pad 1/Pad 2, os 12 pads contínuos em 6x2, os dois knobs do
+/// filtro dos pads, a barra ◀ banco ▶ (giro infinito) e os 12 efeitos em 4x3.
+struct BronzePadsFXSidebar: View {
+    private struct EffectTarget: Identifiable { let id: Int }
+    @ObservedObject var model: BronzeNativeAppModel
+    // Canetinha: no modo de edição tocar no efeito abre o editor (nome, cor,
+    // arquivo e o mapeamento MIDI), como na página cheia de Pads/Efeitos.
+    @State private var editMode = false
+    @State private var editTarget: EffectTarget?
+    private static let names = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
+    private static let relatives = ["Am", "B♭m", "Bm", "Cm", "C♯m", "Dm", "E♭m", "Em", "Fm", "F♯m", "Gm", "A♭m"]
+
+    var body: some View {
+        GeometryReader { geometry in
+            let compact = geometry.size.height < 560
+            let spacing: CGFloat = compact ? 4 : 6
+            VStack(spacing: spacing) {
+                HStack(spacing: spacing) {
+                    ForEach(0..<2, id: \.self) { bank in
+                        Button("Pad \(bank + 1)") { model.selectPadBank(bank) }
+                            .buttonStyle(BronzeDeckButtonStyle(palette: bank == 0 ? .bronze : .purple, selected: model.selectedPadBank == bank, size: compact ? 11 : 14))
+                            .accessibilityIdentifier("bronze.sidebar.padBank.\(bank)")
+                    }
+                }.frame(height: compact ? 28 : 36)
+                VStack(spacing: spacing) {
+                    ForEach(0..<2, id: \.self) { row in
+                        HStack(spacing: spacing) {
+                            ForEach(0..<6, id: \.self) { column in pad(row * 6 + column, compact: compact) }
+                        }
+                    }
+                }.frame(height: max(compact ? 84 : 110, geometry.size.height * 0.24))
+                HStack(spacing: compact ? 10 : 18) {
+                    filterKnob(low: true, compact: compact)
+                    filterKnob(low: false, compact: compact)
+                }.frame(height: compact ? 60 : 84)
+                HStack(spacing: spacing) {
+                    Button { stepFXBank(-1) } label: { Image(systemName: "chevron.left") }
+                        .buttonStyle(BronzeDeckButtonStyle(palette: .grey, size: compact ? 13 : 16)).frame(width: compact ? 34 : 44)
+                        .accessibilityLabel("Banco de efeitos anterior")
+                    Text(model.workspace.fxBanks[model.workspace.fxBank].name)
+                        .font(.bronzeUI(compact ? 12 : 15)).lineLimit(1).minimumScaleFactor(0.6)
+                        .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(bronzeHex: 0x060d11)).clipShape(BronzeTheme.buttonShape)
+                        .accessibilityIdentifier("bronze.sidebar.fxBank")
+                    Button { stepFXBank(1) } label: { Image(systemName: "chevron.right") }
+                        .buttonStyle(BronzeDeckButtonStyle(palette: .grey, size: compact ? 13 : 16)).frame(width: compact ? 34 : 44)
+                        .accessibilityLabel("Próximo banco de efeitos")
+                    Button { model.endEffectTouches(); editMode.toggle() } label: { Image(systemName: "pencil") }
+                        .buttonStyle(BronzeDeckButtonStyle(palette: editMode ? .yellow : .grey, selected: editMode, size: compact ? 13 : 16)).frame(width: compact ? 34 : 44)
+                        .accessibilityLabel("Editar efeitos").accessibilityValue(editMode ? "Ligado" : "Desligado")
+                        .accessibilityIdentifier("bronze.sidebar.fxEdit")
+                }.frame(height: compact ? 28 : 36).disabled(model.loadingFXBank || model.importingMedia)
+                VStack(spacing: spacing) {
+                    ForEach(0..<3, id: \.self) { row in
+                        HStack(spacing: spacing) {
+                            ForEach(0..<4, id: \.self) { column in effect(row * 4 + column, compact: compact) }
+                        }
+                    }
+                }.frame(maxHeight: .infinity).disabled(model.loadingFXBank)
+            }.padding(compact ? 5 : 8)
+        }.onAppear { model.effectMetersInSidebar = true }
+            .onDisappear { model.effectMetersInSidebar = false; model.endEffectTouches() }
+            .fullScreenCover(item: $editTarget) { target in Group { BronzeNativeFXEditor(model: model, initialIndex: target.id) }.bronzePhoneMargins() }
+    }
+
+    private func stepFXBank(_ delta: Int) {
+        let count = BronzePlayerLayout.fxBankCount
+        model.selectFXBank(((model.workspace.fxBank + delta) % count + count) % count)
+    }
+
+    private func pad(_ index: Int, compact: Bool) -> some View {
+        Button { model.togglePad(index) } label: {
+            VStack(spacing: 2) {
+                Text(Self.names[index]).font(.bronzeUI(compact ? 15 : 21))
+                Text(Self.relatives[index]).font(.bronzeUI(compact ? 8 : 11))
+            }.lineLimit(1).minimumScaleFactor(0.6)
+        }.modifier(BronzeLearnOnHold(model: model, target: "note:1:\(model.selectedPadBank):\(index)", tapAction: { model.togglePad(index) }))
+            .buttonStyle(BronzeDeckButtonStyle(palette: model.isPadActive(index) ? .green : model.selectedPadBank == 0 ? .bronze : .purple, selected: model.isPadActive(index)))
+            .accessibilityIdentifier("bronze.sidebar.pad.\(index)").accessibilityValue(model.isPadActive(index) ? "Tocando" : "Parado")
+    }
+
+    private func filterKnob(low: Bool, compact: Bool) -> some View {
+        let value = low ? model.padFilterLow : model.padFilterHigh
+        let dial: CGFloat = compact ? 40 : 60
+        return HStack(spacing: 6) {
+            BronzeDial(value: Binding(get: { low ? model.padFilterLow : model.padFilterHigh }, set: { model.setPadFilter(low: low, normalized: $0) }),
+                tint: Color(bronzeHex: 0xffb02e), label: low ? "Low Cut" : "High Cut", displayValue: model.padFilterText(value))
+                .frame(width: dial, height: dial)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(low ? "Low Cut" : "High Cut").font(.bronzeUI(compact ? 10 : 14)).foregroundStyle(.white)
+                Text(model.padFilterText(value)).font(.bronzeUI(compact ? 10 : 14)).foregroundStyle(Color(bronzeHex: 0xffb02e))
+            }.lineLimit(1).minimumScaleFactor(0.7)
+        }.modifier(BronzeConfigLearn(model: model, target: low ? "padLow" : "padHigh"))
+            .accessibilityIdentifier(low ? "bronze.sidebar.lowCut" : "bronze.sidebar.highCut")
+    }
+
+    private func effect(_ index: Int, compact: Bool) -> some View {
+        let pad = model.workspace.fxBanks[model.workspace.fxBank].pads[index]
+        let face = Text(pad.name).font(.bronzeUI(compact ? 10 : 13)).lineLimit(2)
+            .multilineTextAlignment(.center).minimumScaleFactor(0.7).padding(.horizontal, 3)
+            .foregroundStyle(.black).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                ZStack {
+                    LinearGradient(colors: [BronzePresetPalette.colors[pad.color], BronzePresetPalette.colors[pad.color].opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    BronzeEffectLight(level: model.effectLevels[index], pressed: model.effectPressed[index], color: BronzePresetPalette.colors[pad.color])
+                }
+            }
+            .clipShape(BronzeTheme.buttonShape)
+            .overlay(alignment: .top) {
+                if editMode {
+                    Text("EDIT").font(.bronzeUI(8)).foregroundStyle(Color(bronzeHex: 0x2a1800))
+                        .padding(.horizontal, 5).padding(.vertical, 1).background(Color.yellow)
+                        .clipShape(RoundedRectangle(cornerRadius: 3)).offset(y: 2).allowsHitTesting(false)
+                }
+            }
+            .contentShape(Rectangle())
+        return Group {
+            if editMode {
+                face.bronzeTapHold(tap: { editTarget = EffectTarget(id: index) }, hold: { editTarget = EffectTarget(id: index) })
+            } else {
+                face.gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { _ in model.triggerEffect(index, pressed: true) }
+                    .onEnded { _ in model.triggerEffect(index, pressed: false) })
+                    .accessibilityAction { model.triggerEffect(index, pressed: true); model.triggerEffect(index, pressed: false) }
+            }
+        }.accessibilityAddTraits(.isButton).accessibilityLabel(pad.name)
+            .accessibilityIdentifier("bronze.sidebar.fx.\(index)")
+            .disabled(!editMode && !model.isFXReady(index))
     }
 }
 
@@ -1665,10 +1836,30 @@ struct BronzeRepeatButton: View {
 }
 
 enum BronzePresetPalette {
-    static let colors: [Color] = [0xff453a, 0xff850a, 0xffd60a, 0xb9ed21,
+    static let hex: [UInt32] = [0xff453a, 0xff850a, 0xffd60a, 0xb9ed21,
         0x30e66b, 0x18e0c1, 0x24d4ff, 0x4b8dff, 0x7478ff, 0xa866ff,
-        0xd14dff, 0xff45ce, 0xff4f8f, 0xff6347, 0xffb51b, 0x55e268].map(Color.init(bronzeHex:))
+        0xd14dff, 0xff45ce, 0xff4f8f, 0xff6347, 0xffb51b, 0x55e268]
+    static let colors: [Color] = hex.map(Color.init(bronzeHex:))
     static let order = [2, 7, 4, 12, 0, 9, 5, 14, 3, 11, 6, 15, 1, 10, 8, 13]
+}
+
+/// Botão de efeito aceso: fica com a própria cor cheia e mais forte (em vez do
+/// degradê que apaga) e ganha o contorno animado, enquanto está pressionado e
+/// enquanto o som do efeito toca. Fica atrás do nome do efeito.
+struct BronzeEffectLight: View {
+    @ObservedObject var level: BronzeLiveValue<Double>
+    @ObservedObject var pressed: BronzeLiveValue<Bool>
+    let color: Color
+    var body: some View {
+        ZStack {
+            if pressed.value || level.value > 0 {
+                LinearGradient(colors: [color, color.opacity(0.85)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .saturation(1.3).brightness(0.06)
+                    .shadow(color: color.opacity(0.8), radius: 10)
+                BronzePresetHighlight()
+            }
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
 }
 
 struct BronzePresetHighlight: View {
@@ -1726,13 +1917,13 @@ struct BronzeNativePresetEditor: View {
                 HStack(spacing: 8) {
                     Button { showLearn = true } label: {
                         VStack(spacing: 3) {
-                            Text("Learn CC")
+                            Text(model.midiSettings.mode == .mx61 ? "Learn PC" : model.midiSettings.mode == .note ? "Learn Note" : "Learn CC")
                             Text(model.controlMapping(target).map { $0.label } ?? "Ainda não mapeado").font(.bronzeUI(10))
                         }
                     }.buttonStyle(BronzeDeckButtonStyle(palette: .bronze))
                     Button("Clean") { clearMapping = true }.buttonStyle(BronzeDeckButtonStyle(palette: .red)).frame(width: 90)
-                }.frame(height: 48).disabled(model.midiSettings.compatibility)
-                if model.midiSettings.compatibility { Text("Desative o modo compatibilidade para mapear presets.").font(.bronzeUI(11)).foregroundStyle(.orange) }
+                }.frame(height: 48).disabled(model.midiSettings.mode == .cc91)
+                if model.midiSettings.mode == .cc91 { Text("Desative o modo compatibilidade para mapear presets.").font(.bronzeUI(11)).foregroundStyle(.orange) }
                 BronzePresetTransferControls(model: model, target: .preset(index), height: 44)
             }
         } actions: {
@@ -1829,6 +2020,14 @@ struct BronzeNativeSoundFontLibrary: View {
     @State private var askingDrummerPack = false
     @State private var showingDrummerDownload = false
     @State private var removeFavorite: BronzeModuleFavorite?
+    @State private var removePresetFavorite: BronzePresetFavorite?
+    /// Categoria escolhida na segunda coluna (dentro da pasta); nil = a primeira.
+    @State private var section: String?
+    /// Favorites: "Timbres" ou "Presets".
+    @State private var favoritesKind = "Timbres"
+    /// Botão View: verde = coluna de categorias + 3 por linha; amarelo = o jeito antigo (faixas e 4 por linha).
+    @AppStorage(BronzeLibraryLayout.defaultsKey) private var libraryLayout = BronzeLibraryLayout.split
+    private var splitLayout: Bool { libraryLayout != BronzeLibraryLayout.bands }
     @State private var selecting = false
     private var folders: [BronzeLibraryFolder] {
         BronzeLibraryFolder.folders(account.categories.filter { $0.visibleModule == nil || $0.visibleModule == moduleIndex + 1 })
@@ -1876,6 +2075,10 @@ struct BronzeNativeSoundFontLibrary: View {
                             .accessibilityLabel("Restaurar compras da App Store")
                             .disabled(account.storeOperationInProgress)
                     }
+                    Button("View") { libraryLayout = splitLayout ? BronzeLibraryLayout.bands : BronzeLibraryLayout.split }
+                        .buttonStyle(BronzeDeckButtonStyle(palette: splitLayout ? .green : .yellow)).frame(width: compact ? 60 : 84)
+                        .accessibilityLabel(splitLayout ? "View: categorias em coluna" : "View: faixas")
+                        .accessibilityIdentifier("bronze.library.view")
                     Button(model.catalogDownloadName != nil ? "Baixado \(model.catalogDownloadCompleted)/\(model.catalogDownloadTotal)" : finishedDownloads ? "Apagar biblioteca" : "Baixar tudo") {
                         if finishedDownloads { libraryAlert = .delete }
                         else if usesTabletDownloadAlert { libraryAlert = .download }
@@ -1908,7 +2111,8 @@ struct BronzeNativeSoundFontLibrary: View {
                     Text(error).font(.bronzeUI(11)).foregroundStyle(.orange).lineLimit(3)
                         .accessibilityIdentifier("bronze.library.downloadError")
                 }
-                HStack(alignment: .top, spacing: compact ? 6 : 12) {
+                // Sem espaço entre as pastas e a coluna de categorias.
+                HStack(alignment: .top, spacing: 5) {
                     VStack(spacing: 5) {
                         ScrollView {
                             VStack(spacing: 5) {
@@ -1935,7 +2139,8 @@ struct BronzeNativeSoundFontLibrary: View {
                             Text(category == "User" || category == "Favorites" ? category : chosenFolder?.name ?? "Biblioteca").font(.bronzeUI(compact ? 16 : 22))
                             Spacer()
                             Text(category == "User" ? "Total - " + gigabytes(userBytes)
-                                 : category == "Favorites" ? "\(model.moduleFavorites.count) favoritos" : "\(soundCount) timbres").font(.bronzeUI(11)).foregroundStyle(.secondary)
+                                 : category == "Favorites" ? (favoritesKind == "Presets" ? "\(model.presetFavorites.count) presets" : "\(model.moduleFavorites.count) timbres")
+                                 : "\(soundCount) timbres").font(.bronzeUI(11)).foregroundStyle(.secondary)
                             Button("Clean") { model.clearSoundFont(moduleIndex); dismiss() }.buttonStyle(BronzeDeckButtonStyle(palette: .red)).frame(width: 70, height: 30)
                         }
                         if category != "User", category != "Favorites", let notice = chosenFolder?.notice {
@@ -1946,24 +2151,15 @@ struct BronzeNativeSoundFontLibrary: View {
                                 .background(RoundedRectangle(cornerRadius: 6).fill(Color(red: 0.32, green: 0.24, blue: 0.05)))
                                 .accessibilityIdentifier("bronze.category.notice")
                         }
-                        if category == "Favorites" {
-                            if model.moduleFavorites.isEmpty {
-                                Text("Nenhum favorito salvo. Segure o Settings de um módulo (clique direito no Mac) para salvar o timbre com toda a configuração.")
-                                    .font(.bronzeUI(12)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(20)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                            } else {
-                                BronzeTileGrid(
-                                    sections: model.favoriteSections.map { section in
-                                        BronzeTileSection(id: section.id, name: section.name, tiles: section.items.map { favorite in
-                                            var tile = BronzeTile(id: favorite.id.uuidString, title: model.favoriteLabel(favorite), color: section.color ?? Self.userColor)
-                                            tile.identifier = "bronze.favorite.\(tile.title)"
-                                            tile.status = model.favoriteOrigin(favorite)
-                                            tile.statusBadge = true
-                                            return tile
-                                        })
-                                    },
-                                    tap: { id in if let favorite = model.moduleFavorites.first(where: { $0.id.uuidString == id }) { applyFavorite(favorite) } },
-                                    hold: { id in removeFavorite = model.moduleFavorites.first { $0.id.uuidString == id } })
+                        if category == "Favorites" && !splitLayout {
+                            bandedFavoritesGrid()
+                        } else if category == "Favorites" {
+                            // Segunda coluna: Timbres e Presets; a grade fica com 3 por linha.
+                            BronzeLibrarySplit(compact: compact) {
+                                BronzeLibrarySectionList(items: [("Timbres", "Timbres", Self.favoritesColor), ("Presets", "Presets", Self.favoritesColor)],
+                                                         selected: favoritesKind, compact: compact) { favoritesKind = $0 }
+                            } content: {
+                                favoritesGrid(compact: compact).id(favoritesKind)
                             }
                         } else if category == "User" {
                             GeometryReader { grid in
@@ -1982,14 +2178,42 @@ struct BronzeNativeSoundFontLibrary: View {
                                     if model.userOnlySoundFonts.isEmpty { Text("Nenhum SF2 adicionado.").foregroundStyle(.secondary).padding(20) }
                                 }
                             }
-                            Button { showingImporter = true } label: { HStack { Text("Add SF2"); Spacer(); Text("+").font(.bronzeUI(24)) } }
+                            Button {
+                                if model.userSoundFontLimitReached(libraryUnlocked: account.libraryUnlocked) {
+                                    model.controlError = BronzeNativeAppModel.lockedUserSoundFontMessage
+                                } else { showingImporter = true }
+                            } label: {
+                                HStack {
+                                    Text("Add SF2"); Spacer()
+                                    if !account.libraryUnlocked {
+                                        Text("\(model.userOnlySoundFonts.count)/\(BronzeNativeAppModel.lockedUserSoundFontLimit)").font(.bronzeUI(compact ? 11 : 13))
+                                    }
+                                    Text("+").font(.bronzeUI(24))
+                                }
+                            }
                                 .buttonStyle(BronzeDeckButtonStyle(palette: .green)).frame(height: compact ? 34 : 46)
-                        } else {
+                        } else if !splitLayout {
+                            // Jeito antigo: todas as categorias da pasta em faixas, 4 por linha.
                             BronzeNativeCatalogList(model: model, account: account, moduleIndex: moduleIndex, sections: sections,
                                 preview: { selectedSound = $0 }, purchase: buyLibrary, selected: { selecting = true })
                                 .id(category)
+                        } else {
+                            // Segunda coluna com as categorias da pasta; os timbres da escolhida em 3 por linha.
+                            let chosen = sections.first { $0.id == section } ?? sections.first
+                            BronzeLibrarySplit(compact: compact) {
+                                BronzeLibrarySectionList(items: sections.map { ($0.id, $0.name ?? chosenFolder?.name ?? "", $0.color) },
+                                                         selected: chosen?.id ?? "", compact: compact) { section = $0 }
+                            } content: {
+                                BronzeNativeCatalogList(model: model, account: account, moduleIndex: moduleIndex,
+                                    sections: chosen.map { [BronzeLibraryFolder.Section(id: $0.id, name: nil, color: $0.color, sounds: $0.sounds)] } ?? [],
+                                    columns: 3, preview: { selectedSound = $0 }, purchase: buyLibrary, selected: { selecting = true })
+                                    .id(category + "|" + (chosen?.id ?? ""))
+                            }
                         }
-                    }.padding(8).frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.22)).cornerRadius(6)
+                    }
+                    // Na coluna de categorias, ela encosta nas pastas (sem margem à esquerda).
+                    .padding(.vertical, 8).padding(.trailing, 8).padding(.leading, splitLayout && category != "User" ? 0 : 8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.22)).cornerRadius(6)
                 }.disabled(busy)
                 Button("Voltar") { dismiss() }.buttonStyle(BronzeConfigActionStyle(kind: .back)).frame(height: compact ? 36 : 50)
             }.padding(12)
@@ -2015,6 +2239,7 @@ struct BronzeNativeSoundFontLibrary: View {
                 // Abre na pasta que mostra o timbre (o Especiales divide a categoria com o Premium).
                 category = folders.first { $0.sections.contains { $0.sounds.contains { $0.id == sound.id } } }?.id
                     ?? folders.first { $0.categoryIDs.contains(sound.categoryID) }?.id ?? sound.categoryID
+                section = folders.lazy.flatMap(\.sections).first { $0.sounds.contains { $0.id == sound.id } }?.id
             } else {
                 category = model.soundFont(forModule: moduleIndex) == nil ? folders.first?.id ?? "User" : "User"
             }
@@ -2026,6 +2251,10 @@ struct BronzeNativeSoundFontLibrary: View {
             Button("Apagar", role: .destructive) { model.removeModuleFavorite(favorite.id); removeFavorite = nil }
             Button("Cancelar", role: .cancel) { removeFavorite = nil }
         } message: { favorite in Text("O favorito \(model.favoriteLabel(favorite)) sai de Favorites. Os presets e o SF2 continuam como estão.") }
+        .confirmationDialog("Apagar preset favorito?", isPresented: Binding(get: { removePresetFavorite != nil }, set: { if !$0 { removePresetFavorite = nil } }), titleVisibility: .visible, presenting: removePresetFavorite) { favorite in
+            Button("Apagar", role: .destructive) { model.removePresetFavorite(favorite.id); removePresetFavorite = nil }
+            Button("Cancelar", role: .cancel) { removePresetFavorite = nil }
+        } message: { favorite in Text("O preset \(model.presetFavoriteLabel(favorite)) sai de Favorites. Os presets dos bancos continuam como estão.") }
         .confirmationDialog("Apagar SF2?", isPresented: Binding(get: { removeUserFont != nil }, set: { if !$0 { removeUserFont = nil } }), titleVisibility: .visible, presenting: removeUserFont) { font in
             // O sistema fecha o diálogo (e limpa removeUserFont) antes desta ação:
             // o SF2 vem do próprio diálogo, senão nada era apagado.
@@ -2038,7 +2267,7 @@ struct BronzeNativeSoundFontLibrary: View {
         } message: { Text(downloadAllMessage) }
         .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
             switch result {
-            case .success(let urls): if let url = urls.first { selecting = true; model.importSoundFont(url, moduleIndex: moduleIndex) }
+            case .success(let urls): if let url = urls.first { selecting = true; model.importSoundFont(url, moduleIndex: moduleIndex, libraryUnlocked: account.libraryUnlocked) }
             case .failure(let error): model.controlError = "Não foi possível abrir o arquivo: \(error.localizedDescription)"
             }
         }
@@ -2047,6 +2276,79 @@ struct BronzeNativeSoundFontLibrary: View {
         } message: { Text(model.controlError ?? "") }
     }
     private func gigabytes(_ bytes: Double) -> String { String(format: "%.2f GB", bytes / 1_073_741_824) }
+
+    /// Favorites › Timbres (módulos salvos) ou Favorites › Presets (presets inteiros, com o selo Preset).
+    private func presetFavoriteTile(_ favorite: BronzePresetFavorite) -> BronzeTile {
+        let color = BronzePresetPalette.hex[min(BronzePresetPalette.hex.count - 1, max(0, favorite.preset.color))]
+        var tile = BronzeTile(id: favorite.id.uuidString, title: model.presetFavoriteLabel(favorite), color: color)
+        tile.identifier = "bronze.presetFavorite.\(tile.title)"
+        tile.status = "Preset"
+        tile.statusBadge = true
+        return tile
+    }
+
+    private func moduleFavoriteTile(_ favorite: BronzeModuleFavorite, color: UInt32?) -> BronzeTile {
+        var tile = BronzeTile(id: favorite.id.uuidString, title: model.favoriteLabel(favorite), color: color ?? Self.userColor)
+        tile.identifier = "bronze.favorite.\(tile.title)"
+        tile.status = model.favoriteOrigin(favorite)
+        tile.statusBadge = true
+        return tile
+    }
+
+    /// View amarelo: favoritos em faixas por categoria (como antes) e os presets numa faixa Presets no fim.
+    @ViewBuilder private func bandedFavoritesGrid() -> some View {
+        if model.moduleFavorites.isEmpty && model.presetFavorites.isEmpty {
+            emptyFavorites("Nenhum favorito salvo. Segure o Settings de um módulo (clique direito no Mac) para salvar o timbre com toda a configuração.")
+        } else {
+            BronzeTileGrid(
+                sections: model.favoriteSections.map { section in
+                    BronzeTileSection(id: section.id, name: section.name, tiles: section.items.map { moduleFavoriteTile($0, color: section.color) })
+                } + (model.presetFavorites.isEmpty ? [] : [BronzeTileSection(id: "presets", name: "Presets", tiles: model.presetFavorites.map(presetFavoriteTile))]),
+                tap: { id in
+                    if let favorite = model.moduleFavorites.first(where: { $0.id.uuidString == id }) { applyFavorite(favorite) }
+                    else if let favorite = model.presetFavorites.first(where: { $0.id.uuidString == id }) { applyPresetFavorite(favorite) }
+                },
+                hold: { id in
+                    if let favorite = model.moduleFavorites.first(where: { $0.id.uuidString == id }) { removeFavorite = favorite }
+                    else { removePresetFavorite = model.presetFavorites.first { $0.id.uuidString == id } }
+                })
+        }
+    }
+
+    @ViewBuilder private func favoritesGrid(compact: Bool) -> some View {
+        if favoritesKind == "Presets" {
+            if model.presetFavorites.isEmpty {
+                emptyFavorites("Nenhum preset favorito. Abra o menu de um preset (segure o preset, ou clique direito no Mac) e toque em Salvar nos Favoritos.")
+            } else {
+                BronzeTileGrid(
+                    sections: [BronzeTileSection(id: "presets", name: nil, tiles: model.presetFavorites.map(presetFavoriteTile))],
+                    columns: 3,
+                    tap: { id in if let favorite = model.presetFavorites.first(where: { $0.id.uuidString == id }) { applyPresetFavorite(favorite) } },
+                    hold: { id in removePresetFavorite = model.presetFavorites.first { $0.id.uuidString == id } })
+            }
+        } else if model.moduleFavorites.isEmpty {
+            emptyFavorites("Nenhum favorito salvo. Segure o Settings de um módulo (clique direito no Mac) para salvar o timbre com toda a configuração.")
+        } else {
+            BronzeTileGrid(
+                sections: [BronzeTileSection(id: "timbres", name: nil, tiles: model.favoriteSections.flatMap { section in
+                    section.items.map { moduleFavoriteTile($0, color: section.color) }
+                })],
+                columns: 3,
+                tap: { id in if let favorite = model.moduleFavorites.first(where: { $0.id.uuidString == id }) { applyFavorite(favorite) } },
+                hold: { id in removeFavorite = model.moduleFavorites.first { $0.id.uuidString == id } })
+        }
+    }
+
+    private func emptyFavorites(_ text: String) -> some View {
+        Text(text).font(.bronzeUI(12)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private func applyPresetFavorite(_ favorite: BronzePresetFavorite) {
+        model.applyPresetFavorite(favorite)
+        if model.controlError == nil { dismiss() }
+    }
+
     private func applyFavorite(_ favorite: BronzeModuleFavorite) {
         model.applyModuleFavorite(favorite, moduleIndex: moduleIndex)
         if model.controlError == nil { dismiss() }
@@ -2086,7 +2388,7 @@ struct BronzeNativeSoundFontLibrary: View {
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier("bronze.library.drummer")
             .accessibilityHint(locked ? "Desbloqueie a biblioteca para usar o Bronze Drummer" : "")
-            .sheet(isPresented: $showingDrummerUnlock) { BronzeLibraryUnlockView(account: account) }
+            .fullScreenCover(isPresented: $showingDrummerUnlock) { BronzeLibraryUnlockView(account: account) }
             .alert("Pacote adicional", isPresented: $askingDrummerPack) {
                 Button("Cancelar", role: .cancel) {}
                 Button("Confirmar") {
@@ -2113,13 +2415,87 @@ struct BronzeNativeSoundFontLibrary: View {
     }
 
     private func categoryButton(_ title: String, id: String, color: UInt32, height: CGFloat) -> some View {
-        Button { category = id } label: {
-            Text(title).font(.bronzeUI(12)).lineLimit(2)
-            .frame(maxWidth: .infinity).frame(height: height).foregroundStyle(category == id ? .black : .white)
-            .modifier(BronzeCatalogSurface(color: Color(bronzeHex: category == id ? 0x2cf604 : color)))
-            .overlay(BronzeTheme.buttonShape.strokeBorder(category == id ? .white : .clear, lineWidth: 2).allowsHitTesting(false))
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        // Mesmo estilo da lista de categorias: escura com a faixa da cor, e a escolhida em verde.
+        Button { if category != id { section = nil }; category = id } label: {
+            BronzeLibraryListRow(name: title, color: color, on: category == id, fontSize: 12, minHeight: height)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(category == id ? .isSelected : [])
+    }
+}
+
+/// Biblioteca: a coluna de categorias tem a largura de um timbre (1/4) e a grade fica com os outros 3/4.
+private struct BronzeLibrarySplit<List: View, Content: View>: View {
+    let compact: Bool
+    @ViewBuilder let list: () -> List
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        GeometryReader { area in
+            let spacing: CGFloat = 6
+            HStack(alignment: .top, spacing: spacing) {
+                list().frame(width: max(80, (area.size.width - spacing * 3) / 4))
+                content().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+}
+
+/// Jeito de mostrar a biblioteca (botão View), guardado no aparelho e no backup.
+enum BronzeLibraryLayout {
+    static let defaultsKey = "bronze.libraryLayout"
+    static let split = "split"
+    static let bands = "bands"
+}
+
+/// Linha das colunas da biblioteca (pastas e categorias): escura com a faixa da cor; a escolhida fica verde com borda branca.
+private struct BronzeLibraryListRow: View {
+    let name: String
+    let color: UInt32
+    let on: Bool
+    let fontSize: CGFloat
+    let minHeight: CGFloat
+    var body: some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 2).fill(Color(bronzeHex: color)).frame(width: 5)
+                .opacity(on ? 0 : 1)
+            Text(name).font(.bronzeUI(fontSize)).lineLimit(2).minimumScaleFactor(0.7)
+                .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
+        .foregroundStyle(on ? .black : .white)
+        .background(on ? AnyView(Color.clear.modifier(BronzeCatalogSurface(color: Color(bronzeHex: 0x2cf604))))
+                       : AnyView(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06))))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? Color.white : Color.white.opacity(0.08), lineWidth: on ? 2 : 1))
+        .contentShape(Rectangle())
+    }
+}
+
+/// Lista das categorias da pasta (ou Timbres/Presets em Favorites). A escolhida fica verde.
+private struct BronzeLibrarySectionList: View {
+    let items: [(id: String, name: String, color: UInt32)]
+    let selected: String
+    let compact: Bool
+    let choose: (String) -> Void
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(items, id: \.id) { item in
+                        let on = item.id == selected
+                        Button { choose(item.id) } label: {
+                            BronzeLibraryListRow(name: item.name, color: item.color, on: on,
+                                                 fontSize: compact ? 11 : 13, minHeight: compact ? 34 : 40)
+                        }
+                        .buttonStyle(.plain).id(item.id)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityIdentifier("bronze.library.section.\(item.name)")
+                    }
+                }
+            }
+            .onAppear { proxy.scrollTo(selected, anchor: .center) }
+        }
     }
 }
 

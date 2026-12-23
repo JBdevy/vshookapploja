@@ -327,7 +327,8 @@ extension BronzeModuleSettings {
         settings.envelope.sustainDb = number(values, "sustainDb", settings.envelope.sustainDb, -60...0)
         settings.equalizer.enabled = values["eqEnabled"] as? Bool ?? settings.equalizer.enabled
         var performance = settings.performance ?? BronzeModulePerformance.initial(moduleIndex)
-        performance.polyphony = Int(number(values, "polyphony", Double(performance.polyphony), 1...128))
+        // A polifonia padrão é a mesma em todos os timbres (70, Synth 128, Organ 256): o catálogo não a muda.
+        performance.polyphony = BronzeModulePerformance.defaultPolyphony(moduleIndex)
         performance.mode = values["voiceMode"] as? String == "mono" ? 1 : 0
         performance.glideMs = number(values, "glideMs", performance.glideMs, 0...5000)
         performance.glideSync = values["glideSync"] as? Bool ?? performance.glideSync
@@ -343,6 +344,7 @@ extension BronzeModuleSettings {
         performance.modulationIntensity = number(values, values["modulationMode"] as? String == "pan" ? "panIntensity" : "tremoloIntensity", 100, 0...100) / 100
         performance.velocityCeiling = Int(number(values, "velocityCeiling", 127, 1...127))
         performance.velocityIgnoreAbove = Int(number(values, "velocityLimit", 127, 0...127))
+        performance.setVelocityRange(low: Int(number(values, "velocityFloor", 0, 0...127)), high: performance.velocityIgnoreAbove)
         performance.modulationMode = ["user", "lfo", "tremolo", "pan", "rotary"].firstIndex(of: values["modulationMode"] as? String ?? "user") ?? 0
         performance.modulationRate = number(values, "modulationRateHz", performance.modulationRate, 0.1...20)
         if let curve = values["ampVelocityCurve"] as? [String: Any] {

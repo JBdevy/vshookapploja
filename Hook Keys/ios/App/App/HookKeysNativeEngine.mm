@@ -393,6 +393,9 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
   std::array<MidiParser, kMidiSlotCount> _parsers;
   NSArray *_selectedDeviceIds;
   std::atomic<bool> _compatibilityMode;
+  std::mutex _blockedNotesMutex;
+  NSSet<NSString *> *_blockedNotes;
+  std::atomic<bool> _noteLearnBlocking;
   BOOL _liteMode;
   NSInteger _requestedOutputChannels;
 #if !TARGET_OS_MACCATALYST
@@ -480,6 +483,7 @@ void allNotesOff(void *context) noexcept {
     _midiInputPort = 0;
     _selectedDeviceIds = @[[NSNull null], [NSNull null], [NSNull null]];
     _compatibilityMode.store(false, std::memory_order_relaxed);
+    _noteLearnBlocking.store(false, std::memory_order_relaxed);
     _liteMode = NO;
     _requestedOutputChannels = 2;
 #if !TARGET_OS_MACCATALYST
@@ -499,6 +503,7 @@ void allNotesOff(void *context) noexcept {
     _midiInputPort = 0;
     _selectedDeviceIds = @[[NSNull null], [NSNull null], [NSNull null]];
     _compatibilityMode.store(false, std::memory_order_relaxed);
+    _noteLearnBlocking.store(false, std::memory_order_relaxed);
     _liteMode = NO;
     _requestedOutputChannels = 2;
     _speakerOutput = NO;
@@ -554,6 +559,11 @@ void allNotesOff(void *context) noexcept {
           @"banco SF2 do drawbar %ld do Organ ausente ou inválido", static_cast<long>(index + 1)];
       return NO;
     }
+  }
+  // Felt: o SF2 fixo do feltro. Sem ele (ex.: extensão sem o arquivo) só o botão Felt fica mudo.
+  NSString *feltPath = [resources pathForResource:@"Felt" ofType:@"sf2" inDirectory:@"felt"];
+  if (feltPath.length == 0 || !runtime.loadFeltSoundFont(feltPath.UTF8String)) {
+    NSLog(@"[Bronze] SF2 do Felt ausente ou inválido; o Felt não vai tocar.");
   }
   for (NSInteger index = 0; index < 2; ++index) {
     [self recordStartupStage:[NSString stringWithFormat:@"carregar Pad %ld/2", static_cast<long>(index + 1)]];
@@ -1314,7 +1324,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
       static_cast<std::uint32_t>(drumZeroReleaseMask2),
       static_cast<std::uint32_t>(drumZeroReleaseMask3)};
   config.gainLinear = volumeDb <= -90.0f ? 0.0f : std::pow(10.0f, std::min(0.0f, volumeDb) / 20.0f);
-  config.polyphony = static_cast<std::uint16_t>(std::clamp<NSInteger>(polyphony, 1, 128));
+  config.polyphony = static_cast<std::uint16_t>(std::clamp<NSInteger>(polyphony, 1, 256));
   config.velocityCurve = {
       static_cast<std::uint8_t>(std::clamp<NSInteger>(velocityCurve0, 0, 127)),
       static_cast<std::uint8_t>(std::clamp<NSInteger>(velocityCurve1, 0, 127)),
@@ -1509,8 +1519,8 @@ static NSString *describeFormat(AVAudioFormat *format) {
   // volume dele (dB + 60).
   if (!runtime || moduleIndex < 0 || moduleIndex >= static_cast<NSInteger>(hook_keys::kModuleCount) || routing.count != 8 ||
       (velocity.count != 7 && velocity.count != 12 && velocity.count != 13 && velocity.count != 14 &&
-       velocity.count != 15 && velocity.count != 25 && velocity.count != 27)) return NO;
-  const std::array<int, 8> lower{-1, 0, 0, -3, 1, 0, 1, 0}, upper{2, 127, 127, 3, 128, 31, 2, 2};
+       velocity.count != 15 && velocity.count != 25 && velocity.count != 27 && velocity.count != 29 && velocity.count != 30 && velocity.count != 31 && velocity.count != 32)) return NO;
+  const std::array<int, 8> lower{-1, 0, 0, -3, 1, 0, 1, 0}, upper{2, 127, 127, 3, 256, 31, 2, 2};
   for (std::size_t index = 0; index < lower.size(); ++index) {
     const auto value = routing[index].doubleValue;
     if (!std::isfinite(value) || value < lower[index] || value > upper[index] || std::floor(value) != value) return NO;
@@ -1544,8 +1554,13 @@ static NSString *describeFormat(AVAudioFormat *format) {
     config.ampVelocityCurve[index] = velocity[15 + index].unsignedCharValue;
     config.ampVelocityInputs[index] = velocity[20 + index].unsignedCharValue;
   }
-  config.releaseNoise = velocity.count == 27 && velocity[25].intValue > 0;
-  if (velocity.count == 27) config.releaseNoiseDb = static_cast<float>(std::min(72, velocity[26].intValue) - 60);
+  config.releaseNoise = velocity.count >= 27 && velocity[25].intValue > 0;
+  if (velocity.count >= 27) config.releaseNoiseDb = static_cast<float>(std::min(72, velocity[26].intValue) - 60);
+  config.felt = velocity.count >= 29 && velocity[27].intValue > 0;
+  config.sameKeyMode = velocity.count >= 30 ? static_cast<std::uint8_t>(std::clamp<NSInteger>(velocity[29].intValue, 0, 2)) : 0;
+  config.rePedaling = velocity.count >= 31 ? velocity[30].intValue > 0 : true;
+  config.velocityIgnoreBelow = velocity.count >= 32 ? static_cast<std::uint8_t>(std::clamp<NSInteger>(velocity[31].intValue, 0, 127)) : 0;
+  if (velocity.count >= 29) config.feltDb = static_cast<float>(std::min(72, velocity[28].intValue) - 60);
   return runtime->setModulePerformance(static_cast<std::size_t>(moduleIndex), config);
 }
 
@@ -1922,6 +1937,31 @@ static NSString *describeFormat(AVAudioFormat *format) {
   return YES;
 }
 
+- (void)setBlockedNotes:(NSArray<NSString *> *)keys learning:(BOOL)learning {
+  NSSet<NSString *> *next = [NSSet setWithArray:keys ?: @[]];
+  {
+    std::lock_guard<std::mutex> lock(_blockedNotesMutex);
+    _blockedNotes = next;
+  }
+  _noteLearnBlocking.store(learning, std::memory_order_release);
+}
+
+- (BOOL)isNoteOnBlockedFromDevice:(NSString *)device channel:(NSInteger)channel note:(NSInteger)note velocity:(NSInteger)velocity {
+  if (velocity <= 0 || channel == 10) return NO;
+  if (_noteLearnBlocking.load(std::memory_order_acquire)) return YES;
+  NSSet<NSString *> *blocked;
+  {
+    std::lock_guard<std::mutex> lock(_blockedNotesMutex);
+    blocked = _blockedNotes;
+  }
+  if (blocked.count == 0) return NO;
+  NSString *name = device ?: @"";
+  return [blocked containsObject:[NSString stringWithFormat:@"%@|%ld|%ld", name, (long)channel, (long)note]]
+      || [blocked containsObject:[NSString stringWithFormat:@"|%ld|%ld", (long)channel, (long)note]]
+      || [blocked containsObject:[NSString stringWithFormat:@"%@|0|%ld", name, (long)note]]
+      || [blocked containsObject:[NSString stringWithFormat:@"|0|%ld", (long)note]];
+}
+
 - (void)setCompatibilityMode:(BOOL)enabled {
   _compatibilityMode.store(enabled, std::memory_order_release);
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
@@ -2095,7 +2135,15 @@ static NSString *describeFormat(AVAudioFormat *format) {
                       slot:(NSInteger)slot timestamp:(uint64_t)timestamp {
   const NSInteger type = status & 0xf0;
   const bool blockedProgramChange = type == 0xc0 && _compatibilityMode.load(std::memory_order_acquire);
-  if (!blockedProgramChange) {
+  // Modo Learn Note: a nota do preset só troca o preset; o Swift recebe a cópia em notifyMidiStatus.
+  bool blockedNote = false;
+  if (type == 0x90 && data2 > 0) {
+    NSString *deviceId = _hostedBridge ? @"daw" :
+        (slot < _selectedDeviceIds.count && [_selectedDeviceIds[slot] isKindOfClass:NSString.class]
+             ? _selectedDeviceIds[slot] : @"");
+    blockedNote = [self isNoteOnBlockedFromDevice:deviceId channel:(status & 0x0f) + 1 note:data1 velocity:data2];
+  }
+  if (!blockedProgramChange && !blockedNote) {
     [self sendMidiFromSlot:slot status:status data1:data1 data2:data2 timestamp:timestamp];
   }
   [self notifyMidiStatus:status data1:data1 data2:data2 slot:slot];
@@ -2171,10 +2219,10 @@ static NSString *describeFormat(AVAudioFormat *format) {
   return YES;
 }
 
-- (BOOL)configureDrummerMono:(NSInteger)moduleIndex channel:(NSInteger)channel mono:(BOOL)mono {
+- (BOOL)configureDrummerStrikeMode:(NSInteger)moduleIndex channel:(NSInteger)channel mode:(NSInteger)mode {
   auto *bus = [self drummerBus:moduleIndex];
   if (!bus || channel < 0 || channel >= static_cast<NSInteger>(hook_keys::DrummerBus::kChannels)) return NO;
-  bus->setChannelMono(static_cast<std::size_t>(channel), mono != NO);
+  bus->setChannelStrikeMode(static_cast<std::size_t>(channel), static_cast<int>(mode));
   return YES;
 }
 

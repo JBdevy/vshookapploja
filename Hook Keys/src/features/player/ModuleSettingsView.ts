@@ -1,4 +1,5 @@
 import { createModuleNoiseButtonsMarkup } from './ModuleNoiseAmp';
+import { isDesktopRuntime } from '../../platform/runtime';
 import type { MidiInputDevice } from '../midi/MidiInputService';
 import {
   createModuleChorusMarkup,
@@ -26,7 +27,7 @@ import {
 import { createArpeggiatorMarkup, readArpeggiatorSettings } from './PatternModulesView';
 import { createTranceGateMarkup, readTranceGateSettings } from './TranceGateView';
 import { createAudioRouteOptions, type ModuleOutputRoute } from '../audio/AudioOutputService';
-import { createVelocityCardMarkup, readVelocityLimit } from './VelocityCurveView';
+import { createVelocityCardMarkup, readVelocityFloor, readVelocityLimit } from './VelocityCurveView';
 import { createParameterKnobMarkup } from './ParameterKnobView';
 import { createGlideCardMarkup } from './GlideView';
 
@@ -289,19 +290,44 @@ export function createModuleLowCutCardMarkup(settings: Readonly<Record<string, u
   `;
 }
 
-// Limite Velocity: a tecla tocada acima do limite não toca nota nenhuma.
+// Limite Velocity: slider vertical com duas alças. Acima do topo ou abaixo do piso a tecla não toca nota nenhuma.
 export function createVelocityLimitCardMarkup(settings: Readonly<Record<string, unknown>>): string {
   const limit = readVelocityLimit(settings.velocityLimit);
+  const floor = readVelocityFloor(settings);
   return `
     <article class="module-envelope-control module-velocity-limit-card" data-module-velocity-limit-card>
       <h3>Limite Velocity</h3>
-      ${createParameterKnobMarkup(limit / 127, `
-        <input type="range" min="0" max="127" step="1" value="${limit}"
-          data-module-velocity-limit aria-label="Limite de velocity" aria-valuetext="${limit}">
-      `)}
-      <output data-module-velocity-limit-value>${limit}</output>
+      <output class="velocity-range__value" data-module-velocity-limit-value>${limit}</output>
+      <div class="velocity-range" data-velocity-range style="--range-low:${floor / 127};--range-high:${limit / 127}">
+        <span class="velocity-range__track"></span>
+        <span class="velocity-range__fill"></span>
+        <span class="velocity-range__thumb velocity-range__thumb--high"></span>
+        <span class="velocity-range__thumb velocity-range__thumb--low"></span>
+        <input class="velocity-range__input" type="range" min="0" max="127" step="1" value="${limit}"
+          data-module-velocity-limit aria-label="Limite Velocity · topo" aria-valuetext="${limit}">
+        <input class="velocity-range__input" type="range" min="0" max="127" step="1" value="${floor}"
+          data-module-velocity-floor aria-label="Limite Velocity · piso" aria-valuetext="${floor}">
+      </div>
+      <output class="velocity-range__value" data-module-velocity-floor-value>${floor}</output>
     </article>
   `;
+}
+
+// Atualiza as alças, a faixa e os números do Limite Velocity a partir do que está salvo.
+export function renderVelocityRangeCard(card: HTMLElement, settings: Readonly<Record<string, unknown>>): void {
+  const limit = readVelocityLimit(settings.velocityLimit);
+  const floor = readVelocityFloor(settings);
+  const range = card.querySelector<HTMLElement>('[data-velocity-range]');
+  range?.style.setProperty('--range-high', String(limit / 127));
+  range?.style.setProperty('--range-low', String(floor / 127));
+  for (const [selector, value] of [['[data-module-velocity-limit]', limit], ['[data-module-velocity-floor]', floor]] as const) {
+    const input = card.querySelector<HTMLInputElement>(selector);
+    if (input) { input.value = String(value); input.setAttribute('aria-valuetext', String(value)); }
+  }
+  const top = card.querySelector<HTMLOutputElement>('[data-module-velocity-limit-value]');
+  const bottom = card.querySelector<HTMLOutputElement>('[data-module-velocity-floor-value]');
+  if (top) top.value = String(limit);
+  if (bottom) bottom.value = String(floor);
 }
 
 export type ModuleEqBandType = 'band' | 'low-cut' | 'low-shelf' | 'high-cut' | 'high-shelf';
@@ -346,10 +372,11 @@ const ENVELOPE_CONTROLS: readonly {
 // Páginas do Config. O topo (MIDI, saída, Polifonia, Modo) e o rodapé (Gain,
 // Velocity, Glide, Mod) ficam sempre na tela; só o miolo troca de página.
 export type ModuleSettingsPage =
-  'general' | 'envelope' | 'eq' | 'compressor' | 'chorus' | 'wah' | 'phaser' | 'amp' | 'lofi' | 'reverb' | 'delay'
+  'config' | 'general' | 'envelope' | 'eq' | 'compressor' | 'chorus' | 'wah' | 'phaser' | 'amp' | 'lofi' | 'reverb' | 'delay'
   | 'rotary' | 'arpeggiator' | 'trance-gate';
 
 const MODULE_SETTINGS_PAGE_LABELS: Readonly<Record<ModuleSettingsPage, string>> = {
+  config: 'Config',
   general: 'Geral',
   envelope: 'Envelope',
   eq: 'EQ',
@@ -377,7 +404,14 @@ export function moduleSettingsPages(
   // O Bronze B3 não usa Arpeggiator; Pulse continua disponível.
   if (processorReplacement !== 'organ') pages.push('arpeggiator');
   pages.push('trance-gate');
+  // No desktop (igual ao Mac) MIDI, saída, Polifonia e Modo ficam na aba Config.
+  if (isDesktopRuntime()) pages.unshift('config');
   return pages;
+}
+
+// Página aberta por padrão: a Config do desktop nunca é a primeira a aparecer.
+export function defaultModuleSettingsPage(pages: readonly ModuleSettingsPage[]): ModuleSettingsPage {
+  return pages.find((item) => item !== 'config') ?? 'envelope';
 }
 
 export function isModuleSettingsPage(value: string | undefined): value is ModuleSettingsPage {
@@ -411,6 +445,7 @@ export function createModuleSettingsPageMarkup(
   processorReplacement: ModuleProcessorReplacement = 'compressor',
   pitchControls = false,
 ): string {
+  if (page === 'config') return '';
   if (page === 'general') {
     return '<div class="module-envelope-grid module-general-grid">' +
       createCutoffControl(readModuleCutoffFrequency(settings.cutoffHz), readFilterVelocityEnabled(settings), settings, false) +
@@ -473,9 +508,11 @@ export function createModuleSettingsPageMarkup(
   `;
 }
 
-export function modulePolyphony(value: unknown, organ: boolean): number {
+/** Polifonia padrão: timbres 70 notas, Synth 128 e Organ 256. O limite do Organ é 256, o dos demais 128. */
+export function modulePolyphony(value: unknown, organ: boolean, synth = false): number {
   const count = Number(value);
-  return Number.isFinite(count) && count > 0 ? Math.min(128, Math.max(1, Math.round(count))) : organ ? 128 : 64;
+  const maximum = organ ? 256 : 128;
+  return Number.isFinite(count) && count > 0 ? Math.min(maximum, Math.max(1, Math.round(count))) : organ ? 256 : synth ? 128 : 70;
 }
 
 export function createModuleSettingsMarkup(
@@ -490,10 +527,10 @@ export function createModuleSettingsMarkup(
   activePage: ModuleSettingsPage = 'envelope',
   pitchControls = false,
   // Pedal Noise e Release Noise (módulos 1 a 4): disponíveis só com pianos.
-  noise: { pedal: boolean; release: boolean } | null = null,
+  noise: { pedal: boolean; release: boolean; felt: boolean } | null = null,
 ): string {
   const pages = moduleSettingsPages(processorReplacement);
-  const page = pages.includes(activePage) ? activePage : pages[0] as ModuleSettingsPage;
+  const page = pages.includes(activePage) ? activePage : defaultModuleSettingsPage(pages);
   const deviceNames = new Map(devices.map((device) => [device.id, device.name]));
   const options = activeDeviceIds.map((deviceId, index) => {
     if (!deviceId) return '';
@@ -532,7 +569,7 @@ export function createModuleSettingsMarkup(
         <div class="module-settings-control-stack">
           <button class="module-polyphony-button" type="button" data-module-setting-action="open-polyphony">
             <span>Polifonia</span>
-            <strong>${modulePolyphony(settings.polyphony, processorReplacement === 'organ')}</strong>
+            <strong>${modulePolyphony(settings.polyphony, processorReplacement === 'organ', processorReplacement === 'synth')}</strong>
           </button>
         </div>
 

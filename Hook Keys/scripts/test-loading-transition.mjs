@@ -33,34 +33,6 @@ try {
     assert.equal(timers[0].delay, 6000, 'logout also lasts 6 seconds');
     timers.shift().callback(); await exit;
   }
-  for (const reduced of [false, true]) {
-    window.matchMedia = () => ({ matches: reduced });
-    const fullText = 'Bem Vindo, João <Silva>';
-    let revealed = false;
-    const welcome = app.playWelcomeTransition('João <Silva>', () => { revealed = true; });
-    frames.shift()(0);
-    const text = window.document.querySelector('[data-welcome-text]');
-    if (reduced) {
-      assert.equal(text.textContent, fullText);
-      assert.equal(timers[0].delay, 1100);
-      timers.shift().callback();
-    } else {
-      assert.equal(text.textContent, '');
-      assert.equal(timers[0].delay, 380);
-      while (timers[0].delay !== 1050) timers.shift().callback();
-      assert.equal(text.textContent, fullText, 'nome é digitado completo');
-      assert.equal(text.childElementCount, 0, 'nome não é interpretado como HTML');
-      timers.shift().callback();
-      assert.equal(text.textContent, fullText.slice(0, -1), 'apaga letra a letra');
-      while (timers[0].delay !== 360) timers.shift().callback();
-      assert.equal(text.textContent, '');
-      assert.equal(revealed, true, 'the player is revealed underneath the final welcome fade');
-      timers.shift().callback();
-    }
-    await welcome;
-    assert.equal(revealed, true);
-    assert(!window.document.querySelector('[data-welcome-transition]'));
-  }
   const stubs = new Map([
     ['PlayerScreen.ts', `export class PlayerScreen {
       constructor(root, account, logout, remote, state, backup, owner) {
@@ -102,7 +74,7 @@ try {
   };
   for (const scenario of ['existing', 'legacy', 'error']) {
     window.startupSteps = [];
-    const engine = barrier(), loading = barrier(), welcome = barrier(), midi = barrier();
+    const engine = barrier(), loading = barrier(), midi = barrier();
     window.engineReady = engine.promise;
     window.midiReady = midi.promise;
     window.localStorage.clear();
@@ -119,22 +91,13 @@ try {
       window.document.body.append(overlay);
       sequenceApp.octaveTransition = overlay;
       await readiness; await loading.promise;
+      assert(window.document.querySelector('.orientation-transition-cover--startup'),
+        'black cover survives until the loading hands over to the player');
       swap?.();
-      assert(window.startupSteps.includes('welcome'),
-        'welcome is prepared while the loading overlay still covers the screen');
-      assert(overlay.isConnected, 'loading remains visible until welcome is ready underneath');
+      window.startupSteps.push('player');
+      assert(overlay.isConnected, 'loading fades over the player, never over a black frame');
       overlay.remove();
       window.startupSteps.push('loading-finished');
-    };
-    sequenceApp.playWelcomeTransition = async (name, revealPlayer, handoffFromLoading) => {
-      assert.equal(name, 'Músico');
-      assert.equal(handoffFromLoading, true, 'startup uses the seamless loading handoff');
-      assert(window.document.querySelector('.orientation-transition-cover--startup'),
-        'black cover survives the loading-to-welcome handoff');
-      window.startupSteps.push('welcome');
-      await welcome.promise;
-      revealPlayer();
-      window.startupSteps.push('welcome-finished');
     };
     const startup = sequenceApp.start();
     await flush();
@@ -155,23 +118,21 @@ try {
       continue;
     }
     engine.resolve(); loading.resolve(); await flush();
-    assert(cover.isConnected, 'cover remains throughout the welcome animation and fade');
-    assert(!window.startupSteps.includes('midi'), 'MIDI remains blocked until welcome finishes');
-    welcome.resolve(); await flush();
-    assert(!cover.isConnected, 'welcome fade reveals the prepared player directly, without a black frame');
+    // Igual ao app da loja: sem "Bem Vindo", o carregamento mostra o player direto.
+    assert(!cover.isConnected, 'loading reveals the prepared player directly, without a black frame');
     assert.equal(screen.inert, false, 'the visible player is ready while native MIDI finishes activating');
-    assert(window.startupSteps.includes('midi'), 'MIDI activation starts only after the welcome transition');
+    assert(window.startupSteps.includes('midi'), 'MIDI activation starts after the loading transition');
+    assert(!window.document.querySelector('[data-welcome-transition]'), 'no welcome screen, like the Mac/iPad');
     midi.resolve(); await startup;
     assert.equal(screen.inert, false);
-    assert.deepEqual(window.startupSteps, ['tablet', 'mount', 'loading', 'welcome',
-      'loading-finished', 'welcome-finished', 'midi', 'midi-ready']);
-    assert(!cover.isConnected, 'the startup cover cannot return after the welcome fade');
+    assert.deepEqual(window.startupSteps, ['tablet', 'mount', 'loading', 'player',
+      'loading-finished', 'midi', 'midi-ready']);
+    assert(!cover.isConnected, 'the startup cover cannot return after the loading fade');
   }
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
   assert.match(css, /\.orientation-transition-cover--startup\s*\{\s*z-index:\s*9999;/);
-  assert.match(css, /\.welcome-transition--handoff\s*\{\s*z-index:\s*9999;/);
-  for (const selector of ['octave-transition', 'welcome-transition']) {
+  for (const selector of ['octave-transition']) {
     assert.match(css, new RegExp(`\\.${selector}\\s*\\{[^}]*z-index:\\s*10000;`));
   }
-  console.log('LOADING_TRANSITION_OK: readiness, logout and welcome reveal the player without an intermediate black frame.');
+  console.log('LOADING_TRANSITION_OK: readiness and logout reveal the player without an intermediate black frame (no welcome, like the Mac).');
 } finally { await window.happyDOM.abort(); }

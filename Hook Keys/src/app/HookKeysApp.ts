@@ -62,21 +62,6 @@ async function localStorageOwner(): Promise<string> {
   return owner;
 }
 
-function createWelcomeTransitionMarkup(): string {
-  return `
-    <section class="welcome-transition" data-welcome-transition role="status" aria-live="polite">
-      <div class="welcome-transition__light" aria-hidden="true"></div>
-      <div class="welcome-transition__content">
-        <span class="welcome-transition__brand">BRONZE KEYS</span>
-        <strong class="welcome-transition__text" data-welcome-text></strong>
-        <i class="welcome-transition__caret" aria-hidden="true"></i>
-        <small>PRONTO PARA SUA PERFORMANCE</small>
-      </div>
-      <div class="welcome-transition__line" aria-hidden="true"></div>
-    </section>
-  `;
-}
-
 export class HookKeysApp {
   private readonly screenRoot: HTMLElement;
   private playerScreen: PlayerScreen | null = null;
@@ -129,34 +114,16 @@ export class HookKeysApp {
         await this.playerScreen?.activateLiveMidi();
         return;
       }
-      const welcomeName = 'Músico';
-      let welcome: Promise<void> | null = null;
+      // Igual ao app da loja (Mac/iPad): o carregamento termina e mostra o player direto, sem o "Bem Vindo".
       const revealPlayer = () => {
         if (changeId === this.screenChangeId) cover.remove();
       };
-      const startWelcome = () => {
-        if (changeId !== this.screenChangeId || welcome) return;
-        // Prepara a tela de boas-vindas atrás do carregamento antes do fade dele.
-        // Assim a cobertura preta nunca fica sozinha entre as duas animações.
-        welcome = this.playWelcomeTransition(welcomeName, revealPlayer, true);
-      };
-      const loading = this.playOctaveTransition(
-        'enter',
-        startWelcome,
-        this.playerScreen.waitUntilReady(),
-      );
-      // O preto protege somente a preparação. No fade final das boas-vindas ele
-      // sai primeiro, para a animação revelar diretamente o player — nunca uma
-      // tela preta enquanto o MIDI termina de ativar.
       cover.classList.add('orientation-transition-cover--startup');
-      await loading;
+      await this.playOctaveTransition('enter', revealPlayer, this.playerScreen.waitUntilReady());
       if (changeId !== this.screenChangeId) return;
-      if (!welcome) welcome = this.playWelcomeTransition(welcomeName, revealPlayer);
-      await welcome;
-      if (changeId === this.screenChangeId) {
-        this.screenRoot.inert = false;
-        await this.playerScreen?.activateLiveMidi();
-      }
+      revealPlayer();
+      this.screenRoot.inert = false;
+      await this.playerScreen?.activateLiveMidi();
     } catch (error) {
       if (changeId === this.screenChangeId) this.showStartupError(error);
     } finally {
@@ -222,77 +189,6 @@ export class HookKeysApp {
           resolve();
         });
       });
-    });
-  }
-
-  private playWelcomeTransition(
-    name: string,
-    revealPlayer?: () => void,
-    handoffFromLoading = false,
-  ): Promise<void> {
-    if (!handoffFromLoading) this.octaveTransition?.remove();
-    const holder = document.createElement('div');
-    holder.innerHTML = createWelcomeTransitionMarkup().trim();
-    const overlay = holder.firstElementChild as HTMLElement | null;
-    const textElement = overlay?.querySelector<HTMLElement>('[data-welcome-text]');
-    if (!overlay || !textElement) return Promise.resolve();
-
-    const fullText = `Bem Vindo, ${name}`;
-    const characters = Array.from(fullText);
-    overlay.setAttribute('aria-label', fullText);
-    if (handoffFromLoading) {
-      // Já entra completamente opaca, mas abaixo do carregamento. O fade do
-      // carregamento passa diretamente para esta tela, sem revelar o preto.
-      overlay.classList.add('welcome-transition--handoff', 'is-running');
-    }
-    this.octaveTransition = overlay;
-    document.body.append(overlay);
-
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    return new Promise((resolve) => {
-      let revealed = false;
-      const reveal = () => {
-        if (revealed) return;
-        revealed = true;
-        revealPlayer?.();
-      };
-      const finish = () => {
-        reveal();
-        overlay.remove();
-        if (this.octaveTransition === overlay) this.octaveTransition = null;
-        resolve();
-      };
-      if (!handoffFromLoading) {
-        window.requestAnimationFrame(() => overlay.classList.add('is-running'));
-      }
-      if (reducedMotion) {
-        textElement.textContent = fullText;
-        window.setTimeout(finish, 1100);
-        return;
-      }
-
-      let visibleCount = 0;
-      const typeNext = () => {
-        visibleCount += 1;
-        textElement.textContent = characters.slice(0, visibleCount).join('');
-        if (visibleCount < characters.length) {
-          window.setTimeout(typeNext, 64);
-          return;
-        }
-        window.setTimeout(eraseNext, 1050);
-      };
-      const eraseNext = () => {
-        visibleCount -= 1;
-        textElement.textContent = characters.slice(0, Math.max(0, visibleCount)).join('');
-        if (visibleCount > 0) {
-          window.setTimeout(eraseNext, 38);
-          return;
-        }
-        reveal();
-        overlay.classList.add('is-leaving');
-        window.setTimeout(finish, 360);
-      };
-      window.setTimeout(typeNext, 380);
     });
   }
 }

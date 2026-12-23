@@ -1,3 +1,4 @@
+import { moduleCount } from './PlayerLayout';
 import {
   patternStepMilliseconds,
   patternStepsPerMeasure,
@@ -9,7 +10,7 @@ import {
 // slot gerado no motor nativo (base + índice do módulo, 0-indexado) — ver
 // arpeggiatorInputForModule em EngineTypes.hpp, no motor nativo.
 export const ARPEGGIATOR_INPUT_BASE = 4;
-export const MODULE_COUNT = 8;
+export const MODULE_COUNT = moduleCount;
 
 export function arpeggiatorInputSlotForModule(moduleNumber: number): number {
   return ARPEGGIATOR_INPUT_BASE + (moduleNumber - 1);

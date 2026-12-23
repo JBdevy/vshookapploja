@@ -87,6 +87,28 @@ public class HookKeysNativePlugin extends Plugin {
     private String[] selectedDeviceIds = new String[MIDI_SLOT_COUNT];
     private int connectionGeneration = 0;
     private volatile boolean compatibilityMode = false;
+    /** Modo Learn Note: Note On que não chega ao motor (trocado inteiro, lido na thread do MIDI). */
+    private volatile BlockedNotes blockedNotes = new BlockedNotes(false, new String[0], new int[0], new int[0]);
+
+    private static final class BlockedNotes {
+        final boolean learning;
+        final String[] inputIds; // null = qualquer entrada
+        final int[] channels;    // 1-16; 0 = qualquer canal
+        final int[] notes;
+        BlockedNotes(boolean learning, String[] inputIds, int[] channels, int[] notes) {
+            this.learning = learning; this.inputIds = inputIds; this.channels = channels; this.notes = notes;
+        }
+        boolean blocks(String inputId, int status, int note, int velocity) {
+            if ((status & 0xf0) != 0x90 || velocity == 0 || (status & 0x0f) == 9) return false;
+            if (learning) return true;
+            int channel = (status & 0x0f) + 1;
+            for (int i = 0; i < notes.length; i++) {
+                if (notes[i] == note && (channels[i] == 0 || channels[i] == channel)
+                        && (inputIds[i] == null || inputIds[i].equals(inputId))) return true;
+            }
+            return false;
+        }
+    }
     private int currentBufferSize = 128;
     private int currentSampleRate = 48000;
     // Últimos eventos de dispositivos de áudio, exibidos no app para diagnóstico.
@@ -97,6 +119,7 @@ public class HookKeysNativePlugin extends Plugin {
     private final ExecutorService organExecutor = Executors.newSingleThreadExecutor();
     private volatile boolean organVoicesLoaded = false;
     private volatile boolean padBankLoaded = false;
+    private volatile boolean feltLoaded = false;
 
     private final AudioDeviceCallback audioDeviceCallback = new AudioDeviceCallback() {
         @Override
@@ -192,6 +215,7 @@ public class HookKeysNativePlugin extends Plugin {
         }
         if (!preserveEngine) organVoicesLoaded = false;
         if (!preserveEngine) padBankLoaded = false;
+        if (!preserveEngine) feltLoaded = false;
         finishOrganInitialization(call, false);
     }
 
@@ -209,6 +233,8 @@ public class HookKeysNativePlugin extends Plugin {
                 return;
             }
             padBankLoaded = true;
+            // Felt: sem o arquivo só o botão Felt fica mudo; o resto do motor segue normal.
+            if (!feltLoaded) feltLoaded = loadBundledFelt();
             reconnectSelectedDevices();
             if (initializationResult) {
                 JSObject result = new JSObject();
@@ -252,6 +278,44 @@ public class HookKeysNativePlugin extends Plugin {
             if (!BronzeEngine.nativeLoadOrganVoice(index, destination.getAbsolutePath())) return false;
         }
         return true;
+    }
+
+    private boolean loadBundledFelt() {
+        File directory = new File(getContext().getFilesDir(), "felt-v1");
+        if (!directory.exists() && !directory.mkdirs()) return false;
+        File destination = new File(directory, "Felt.sf2");
+        if (!copyBundledSoundFont("felt/Felt.sf2", destination)) return false;
+        // O Release Noise é opcional: o motor o carrega da mesma pasta do Felt; sem ele usa o barulho interno.
+        copyBundledSoundFont("felt/ReleaseNoise.sf2", new File(directory, "ReleaseNoise.sf2"));
+        return BronzeEngine.nativeLoadFeltSoundFont(destination.getAbsolutePath());
+    }
+
+    private boolean copyBundledSoundFont(String assetPath, File destination) {
+        byte[] buffer = new byte[256 * 1024];
+        try (InputStream input = getContext().getAssets().open(assetPath)) {
+            long packagedLength = input.available();
+            if (!destination.isFile() || destination.length() != packagedLength) {
+                File temporary = new File(destination.getParentFile(), destination.getName() + ".part");
+                if (temporary.exists() && !temporary.delete()) return false;
+                try (FileOutputStream output = new FileOutputStream(temporary)) {
+                    int count;
+                    while ((count = input.read(buffer)) >= 0) {
+                        if (count > 0) output.write(buffer, 0, count);
+                    }
+                    output.getFD().sync();
+                } catch (IOException error) {
+                    temporary.delete();
+                    return false;
+                }
+                if ((destination.exists() && !destination.delete()) || !temporary.renameTo(destination)) {
+                    temporary.delete();
+                    return false;
+                }
+            }
+            return true;
+        } catch (IOException error) {
+            return false;
+        }
     }
 
     private boolean loadBundledPadBanks() {
@@ -1108,8 +1172,10 @@ public class HookKeysNativePlugin extends Plugin {
             return;
         }
         if (BronzeEngine.nativeConfigureModuleNoise(
-                moduleIndex, call.getBoolean("pedal", false), call.getFloat("pedalDb", -20.0f),
-                call.getBoolean("release", false), call.getFloat("releaseDb", -20.0f))) call.resolve();
+                moduleIndex, call.getBoolean("pedal", false), call.getFloat("pedalDb", -14.0f),
+                call.getBoolean("release", false), call.getFloat("releaseDb", -29.0f),
+                call.getBoolean("felt", false), call.getFloat("feltDb", -10.0f),
+                call.getInt("sameKeyMode", 0), call.getBoolean("rePedaling", true))) call.resolve();
         else call.reject("O motor ainda não foi inicializado.");
     }
 
@@ -1140,7 +1206,8 @@ public class HookKeysNativePlugin extends Plugin {
                 Math.max(0, Math.min(127, call.getInt("ceiling", 127))),
                 Math.max(0, Math.min(127, call.getInt("oscillator1Limit", 127))),
                 Math.max(0, Math.min(127, call.getInt("oscillator2Limit", 127))),
-                Math.max(0, Math.min(127, call.getInt("oscillator3Limit", 127))))) call.resolve();
+                Math.max(0, Math.min(127, call.getInt("oscillator3Limit", 127))),
+                Math.max(0, Math.min(127, call.getInt("ignoreBelow", 0))))) call.resolve();
         else call.reject("O motor ainda não foi inicializado.");
     }
 
@@ -1261,6 +1328,24 @@ public class HookKeysNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setBlockedNotes(PluginCall call) {
+        JSArray list = call.getArray("notes", new JSArray());
+        int count = list.length();
+        String[] inputIds = new String[count];
+        int[] channels = new int[count];
+        int[] notes = new int[count];
+        for (int i = 0; i < count; i++) {
+            org.json.JSONObject item = list.optJSONObject(i);
+            if (item == null) { notes[i] = -1; continue; }
+            inputIds[i] = item.isNull("inputId") ? null : item.optString("inputId", null);
+            channels[i] = item.optInt("channel", 0);
+            notes[i] = item.optInt("note", -1);
+        }
+        blockedNotes = new BlockedNotes(call.getBoolean("learning", false), inputIds, channels, notes);
+        call.resolve();
+    }
+
+    @PluginMethod
     public void setCompatibilityMode(PluginCall call) {
         compatibilityMode = call.getBoolean("enabled", false);
         BronzeEngine.nativeSetCompatibilityMode(compatibilityMode);
@@ -1321,6 +1406,49 @@ public class HookKeysNativePlugin extends Plugin {
         } catch (IllegalArgumentException error) {
             call.reject(error.getMessage());
         }
+    }
+
+    /** Loop da playlist Loops (R2 23-Loops): o R2 não manda CORS, então o WAV vem por aqui em base64. */
+    @PluginMethod
+    public void fetchCatalogLoop(PluginCall call) {
+        String url = call.getString("url", "");
+        if (!url.startsWith("https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/23-Loops/")) {
+            call.reject("loop_url_invalid");
+            return;
+        }
+        new Thread(() -> {
+            java.net.HttpURLConnection connection = null;
+            try {
+                connection = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(30000);
+                connection.setRequestProperty("Accept-Encoding", "identity");
+                int status = connection.getResponseCode();
+                if (status != java.net.HttpURLConnection.HTTP_OK) throw new java.io.IOException("loop_download_failed:" + status);
+                java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+                try (java.io.InputStream input = connection.getInputStream()) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        output.write(buffer, 0, count);
+                        if (output.size() > 64 * 1024 * 1024) throw new java.io.IOException("loop_too_large");
+                    }
+                }
+                byte[] data = output.toByteArray();
+                if (data.length < 12 || data[0] != 'R' || data[1] != 'I' || data[2] != 'F' || data[3] != 'F'
+                        || data[8] != 'W' || data[9] != 'A' || data[10] != 'V' || data[11] != 'E') {
+                    throw new java.io.IOException("loop_not_wave");
+                }
+                JSObject result = new JSObject();
+                result.put("data", android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP));
+                call.resolve(result);
+            } catch (Exception error) {
+                call.reject(error.getMessage() == null ? "loop_download_io_failed" : error.getMessage());
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        }, "bronze-loop-download").start();
     }
 
     @PluginMethod
@@ -1664,7 +1792,9 @@ public class HookKeysNativePlugin extends Plugin {
             int type = status & 0xf0;
             boolean blockedProgramChange = type == 0xc0 && compatibilityMode;
             boolean reservedPadNote = (type == 0x80 || type == 0x90) && (status & 0x0f) == 9;
-            if (!blockedProgramChange && !reservedPadNote) {
+            // Modo Learn Note: a nota do preset só troca o preset; a interface recebe a cópia abaixo.
+            boolean blockedNote = blockedNotes.blocks(deviceId, status, data1, data2);
+            if (!blockedProgramChange && !reservedPadNote && !blockedNote) {
                 BronzeEngine.nativeSendMidi(inputSlot, status, data1, data2, timestamp);
             }
             if (type == 0x80 || type == 0x90) {

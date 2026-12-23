@@ -404,6 +404,22 @@ struct BronzeFittedEditor<Content: View>: View {
     }
 }
 
+/// A tela do Bronze Drummer foi desenhada para iPad e Mac. No celular ela é montada num espaço
+/// virtual de 560 pt de altura (e a largura que sobrar) e reduzida para caber, sem mudar nenhum comando.
+struct BronzeDrummerPhoneFit<Content: View>: View {
+    static var virtualHeight: CGFloat { 560 }
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        GeometryReader { geometry in
+            let scale = min(1, geometry.size.height / Self.virtualHeight)
+            content()
+                .frame(width: geometry.size.width / scale, height: geometry.size.height / scale)
+                .scaleEffect(scale, anchor: .topLeading)
+                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+        }
+    }
+}
+
 // A single UIKit recognizer pair owns taps and holds on iOS 15 and later.
 // Releasing before the hold threshold fires the tap; a completed hold never taps.
 struct BronzeTapHoldSurface: UIViewRepresentable {
@@ -531,6 +547,113 @@ struct BronzeSecondaryClickSurface: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: Surface, context: Context) { context.coordinator.parent = self }
+}
+
+/// Clique direito em controles que arrastam com qualquer botão (os faders dos módulos): a janela
+/// pega o clique direito antes do gesto de arrasto, abre o MIDI Learn direto e não mexe no valor.
+@MainActor final class BronzeSecondaryClickRouter {
+    static let shared = BronzeSecondaryClickRouter()
+    private var targets: [UUID: (frame: CGRect, action: () -> Void)] = [:]
+    func register(_ id: UUID, frame: CGRect, action: @escaping () -> Void) { targets[id] = (frame, action) }
+    func remove(_ id: UUID) { targets[id] = nil }
+    func action(at point: CGPoint) -> (() -> Void)? {
+        targets.values.first { $0.frame.contains(point) }?.action
+    }
+}
+
+/// Área do controle (em coordenadas da janela) que responde ao clique direito pela janela.
+struct BronzeSecondaryClickArea: View {
+    let action: () -> Void
+    @State private var id = UUID()
+    var body: some View {
+        GeometryReader { geometry in
+            Color.clear
+                .onAppear { BronzeSecondaryClickRouter.shared.register(id, frame: geometry.frame(in: .global), action: action) }
+                .onChange(of: geometry.frame(in: .global)) { frame in
+                    BronzeSecondaryClickRouter.shared.register(id, frame: frame, action: action)
+                }
+                .onDisappear { BronzeSecondaryClickRouter.shared.remove(id) }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+extension UIResponder {
+    @objc func bronzeCaptureFirstResponder(_ sender: Any?) { BronzeAppWindow.firstResponder = self }
+}
+
+final class BronzeAppWindow: UIWindow {
+    private var swallowed = Set<ObjectIdentifier>()
+    /// Teclado do computador tocando notas (igual ao Windows): Z…M e Q…P, velocity 110.
+    static var noteHandler: ((Int, Bool) -> Void)?
+    fileprivate static weak var firstResponder: UIResponder?
+    private static let keyNotes: [UIKeyboardHIDUsage: Int] = [
+        .keyboardZ: 48, .keyboardS: 49, .keyboardX: 50, .keyboardD: 51, .keyboardC: 52, .keyboardV: 53,
+        .keyboardG: 54, .keyboardB: 55, .keyboardH: 56, .keyboardN: 57, .keyboardJ: 58, .keyboardM: 59,
+        .keyboardQ: 60, .keyboard2: 61, .keyboardW: 62, .keyboard3: 63, .keyboardE: 64, .keyboardR: 65,
+        .keyboard5: 66, .keyboardT: 67, .keyboard6: 68, .keyboardY: 69, .keyboard7: 70, .keyboardU: 71,
+        .keyboardI: 72, .keyboard9: 73, .keyboardO: 74, .keyboard0: 75, .keyboardP: 76,
+    ]
+    private var heldKeys: [UIKeyboardHIDUsage: Int] = [:]
+    private var deactivateObserver: NSObjectProtocol?
+
+    override init(windowScene: UIWindowScene) {
+        super.init(windowScene: windowScene)
+        // Janela perdeu o foco com tecla presa: solta as notas.
+        deactivateObserver = NotificationCenter.default.addObserver(forName: UIScene.willDeactivateNotification,
+            object: windowScene, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.releaseKeys() } }
+    }
+    required init?(coder: NSCoder) { super.init(coder: coder) }
+
+    private func releaseKeys() {
+        for note in heldKeys.values { Self.noteHandler?(note, false) }
+        heldKeys.removeAll()
+    }
+
+    /// Digitando num campo de texto, as teclas não tocam.
+    private var typing: Bool {
+        Self.firstResponder = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.bronzeCaptureFirstResponder(_:)), to: nil, from: nil, for: nil)
+        return Self.firstResponder is UITextInput
+    }
+
+    private func handlePresses(_ event: UIPressesEvent) {
+        for press in event.allPresses {
+            guard let key = press.key else { continue }
+            switch press.phase {
+            case .began:
+                guard heldKeys[key.keyCode] == nil, let note = Self.keyNotes[key.keyCode],
+                      key.modifierFlags.intersection([.command, .control, .alternate]).isEmpty, !typing else { continue }
+                heldKeys[key.keyCode] = note
+                Self.noteHandler?(note, true)
+            case .ended, .cancelled:
+                if let note = heldKeys.removeValue(forKey: key.keyCode) { Self.noteHandler?(note, false) }
+            default: break
+            }
+        }
+    }
+
+    override func sendEvent(_ event: UIEvent) {
+        if let presses = event as? UIPressesEvent { handlePresses(presses) }
+        if event.type == .touches, let touches = event.allTouches, !touches.isEmpty {
+            // Só na tela principal: com uma janela por cima (Settings, Learn...) o clique segue normal.
+            if event.buttonMask.contains(.secondary), rootViewController?.presentedViewController == nil {
+                for touch in touches where touch.phase == .began {
+                    if let action = BronzeSecondaryClickRouter.shared.action(at: touch.location(in: nil)) {
+                        swallowed.insert(ObjectIdentifier(touch))
+                        action()
+                    }
+                }
+            }
+            if !swallowed.isEmpty, touches.allSatisfy({ swallowed.contains(ObjectIdentifier($0)) }) {
+                for touch in touches where touch.phase == .ended || touch.phase == .cancelled {
+                    swallowed.remove(ObjectIdentifier(touch))
+                }
+                return
+            }
+        }
+        super.sendEvent(event)
+    }
 }
 #endif
 
@@ -674,6 +797,8 @@ final class BronzeKnobFocusState: ObservableObject {
     var step = 0.01
     var write: (Double) -> Void = { _ in }
     var close: () -> Void = {}
+    /// Texto próprio do valor (ex.: Hz do Filter dos pads) quando não há `definition`.
+    var format: ((Double) -> String)?
     @Published var toggleTitle: String?
     @Published var toggleOn = false
     var setToggle: (Bool) -> Void = { _ in }
@@ -691,7 +816,8 @@ final class BronzeKnobFocusState: ObservableObject {
     func setValue(_ next: Double) {
         guard next.isFinite else { return }
         value = min(1, max(0, next))
-        if let definition { text = definition.text(definition.value(value)) }
+        if let format { text = format(value) }
+        else if let definition { text = definition.text(definition.value(value)) }
         write(value)
     }
     func adjust(_ direction: Int) {
@@ -706,66 +832,13 @@ final class BronzeKnobFocusState: ObservableObject {
 struct BronzeKnobFocusPanel: View {
     @ObservedObject var state: BronzeKnobFocusState
     @State private var idle: Task<Void, Never>?
-    @State private var slidingFrom: Double?
-    @GestureState private var sliding = false
     var body: some View {
         ZStack {
             Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { state.close() }
-            VStack(spacing: 12) {
-                Text(state.label).font(.bronzeUI(18)).foregroundStyle(.white).lineLimit(2)
-                HStack(spacing: 14) {
-                    VStack(spacing: 10) {
-                        stepButton("+", direction: 1)
-                        stepButton("−", direction: -1)
-                    }
-                    BronzeDialFace(value: state.value, tint: state.tint).frame(width: 118, height: 118).accessibilityHidden(true)
-                    ZStack(alignment: .top) {
-                        RoundedRectangle(cornerRadius: 3).fill(Color(bronzeHex: 0x0b0c10)).frame(width: 8)
-                            .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.gray.opacity(0.6)))
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(LinearGradient(colors: [Color(bronzeHex: 0x444b55), .black, Color(bronzeHex: 0x353b44)], startPoint: .top, endPoint: .bottom))
-                            .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.gray))
-                            .shadow(color: state.tint.opacity(0.45), radius: 5)
-                            .frame(width: 30, height: 20).offset(y: (1 - state.value) * 98)
-                    }.frame(width: 34, height: 118).contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance: 0).updating($sliding) { _, active, _ in active = true }.onChanged { gesture in
-                            if slidingFrom == nil { slidingFrom = state.value; editing(true) }
-                            // Relative movement: touching the track never jumps the value.
-                            state.setValue((slidingFrom ?? state.value) - gesture.translation.height / 98)
-                        }.onEnded { _ in slidingFrom = nil; editing(false) })
-                        .onChange(of: sliding) { active in if !active { slidingFrom = nil; editing(false) } }
-                        .accessibilityElement().accessibilityLabel("Ajustar \(state.label)").accessibilityValue(state.text)
-                        .accessibilityAdjustableAction { direction in state.adjust(direction == .increment ? 1 : -1); editing(false) }
-                        .accessibilityIdentifier("bronze.knob.slider")
-                }
-                Text(state.text).font(.bronzeUI(16)).foregroundStyle(state.tint).monospacedDigit()
-                    .accessibilityIdentifier("bronze.knob.value")
-                if let title = state.toggleTitle {
-                    Button(title) {
-                        state.toggleOn.toggle()
-                        state.setToggle(state.toggleOn)
-                        editing(false)
-                    }
-                    .buttonStyle(BronzeDeckButtonStyle(palette: state.toggleOn ? .purple : .grey, selected: state.toggleOn, size: 12))
-                    .frame(width: 170, height: 34)
-                    .accessibilityAddTraits(state.toggleOn ? .isSelected : [])
-                    .accessibilityIdentifier("bronze.knob.toggle")
-                }
-            }.padding(.horizontal, 28).padding(.top, 22).padding(.bottom, 18)
-                .background(Color(bronzeHex: 0x0d0c10).opacity(0.96))
-                .clipShape(RoundedRectangle(cornerRadius: 22))
-                .overlay(RoundedRectangle(cornerRadius: 22).stroke(state.tint.opacity(0.8), lineWidth: 1.5))
-                .shadow(color: .black.opacity(0.7), radius: 25, y: 16)
-                .shadow(color: state.tint.opacity(0.22), radius: 15)
-                .padding(12)
-                .accessibilityIdentifier("bronze.knob.focus")
+            BronzeKnobFocusCard(state: state, editing: editing).padding(12)
         }.preferredColorScheme(.dark)
             .onAppear { editing(false) }
             .onDisappear { idle?.cancel() }
-    }
-    private func stepButton(_ label: String, direction: Int) -> some View {
-        BronzeKnobStepButton(label: label, tint: state.tint, editing: editing) { state.adjust(direction) }
-            .accessibilityLabel("\(direction > 0 ? "Aumentar" : "Diminuir") \(state.label)")
     }
     private func editing(_ active: Bool) {
         idle?.cancel(); idle = nil
@@ -775,6 +848,67 @@ struct BronzeKnobFocusPanel: View {
             guard !Task.isCancelled else { return }
             state.close()
         }
+    }
+}
+
+/// O cartão do modal flutuante do knob: nome, +/−, knob grande, fader e valor.
+struct BronzeKnobFocusCard: View {
+    @ObservedObject var state: BronzeKnobFocusState
+    var editing: (Bool) -> Void = { _ in }
+    @State private var slidingFrom: Double?
+    @GestureState private var sliding = false
+    var body: some View {
+        VStack(spacing: 12) {
+            Text(state.label).font(.bronzeUI(18)).foregroundStyle(.white).lineLimit(2)
+            HStack(spacing: 14) {
+                VStack(spacing: 10) {
+                    stepButton("+", direction: 1)
+                    stepButton("−", direction: -1)
+                }
+                BronzeDialFace(value: state.value, tint: state.tint).frame(width: 118, height: 118).accessibilityHidden(true)
+                ZStack(alignment: .top) {
+                    RoundedRectangle(cornerRadius: 3).fill(Color(bronzeHex: 0x0b0c10)).frame(width: 8)
+                        .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.gray.opacity(0.6)))
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(LinearGradient(colors: [Color(bronzeHex: 0x444b55), .black, Color(bronzeHex: 0x353b44)], startPoint: .top, endPoint: .bottom))
+                        .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.gray))
+                        .shadow(color: state.tint.opacity(0.45), radius: 5)
+                        .frame(width: 30, height: 20).offset(y: (1 - state.value) * 98)
+                }.frame(width: 34, height: 118).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).updating($sliding) { _, active, _ in active = true }.onChanged { gesture in
+                        if slidingFrom == nil { slidingFrom = state.value; editing(true) }
+                        // Relative movement: touching the track never jumps the value.
+                        state.setValue((slidingFrom ?? state.value) - gesture.translation.height / 98)
+                    }.onEnded { _ in slidingFrom = nil; editing(false) })
+                    .onChange(of: sliding) { active in if !active { slidingFrom = nil; editing(false) } }
+                    .accessibilityElement().accessibilityLabel("Ajustar \(state.label)").accessibilityValue(state.text)
+                    .accessibilityAdjustableAction { direction in state.adjust(direction == .increment ? 1 : -1); editing(false) }
+                    .accessibilityIdentifier("bronze.knob.slider")
+            }
+            Text(state.text).font(.bronzeUI(16)).foregroundStyle(state.tint).monospacedDigit()
+                .accessibilityIdentifier("bronze.knob.value")
+            if let title = state.toggleTitle {
+                Button(title) {
+                    state.toggleOn.toggle()
+                    state.setToggle(state.toggleOn)
+                    editing(false)
+                }
+                .buttonStyle(BronzeDeckButtonStyle(palette: state.toggleOn ? .purple : .grey, selected: state.toggleOn, size: 12))
+                .frame(width: 170, height: 34)
+                .accessibilityAddTraits(state.toggleOn ? .isSelected : [])
+                .accessibilityIdentifier("bronze.knob.toggle")
+            }
+        }.padding(.horizontal, 28).padding(.top, 22).padding(.bottom, 18)
+            .background(Color(bronzeHex: 0x0d0c10).opacity(0.96))
+            .clipShape(RoundedRectangle(cornerRadius: 22))
+            .overlay(RoundedRectangle(cornerRadius: 22).stroke(state.tint.opacity(0.8), lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.7), radius: 25, y: 16)
+            .shadow(color: state.tint.opacity(0.22), radius: 15)
+            .accessibilityIdentifier("bronze.knob.focus")
+    }
+    private func stepButton(_ label: String, direction: Int) -> some View {
+        BronzeKnobStepButton(label: label, tint: state.tint, editing: editing) { state.adjust(direction) }
+            .accessibilityLabel("\(direction > 0 ? "Aumentar" : "Diminuir") \(state.label)")
     }
 }
 
@@ -997,6 +1131,10 @@ final class BronzeAppearance: ObservableObject {
     @Published var background: UInt32 { didSet { UserDefaults.standard.set(Int(background), forKey: "bronze.appearance.background") } }
     @Published var fader: UInt32 { didSet { UserDefaults.standard.set(Int(fader), forKey: "bronze.appearance.fader") } }
     @Published var modules: UInt32 { didSet { UserDefaults.standard.set(Int(modules), forKey: "bronze.appearance.modules") } }
+    /// View do Config: quais botões aparecem nos módulos.
+    @Published var moduleView: BronzeModuleView {
+        didSet { if let data = try? JSONEncoder().encode(moduleView) { UserDefaults.standard.set(data, forKey: BronzeModuleView.storageKey) } }
+    }
     /// iPhone e celular: o fundo da tela usa a mesma cor dos módulos.
     var screenBackground: UInt32 { BronzePlayerLayout.tenModules ? background : modules }
 
@@ -1008,6 +1146,7 @@ final class BronzeAppearance: ObservableObject {
             : UInt32(truncatingIfNeeded: defaults.integer(forKey: "bronze.appearance.modules"))
         fader = defaults.object(forKey: "bronze.appearance.fader") == nil ? Self.defaultFader
             : UInt32(truncatingIfNeeded: defaults.integer(forKey: "bronze.appearance.fader"))
+        moduleView = BronzeModuleView.stored
     }
 
     /// Mistura a cor com branco (amount > 0) ou preto (amount < 0).
@@ -1032,6 +1171,66 @@ extension Color {
 struct BronzeAppearanceBackground: View {
     @ObservedObject private var appearance = BronzeAppearance.shared
     var body: some View { BronzeScreenBackground(color: Color(bronzeHex: appearance.screenBackground)) }
+}
+
+/// View do Config: Key Range (A-1/C7), Octave (OCT+/OCT-), HLD e MOD aparecem ou não nos módulos.
+/// Vai no backup como `moduleView` (mesmo formato do web).
+struct BronzeModuleView: Codable, Equatable, Sendable {
+    var keyRange = true
+    var octave = true
+    var hold = true
+    var modulation = true
+
+    init() {}
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        keyRange = try values.decodeIfPresent(Bool.self, forKey: .keyRange) ?? true
+        octave = try values.decodeIfPresent(Bool.self, forKey: .octave) ?? true
+        hold = try values.decodeIfPresent(Bool.self, forKey: .hold) ?? true
+        modulation = try values.decodeIfPresent(Bool.self, forKey: .modulation) ?? true
+    }
+    var backup: [String: Bool] { ["keyRange": keyRange, "octave": octave, "hold": hold, "modulation": modulation] }
+    static let storageKey = "bronze.appearance.moduleView"
+    /// O que está salvo (lido de qualquer thread, para o backup).
+    static var stored: BronzeModuleView {
+        UserDefaults.standard.data(forKey: storageKey).flatMap { try? JSONDecoder().decode(BronzeModuleView.self, from: $0) } ?? BronzeModuleView()
+    }
+    init(backup: [String: Any]) {
+        keyRange = backup["keyRange"] as? Bool ?? true
+        octave = backup["octave"] as? Bool ?? true
+        hold = backup["hold"] as? Bool ?? true
+        modulation = backup["modulation"] as? Bool ?? true
+    }
+}
+
+struct BronzeModuleViewDialog: View {
+    @ObservedObject private var appearance = BronzeAppearance.shared
+
+    var body: some View {
+        BronzeNativeModal(title: "View") {
+            VStack(spacing: 12) {
+                Text("Botões que aparecem nos módulos.").font(.bronzeUI(13)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                option("Key Range", detail: "A-1 e C7 de todos os módulos", value: $appearance.moduleView.keyRange)
+                option("Octave", detail: "OCT + e OCT -", value: $appearance.moduleView.octave)
+                option("HLD", detail: "Pedal de sustain", value: $appearance.moduleView.hold)
+                option("MOD", detail: "Modulation (CC 1)", value: $appearance.moduleView.modulation)
+            }
+        }
+    }
+
+    private func option(_ title: String, detail: String, value: Binding<Bool>) -> some View {
+        Toggle(isOn: value) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.bronzeUI(15)).foregroundStyle(Color.bronzeLight)
+                Text(detail).font(.bronzeUI(12)).foregroundStyle(.secondary)
+            }
+        }
+        .tint(Color(bronzeHex: 0x23B26D))
+        .padding(.horizontal, 14).frame(height: 58)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.06)))
+        .accessibilityIdentifier("bronze.view.\(title)")
+    }
 }
 
 /// Modal de Config para escolher uma cor: cores prontas, seletor livre e Padrão.

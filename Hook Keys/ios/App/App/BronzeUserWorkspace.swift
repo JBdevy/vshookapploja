@@ -167,10 +167,18 @@ struct BronzeModuleFavorite: Codable, Equatable, Identifiable, Sendable {
     var module: BronzeModuleSnapshot
 }
 
+/// A preset saved in Favorites (categoria Presets): o preset inteiro, com todos os módulos.
+struct BronzePresetFavorite: Codable, Equatable, Identifiable, Sendable {
+    var id = UUID()
+    var name: String
+    var preset: BronzePresetSlot
+}
+
 struct BronzeUserWorkspace: Codable, Equatable, Sendable {
     var bankFaders: [Int: BronzeBankFaders]?
     // Optional: sessions saved before Favorites open with none.
     var moduleFavorites: [BronzeModuleFavorite]?
+    var presetFavorites: [BronzePresetFavorite]?
     var presetBankNames: [String]?
     var playlistSidebar: BronzePlaylistSidebarSettings?
     var mixer: BronzeMixerSettings?
@@ -299,6 +307,14 @@ struct BronzeUserWorkspace: Codable, Equatable, Sendable {
                 try BronzeSessionStore.validateSoundFontKey(key)
             }
         }
+        if let presetFavorites {
+            guard presetFavorites.count <= 512, Set(presetFavorites.map(\.id)).count == presetFavorites.count else { throw BronzeSessionError.invalid }
+            for favorite in presetFavorites {
+                try Self.validateName(favorite.name)
+                guard favorite.name.count <= 40, favorite.preset.modules?.isEmpty == false else { throw BronzeSessionError.invalid }
+                for key in favorite.preset.modules?.compactMap(\.soundFontKey) ?? [] { try BronzeSessionStore.validateSoundFontKey(key) }
+            }
+        }
         for (id, install) in catalogInstalls ?? [:] {
             guard catalogDownloads?[id] != nil, install.version > 0,
                   !install.objectKey.isEmpty, install.objectKey.count <= 2048,
@@ -395,14 +411,33 @@ struct BronzeCCMapping: Codable, Equatable, Sendable {
     var inverted = false
     /// Learned from a Program Change (presets and banks): `controller` then holds the program number.
     var program: Bool? = nil
+    /// Modo 2 · MX61: o banco (Bank Select MSB/LSB) que veio antes do Program Change aprendido.
+    var bankMSB: Int? = nil
+    var bankLSB: Int? = nil
+    /// Modo Learn Note: aprendido por Note On (presets); `controller` guarda a nota.
+    var note: Bool? = nil
     func matches(device inputDevice: String, channel inputChannel: Int, controller inputCC: Int) -> Bool {
-        program != true && controller == inputCC && (channel == 0 || channel == inputChannel) && (device.isEmpty || device == inputDevice)
+        program != true && note != true && controller == inputCC && (channel == 0 || channel == inputChannel) && (device.isEmpty || device == inputDevice)
     }
-    func matchesProgram(device inputDevice: String, channel inputChannel: Int, program inputProgram: Int) -> Bool {
+    func matchesProgram(device inputDevice: String, channel inputChannel: Int, program inputProgram: Int,
+                        bank: MX61PerformanceBank = MX61PerformanceBank()) -> Bool {
         program == true && controller == inputProgram && (channel == 0 || channel == inputChannel) && (device.isEmpty || device == inputDevice)
+            && (bankMSB == nil || (bankMSB == bank.msb && (bankLSB ?? 0) == (bank.lsb ?? 0)))
     }
-    /// "CC 21" or "PC 5" (Program Change numbers are shown from 1, like the keyboards).
-    var label: String { program == true ? "PC \(controller + 1)" : "CC \(controller)" }
+    func matchesNote(device inputDevice: String, channel inputChannel: Int, note inputNote: Int) -> Bool {
+        note == true && controller == inputNote && (channel == 0 || channel == inputChannel) && (device.isEmpty || device == inputDevice)
+    }
+    /// "CC 21" or "PC 5" (Program Change numbers are shown from 1, like the keyboards); with the MX61 bank, "PC 17 · Banco 63/80".
+    var label: String {
+        if note == true {
+            // Mesmo nome de nota do resto do app (60 = C3).
+            let names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+            return "Nota \(names[(controller % 12 + 12) % 12])\(controller / 12 - 2)"
+        }
+        guard program == true else { return "CC \(controller)" }
+        guard let bankMSB else { return "PC \(controller + 1)" }
+        return "PC \(controller + 1) · Banco \(bankMSB)/\(bankLSB ?? 0)"
+    }
     /// Targets that may be learned from a Program Change.
     static func acceptsProgram(_ target: String) -> Bool { target.hasPrefix("preset-slot:") || target.hasPrefix("bank:") }
     func normalized(_ value: Int) -> Double {
@@ -419,29 +454,29 @@ struct BronzeMIDINoteMapping: Codable, Equatable, Sendable {
 }
 
 enum BronzeCompatibilityMode: Int, Codable, CaseIterable, Sendable {
-    case off, cc91, mx61
+    case off, cc91, mx61, note
 
     var title: String {
         switch self {
         case .off: return "Desligado"
         case .cc91: return "Modo 1 · CC 91"
-        case .mx61: return "Modo 2 · MX61"
+        case .mx61: return "Modo PC Sy"
+        case .note: return "Modo Learn Note"
         }
     }
+    /// Modos 1 e PC Sy: o motor não recebe o Program Change nem os CCs que os teclados usam nos presets.
+    var filtersEngineMessages: Bool { self == .cc91 || self == .mx61 }
 }
 
-struct MX61PerformanceBank {
-    private var msb: Int?
-    private var lsb: Int?
+/// Último Bank Select (CC 0 / CC 32) de cada entrada e canal: o Modo 2 · MX61 aprende e confere
+/// o Program Change junto com ele, como o MX61 manda nas Performances.
+struct MX61PerformanceBank: Sendable {
+    private(set) var msb: Int?
+    private(set) var lsb: Int?
 
     mutating func receive(controller: Int, value: Int) {
         if controller == 0 { msb = value }
         if controller == 32 { lsb = value }
-    }
-
-    func presetSlot(channel: Int, program: Int) -> Int? {
-        guard channel == 1, msb == 63, lsb == 80, (16...31).contains(program) else { return nil }
-        return program - 16
     }
 }
 
@@ -499,7 +534,7 @@ struct BronzeMIDITarget: Identifiable, Equatable {
     /// Tap, Click, Play/Stop, volumes principais, filtro dos Pads, troca de preset
     /// e banco. Todo o resto (volume, ON/OFF, SOLO e o que fica em Settings de cada
     /// módulo) ganha mapeamento próprio por preset no Remap.
-    static let globalPrefixes: Set<String> = ["tempo", "tap", "click", "transport", "output",
+    static let globalPrefixes: Set<String> = ["tempo", "tap", "click", "transport", "rec", "output",
         "padLow", "padHigh", "preset-slot", "bank", "bank-step", "note"]
     static func isPresetScoped(_ target: String) -> Bool {
         let prefix = target.split(separator: ":", maxSplits: 1).first.map(String.init) ?? target
@@ -508,7 +543,7 @@ struct BronzeMIDITarget: Identifiable, Equatable {
 
     private static func makeTargets(mobile: Bool) -> [Self] {
         var result: [Self] = [Self(id: "tempo:-", name: "BPM −0,5"), Self(id: "tempo:+", name: "BPM +0,5"),
-            Self(id: "tap", name: "Tap Tempo"), Self(id: "click", name: "Metrônomo ON/OFF"), Self(id: "transport", name: "Play / Stop"),
+            Self(id: "tap", name: "Tap Tempo"), Self(id: "click", name: "Metrônomo ON/OFF"), Self(id: "transport", name: "Play / Stop"), Self(id: "rec", name: "REC"),
             Self(id: "padLow", name: "Pads · Low", continuous: true), Self(id: "padHigh", name: "Pads · High", continuous: true)]
         for bus in 0..<5 { result.append(Self(id: "output:\(bus)", name: "Volume · \(["Playlist", "Pads", "Effects", "Metrônomo", "Módulos"][bus])", continuous: true)) }
         for module in mobile ? BronzePlayerLayout.moduleIDs : Array(0..<BronzePlayerLayout.moduleCount) {
@@ -569,8 +604,9 @@ struct BronzeMIDITarget: Identifiable, Equatable {
 }
 
 enum BronzeRecordingSupport {
-    // Rec só no Mac, iPad e tablet; nunca no iPhone nem dentro do AU.
-    static let available = BronzePlayerLayout.tenModules && !BronzeHost.isAudioUnit
+    // Rec no Mac, iPad e iPhone; nunca dentro do AU. Só para quem desbloqueou a
+    // biblioteca (veja `BronzeNativeAppModel.recordingAvailable`).
+    static let available = !BronzeHost.isAudioUnit
     static let sources: [(bit: Int, name: String)] = [
         (1, "Playlist"), (2, "Pads"), (4, "Efects"), (8, "Click"), (16, "Módulos"),
     ]

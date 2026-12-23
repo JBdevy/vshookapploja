@@ -677,6 +677,12 @@ struct BronzeDrummerChannel: Codable, Equatable, Sendable {
         guard let family else { return false }
         return [.kick, .snare, .tom, .floortom].contains(family)
     }
+    /// Batidas da mesma peça no motor: 2 mono (Kick, Snare, Toms), 1 duas vozes por nota
+    /// (FX Percussion), 0 livre (pratos e hihat soam todas por cima).
+    var strikeMode: Int {
+        if monophonic { return 2 }
+        return family == .percussion ? 1 : 0
+    }
     var family: BronzeDrummerFamily? {
         guard let category else { return nil }
         let allowed = category.allowedFamilies
@@ -913,8 +919,8 @@ struct BronzeDrummerKit: Codable, Equatable, Sendable {
 extension BronzeNativeAppModel {
     static let drummerName = "Bronze Drummer"
     static let drummerColor: UInt32 = 0xcd7f32
-    /// Só iPad e Mac: o iPhone e o celular não têm o Bronze Drummer.
-    static var drummerAvailable: Bool { BronzePlayerLayout.runsOnMac || BronzePlayerLayout.runsOnIPad }
+    /// Mac, iPad e iPhone (no iPhone a tela do Drummer é reduzida para caber, veja `BronzeDrummerPhoneFit`).
+    static var drummerAvailable: Bool { true }
 
     /// O Bronze Drummer só funciona com a biblioteca desbloqueada. Bloqueada, o kit fica guardado
     /// mas o módulo não toca nem abre a tela dele.
@@ -1098,11 +1104,12 @@ extension BronzeNativeAppModel {
                             sustainMs: Float(envelope.sustainTimeMs), releaseMs: Float(envelope.releaseMs))
                     }
                 }
-                // Kick, Snare e Toms são mono: a batida nova tira a anterior da mesma peça (fade de 30 ms).
-                let mono = channel.monophonic
-                if cache.monos[id] != mono {
-                    cache.monos[id] = mono
-                    work.append { _ = engine.configureDrummerMono(module, channel: target, mono: mono) }
+                // Kick, Snare e Toms são mono (fade de 30 ms); FX Percussion fica com duas vozes por
+                // nota; pratos e hihat soam livres por cima.
+                let mode = channel.strikeMode
+                if cache.monos[id] != mode {
+                    cache.monos[id] = mode
+                    work.append { _ = engine.configureDrummerStrikeMode(module, channel: target, mode: mode) }
                 }
             }
             let gain: Float = channel.enabled && channel.volume > 0 ? Float(pow(10, BronzeModuleGain.decibels(channel.volume) / 20)) : 0
@@ -1295,11 +1302,11 @@ struct BronzeDrummerEditor: View {
     private var header: some View {
         let changed = model.drummerHasChanges(moduleIndex)
         let name = kit.wrappedValue.presetName
-        // Logo à esquerda, preset + Save no meio do espaço livre entre a logo e o seletor de tela,
-        // com a mesma folga dos dois lados.
+        // Preset de fábrica (Bronze) não pode ser salvo por cima: o Save fica apagado e só vale o Save As.
+        let factory = BronzeDrummerPresetStore.isReservedName(name, kind: .kit)
+        // Logo à esquerda e, logo depois dela, o preset + Save + Save As; a folga fica antes do seletor de tela.
         return HStack(spacing: 12) {
             BronzeDrummerLogo()
-            Spacer(minLength: 24)
             HStack(spacing: 8) {
             // Nome do preset geral: amarelo com * enquanto há mudança sem salvar, verde quando salvo.
             // Tocar abre a lista dos kits salvos.
@@ -1314,17 +1321,26 @@ struct BronzeDrummerEditor: View {
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
                 }
-                .padding(.horizontal, 12).frame(width: 380, height: 36, alignment: .leading)
+                .padding(.horizontal, 12).frame(width: 340, height: 36, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 7).fill(Color(bronzeHex: 0x060d11)))
                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(0.12)))
             }.buttonStyle(.plain)
                 .accessibilityLabel("Preset \(name)").accessibilityValue(changed ? "Alterado, sem salvar" : "Salvo")
                 .accessibilityHint("Abre a lista de kits salvos")
-            Button("Save") { newPresetName = BronzeDrummerPresetStore.defaultName(.kit); saveKind = .kit }
-                .buttonStyle(BronzeDeckButtonStyle(palette: changed ? .green : .grey, selected: changed, size: 13))
+            // Save: grava por cima do preset selecionado, sem perguntar o nome.
+            Button("Save") { storePreset(.kit, name: name) }
+                .buttonStyle(BronzeDeckButtonStyle(palette: changed && !factory ? .green : .grey, selected: changed && !factory, size: 13))
                 .frame(width: 84, height: 36)
+                .opacity(factory ? 0.4 : 1).disabled(factory || name.isEmpty)
                 .accessibilityIdentifier("bronze.drummer.save")
+                .accessibilityHint(factory ? "Preset de fábrica: use o Save As" : "Salva por cima de \(name)")
+            // Save As: um preset novo, com nome.
+            Button("Save As") { newPresetName = BronzeDrummerPresetStore.defaultName(.kit); saveKind = .kit }
+                .buttonStyle(BronzeDeckButtonStyle(palette: .grey, selected: false, size: 13))
+                .frame(width: 96, height: 36)
+                .accessibilityIdentifier("bronze.drummer.saveAs")
             }
+            .padding(.leading, 12)
             Spacer(minLength: 24)
             screenMenu
             Button("Voltar") { dismiss() }.buttonStyle(BronzeConfigActionStyle(kind: .back)).frame(width: 110)
@@ -2540,6 +2556,12 @@ final class BronzeDrummerPresetStore: ObservableObject {
     private func persist() {
         if let data = try? JSONEncoder().encode(all) { UserDefaults.standard.set(data, forKey: Self.storageKey) }
     }
+
+    /// Lê de novo o que está salvo (depois de importar um backup).
+    func reload() {
+        let data = UserDefaults.standard.data(forKey: Self.storageKey)
+        all = data.flatMap { try? JSONDecoder().decode([BronzeDrummerParameterPreset].self, from: $0) } ?? []
+    }
 }
 
 /// Amp do Bronze Drummer (global, vale para todas as peças): o mesmo amplificador dos timbres,
@@ -2952,9 +2974,45 @@ struct BronzeDrummerPackDownloadView: View {
         }
         .padding(30)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(BronzeTheme.surface.ignoresSafeArea())
+        .background(BronzeDrummerPhotoSlideshow().ignoresSafeArea())
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled()
+    }
+}
+
+/// Fotos da aba Kit passando ao fundo, trocando a cada 2 s com fade, sob uma sombra escura.
+private struct BronzeDrummerPhotoSlideshow: View {
+    @State private var index = Int.random(in: 0..<BronzeDrummerKit.photos.count)
+
+    var body: some View {
+        let photos = BronzeDrummerKit.photos
+        ZStack {
+            BronzeTheme.surface
+            GeometryReader { proxy in
+                ZStack {
+                    if let image = BronzeDrummerImages.image(named: photos[index % photos.count]) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .clipped()
+                            .id(index)
+                            .transition(.opacity)
+                    }
+                }
+            }
+            Color.black.opacity(0.62)
+        }
+        // Laço preso à tela (não ao struct): o progresso do download redesenha a view várias vezes
+        // por segundo, e um Timer criado no struct recomeçava a cada redesenho sem nunca disparar.
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard !Task.isCancelled else { break }
+                withAnimation(.easeInOut(duration: 0.9)) { index = (index + 1) % photos.count }
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -2991,7 +3049,7 @@ struct BronzeDrummerPackDownloadView: View {
     var pieceKeys: [Int: String?] = [:]
     var sources: [Int: String?] = [:]
     var envelopes: [Int: BronzeDrummerEnvelope] = [:]
-    var monos: [Int: Bool] = [:]
+    var monos: [Int: Int] = [:]
     var mixes: [Int: [Float]] = [:]
     var effects: [Int: Effects] = [:]
 

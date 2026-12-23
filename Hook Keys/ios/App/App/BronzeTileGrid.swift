@@ -27,6 +27,8 @@ struct BronzeTileSection: Equatable, Identifiable {
 struct BronzeTileGrid: UIViewRepresentable {
     let sections: [BronzeTileSection]
     var initial: String?
+    /// Timbres por linha: 4, ou 3 quando a coluna de categorias ocupa o lugar de uma.
+    var columns = 4
     let tap: (String) -> Void
     let hold: (String) -> Void
     @Environment(\.isEnabled) private var enabled
@@ -37,11 +39,12 @@ struct BronzeTileGrid: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UICollectionView {
         let coordinator = context.coordinator
+        let columns = max(1, self.columns)
         let layout = UICollectionViewCompositionalLayout { [weak coordinator] index, environment in
             let compact = Self.compact(environment.container.contentSize.height)
-            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(0.25), heightDimension: .fractionalHeight(1)))
+            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(columns)), heightDimension: .fractionalHeight(1)))
             let group = NSCollectionLayoutGroup.horizontal(
-                layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(compact ? 40 : 46)), subitem: item, count: 4)
+                layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(compact ? 40 : 46)), subitem: item, count: columns)
             group.interItemSpacing = .fixed(6)
             let section = NSCollectionLayoutSection(group: group)
             section.interGroupSpacing = 6
@@ -141,7 +144,7 @@ struct BronzeTileGrid: UIViewRepresentable {
     }
 }
 
-/// Nome da categoria numa etiqueta no lado direito, com uma linha pontilhada vindo da esquerda.
+/// Nome da categoria numa etiqueta retangular (cantos levemente arredondados) no meio, com linha pontilhada para a esquerda e para a direita.
 /// Rola junto com os timbres: prender no topo refaz o layout a cada quadro e dobra o custo da rolagem.
 private final class BronzeBandView: UICollectionReusableView {
     static let orange = UIColor(red: 0xf5 / 255, green: 0x82 / 255, blue: 0x1f / 255, alpha: 1)
@@ -150,7 +153,8 @@ private final class BronzeBandView: UICollectionReusableView {
     private let dots = CAShapeLayer()
     override init(frame: CGRect) {
         super.init(frame: frame)
-        chip.fillColor = Self.orange.cgColor
+        // Nome da categoria em etiqueta branca com letra preta; só os pontilhados ficam laranja.
+        chip.fillColor = UIColor.white.cgColor
         label.textColor = .black
         label.isAccessibilityElement = true
         label.accessibilityTraits = .header
@@ -171,27 +175,25 @@ private final class BronzeBandView: UICollectionReusableView {
     }
     override func layoutSubviews() {
         super.layoutSubviews()
-        // Etiqueta no lado direito (ponta para a esquerda, cantos redondos à direita),
-        // com a linha pontilhada vindo da esquerda até ela.
-        let h = bounds.height, point = h / 2, radius = min(5, h / 2), maxX = bounds.maxX
-        let textWidth = min(bounds.width * 0.6 - 16 - point, label.sizeThatFits(bounds.size).width)
-        let width = 10 + max(0, textWidth) + 6 + point
-        let left = maxX - width
-        label.frame = CGRect(x: maxX - 10 - max(0, textWidth), y: 0, width: max(0, textWidth), height: h)
-        let tag = UIBezierPath()
-        tag.move(to: CGPoint(x: left + point, y: 0))
-        tag.addLine(to: CGPoint(x: maxX - radius, y: 0))
-        tag.addArc(withCenter: CGPoint(x: maxX - radius, y: radius), radius: radius, startAngle: -.pi / 2, endAngle: 0, clockwise: true)
-        tag.addLine(to: CGPoint(x: maxX, y: h - radius))
-        tag.addArc(withCenter: CGPoint(x: maxX - radius, y: h - radius), radius: radius, startAngle: 0, endAngle: .pi / 2, clockwise: true)
-        tag.addLine(to: CGPoint(x: left + point, y: h))
-        tag.addLine(to: CGPoint(x: left, y: h / 2))
-        tag.close()
+        // Etiqueta retangular no meio, de cantos levemente arredondados; a linha pontilhada
+        // sai das duas pontas dela, uma para a esquerda e outra para a direita.
+        let h = bounds.height, radius = min(6, h / 2), padding: CGFloat = 12
+        let textWidth = max(0, min(bounds.width * 0.6 - 2 * padding, label.sizeThatFits(bounds.size).width))
+        let width = textWidth + 2 * padding
+        let left = bounds.midX - width / 2, right = left + width
+        label.frame = CGRect(x: left + padding, y: 0, width: textWidth, height: h)
+        label.textAlignment = .center
         chip.frame = bounds
-        chip.path = tag.cgPath
+        chip.path = UIBezierPath(roundedRect: CGRect(x: left, y: 0, width: width, height: h), cornerRadius: radius).cgPath
         let path = UIBezierPath()
-        path.move(to: CGPoint(x: bounds.minX + 1, y: bounds.midY))
-        path.addLine(to: CGPoint(x: left - 8, y: bounds.midY))
+        if left - 8 > bounds.minX + 1 {
+            path.move(to: CGPoint(x: bounds.minX + 1, y: bounds.midY))
+            path.addLine(to: CGPoint(x: left - 8, y: bounds.midY))
+        }
+        if right + 8 < bounds.maxX - 1 {
+            path.move(to: CGPoint(x: right + 8, y: bounds.midY))
+            path.addLine(to: CGPoint(x: bounds.maxX - 1, y: bounds.midY))
+        }
         dots.frame = bounds
         dots.path = path.cgPath
     }

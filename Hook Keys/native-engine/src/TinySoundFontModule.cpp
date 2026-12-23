@@ -361,6 +361,24 @@ void TinySoundFontModule::stealNote(std::uint8_t note) noexcept {
   if (mono_ && monoSounding_ && monoNote_ == note) monoSounding_ = false;
 }
 
+void TinySoundFontModule::keepNoteStrikes(std::uint8_t note, std::size_t previous) noexcept {
+  // No Mono só existe uma voz: a tecla repetida segue o roubo normal.
+  if (mono_ || previous == 0) {
+    stealNote(note);
+    return;
+  }
+  if (active_ != nullptr) hook_keys_tsf_keep_key_strikes(active_, glide_, kChannel, note, previous);
+}
+
+void TinySoundFontModule::reholdNote(std::uint8_t note) noexcept {
+  // No Mono a nota segue o próprio controle de teclas presas; só o modo Poly usa o pedal da voz.
+  if (active_ != nullptr && !mono_) tsf_channel_rehold_key(active_, kChannel, note);
+}
+
+void TinySoundFontModule::catchReleasingNotes() noexcept {
+  if (active_ != nullptr && !mono_) tsf_channel_catch_releasing(active_, kChannel);
+}
+
 void TinySoundFontModule::controlChange(std::uint8_t controller, std::uint8_t value) noexcept {
   if (controller == 1) {
     modulationValue_ = value;

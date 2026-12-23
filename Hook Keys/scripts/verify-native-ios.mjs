@@ -63,7 +63,7 @@ export function verifyNativeBundle(bundle, inspectBinary,
   const executable = path.join(bundle, 'App');
   assert(files.includes(executable), 'Executável App ausente na IPA.');
   let executableInspected = false;
-  for (const folder of ['hook-b3', 'pads', 'fx-1']) {
+  for (const folder of ['hook-b3', 'pads', 'felt', 'fx-1']) {
     assert(fs.statSync(path.join(bundle, folder)).isDirectory(), `Recurso ausente: ${folder}`);
   }
   assert(!fs.existsSync(path.join(bundle, 'loops')), 'A IPA de iPhone e iPad não deve incluir os loops do Mac Catalyst.');
@@ -89,7 +89,7 @@ export function verifyNativeBundle(bundle, inspectBinary,
 
 function requiredAudio() {
   return [
-    ...['hook-b3', 'pads'].flatMap(folder => fs.readdirSync(path.join(root, 'native-engine/assets', folder))
+    ...['hook-b3', 'pads', 'felt'].flatMap(folder => fs.readdirSync(path.join(root, 'native-engine/assets', folder))
       .filter(name => name.endsWith('.sf2')).map(name => `${folder}/${name}`)),
     ...fs.readdirSync(path.join(root, 'public/assets/fx/fx-1'))
       .filter(name => name.endsWith('.mp3')).map(name => `fx-1/${name}`),
@@ -135,7 +135,7 @@ export function verifyNativeProject() {
   }
   assert.match(read('ios/App/App/AppDelegate.swift'), /rootViewController = BronzeNativeHostingController\(\)/);
   const audioFolders = { 'hook-b3': 'native-engine/assets/hook-b3', pads: 'native-engine/assets/pads',
-    'fx-1': 'public/assets/fx/fx-1' };
+    felt: 'native-engine/assets/felt', 'fx-1': 'public/assets/fx/fx-1' };
   for (const [name, folder] of Object.entries(audioFolders)) {
     assert(project.includes(`../../${folder}`), `Referência Xcode ausente: ${name}`);
     assert(project.includes(`/* ${name} in Resources */`), `Recurso fora da build: ${name}`);
@@ -143,6 +143,9 @@ export function verifyNativeProject() {
   const required = requiredAudio();
   assert.equal(required.filter(f => f.startsWith('hook-b3/')).length, 9);
   assert.equal(required.filter(f => f.startsWith('pads/')).length, 2);
+  // Felt.sf2 e o ReleaseNoise.sf2 (o motor carrega o segundo da mesma pasta do primeiro).
+  assert.equal(required.filter(f => f.startsWith('felt/')).length, 2);
+  assert(required.includes('felt/ReleaseNoise.sf2'), 'ReleaseNoise.sf2 precisa estar no app.');
   assert.equal(required.filter(f => f.startsWith('fx-1/')).length, 12);
   for (const file of required) {
     const [folder, ...rest] = file.split('/');

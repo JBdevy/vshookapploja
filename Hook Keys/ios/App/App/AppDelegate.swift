@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -10,6 +11,19 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         window?.rootViewController?.supportedInterfaceOrientations ?? .portrait
     }
+
+    #if targetEnvironment(macCatalyst)
+    /// ⌘Q pergunta antes de sair, como o fechar da janela no Windows.
+    override func buildMenu(with builder: UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard builder.system == .main else { return }
+        builder.replaceChildren(ofMenu: .quit) { _ in
+            [UIKeyCommand(title: "Encerrar Bronze Keys", action: #selector(confirmQuit(_:)), input: "q", modifierFlags: .command)]
+        }
+    }
+
+    @objc func confirmQuit(_ sender: Any?) { BronzeMacCloseGuard.shared.ask() }
+    #endif
 }
 
 final class BronzeSceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -20,7 +34,11 @@ final class BronzeSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
+        #if targetEnvironment(macCatalyst)
+        let appWindow: UIWindow = BronzeAppWindow(windowScene: windowScene)
+        #else
         let appWindow = UIWindow(windowScene: windowScene)
+        #endif
         appWindow.rootViewController = BronzeNativeHostingController()
         #if targetEnvironment(macCatalyst)
         windowScene.sizeRestrictions?.minimumSize = CGSize(width: 1024, height: 680)
@@ -29,6 +47,9 @@ final class BronzeSceneDelegate: UIResponder, UIWindowSceneDelegate {
         #endif
         window = appWindow
         appWindow.makeKeyAndVisible()
+        #if targetEnvironment(macCatalyst)
+        BronzeMacCloseGuard.shared.attach()
+        #endif
         #if DEBUG && targetEnvironment(macCatalyst)
         BronzeMacSmoke.start(window: appWindow)
         #endif
@@ -45,6 +66,9 @@ final class BronzeSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidBecomeActive(_ scene: UIScene) {
         UIApplication.shared.isIdleTimerDisabled = true
+        #if targetEnvironment(macCatalyst)
+        BronzeMacCloseGuard.shared.attach()
+        #endif
         #if !targetEnvironment(macCatalyst)
         NotificationCenter.default.post(name: .bronzeKeysForeground, object: nil)
         #endif
@@ -67,3 +91,123 @@ final class BronzeSceneDelegate: UIResponder, UIWindowSceneDelegate {
         UIApplication.shared.isIdleTimerDisabled = false
     }
 }
+
+#if targetEnvironment(macCatalyst)
+/// No Mac, o botão vermelho da janela e o ⌘Q mostram "Fechar o Bronze Keys?" antes de sair,
+/// igual ao Windows. O botão de fechar da NSWindow passa a chamar `closeClicked(_:)`.
+@MainActor final class BronzeMacCloseGuard: NSObject {
+    static let shared = BronzeMacCloseGuard()
+    private weak var confirmation: UIViewController?
+
+    private var application: NSObject? {
+        (NSClassFromString("NSApplication") as? NSObject.Type)?.value(forKey: "sharedApplication") as? NSObject
+    }
+
+    func attach(attempt: Int = 0) {
+        guard let windows = application?.value(forKey: "windows") as? [NSObject] else { return }
+        var attached = false
+        for window in windows where window.responds(to: NSSelectorFromString("standardWindowButton:")) {
+            typealias ButtonGetter = @convention(c) (AnyObject, Selector, Int) -> AnyObject?
+            let getter = NSSelectorFromString("standardWindowButton:")
+            let button = unsafeBitCast(window.method(for: getter), to: ButtonGetter.self)(window, getter, 0)
+            guard let button = button as? NSObject, button.responds(to: NSSelectorFromString("setAction:")) else { continue }
+            typealias ActionSetter = @convention(c) (AnyObject, Selector, Selector?) -> Void
+            let setter = NSSelectorFromString("setAction:")
+            button.setValue(self, forKey: "target")
+            unsafeBitCast(button.method(for: setter), to: ActionSetter.self)(button, setter, #selector(closeClicked(_:)))
+            attached = true
+        }
+        // A NSWindow aparece logo depois da cena: tenta de novo por alguns instantes.
+        if !attached && attempt < 20 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.attach(attempt: attempt + 1) }
+        }
+    }
+
+    @objc func closeClicked(_ sender: Any?) { ask() }
+
+    func ask() {
+        guard confirmation == nil else { return }
+        guard let root = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController
+            ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first?.windows.first?.rootViewController else {
+            quit(); return
+        }
+        var top = root
+        while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
+        let controller = UIHostingController(rootView: BronzeCloseConfirmationView(
+            cancel: { [weak self] in self?.confirmation?.dismiss(animated: false) },
+            confirm: { [weak self] in self?.quit() }))
+        controller.modalPresentationStyle = .overFullScreen
+        controller.modalTransitionStyle = .crossDissolve
+        controller.view.backgroundColor = .clear
+        confirmation = controller
+        top.present(controller, animated: true)
+    }
+
+    private func quit() {
+        // Salva a sessão e corta as notas antes de encerrar.
+        NotificationCenter.default.post(name: .bronzeKeysReleaseTouches, object: nil)
+        NotificationCenter.default.post(name: .bronzeKeysStopAllNotes, object: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            _ = self?.application?.perform(NSSelectorFromString("terminate:"), with: nil)
+        }
+    }
+}
+
+/// Mesmo diálogo do Windows (`installDesktopCloseConfirmation.ts`).
+struct BronzeCloseConfirmationView: View {
+    let cancel: () -> Void
+    let confirm: () -> Void
+    @State private var closing = false
+    var body: some View {
+        ZStack {
+            Color(red: 2 / 255, green: 2 / 255, blue: 4 / 255).opacity(0.78).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 11) {
+                    Image("BronzeBrand").resizable().scaledToFit().frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 11))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("BRONZE KEYS").font(.bronzeUI(14)).tracking(1.7).foregroundStyle(Color(bronzeHex: 0xff9a3d))
+                        Text("PERFORMANCE INSTRUMENT").font(.bronzeUI(8)).tracking(1.4).foregroundStyle(Color(bronzeHex: 0xa99b92))
+                    }
+                }
+                HStack(spacing: 15) {
+                    Text("!").font(.bronzeUI(27)).foregroundStyle(Color(bronzeHex: 0x160701))
+                        .frame(width: 54, height: 54)
+                        .background(LinearGradient(colors: [Color(bronzeHex: 0xffb452), Color(bronzeHex: 0xf2550a)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .clipShape(RoundedRectangle(cornerRadius: 15))
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("CONFIRMAR SAÍDA").font(.bronzeUI(9)).tracking(1.4).foregroundStyle(Color(bronzeHex: 0xff8b2c))
+                        Text("Fechar o Bronze Keys?").font(.bronzeUI(28)).foregroundStyle(.white)
+                        Text("Sua performance será interrompida e todas as notas em reprodução serão encerradas.")
+                            .font(.bronzeUI(13)).foregroundStyle(Color(bronzeHex: 0xc8bbb3)).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                HStack(spacing: 10) {
+                    Button("Continuar no app", action: cancel).keyboardShortcut(.cancelAction)
+                        .buttonStyle(BronzeCloseButtonStyle(confirm: false))
+                    Button("Fechar Bronze Keys") { closing = true; confirm() }.keyboardShortcut(.defaultAction)
+                        .buttonStyle(BronzeCloseButtonStyle(confirm: true)).disabled(closing)
+                }
+            }.padding(22).frame(width: 520)
+                .background(LinearGradient(colors: [Color(bronzeHex: 0x20120d), Color(bronzeHex: 0x0b090c), Color(bronzeHex: 0x130709)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .clipShape(RoundedRectangle(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color(bronzeHex: 0xd99a4e).opacity(0.78)))
+                .shadow(color: .black.opacity(0.72), radius: 45, y: 28)
+        }.preferredColorScheme(.dark)
+    }
+}
+
+private struct BronzeCloseButtonStyle: ButtonStyle {
+    let confirm: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.bronzeUI(13))
+            .foregroundStyle(confirm ? Color(bronzeHex: 0x170800) : .white)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(LinearGradient(colors: confirm ? [Color(bronzeHex: 0xff9d3e), Color(bronzeHex: 0xef5a0b)] : [Color(bronzeHex: 0x313b4d), Color(bronzeHex: 0x151b27)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(confirm ? Color(bronzeHex: 0xd99a4e) : Color(bronzeHex: 0x596478)))
+            .brightness(configuration.isPressed ? 0.1 : 0)
+    }
+}
+#endif

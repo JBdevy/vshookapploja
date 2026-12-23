@@ -73,7 +73,7 @@ function createPadBankButton(bank: PadBankId): string {
       data-action="select-pad-bank"
       data-pad-bank="${bank}"
       aria-pressed="${isSelected}"
-    >Pads ${number}</button>
+    >Pad<span class="pad-bank-button__plural">s</span> ${number}</button>
   `;
 }
 
@@ -132,6 +132,18 @@ function createEffectButton(effectNumber: number): string {
   `;
 }
 
+/** Knobs do filtro que só aparecem na lateral de Pads + FX (segurar o Keyboard).
+ *  Tocar num deles abre o mesmo modal do Filter. */
+function createPadsSplitFilterMarkup(): string {
+  const knob = (kind: 'low' | 'high', label: string, value: string, angle: number) => `
+    <button class="pads-split-knob" type="button" data-action="open-pad-filter" data-pad-split-knob="${kind}"
+      style="--knob-angle:${angle}deg;--knob-accent:#ffb02e" aria-label="${label}">
+      <span class="knob-focus__face" aria-hidden="true"><i></i></span>
+      <span class="pads-split-knob__text"><strong>${label}</strong><output data-pad-split-value="${kind}">${value}</output></span>
+    </button>`;
+  return `<div class="pads-split-filters">${knob('low', 'Low Cut', '20 Hz', -135)}${knob('high', 'High Cut', '20.0 kHz', 135)}</div>`;
+}
+
 export function createPadsEffectsMarkup(): string {
   const notes = CHROMATIC_NOTES.map(createNoteButton).join('');
   const effects = Array.from(
@@ -144,24 +156,11 @@ export function createPadsEffectsMarkup(): string {
       <section class="performance-section performance-section--notes" aria-label="Pads de notas musicais">
         <nav class="pad-bank-selector" aria-label="Bancos dos pads">
           ${PAD_BANK_IDS.map(createPadBankButton).join('')}
-          <label class="player-output-knob pad-cutoff-knob" data-pad-low-cut-knob style="--knob-angle:-135deg;--knob-progress:0;--knob-accent:#ffb02e">
-            <span>Low</span>
-            <span class="player-output-knob__control">
-              <span class="player-output-knob__face" aria-hidden="true"><i></i></span>
-            </span>
-            <input type="range" min="0" max="100" step="0.1" value="0" data-pad-low-cut aria-label="High-pass dos Pads" aria-valuetext="20 Hz">
-            <output data-pad-low-cut-value>20 Hz</output>
-          </label>
-          <label class="player-output-knob pad-cutoff-knob" data-pad-high-cut-knob style="--knob-angle:135deg;--knob-progress:1;--knob-accent:#ffb02e">
-            <span>High</span>
-            <span class="player-output-knob__control">
-              <span class="player-output-knob__face" aria-hidden="true"><i></i></span>
-            </span>
-            <input type="range" min="0" max="100" step="0.1" value="100" data-pad-high-cut aria-label="Low-pass dos Pads" aria-valuetext="20.0 kHz">
-            <output data-pad-high-cut-value>20.0 kHz</output>
-          </label>
+          <button class="pad-bank-button pad-filter-button" type="button" data-action="open-pad-filter"
+            data-pad-filter-button aria-haspopup="dialog" aria-pressed="false">Filter</button>
         </nav>
         <div class="performance-grid performance-grid--notes">${notes}</div>
+        ${createPadsSplitFilterMarkup()}
       </section>
 
       <section class="performance-section performance-section--effects" aria-label="Efeitos">
@@ -173,8 +172,54 @@ export function createPadsEffectsMarkup(): string {
               <path d="m4 16-1 5 5-1L21 7a1.4 1.4 0 0 0 0-2l-2-2a1.4 1.4 0 0 0-2 0L4 16Zm11-11 4 4"/>
             </svg></button>` : ''}
         </nav>
+        <div class="pads-split-fx-bar">
+          <button class="pad-bank-button" type="button" data-action="step-effect-bank" data-direction="-1" aria-label="Banco de efeitos anterior">‹</button>
+          <output data-effect-bank-name>Church</output>
+          <button class="pad-bank-button" type="button" data-action="step-effect-bank" data-direction="1" aria-label="Próximo banco de efeitos">›</button>
+          <button class="pad-bank-button pads-split-fx-edit" type="button" data-action="toggle-effect-edit" aria-label="Editar efeitos" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m4 16-1 5 5-1L21 7a1.4 1.4 0 0 0 0-2l-2-2a1.4 1.4 0 0 0-2 0L4 16Zm11-11 4 4"/>
+            </svg></button>
+        </div>
         <div class="performance-grid performance-grid--effects">${effects}</div>
       </section>
+
+      <div class="pad-filter-modal" data-pad-filter-modal role="dialog" aria-modal="true" aria-label="Filter dos Pads" hidden>
+        <header class="pad-filter-modal__header">
+          <h2>Filter · Pads</h2>
+          <button class="pad-filter-modal__back" type="button" data-action="close-pad-filter">Voltar</button>
+        </header>
+        <div class="pad-filter-modal__cards">
+          <div class="knob-focus__card pad-filter-card" data-pad-filter-card="low" style="--knob-angle:-135deg;--knob-progress:0;--knob-accent:#ffb02e">
+            <strong>Low Cut</strong>
+            <div class="knob-focus__controls">
+              <div class="knob-focus__stepper" aria-label="Ajuste fino do Low Cut">
+                <button type="button" data-pad-filter-step="1" aria-label="Aumentar o Low Cut">+</button>
+                <button type="button" data-pad-filter-step="-1" aria-label="Diminuir o Low Cut">−</button>
+              </div>
+              <span class="knob-focus__face" data-pad-filter-drag aria-hidden="true"><i></i></span>
+              <div class="knob-focus__fader" data-pad-filter-drag style="--focus-fader-progress:0">
+                <input type="range" min="0" max="100" step="0.1" value="0" data-pad-low-cut aria-label="High-pass dos Pads" aria-valuetext="20 Hz">
+              </div>
+            </div>
+            <output data-pad-low-cut-value>20 Hz</output>
+          </div>
+          <div class="knob-focus__card pad-filter-card" data-pad-filter-card="high" style="--knob-angle:135deg;--knob-progress:1;--knob-accent:#ffb02e">
+            <strong>High Cut</strong>
+            <div class="knob-focus__controls">
+              <div class="knob-focus__stepper" aria-label="Ajuste fino do High Cut">
+                <button type="button" data-pad-filter-step="1" aria-label="Aumentar o High Cut">+</button>
+                <button type="button" data-pad-filter-step="-1" aria-label="Diminuir o High Cut">−</button>
+              </div>
+              <span class="knob-focus__face" data-pad-filter-drag aria-hidden="true"><i></i></span>
+              <div class="knob-focus__fader" data-pad-filter-drag style="--focus-fader-progress:1">
+                <input type="range" min="0" max="100" step="0.1" value="100" data-pad-high-cut aria-label="Low-pass dos Pads" aria-valuetext="20.0 kHz">
+              </div>
+            </div>
+            <output data-pad-high-cut-value>20.0 kHz</output>
+          </div>
+        </div>
+      </div>
     </section>
   `;
 }

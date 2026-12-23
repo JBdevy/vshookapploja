@@ -17,14 +17,18 @@ struct BronzeLibraryUnlockView: View {
     }
 
     var body: some View {
+        Group { content }.bronzePortraitWhileShown()
+    }
+
+    @ViewBuilder private var content: some View {
         if let termsLimit {
-            BronzeNativeModal(title: "Biblioteca desbloqueada", canDismiss: false) {
+            BronzeNativeModal(title: "Biblioteca desbloqueada", canDismiss: false, scrollable: false, solidBlack: true) {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(Self.termsText(limit: termsLimit)).fixedSize(horizontal: false, vertical: true)
                     Button("Aceitar os termos") { dismiss() }
                         .buttonStyle(BronzeDeckButtonStyle(palette: .green)).frame(height: 42)
                         .accessibilityIdentifier("bronze.library.acceptTerms")
-                }.frame(maxWidth: 440)
+                }.frame(maxWidth: 440, maxHeight: .infinity, alignment: .top)
             }.frame(idealWidth: 460, idealHeight: 320)
         } else {
             unlockForm
@@ -32,7 +36,7 @@ struct BronzeLibraryUnlockView: View {
     }
 
     private var unlockForm: some View {
-        BronzeNativeModal(title: "Desbloquear biblioteca", canDismiss: !submitting) {
+        BronzeNativeModal(title: "Desbloquear biblioteca", canDismiss: !submitting, scrollable: false, solidBlack: true) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Use o e-mail e o CPF da sua compra ou cadastro.").foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 5) {
@@ -53,7 +57,7 @@ struct BronzeLibraryUnlockView: View {
                     .buttonStyle(BronzeDeckButtonStyle(palette: .green)).frame(height: 42)
                     .disabled(submitting || email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                               cpf.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.frame(maxWidth: 440)
+            }.frame(maxWidth: 440, maxHeight: .infinity, alignment: .top)
         }.frame(idealWidth: 460, idealHeight: 320)
     }
 
@@ -77,6 +81,7 @@ struct BronzeNativeCatalogList: View {
     @ObservedObject var account: BronzeNativeAccount
     let moduleIndex: Int
     let sections: [BronzeLibraryFolder.Section]
+    var columns = 4
     let preview: (BronzeCatalogSound) -> Void
     let purchase: (BronzeCatalogSound) -> Void
     let selected: () -> Void
@@ -127,8 +132,9 @@ struct BronzeNativeCatalogList: View {
                 sections: sections.map { section in
                     BronzeTileSection(id: section.id, name: section.name, tiles: section.sounds.map { tile($0, current: current) })
                 },
-                // Com várias faixas, abre já no timbre que está no módulo.
-                initial: sections.count > 1 ? model.catalogSound(forModule: moduleIndex)?.id : nil,
+                // Abre já no timbre que está no módulo.
+                initial: model.catalogSound(forModule: moduleIndex)?.id,
+                columns: columns,
                 tap: { id in
                     guard let sound = sounds.first(where: { $0.id == id }) else { return }
                     openSound(sound, font: model.catalogFont(id), locked: !account.canAccess(sound))

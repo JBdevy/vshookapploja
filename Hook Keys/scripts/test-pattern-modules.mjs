@@ -114,7 +114,7 @@ test('every module runs its own independent Arpeggiator, each on its own engine 
   };
   const playback = transpile(
     '../src/features/player/PatternPlaybackController.ts',
-    (specifier) => specifier === './PatternModulesView' ? views : {},
+    (specifier) => specifier === './PatternModulesView' ? views : specifier === './PlayerLayout' ? { moduleCount: 8 } : {},
     { window: fakeWindow, Math },
   );
   const sent = [];
@@ -175,7 +175,7 @@ test('arpeggiator receives the whole chord immediately and the pedal sustains it
   };
   const playback = transpile(
     '../src/features/player/PatternPlaybackController.ts',
-    (specifier) => specifier === './PatternModulesView' ? views : {},
+    (specifier) => specifier === './PatternModulesView' ? views : specifier === './PlayerLayout' ? { moduleCount: 8 } : {},
     { window: fakeWindow, Math },
   );
   const activeSnapshot = {
@@ -235,7 +235,7 @@ test('preset transition detaches Arpeggiator notes without cutting Organ or the 
   };
   const playback = transpile(
     '../src/features/player/PatternPlaybackController.ts',
-    (specifier) => specifier === './PatternModulesView' ? views : {},
+    (specifier) => specifier === './PatternModulesView' ? views : specifier === './PlayerLayout' ? { moduleCount: 8 } : {},
     { window: fakeWindow, Math },
   );
   const sent = [];

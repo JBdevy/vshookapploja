@@ -1,6 +1,8 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import type { NativeTrackAction, NativeTrackBridge, NativeTrackStatus } from '../../features/tracks/NativeTrackPlayer';
 
+export interface BlockedMidiNote { inputId: string | null; channel: number; note: number; }
+
 export interface NativeMidiDevice {
   id: string;
   name: string;
@@ -154,6 +156,13 @@ export interface NativeModuleNoiseConfig {
   pedalDb: number;
   release: boolean;
   releaseDb: number;
+  /** Felt: o feltro do martelo, amostra fixa do app tocada com cada tecla. */
+  felt: boolean;
+  feltDb: number;
+  /** Mesma tecla de novo: 0 empilha; 1 (Organ) não soa nada se o pedal segura a nota; 2 (Grand/Upright/Especiales) a anterior para e a nova soa. */
+  sameKeyMode: number;
+  /** Re-pedaling: o pedal pisado prende a nota que ainda cai no release (só módulos normais). */
+  rePedaling: boolean;
 }
 
 // Amp: % do amplificador que segue o velocity (0..100) e a curva dele.
@@ -181,6 +190,8 @@ export interface NativeVelocityLimitsConfig {
   oscillator1Limit: number;
   oscillator2Limit: number;
   oscillator3Limit: number;
+  /** Piso do Limite Velocity: a tecla mais fraca que isto não toca. 0 = sem piso. */
+  ignoreBelow?: number;
 }
 
 export interface NativePickedAudioFile {
@@ -368,6 +379,7 @@ interface HookKeysNativePlugin {
   setMetronomeOutput(options: { channelStart: number; channelCount: number }): Promise<void>;
   setOutputGain(options: { db: number; enabled: boolean; channelStart: number; channelCount: number }): Promise<void>;
   setCompatibilityMode(options: { enabled: boolean }): Promise<void>;
+  setBlockedNotes(options: { notes: BlockedMidiNote[]; learning: boolean }): Promise<void>;
   setLiteMode(options: { enabled: boolean }): Promise<void>;
   setSeamlessPresetSwitching(options: { enabled: boolean }): Promise<void>;
   stopAllNotes(): Promise<void>;
@@ -377,6 +389,7 @@ interface HookKeysNativePlugin {
   downloadCatalogSound(options: { transferId: string; key: string; url: string }):
     Promise<{ byteSize: number; sha256: string }>;
   cancelCatalogDownload(options: { transferId: string }): Promise<void>;
+  fetchCatalogLoop(options: { url: string }): Promise<{ data: string }>;
   existingCatalogSounds(options: { keys: string[] }): Promise<{ keys: string[] }>;
   removeCatalogSound(options: { key: string }): Promise<void>;
   loadCatalogSound(options: { moduleIndex: number; key: string }): Promise<void>;
@@ -430,18 +443,20 @@ const SOUNDFONT_CHUNK_BYTES = 4 * 1024 * 1024;
 class HookKeysNativeBridge {
   private initializePromise: Promise<boolean> | null = null;
   private initialized = false;
+  /** Motor de áudio já criado (o Bronze Drummer manda o estado dele quando isto vira true). */
+  get engineInitialized(): boolean { return this.initialized; }
   private lastInitializationError: unknown = null;
   private listenersPromise: Promise<void> | null = null;
-  private readonly moduleConfigKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
-  private readonly tranceGateKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
-  private readonly moduleEffectsKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
-  private readonly moduleEnvelopeKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
-  private readonly modulePitchKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
-  private readonly moduleNoiseKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
-  private readonly moduleAmpKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
-  private readonly moduleModulationKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
-  private readonly glideKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
-  private readonly velocityLimitKeys: (string | null)[] = Array.from({ length: 8 }, () => null);
+  private readonly moduleConfigKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
+  private readonly tranceGateKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
+  private readonly moduleEffectsKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
+  private readonly moduleEnvelopeKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
+  private readonly modulePitchKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
+  private readonly moduleNoiseKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
+  private readonly moduleAmpKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
+  private readonly moduleModulationKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
+  private readonly glideKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
+  private readonly velocityLimitKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
   private lastSynthKey: string | null = null;
   private lastOrganKey: string | null = null;
   private lastTempo: number | null = null;
@@ -475,6 +490,8 @@ class HookKeysNativeBridge {
           if (!ready) this.initializePromise = null;
           this.initialized = ready;
           if (ready) this.lastInitializationError = null;
+          // Motor novo: quem guarda estado nele (o Bronze Drummer) manda tudo de novo.
+          if (ready) window.dispatchEvent(new Event('hookkeys:native-engine-ready'));
           return ready;
         })
         .catch((error) => {
@@ -535,6 +552,7 @@ class HookKeysNativeBridge {
       this.lastAudioDeviceKey = key;
       this.initialized = true;
       this.initializePromise = null;
+      if (!preserveEngine) window.dispatchEvent(new Event('hookkeys:native-engine-ready'));
       return true;
     } catch (error) {
       this.lastAudioDeviceKey = null;
@@ -624,8 +642,8 @@ class HookKeysNativeBridge {
     );
     const levels = Array.isArray(result) ? result : result.levels;
     // 0..15: oito módulos; 16..17: soma dos módulos; 18..19: Playlist;
-    // 20..21: Click; 22..23: Pads.
-    return Array.from({ length: 24 }, (_, index) => {
+    // 20..21: Click; 22..23: Pads; 24..27: módulos 9 e 10 (só no desktop).
+    return Array.from({ length: 28 }, (_, index) => {
       const value = levels?.[index];
       return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
     });
@@ -642,7 +660,7 @@ class HookKeysNativeBridge {
   }
 
   async moduleAnalysis(moduleIndex: number): Promise<number[]> {
-    if (!this.isAvailable() || !Number.isInteger(moduleIndex) || moduleIndex < 0 || moduleIndex >= 8) return [];
+    if (!this.isAvailable() || !Number.isInteger(moduleIndex) || moduleIndex < 0 || moduleIndex >= 10) return [];
     const result = await this.call<number[] | { values: number[] }>(
       'module_analysis', { moduleIndex }, () => plugin.moduleAnalysis({ moduleIndex }),
     );
@@ -845,7 +863,7 @@ class HookKeysNativeBridge {
 
   async configureVelocityLimits(config: NativeVelocityLimitsConfig): Promise<void> {
     if (!await this.initialize()) return;
-    if (!Number.isInteger(config.moduleIndex) || config.moduleIndex < 0 || config.moduleIndex >= 8) return;
+    if (!Number.isInteger(config.moduleIndex) || config.moduleIndex < 0 || config.moduleIndex >= 10) return;
     const limit = (value: number) => Number.isFinite(value) ? Math.round(Math.min(127, Math.max(0, value))) : 127;
     const normalized: NativeVelocityLimitsConfig = {
       moduleIndex: config.moduleIndex,
@@ -854,6 +872,7 @@ class HookKeysNativeBridge {
       oscillator1Limit: limit(config.oscillator1Limit),
       oscillator2Limit: limit(config.oscillator2Limit),
       oscillator3Limit: limit(config.oscillator3Limit),
+      ignoreBelow: Math.min(limit(config.ignoreAbove), Number.isFinite(config.ignoreBelow) ? limit(config.ignoreBelow ?? 0) : 0),
     };
     const key = JSON.stringify(normalized);
     if (this.velocityLimitKeys[config.moduleIndex] === key) return;
@@ -863,7 +882,7 @@ class HookKeysNativeBridge {
 
   async configureGlide(config: NativeGlideConfig): Promise<void> {
     if (!await this.initialize()) return;
-    if (!Number.isInteger(config.moduleIndex) || config.moduleIndex < 0 || config.moduleIndex >= 8) return;
+    if (!Number.isInteger(config.moduleIndex) || config.moduleIndex < 0 || config.moduleIndex >= 10) return;
     const normalized: NativeGlideConfig = {
       moduleIndex: config.moduleIndex,
       portamento: config.portamento === true,
@@ -880,7 +899,7 @@ class HookKeysNativeBridge {
 
   async configureModuleModulation(config: NativeModuleModulationConfig): Promise<void> {
     if (!await this.initialize()) return;
-    if (!Number.isInteger(config.moduleIndex) || config.moduleIndex < 0 || config.moduleIndex >= 8) return;
+    if (!Number.isInteger(config.moduleIndex) || config.moduleIndex < 0 || config.moduleIndex >= 10) return;
     const normalized = {
       moduleIndex: config.moduleIndex,
       mode: Number.isInteger(config.mode) ? Math.min(4, Math.max(0, config.mode)) : 1,
@@ -979,6 +998,13 @@ class HookKeysNativeBridge {
     this.lastCompatibilityMode = enabled;
   }
 
+  /** Modo Learn Note: Note On que não chega ao motor nem ao Bronze Drummer (entrada nula = qualquer;
+   * canal 0 = qualquer). Com learning ligado, nenhum Note On fora do canal 10 chega ao motor. */
+  async setBlockedNotes(notes: BlockedMidiNote[], learning: boolean): Promise<void> {
+    if (!await this.initialize()) return;
+    await this.call('set_blocked_notes', { notes, learning }, () => plugin.setBlockedNotes({ notes, learning }));
+  }
+
   async setLiteMode(enabled: boolean): Promise<void> {
     if (Capacitor.getPlatform() === 'android' && this.isAvailable()) await plugin.setLiteMode({ enabled });
   }
@@ -1015,7 +1041,7 @@ class HookKeysNativeBridge {
   async loadCatalogSound(moduleIndex: number, key: string, cancelled: () => boolean): Promise<void> {
     if (!await this.initialize()) throw new Error('native_engine_unavailable');
     if (cancelled()) throw new DOMException('Seleção substituída', 'AbortError');
-    await plugin.loadCatalogSound({ moduleIndex, key });
+    await this.call('load_catalog_sound', { moduleIndex, key }, () => plugin.loadCatalogSound({ moduleIndex, key }));
   }
 
   async soundFontAssetKey(file: Blob, cacheKey: string): Promise<string> {
@@ -1027,26 +1053,33 @@ class HookKeysNativeBridge {
 
   async setPresetBankAssets(keys: string[], usesOrgan: boolean): Promise<string[]> {
     if (!this.isAvailable()) return [];
-    const result = await plugin.setPresetBankAssets({ keys, usesOrgan });
+    const result = await this.call('set_preset_bank_assets', { keys, usesOrgan }, () => (
+      plugin.setPresetBankAssets({ keys, usesOrgan })
+    ));
     return result.missing;
   }
 
   // Upload slot 8 is for background storage only. It cannot target a live module.
   async storeBankSound(file: Blob, key: string, cancelled: () => boolean): Promise<void> {
     if (cancelled()) return;
-    const moduleIndex = 8;
-    const { cached } = await plugin.beginSoundFontUpload({ moduleIndex, assetKey: key });
+    // No desktop a posição 8 é um módulo de verdade: o armazenamento usa a 10.
+    const moduleIndex = this.tauriInvoke() ? 10 : 8;
+    const { cached } = await this.call('begin_sound_font_upload', { moduleIndex, assetKey: key }, () => (
+      plugin.beginSoundFontUpload({ moduleIndex, assetKey: key })
+    ));
     if (cached) return;
     try {
       for (let offset = 0; offset < file.size; offset += SOUNDFONT_CHUNK_BYTES) {
         if (cancelled()) return;
         const base64 = await blobToBase64(file.slice(offset, offset + SOUNDFONT_CHUNK_BYTES));
         if (cancelled()) return;
-        await plugin.appendSoundFontChunk({ moduleIndex, base64 });
+        await this.call('append_sound_font_chunk', { moduleIndex, base64 }, () => (
+          plugin.appendSoundFontChunk({ moduleIndex, base64 })
+        ));
       }
-      await plugin.finishSoundFontUpload({ moduleIndex });
+      await this.call('finish_sound_font_upload', { moduleIndex }, () => plugin.finishSoundFontUpload({ moduleIndex }));
     } finally {
-      await plugin.cancelBankUpload();
+      await this.call('cancel_bank_upload', {}, () => plugin.cancelBankUpload());
     }
   }
 
@@ -1091,7 +1124,7 @@ class HookKeysNativeBridge {
   }
 
   async savePortableBackup(blob: Blob, name: string): Promise<boolean> {
-    if (Capacitor.getPlatform() !== 'android') {
+    if (!this.tauriInvoke() && Capacitor.getPlatform() !== 'android') {
       const link = document.createElement('a');
       const url = URL.createObjectURL(blob);
       link.href = url;
@@ -1100,18 +1133,18 @@ class HookKeysNativeBridge {
       window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
       return true;
     }
-    const { token } = await plugin.beginBackupZip({ fileName: name });
+    const { token } = await this.call('begin_backup_zip', { fileName: name }, () => plugin.beginBackupZip({ fileName: name }));
     if (!token) return false;
     try {
       for (let offset = 0; offset < blob.size; offset += 256 * 1024) {
         const base64 = await blobToBase64(blob.slice(offset, offset + 256 * 1024));
-        await plugin.appendBackupZip({ token, base64 });
+        await this.call('append_backup_zip', { token, base64 }, () => plugin.appendBackupZip({ token, base64 }));
       }
     } catch (error) {
-      await plugin.finishBackupZip({ token }).catch(() => undefined);
+      await this.call('finish_backup_zip', { token }, () => plugin.finishBackupZip({ token })).catch(() => undefined);
       throw error;
     }
-    await plugin.finishBackupZip({ token });
+    await this.call('finish_backup_zip', { token }, () => plugin.finishBackupZip({ token }));
     return true;
   }
 
@@ -1127,21 +1160,23 @@ class HookKeysNativeBridge {
   }
 
   tracksAvailable(): boolean {
-    return Capacitor.isNativePlatform();
+    return Capacitor.isNativePlatform() || this.tauriInvoke() !== null;
   }
 
   // Rec: só no app Android (no iPad/Mac o app é nativo em Swift).
   readonly recorder = {
-    isAvailable: () => Capacitor.getPlatform() === 'android',
+    isAvailable: () => Capacitor.getPlatform() === 'android' || this.tauriInvoke() !== null,
     start: async (sources: number) => {
       if (!await this.initialize()) throw new Error('native_engine_unavailable');
-      return (await plugin.startRecording({ sources })).id;
+      return (await this.call('start_recording', { sources }, () => plugin.startRecording({ sources }))).id;
     },
-    stop: () => plugin.stopRecording(),
-    status: async () => (await plugin.recordingStatus()).recording,
-    delete: (id: string) => plugin.deleteRecording({ id }),
+    stop: () => this.call('stop_recording', {}, () => plugin.stopRecording()),
+    status: async () => (await this.call('recording_status', {}, () => plugin.recordingStatus())).recording,
+    delete: (id: string) => this.call('delete_recording', { id }, () => plugin.deleteRecording({ id })),
     export: async (id: string, format: 'wav' | 'mp3', fileName: string) =>
-      (await plugin.exportRecording({ id, format, fileName })).saved,
+      (await this.call('export_recording', { id, format, fileName }, () => (
+        plugin.exportRecording({ id, format, fileName })
+      ))).saved,
   };
 
   private readonly trackUploads = new Map<string, Promise<void>>();
@@ -1150,13 +1185,15 @@ class HookKeysNativeBridge {
     if (!await this.initialize()) throw new Error('native_engine_unavailable');
     // As gravações do Rec já estão no armazenamento nativo.
     if (/^rec-[0-9a-f-]{36}$/.test(key)) return;
-    const prepared = await plugin.beginTrackUpload({ key, extension, size: file.size });
+    const prepared = await this.call('begin_track_upload', { key, extension, size: file.size }, () => (
+      plugin.beginTrackUpload({ key, extension, size: file.size })
+    ));
     if (prepared.cached) return;
     for (let offset = 0; offset < file.size; offset += SOUNDFONT_CHUNK_BYTES) {
       const base64 = await blobToBase64(file.slice(offset, offset + SOUNDFONT_CHUNK_BYTES));
-      await plugin.appendTrackChunk({ key, base64 });
+      await this.call('append_track_chunk', { key, base64 }, () => plugin.appendTrackChunk({ key, base64 }));
     }
-    await plugin.finishTrackUpload({ key });
+    await this.call('finish_track_upload', { key }, () => plugin.finishTrackUpload({ key }));
   }
 
   readonly trackBridge: NativeTrackBridge = {
@@ -1169,10 +1206,23 @@ class HookKeysNativeBridge {
     },
     loadTrack: async (sourceId, key, extension) => {
       if (!await this.initialize()) throw new Error('native_engine_unavailable');
-      return (await plugin.loadTrack({ sourceId, key, extension })).durationSeconds;
+      return (await this.call('load_track', { sourceId, key, extension }, () => (
+        plugin.loadTrack({ sourceId, key, extension })
+      ))).durationSeconds;
     },
-    controlTrack: (sourceId, action, options = {}) => plugin.controlTrack({ sourceId, action, ...options }),
-    trackStatus: () => plugin.trackStatus(),
+    controlTrack: async (sourceId, action, options = {}) => {
+      const invoke = this.tauriInvoke();
+      if (!invoke) return plugin.controlTrack({ sourceId, action, ...options });
+      const { loop, ...rest } = options as { loop?: boolean };
+      try {
+        await invoke('control_track', { sourceId, action, ...rest, looping: loop });
+      } catch (error) {
+        // O motor responde com o mesmo código do Android para uma música que não está carregada.
+        if (errorMessage(error) === 'track_not_loaded') throw Object.assign(new Error('track_not_loaded'), { code: 'track_not_loaded' });
+        throw error;
+      }
+    },
+    trackStatus: () => this.call('track_status', {}, () => plugin.trackStatus()),
   };
 
   async configureTrackOutput(channelStart: number, channelCount: 1 | 2, db: number, enabled: boolean): Promise<void> {
@@ -1180,7 +1230,7 @@ class HookKeysNativeBridge {
     const options = { channelStart: Math.min(31, Math.max(0, Math.round(channelStart))), channelCount, db, enabled };
     const key = JSON.stringify(options);
     if (key === this.lastTrackOutputKey) return;
-    await plugin.configureTrackOutput(options);
+    await this.call('configure_track_output', options, () => plugin.configureTrackOutput(options));
     this.lastTrackOutputKey = key;
   }
 
@@ -1191,7 +1241,9 @@ class HookKeysNativeBridge {
     release: (path: string) => plugin.releasePickedAudioFile({ path }),
     // A música escolhida vira o arquivo que o motor toca, sem outra cópia.
     adopt: (path: string, key: string, extension: string) => plugin.adoptPickedAudioFile({ path, key, extension }),
-    delete: (key: string, extension: string) => plugin.deleteTrackFile({ key, extension }),
+    delete: (key: string, extension: string) => this.call('delete_track_file', { key, extension }, () => (
+      plugin.deleteTrackFile({ key, extension })
+    )),
     fileUrl: (path: string) => Capacitor.convertFileSrc(path.startsWith('file://') ? path : `file://${path}`),
   };
 
@@ -1216,6 +1268,10 @@ class HookKeysNativeBridge {
           }),
           listen<NativeMidiPitchBendEvent>('midiPitchBend', ({ payload }) => {
             queueMidi({ kind: 'pitch', detail: payload });
+          }),
+          // Bronze Drummer: o que tocou pelo MIDI (já saiu no motor) para acender as peças e o pedal.
+          listen('drummerHits', ({ payload }) => {
+            window.dispatchEvent(new CustomEvent('hookkeys:drummer-hits', { detail: payload }));
           }),
         ]);
       }).catch((error) => {
@@ -1312,23 +1368,63 @@ function errorMessage(error: unknown): string | null {
 
 export const hookKeysNative = new HookKeysNativeBridge();
 
+function tauriInvokeFunction(): ((command: string, args?: Record<string, unknown>) => Promise<unknown>) | null {
+  return (window as unknown as {
+    __TAURI_INTERNALS__?: { invoke?: (command: string, args?: Record<string, unknown>) => Promise<unknown> };
+  }).__TAURI_INTERNALS__?.invoke ?? null;
+}
+
+function catalogCall<T>(command: string, args: Record<string, unknown>, capacitorCall: () => Promise<T>): Promise<T> {
+  const invoke = tauriInvokeFunction();
+  return invoke ? invoke(command, args) as Promise<T> : capacitorCall();
+}
+
+/**
+ * Baixa um loop da playlist Loops (R2 23-Loops). O R2 não manda CORS: no Windows/macOS o download passa
+ * pelo Rust e no Android pelo plugin; no navegador de desenvolvimento tenta o fetch direto.
+ */
+export async function fetchCatalogLoop(url: string): Promise<Blob> {
+  const invoke = tauriInvokeFunction();
+  if (invoke) return new Blob([await invoke('fetch_catalog_loop', { url }) as ArrayBuffer], { type: 'audio/wav' });
+  if (Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('HookKeysNative')) {
+    const { data } = await plugin.fetchCatalogLoop({ url });
+    const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+    return new Blob([bytes], { type: 'audio/wav' });
+  }
+  const response = await fetch(url, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+  if (!response.ok) throw new Error(`loop_download_failed:${response.status}`);
+  return response.blob();
+}
+
 export const androidCatalogStorage = {
-  isAvailable: () => Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('HookKeysNative'),
-  availableKeys: async (keys: string[]) => new Set((await plugin.existingCatalogSounds({ keys })).keys),
-  remove: (key: string) => plugin.removeCatalogSound({ key }),
+  isAvailable: () => tauriInvokeFunction() !== null
+    || (Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('HookKeysNative')),
+  availableKeys: async (keys: string[]) => new Set((await catalogCall('existing_catalog_sounds', { keys }, () => (
+    plugin.existingCatalogSounds({ keys })
+  ))).keys),
+  remove: (key: string) => catalogCall('remove_catalog_sound', { key }, () => plugin.removeCatalogSound({ key })),
   async download(identity: string, url: string, signal: AbortSignal,
       progress: (received: number, total: number | null) => void) {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
     const key = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
     const transferId = crypto.randomUUID();
-    const listener = await plugin.addListener('catalogDownloadProgress', (event) => {
+    const onProgress = (event: { transferId: string; received: number; total: number }) => {
       if (event.transferId === transferId) progress(event.received, event.total > 0 ? event.total : null);
-    });
-    const cancel = () => { void plugin.cancelCatalogDownload({ transferId }).catch(() => {}); };
+    };
+    const listener = tauriInvokeFunction()
+      ? await import('@tauri-apps/api/event').then(({ listen }) => listen<{ transferId: string; received: number; total: number }>(
+        'catalogDownloadProgress', ({ payload }) => onProgress(payload),
+      )).then((unlisten) => ({ remove: async () => unlisten() }))
+      : await plugin.addListener('catalogDownloadProgress', onProgress);
+    const cancel = () => {
+      void catalogCall('cancel_catalog_download', { transferId }, () => plugin.cancelCatalogDownload({ transferId })).catch(() => {});
+    };
     try {
       if (signal.aborted) throw new DOMException('Cancelado', 'AbortError');
       signal.addEventListener('abort', cancel, { once: true });
-      const result = await plugin.downloadCatalogSound({ transferId, key, url });
+      const result = await catalogCall('download_catalog_sound', { transferId, key, url }, () => (
+        plugin.downloadCatalogSound({ transferId, key, url })
+      ));
       return { key, ...result };
     } catch (error) {
       if (signal.aborted) throw new DOMException('Cancelado', 'AbortError');
