@@ -715,13 +715,16 @@ export class TracksPanelController {
   private async refresh(): Promise<void> {
     try {
       // A playlist Loops existe sempre (como no app da loja), mesmo antes de baixar algum loop.
+      // My Record também existe desde o começo, como no Mac (All, My Record, Loops).
+      if (!mobilePlayer) try { await this.library.ensureMyRecord(); } catch { /* segue sem a My Record */ }
       try { await this.library.ensureLoops(); } catch { /* sem a Loops a lista continua funcionando */ }
       const [localTracks, userPlaylists] = await Promise.all([
         this.library.list(),
         this.library.listPlaylists(),
       ]);
-      this.tracks = mobilePlayer ? localTracks : [...localTracks, ...BUNDLED_LOOP_TRACKS];
-      this.playlists = mobilePlayer ? userPlaylists.map(list => ({ ...list, kind: 'normal' })) : [FIXED_LOOPS_PLAYLIST, ...userPlaylists];
+      // A antiga "Loops Gospel" (loops embutidos) saiu, como no Mac: os loops vêm da playlist Loops.
+      this.tracks = localTracks;
+      this.playlists = mobilePlayer ? userPlaylists.map(list => ({ ...list, kind: 'normal' })) : userPlaylists;
       if (!this.root.isConnected) return;
       if (this.activePlaylistId && !this.playlists.some(({ id }) => id === this.activePlaylistId)) {
         this.setActivePlaylist(null);

@@ -18726,11 +18726,14 @@ html[data-runtime="desktop"] .player-screen--tablet .player-module__fader-handle
   height: 27px;
   border: 0;
   border-radius: 4px;
+  /* Cor escolhida em Config › Fader, igual ao Mac (padrão preto #111111). */
+  border: 0.8px solid color-mix(in srgb, var(--fader-handle-color, #111111) 55%, #000);
   background:
     linear-gradient(180deg, transparent 44%, #f08a32 44% 56%, transparent 56%) center / 9px 100% no-repeat,
-    linear-gradient(180deg, #f1f1f3, #b4b4ba);
+    linear-gradient(180deg, color-mix(in srgb, var(--fader-handle-color, #111111) 70%, #fff), var(--fader-handle-color, #111111), color-mix(in srgb, var(--fader-handle-color, #111111) 90%, #000));
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
 }
+html[data-runtime="desktop"] .player-screen--tablet .player-module__fader-handle::before { content: none; }
 html[data-runtime="desktop"] .player-screen--tablet .player-module__fader-output {
   min-width: 0;
   border: 0;
@@ -18775,6 +18778,16 @@ html[data-runtime="desktop"] .player-screen--tablet .player-module {
 }
 /* O fio fica no vão entre os módulos: o cartão não pode cortar o que sai dele. */
 html[data-runtime="desktop"] .player-screen--tablet .player-module { overflow: visible; }
+/* Config › Background e Background Módulos também no Windows/Mac antigo (igual ao Mac):
+   fundo atrás dos cartões e cartão de cada módulo. */
+html[data-runtime="desktop"] .player-screen { background: var(--player-backdrop, #1b2233) !important; }
+html[data-runtime="desktop"] .player-screen--tablet .player-module {
+  border-radius: 14px;
+  background: var(--module-background, #131722);
+}
+@media (max-height: 800px) {
+  html[data-runtime="desktop"] .player-screen--tablet .player-module { border-radius: 10px; }
+}
 html[data-runtime="desktop"] .player-screen--tablet .player-module + .player-module::before {
   position: absolute;
   top: 17.5%;

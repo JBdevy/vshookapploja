@@ -83,58 +83,28 @@ for (const [available, expectsPicker] of [[true, false], [false, true]]) {
 }
 console.log('ADD_MUSIC_PICKER_OK: seletor nativo no iOS, campo de arquivo nas outras plataformas');
 
-// Loops é uma playlist fixa do app e não abre edição nem exclusão.
+// Como no Mac: a antiga "Loops Gospel" (loops embutidos) não aparece mais e a My Record existe desde o começo.
 {
   const host = window.document.createElement('div');
   host.className = 'player-screen';
   host.innerHTML = window.Tracks.createTracksSplitPanelMarkup();
   window.document.body.append(host);
   const splitPanel = host.querySelector('.tracks-split-panel');
+  let myRecordEnsured = false;
   const library = {
     list: async () => [], listPlaylists: async () => [], listBlocks: async () => [], getListLayout: async () => [],
+    ensureMyRecord: async () => { myRecordEnsured = true; }, ensureLoops: async () => {},
   };
-  let selectedFixedLoop = null;
-  const controller = new window.Tracks.TracksPanelController(splitPanel, library, {
-    onTrackSelected: track => { selectedFixedLoop = track; },
-  });
+  const controller = new window.Tracks.TracksPanelController(splitPanel, library, {});
   controller.mount();
   await settle();
-  const loops = host.querySelector('[data-playlist-id="fixed:loops"]');
-  assert(loops, 'playlist fixa Loops sempre aparece');
-  loops.click();
-  await settle();
-  const fixedLoopNames = [...host.querySelectorAll('[data-tracks-library] [data-track-id] .track-name')]
-    .map(label => label.textContent.trim());
-  assert.deepEqual(fixedLoopNames, ['Beat 4/4', 'Beat 4/4 - 2', 'Beat 6/8'],
-    'loops fixos aparecem na ordem definida pelo app');
-  assert.deepEqual(
-    [...host.querySelectorAll('[data-tracks-library] [data-track-id]')]
-      .map(card => [...card.classList].find(name => name.startsWith('track-card--loop-'))),
-    ['track-card--loop-green', 'track-card--loop-blue', 'track-card--loop-orange'],
-    'Beat 4/4 fica verde, Beat 4/4 - 2 azul bebê e Beat 6/8 laranja',
-  );
-  const firstLoop = host.querySelector('[data-track-id="fixed-loop-beat-4-4"]');
-  firstLoop.click();
-  assert.equal(selectedFixedLoop?.id, 'fixed-loop-beat-4-4', 'o toque no Beat 4/4 chega ao transporte');
-  assert.equal(selectedFixedLoop?.loopSourceBpm, 120, 'o beat selecionado mantém a origem em 120 BPM');
-  controller.syncPlayback({ selectedTrackId: 'fixed-loop-beat-4-4', playingTrackId: null,
-    queuedTrackId: null, queuedTrackName: null, queueSource: null, state: 'stopped', progress: 0, queueProgress: 0,
-    loopPlaying: false });
-  assert(firstLoop.classList.contains('is-selected'), 'loop escolhido recebe o estado pulsante de seleção');
-  assert.match(style.textContent, /track-card--loop-green[\s\S]*\.is-playing\)[\s\S]*outline:\s*2px solid #ffffff/,
-    'loop escolhido mantém contorno visível mesmo quando o Modo Lite remove a pulsação');
-  assert.equal(window.getComputedStyle(firstLoop.querySelector('.track-list-number')).color, '#17120d',
-    'número da coluna do loop fica preto');
-  assert.equal(host.querySelector('[data-tracks-action="toggle-edit"]').disabled, true, 'Loops não entra em edição');
-  assert.equal(host.querySelector('[data-tracks-action="add-bl"]').disabled, true, 'Loops não recebe blocos do usuário');
-  assert.equal(host.querySelector('[data-tracks-action="toggle-auto"]').disabled, true,
-    'Auto fica desativado na playlist fixa de loops');
-  assert.equal(host.querySelector('[data-tracks-action="toggle-loop"]').disabled, true,
-    'Repeat fica desativado na playlist fixa de loops');
+  assert.equal(host.querySelector('[data-playlist-id="fixed:loops"]'), null, 'Loops Gospel saiu da lista, como no Mac');
+  assert.equal(host.querySelector('[data-track-id="fixed-loop-beat-4-4"]'), null, 'loops embutidos não aparecem no All');
+  assert(myRecordEnsured, 'My Record é criada sem precisar gravar antes');
   controller.destroy();
   host.remove();
 }
-console.log('FIXED_LOOPS_OK: playlist fixa, protegida e independente dos sets do usuário');
+console.log('FIXED_LOOPS_OK: sem Loops Gospel e com My Record desde o começo, como no Mac');
 
 // O painel compacto de 30% nasce na mesma playlist que estava selecionada.
 {
