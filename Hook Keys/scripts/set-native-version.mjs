@@ -45,6 +45,12 @@ if (platform === 'android') {
     [/CURRENT_PROJECT_VERSION = [^;]+;/g, `CURRENT_PROJECT_VERSION = ${buildNumber};`, 'CURRENT_PROJECT_VERSION'],
     [/MARKETING_VERSION = [^;]+;/g, `MARKETING_VERSION = ${versionName};`, 'MARKETING_VERSION'],
   ]);
+  // Versão do componente AU (maior<<16 | menor<<8 | correção): a DAW revalida o plugin quando muda.
+  const [major, minor, patch] = versionName.split('.').map(Number);
+  const componentVersion = (major << 16) | (Math.min(minor, 255) << 8) | Math.min(patch, 255);
+  await updateFile('ios/App/BronzeKeysAU/Info.plist', [
+    [/(<key>version<\/key>\s*<integer>)\d+(<\/integer>)/, `$1${componentVersion}$2`, 'versao do AU'],
+  ]);
 }
 
 console.log(`Bronze Keys ${platform}: versao ${versionName}, build ${buildNumber}.`);

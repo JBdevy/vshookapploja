@@ -612,9 +612,14 @@ final class BronzeAppWindow: UIWindow {
 
     /// Digitando num campo de texto, as teclas não tocam.
     private var typing: Bool {
+        #if BRONZE_AUDIO_UNIT
+        // No AU a janela é da DAW e UIApplication.shared não existe em extensão.
+        return false
+        #else
         Self.firstResponder = nil
         UIApplication.shared.sendAction(#selector(UIResponder.bronzeCaptureFirstResponder(_:)), to: nil, from: nil, for: nil)
         return Self.firstResponder is UITextInput
+        #endif
     }
 
     private func handlePresses(_ event: UIPressesEvent) {

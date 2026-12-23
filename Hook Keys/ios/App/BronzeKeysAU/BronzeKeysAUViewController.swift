@@ -34,6 +34,14 @@ public final class BronzeKeysAUViewController: AUViewController, AUAudioUnitFact
         if isViewLoaded { installInterface() }
     }
 
+    public override func loadView() {
+        let container = BronzeAUContainerView()
+        container.blocked = { [weak self] in
+            self?.presentedViewController != nil || self?.hosting?.presentedViewController != nil
+        }
+        view = container
+    }
+
     public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
@@ -58,4 +66,34 @@ public final class BronzeKeysAUViewController: AUViewController, AUAudioUnitFact
         controller.didMove(toParent: self)
         hosting = controller
     }
+}
+
+/// No app a BronzeAppWindow manda o clique direito dos faders para o MIDI Learn. No AU a janela é
+/// da DAW, então a vista do plugin faz o mesmo: pega o clique direito antes do arrasto do SwiftUI.
+final class BronzeAUContainerView: UIView {
+    var blocked: () -> Bool = { false }
+    private var pending: (() -> Void)?
+
+    private func secondaryAction(at point: CGPoint) -> (() -> Void)? {
+        let router = BronzeSecondaryClickRouter.shared
+        return router.action(at: convert(point, to: nil)) ?? router.action(at: point)
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if let event, event.type == .touches, event.buttonMask.contains(.secondary), !blocked(),
+           self.point(inside: point, with: event), let action = secondaryAction(at: point) {
+            pending = action
+            return self
+        }
+        return super.hitTest(point, with: event)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let action = pending
+        pending = nil
+        action?()
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {}
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {}
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {}
 }
