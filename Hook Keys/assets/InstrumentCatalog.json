@@ -1,5 +1,5 @@
 {
-  "revision": 179,
+  "revision": 180,
   "defaultSettings": {
     "modules1To6": {}
   },
@@ -222,21 +222,9 @@
       "applyModuleDefaults": true,
       "sounds": [
         {
-          "id": "sound-36a3f0651c7f333aa5bd4c78",
-          "name": "Astoria Grand Premium",
-          "order": 1,
-          "section": "Grand Pianos",
-          "color": "#d80303",
-          "assetVersion": 3,
-          "byteSize": 425791622,
-          "sha256": "604d66856b76953bb2f13bef4d0b2313bb6964e231c20af966ac122f8456cd34",
-          "publishedAt": "2026-12-19T04:04:41.670Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Grand%20Pianos/Astoria%20Grand%20Premium.sf2"
-        },
-        {
           "id": "sound-31493cb266e8ff9586d67f9b",
           "name": "Felt Grand Bz",
-          "order": 2,
+          "order": 1,
           "section": "Grand Pianos",
           "color": "#d80303",
           "assetVersion": 3,
@@ -261,6 +249,18 @@
               }
             }
           }
+        },
+        {
+          "id": "sound-36a3f0651c7f333aa5bd4c78",
+          "name": "Astoria Grand Premium",
+          "order": 2,
+          "section": "Grand Pianos",
+          "color": "#d80303",
+          "assetVersion": 3,
+          "byteSize": 425791622,
+          "sha256": "604d66856b76953bb2f13bef4d0b2313bb6964e231c20af966ac122f8456cd34",
+          "publishedAt": "2026-12-19T04:04:41.670Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/20-Premium/Grand%20Pianos/Astoria%20Grand%20Premium.sf2"
         },
         {
           "id": "sound-c1b846d962e3004d92b810ca",
@@ -959,9 +959,20 @@
       "applyModuleDefaults": true,
       "sounds": [
         {
+          "id": "sound-bb60ffe1e167c04782c94f05",
+          "name": "Soft Grand",
+          "order": 1,
+          "color": "#d80303",
+          "assetVersion": 4,
+          "byteSize": 375369660,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/01-Grand%20Piano/Soft%20Grand.sf2",
+          "legacyObjectKey": "library/1-Grand Piano/Soft Grand.sf2"
+        },
+        {
           "id": "sound-572dcbe1d6910fe1e1100e18",
           "name": "Astoria Grand",
-          "order": 1,
+          "order": 2,
           "color": "#d80303",
           "assetVersion": 4,
           "byteSize": 389573282,
@@ -972,7 +983,7 @@
         {
           "id": "sound-0c40196b044508401299b4a7",
           "name": "Bright Grand",
-          "order": 2,
+          "order": 3,
           "color": "#d80303",
           "assetVersion": 4,
           "byteSize": 366624978,
@@ -983,7 +994,7 @@
         {
           "id": "sound-05e76b010da64a15f5b91ae4",
           "name": "C7 Grand",
-          "order": 3,
+          "order": 4,
           "color": "#d80303",
           "assetVersion": 2,
           "byteSize": 322349290,
@@ -994,7 +1005,7 @@
         {
           "id": "sound-51a93b40e9f5e54f130db0b3",
           "name": "CFX Premium",
-          "order": 4,
+          "order": 5,
           "color": "#d80303",
           "assetVersion": 6,
           "byteSize": 212172144,
@@ -1005,7 +1016,7 @@
         {
           "id": "sound-1cecf6fa3f7d55850308a3a5",
           "name": "Full Grand",
-          "order": 5,
+          "order": 6,
           "color": "#d80303",
           "assetVersion": 2,
           "byteSize": 379638204,
@@ -1016,7 +1027,7 @@
         {
           "id": "sound-301040c1b41b2bbd97bdf6d7",
           "name": "Grand Imperial",
-          "order": 6,
+          "order": 7,
           "color": "#d80303",
           "assetVersion": 2,
           "byteSize": 370195704,
@@ -1027,7 +1038,7 @@
         {
           "id": "sound-d83bf7fc310c195a81dfe6ee",
           "name": "Grand Lady D",
-          "order": 7,
+          "order": 8,
           "color": "#d80303",
           "assetVersion": 2,
           "byteSize": 365153682,
@@ -1038,7 +1049,7 @@
         {
           "id": "sound-a452248cea77bdf6502cc371",
           "name": "Italian Grand",
-          "order": 8,
+          "order": 9,
           "color": "#d80303",
           "assetVersion": 2,
           "byteSize": 380569206,
@@ -1049,7 +1060,7 @@
         {
           "id": "sound-6bbfbdba80e8df2aea763338",
           "name": "Royal Grand 3D",
-          "order": 9,
+          "order": 10,
           "color": "#d80303",
           "assetVersion": 4,
           "byteSize": 390229532,
@@ -1060,7 +1071,7 @@
         {
           "id": "sound-348960ada8884dcc43289585",
           "name": "S6 Grand",
-          "order": 10,
+          "order": 11,
           "color": "#d80303",
           "assetVersion": 1,
           "byteSize": 260942190,
@@ -1082,7 +1093,7 @@
         {
           "id": "sound-ffaa82b38aaa09e290c9db1c",
           "name": "Silver Grand",
-          "order": 15,
+          "order": 13,
           "color": "#d80303",
           "assetVersion": 1,
           "byteSize": 382668810,
@@ -1091,20 +1102,9 @@
           "legacyObjectKey": "library/1-Grand Piano/Silver Grand.sf2"
         },
         {
-          "id": "sound-bb60ffe1e167c04782c94f05",
-          "name": "Soft Grand",
-          "order": 16,
-          "color": "#d80303",
-          "assetVersion": 4,
-          "byteSize": 375369660,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/01-Grand%20Piano/Soft%20Grand.sf2",
-          "legacyObjectKey": "library/1-Grand Piano/Soft Grand.sf2"
-        },
-        {
           "id": "sound-a758c5ac40ce9f8aa6381a59",
           "name": "Studio Grand",
-          "order": 17,
+          "order": 14,
           "color": "#d80303",
           "assetVersion": 1,
           "byteSize": 360815046,
@@ -1115,7 +1115,7 @@
         {
           "id": "sound-8fe04a0ccbb7bbe6938fce73",
           "name": "Velvet Grand",
-          "order": 18,
+          "order": 15,
           "color": "#d80303",
           "assetVersion": 1,
           "byteSize": 374879878,
@@ -1126,7 +1126,7 @@
         {
           "id": "sound-a0b93fbf03cb10dd3253cdc3",
           "name": "Vintage Grand 1",
-          "order": 19,
+          "order": 16,
           "color": "#d80303",
           "assetVersion": 1,
           "byteSize": 291101814,
@@ -1137,7 +1137,7 @@
         {
           "id": "sound-b6c92ace58e8aa8f39ddbb7d",
           "name": "Vintage Grand 2",
-          "order": 20,
+          "order": 17,
           "color": "#d80303",
           "assetVersion": 1,
           "byteSize": 291101814,
@@ -1148,7 +1148,7 @@
         {
           "id": "sound-fc675b3ce9750dc7f452c482",
           "name": "Vintage Grand 3",
-          "order": 21,
+          "order": 18,
           "color": "#d80303",
           "assetVersion": 1,
           "byteSize": 291101814,
@@ -1159,7 +1159,7 @@
         {
           "id": "sound-f91f0adec323ce5a36b93b80",
           "name": "White Grand",
-          "order": 22,
+          "order": 19,
           "color": "#d80303",
           "assetVersion": 4,
           "byteSize": 397759056,
