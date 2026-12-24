@@ -1,5 +1,5 @@
 {
-  "revision": 180,
+  "revision": 181,
   "defaultSettings": {
     "modules1To6": {}
   },
@@ -1124,42 +1124,9 @@
           "legacyObjectKey": "library/1-Grand Piano/Velvet Grand.sf2"
         },
         {
-          "id": "sound-a0b93fbf03cb10dd3253cdc3",
-          "name": "Vintage Grand 1",
-          "order": 16,
-          "color": "#d80303",
-          "assetVersion": 1,
-          "byteSize": 291101814,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/01-Grand%20Piano/Vintage%20Grand%201.sf2",
-          "legacyObjectKey": "library/1-Grand Piano/Vintage Grand 1.sf2"
-        },
-        {
-          "id": "sound-b6c92ace58e8aa8f39ddbb7d",
-          "name": "Vintage Grand 2",
-          "order": 17,
-          "color": "#d80303",
-          "assetVersion": 1,
-          "byteSize": 291101814,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/01-Grand%20Piano/Vintage%20Grand%202.sf2",
-          "legacyObjectKey": "library/1-Grand Piano/Vintage Grand 2.sf2"
-        },
-        {
-          "id": "sound-fc675b3ce9750dc7f452c482",
-          "name": "Vintage Grand 3",
-          "order": 18,
-          "color": "#d80303",
-          "assetVersion": 1,
-          "byteSize": 291101814,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/01-Grand%20Piano/Vintage%20Grand%203.sf2",
-          "legacyObjectKey": "library/1-Grand Piano/Vintage Grand 3.sf2"
-        },
-        {
           "id": "sound-f91f0adec323ce5a36b93b80",
           "name": "White Grand",
-          "order": 19,
+          "order": 16,
           "color": "#d80303",
           "assetVersion": 4,
           "byteSize": 397759056,
@@ -2327,6 +2294,39 @@
           "byteSize": 1821800,
           "sha256": "f333f2a9ca6ad8e884489adb21dcaa0b220cefd9af94328f7e7e3a68f741c5d6",
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/06-Strings/34Harpsichord.sf2"
+        },
+        {
+          "id": "sound-a0b93fbf03cb10dd3253cdc3",
+          "name": "Vintage Grand 1",
+          "order": 8,
+          "color": "#a514c2",
+          "assetVersion": 1,
+          "byteSize": 291101814,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/01-Grand%20Piano/Vintage%20Grand%201.sf2",
+          "legacyObjectKey": "library/1-Grand Piano/Vintage Grand 1.sf2"
+        },
+        {
+          "id": "sound-b6c92ace58e8aa8f39ddbb7d",
+          "name": "Vintage Grand 2",
+          "order": 9,
+          "color": "#a514c2",
+          "assetVersion": 1,
+          "byteSize": 291101814,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/01-Grand%20Piano/Vintage%20Grand%202.sf2",
+          "legacyObjectKey": "library/1-Grand Piano/Vintage Grand 2.sf2"
+        },
+        {
+          "id": "sound-fc675b3ce9750dc7f452c482",
+          "name": "Vintage Grand 3",
+          "order": 10,
+          "color": "#a514c2",
+          "assetVersion": 1,
+          "byteSize": 291101814,
+          "publishedAt": "2026-09-18T22:21:22.930Z",
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/01-Grand%20Piano/Vintage%20Grand%203.sf2",
+          "legacyObjectKey": "library/1-Grand Piano/Vintage Grand 3.sf2"
         }
       ]
     },
