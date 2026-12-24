@@ -548,6 +548,7 @@ export function createModuleSettingsMarkup(
   return `
     <section class="module-settings-panel${processorReplacement === 'synth' ? ' module-settings-panel--synth' : ''}${hasVoiceSwitch ? ' module-settings-panel--voice-switch' : ''}" aria-label="Configurações do timbre">
       <div class="module-settings-io-row">
+        <p class="module-config-dialog__title" aria-hidden="true">Config</p>
         <label class="app-settings-field module-settings-device">
           <span>Dispositivo MIDI</span>
           <select data-module-setting="midi-device">
@@ -581,6 +582,7 @@ export function createModuleSettingsMarkup(
             </button>
           </div>
         ` : ''}
+        <button type="button" class="module-config-dialog__back" data-module-config-back>Voltar</button>
       </div>
 
       <div class="module-settings-pages">

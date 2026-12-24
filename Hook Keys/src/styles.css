@@ -14984,7 +14984,7 @@ html[data-runtime="desktop"] .player-modal--module-settings :is(
 }
 
 html[data-runtime="desktop"] .player-modal--module-settings .module-envelope-knob {
-  width: min(38px, 7vh);
+  width: min(46px, 7vh);
 }
 
 html[data-runtime="desktop"] .player-modal--module-settings .module-effect-knob__face {
@@ -19244,6 +19244,18 @@ html[data-runtime="desktop"] .player-presets__view-button {
 html[data-runtime="desktop"] .module-settings-panel:not(:has([data-module-settings-workspace][data-page="config"])) .module-settings-io-row {
   display: none;
 }
+/* Sem a linha de MIDI, sobram abas / miolo / rodapé: o miolo estica e o rodapé fica baixo, como no Mac. */
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-panel:not(:has([data-module-settings-workspace][data-page="config"])) {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-panel:not(:has([data-module-settings-workspace][data-page="config"])) .module-settings-bottom-row {
+  height: clamp(48px, 7vh, 64px);
+  min-height: 0;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-bottom-row > *,
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-bottom-row .module-noise-button {
+  min-height: 0;
+}
 html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) {
   grid-template-rows: auto auto !important;
   grid-auto-rows: auto;
@@ -20782,4 +20794,308 @@ html[data-runtime="desktop"] .sound-browser__content:has(.has-library-split) { p
 .player-screen .performance-pad.performance-pad--effect span {
   color: #000;
   text-shadow: none;
+}
+
+/* Desktop: janela do timbre por cima da biblioteca e barra de download no topo, iguais ao Mac. */
+html[data-runtime="desktop"] .library-sound-sheet {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.75);
+  border-radius: inherit;
+}
+html[data-runtime="desktop"] .library-sound-sheet__card {
+  display: grid;
+  gap: 18px;
+  width: min(640px, 100%);
+  box-sizing: border-box;
+  padding: 18px;
+  border-radius: 10px;
+  background: #0a0c11;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-weight: 800;
+  color: #fff;
+}
+html[data-runtime="desktop"] .library-sound-sheet__head { display: flex; align-items: center; gap: 12px; }
+html[data-runtime="desktop"] .library-sound-sheet__capsule {
+  flex: none;
+  width: 10px;
+  height: 46px;
+  border-radius: 5px;
+  background: var(--sheet-color);
+  box-shadow: 0 0 6px var(--sheet-color);
+}
+html[data-runtime="desktop"] .library-sound-sheet .library-sound-sheet__state {
+  margin: 0 0 4px;
+  font-size: 11px;
+  color: rgba(235, 235, 245, 0.6);
+}
+html[data-runtime="desktop"] .library-sound-sheet .library-sound-sheet__name {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.15;
+  font-weight: 800;
+  color: #fff;
+  text-transform: none;
+  letter-spacing: 0;
+}
+html[data-runtime="desktop"] .library-sound-sheet .library-sound-sheet__size { margin: 0; font-size: 14px; color: rgb(240, 173, 102); }
+html[data-runtime="desktop"] .library-sound-sheet__actions { display: flex; gap: 12px; }
+html[data-runtime="desktop"] .library-sound-sheet__button {
+  flex: 1;
+  height: 52px;
+  border: 0;
+  border-radius: 9px;
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  background: linear-gradient(#23b26d, #0d6b3f) padding-box, #151924;
+  box-shadow: inset 0 0 0 1px rgba(111, 224, 166, 0.45), inset 0 0 0 2px rgba(255, 255, 255, 0.10);
+}
+html[data-runtime="desktop"] .library-sound-sheet__button--danger {
+  background: linear-gradient(#f0544c, #9a1e1a);
+  box-shadow: inset 0 0 0 1px rgba(255, 154, 146, 0.45), inset 0 0 0 2px rgba(255, 255, 255, 0.10);
+}
+html[data-runtime="desktop"] .library-sound-sheet .library-sound-sheet__button:disabled {
+  background-image: linear-gradient(#23b26d, #0d6b3f) !important;
+  color: #fff !important;
+  box-shadow: inset 0 0 0 1px rgba(111, 224, 166, 0.45), inset 0 0 0 2px rgba(255, 255, 255, 0.10) !important;
+  text-shadow: none;
+  filter: saturate(0);
+  opacity: 0.5;
+  cursor: default;
+}
+html[data-runtime="desktop"] .library-sound-sheet button { text-shadow: none; }
+/* A barra de download entra abaixo do título; Total e botões ficam na linha do título. */
+html[data-runtime="desktop"] .player-modal--sound-selection .sound-library-total {
+  bottom: calc(clamp(1px, 0.2vw, 4px) + var(--library-status-h, 0px));
+}
+html[data-runtime="desktop"] .player-modal--sound-selection .sound-library-actions {
+  bottom: calc(clamp(0px, 0.15vw, 3px) + var(--library-status-h, 0px));
+}
+html[data-runtime="desktop"] .library-sound-sheet__error { margin: 0; font-size: 11px; color: #ff9f0a; }
+html[data-runtime="desktop"] .library-sound-sheet__back {
+  height: 36px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 9px;
+  background: linear-gradient(to bottom right, #aaa6b0, #77737e);
+  color: #000;
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+html[data-runtime="desktop"] .library-download-status {
+  display: grid;
+  gap: 5px;
+  padding-top: 8px;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-weight: 800;
+  color: #fff;
+}
+html[data-runtime="desktop"] .library-download-status[hidden] { display: none; }
+html[data-runtime="desktop"] .library-download-status__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  min-width: 0;
+}
+html[data-runtime="desktop"] .library-download-status__row > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-runtime="desktop"] .library-download-status__row--small { font-size: 9px; color: rgba(235, 235, 245, 0.6); }
+html[data-runtime="desktop"] .library-download-status .library-download-status__row button {
+  border: 0;
+  box-shadow: none;
+  text-shadow: none;
+  background-image: none;
+  padding: 0;
+  background: none;
+  color: rgb(240, 173, 102);
+  font: inherit;
+  cursor: pointer;
+}
+html[data-runtime="desktop"] .library-download-status__bar {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(120, 120, 128, 0.32);
+  overflow: hidden;
+}
+html[data-runtime="desktop"] .library-download-status__bar[hidden] { display: none; }
+html[data-runtime="desktop"] .library-download-status__bar > i {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: #30d158;
+  transition: width 0.2s linear;
+}
+html[data-runtime="desktop"] .library-download-status__bar--bronze > i { background: rgb(240, 173, 102); }
+html[data-runtime="desktop"] .library-sound-sheet .library-download-status { padding-top: 0; }
+
+/* Config do módulo no desktop: janela central igual ao Mac (BronzeModuleConfigDialog),
+   com título, MIDI, Saída, Polifonia/Modo e um Voltar que devolve à aba anterior. */
+.module-config-dialog__title,
+.module-config-dialog__back { display: none; }
+html[data-runtime="desktop"] .player-modal--module-settings:has([data-module-settings-workspace][data-page="config"]) :is(.player-modal__header, .player-modal__actions) {
+  display: none !important;
+}
+html[data-runtime="desktop"] .player-modal--module-settings:has([data-module-settings-workspace][data-page="config"]) .player-modal__surface {
+  grid-template-rows: minmax(0, 1fr) !important;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) {
+  display: grid !important;
+  grid-template-rows: minmax(0, 1fr) !important;
+  place-items: center;
+  height: 100%;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-pages {
+  display: none !important;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  grid-template-rows: auto auto auto auto minmax(0, 1fr);
+  align-items: start;
+  column-gap: 10px;
+  row-gap: 12px;
+  width: min(540px, calc(100% - 24px));
+  height: min(440px, calc(100% - 24px));
+  box-sizing: border-box;
+  margin: 0;
+  padding: 20px;
+  border: 0;
+  border-radius: 14px;
+  background: #0a0c11;
+  box-shadow: none;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-weight: 800;
+}
+html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-config-dialog__title {
+  display: block;
+  grid-column: 1 / -1;
+  margin: 0 0 4px;
+  text-align: center;
+  font-size: 20px;
+  color: rgb(240, 173, 102);
+}
+html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) :is(.module-settings-device, .module-settings-audio-route) {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 6px;
+  border: 0;
+  border-radius: 9px;
+  background: rgba(43, 49, 66, 0.76);
+}
+html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) :is(.module-settings-device, .module-settings-audio-route) > span {
+  font-size: 12px;
+  color: rgba(235, 235, 245, 0.6);
+}
+html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) :is(.module-settings-device, .module-settings-audio-route) select {
+  height: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(10, 12, 17, 0.35);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  text-align-last: center;
+}
+html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-control-stack {
+  margin: 0;
+}
+html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row :is(.module-polyphony-button, .module-voice-mode-button) {
+  width: 100%;
+  height: 60px !important;
+  min-height: 60px !important;
+  gap: 2px;
+}
+html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row :is(.module-polyphony-button, .module-voice-mode-button) span { font-size: 12px; }
+html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row :is(.module-polyphony-button, .module-voice-mode-button) strong { font-size: 20px; }
+html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-config-dialog__back {
+  display: block;
+  grid-column: 1 / -1;
+  align-self: end;
+  height: 44px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 9px;
+  background-image: linear-gradient(to bottom right, #aaa6b0, #77737e) !important;
+  box-shadow: none;
+  color: #000 !important;
+  text-shadow: none;
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+html[data-runtime="desktop"] .player-modal--module-settings:has([data-module-settings-workspace][data-page="config"]) .player-modal__surface {
+  background: #000 !important;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row {
+  position: fixed;
+  inset: 0;
+  margin: auto !important;
+  z-index: 5;
+}
+html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) :is(.module-settings-device, .module-settings-audio-route) select {
+  background: rgba(0, 0, 0, 0.16) !important;
+  box-shadow: none !important;
+}
+/* Faixa baixa do desktop (como o Mac): Glide e Mod cabem na altura sem cortar. */
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-bottom-row :is(.module-glide-card, .module-mod-card) {
+  min-height: 0 !important;
+  overflow: hidden;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-bottom-row .module-glide-card__dial {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  justify-items: center;
+  align-content: center;
+  gap: 1px;
+  min-height: 0;
+  height: 100%;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-bottom-row .module-glide-card__dial > strong {
+  font-size: 8px;
+  line-height: 1;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-bottom-row .module-glide-card__dial output {
+  font-size: 9px;
+  line-height: 1;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-bottom-row .module-glide-card__dial :is(.module-effect-knob__face, .parameter-knob, .parameter-knob__face) {
+  width: 26px !important;
+  height: 26px !important;
+  min-width: 0;
+  min-height: 0;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-bottom-row .module-glide-card__buttons button,
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-bottom-row .module-mod-card [data-module-modulation-modes] button {
+  min-height: 0 !important;
+  height: auto;
+  padding-block: 0;
+  font-size: 11px;
+  line-height: 1;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-bottom-row .module-mod-card [data-module-modulation-modes] {
+  min-height: 0;
+  height: 100%;
+  gap: 4px;
+}
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-bottom-row .module-mod-card header h3 { font-size: 8px; }
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-bottom-row .module-mod-card__rate output { font-size: 7px; }
+html[data-runtime="desktop"] .player-modal--module-settings .module-settings-bottom-row .module-mod-card__rate :is(.parameter-knob, .parameter-knob__face, .module-effect-knob__face) {
+  width: 22px !important;
+  height: 22px !important;
 }

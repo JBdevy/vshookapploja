@@ -1082,6 +1082,51 @@ function createNewPasswordMarkup(useTabletKeyboard: boolean): string {
   `;
 }
 
+// Desktop: mesma janela do Mac (BronzeCatalogSoundSheet): faixa colorida, nome, tamanho e Baixar ou Selecionar/Apagar.
+function createLibrarySoundSheetMarkup(
+  sound: FixedSoundDefinition,
+  installed: boolean,
+  downloadState: 'queued' | 'downloading' | null,
+  error: string,
+): string {
+  const color = escapeMarkup(sound.color || '#f0ad66');
+  const size = sound.byteSize ? `<p class="library-sound-sheet__size">${formatAppleBytes(sound.byteSize)}</p>` : '';
+  const actions = installed
+    ? `<button type="button" class="library-sound-sheet__button" data-sheet-action="select">Selecionar</button>
+       <button type="button" class="library-sound-sheet__button library-sound-sheet__button--danger" data-sheet-action="remove">Apagar</button>`
+    : `<button type="button" class="library-sound-sheet__button" data-sheet-action="download"${downloadState ? ' disabled' : ''}>${downloadState === 'downloading' ? 'Baixando…' : downloadState === 'queued' ? 'Na fila' : 'Baixar'}</button>`;
+  return `
+    <div class="library-sound-sheet__card" role="dialog" aria-modal="true" aria-label="${escapeMarkup(sound.name)}">
+      <div class="library-sound-sheet__head">
+        <span class="library-sound-sheet__capsule" style="--sheet-color:${color}"></span>
+        <div>
+          <p class="library-sound-sheet__state">${installed ? 'Salvo neste dispositivo' : 'Disponível para download'}</p>
+          <h3 class="library-sound-sheet__name">${escapeMarkup(sound.name)}</h3>
+        </div>
+      </div>
+      ${size}
+      <div class="library-sound-sheet__actions">${actions}</div>
+      <div data-sheet-status hidden></div>
+      ${error ? `<p class="library-sound-sheet__error">${escapeMarkup(error)}</p>` : ''}
+      <button type="button" class="library-sound-sheet__back" data-sheet-action="back">Voltar</button>
+    </div>
+  `;
+}
+
+// Tamanho como o ByteCountFormatter do Mac em pt-BR: base 1000 e vírgula ("322,3 MB").
+function formatAppleBytes(bytes: number): string {
+  if (bytes < 1000) return `${bytes} bytes`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let value = bytes / 1000;
+  let unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit += 1;
+  }
+  const digits = unit === 0 ? 0 : 1;
+  return `${value.toLocaleString('pt-BR', { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${units[unit]}`;
+}
+
 function createSoundDownloadMarkup(sound: FixedSoundDefinition | null, installed: boolean, downloading = false): string {
   if (!sound) {
     return '<section class="sound-download"><p>Este timbre não está mais disponível na biblioteca.</p></section>';
@@ -1348,8 +1393,16 @@ export class PlayerScreen {
     abort: AbortController;
     state: 'queued' | 'downloading';
     source: 'manual' | 'batch';
+    received?: number;
+    total?: number | null;
+    saving?: boolean;
   }>();
   private soundDownloadQueueRunning = false;
+  // Desktop: a janela do timbre abre por cima da biblioteca, como no Mac.
+  private librarySoundSheetId: string | null = null;
+  // Desktop: aba para onde o Voltar da janela Config devolve.
+  private readonly moduleConfigReturnPages = new Map<number, ModuleSettingsPage>();
+  private librarySoundSheetError = '';
   private soundDownloadBatchIds: Set<string> | null = null;
   private recentManualDownloadSoundId: string | null = null;
   private readonly fixedSoundHoldGesture = new LongPressGesture(700, 10);
@@ -3687,6 +3740,17 @@ export class PlayerScreen {
 
     const fixedSound = target.closest<HTMLButtonElement>('[data-fixed-sound-id]');
     const fixedSoundId = fixedSound?.dataset.fixedSoundId;
+    if (
+      this.desktopRuntime
+      && fixedSound
+      && fixedSoundId
+      && !this.isLockedLibrarySound(fixedSoundId)
+      && this.modal
+      && this.currentModalKind === 'sound-selection'
+    ) {
+      this.openLibrarySoundSheet(fixedSoundId);
+      return;
+    }
     if (
       fixedSound
       && fixedSoundId
@@ -6779,6 +6843,12 @@ export class PlayerScreen {
       const remembered = moduleNumber === null ? undefined : this.moduleConfigPages.get(moduleNumber);
       this.moduleConfigPage = remembered && pages.includes(remembered)
         ? remembered : defaultModuleSettingsPage(pages);
+      // Desktop: Config é uma janela por cima (como no Mac), não a página em que o painel abre.
+      if (this.desktopRuntime && this.moduleConfigPage === 'config') {
+        const back = moduleNumber === null ? undefined : this.moduleConfigReturnPages.get(moduleNumber);
+        this.moduleConfigPage = back && pages.includes(back) ? back
+          : pages.includes('envelope') ? 'envelope' : pages.find((item) => item !== 'config') ?? this.moduleConfigPage;
+      }
       bodyMarkup = createModuleSettingsMarkup(
         this.midiInput.getInputDevices(),
         this.selectedMidiInputIds,
@@ -7846,6 +7916,11 @@ export class PlayerScreen {
       }
       // Troca de página do Config.
       if (kind === 'module-settings' && moduleNumber !== null && target instanceof Element) {
+        if (target.closest('[data-module-config-back]')) {
+          const back = this.moduleConfigReturnPages.get(moduleNumber);
+          this.selectModuleSettingsPage(modal, moduleNumber, back && back !== 'config' ? back : 'envelope');
+          return;
+        }
         const pageButton = target.closest<HTMLButtonElement>('[data-module-settings-page]');
         const page = pageButton?.dataset.moduleSettingsPage;
         if (pageButton && isModuleSettingsPage(page)) {
@@ -8450,6 +8525,8 @@ export class PlayerScreen {
         this.markSoundSeen(soundId, fixedSoundButton, modal);
         if (this.installedFixedSoundIds.has(soundId)) {
           void this.selectFixedSound(moduleNumber, soundId, fixedSoundButton);
+        } else if (this.desktopRuntime) {
+          this.openLibrarySoundSheet(soundId);
         } else {
           this.selectedCatalogSoundId = soundId;
           this.openChildModal('sound-download', moduleNumber, fixedSoundButton);
@@ -9208,6 +9285,8 @@ export class PlayerScreen {
           ? event.target.closest<HTMLButtonElement>('[data-module-noise]') : null;
         const noiseKind = button?.dataset.moduleNoise;
         if (!button || button.disabled || !isModuleNoiseKind(noiseKind) || (event.pointerType === 'mouse' && event.button !== 0)) return;
+        // Desktop (Windows / macOS antigo): o volume abre no clique direito, não segurando o esquerdo.
+        if (this.desktopRuntime && event.pointerType === 'mouse') return;
         // Segurar Pedal Noise ou Release Noise abre o volume dele, como no iPad.
         this.moduleModulationIntensityHoldGesture.start(event, () => {
           this.suppressNextNoiseClick = button;
@@ -9218,6 +9297,19 @@ export class PlayerScreen {
           if (input) this.showKnobFocus(input);
         });
       });
+      if (this.desktopRuntime) {
+        // Clique direito em Pedal Noise, Release Noise ou Felt abre o knob de volume.
+        modal.addEventListener('contextmenu', (event) => {
+          const button = event.target instanceof Element
+            ? event.target.closest<HTMLButtonElement>('[data-module-noise]') : null;
+          const noiseKind = button?.dataset.moduleNoise;
+          if (!button || button.disabled || !isModuleNoiseKind(noiseKind)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const input = modal.querySelector<HTMLInputElement>(`[data-module-noise-volume="${noiseKind}"]`);
+          if (input) this.showKnobFocus(input);
+        });
+      }
       modal.addEventListener('pointermove', (event) => this.moduleModulationIntensityHoldGesture.move(event));
       modal.addEventListener('pointerup', (event) => this.moduleModulationIntensityHoldGesture.end(event));
       modal.addEventListener('pointercancel', (event) => this.moduleModulationIntensityHoldGesture.end(event));
@@ -10469,6 +10561,8 @@ export class PlayerScreen {
   }
 
   private renderActiveSoundDownloadsBanner(): void {
+    this.refreshLibrarySoundSheet();
+    this.renderLibraryDownloadStatus();
     const entries = [...this.activeSoundDownloads.values()];
     const active = entries.find((entry) => entry.state === 'downloading') ?? entries[0];
     if (!active) {
@@ -10477,6 +10571,190 @@ export class PlayerScreen {
     }
     const label = entries.length > 1 ? `${active.sound.name} (1/${entries.length})` : active.sound.name;
     this.showBackgroundDownload(label, active.percentage);
+  }
+
+  // Desktop: a janela do timbre (Baixar / Selecionar / Apagar) por cima da biblioteca, igual ao Mac.
+  private openLibrarySoundSheet(soundId: string): void {
+    const modal = this.modal;
+    if (!modal || this.currentModalKind !== 'sound-selection') return;
+    this.selectedCatalogSoundId = soundId;
+    this.librarySoundSheetId = soundId;
+    this.librarySoundSheetError = '';
+    let sheet = modal.querySelector<HTMLElement>('[data-library-sound-sheet]');
+    if (!sheet) {
+      sheet = document.createElement('div');
+      sheet.className = 'library-sound-sheet';
+      sheet.dataset.librarySoundSheet = '';
+      sheet.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button[data-sheet-action]') : null;
+        if (button && !button.disabled) void this.handleLibrarySoundSheetAction(button.dataset.sheetAction ?? '');
+      });
+      sheet.addEventListener('contextmenu', (event) => { event.preventDefault(); event.stopPropagation(); });
+      modal.appendChild(sheet);
+    }
+    sheet.dataset.signature = '';
+    this.refreshLibrarySoundSheet();
+  }
+
+  private closeLibrarySoundSheet(): void {
+    this.librarySoundSheetId = null;
+    this.modal?.querySelector('[data-library-sound-sheet]')?.remove();
+  }
+
+  private refreshLibrarySoundSheet(): void {
+    const sheet = this.modal?.querySelector<HTMLElement>('[data-library-sound-sheet]');
+    const soundId = this.librarySoundSheetId;
+    if (!sheet || !soundId) return;
+    const sound = this.soundCatalog.get(soundId);
+    if (!sound) {
+      this.closeLibrarySoundSheet();
+      return;
+    }
+    const installed = this.installedFixedSoundIds.has(soundId);
+    const state = this.activeSoundDownloads.get(soundId)?.state ?? null;
+    const signature = `${soundId}|${installed}|${state}|${this.librarySoundSheetError}`;
+    if (sheet.dataset.signature !== signature) {
+      sheet.dataset.signature = signature;
+      sheet.innerHTML = createLibrarySoundSheetMarkup(sound, installed, state, this.librarySoundSheetError);
+    }
+    this.renderLibraryDownloadStatus();
+  }
+
+  private async handleLibrarySoundSheetAction(action: string): Promise<void> {
+    const soundId = this.librarySoundSheetId;
+    const moduleNumber = this.currentModalModuleNumber;
+    if (action === 'back') {
+      this.closeLibrarySoundSheet();
+      return;
+    }
+    if (action === 'cancel-download') {
+      this.cancelAllSoundDownloads();
+      return;
+    }
+    if (!soundId) return;
+    const sound = this.soundCatalog.get(soundId);
+    if (!sound) return;
+    if (action === 'download') {
+      if (this.activeSoundDownloads.has(soundId)) return;
+      this.librarySoundSheetError = '';
+      this.activeSoundDownloads.set(soundId, {
+        sound, percentage: 0, abort: new AbortController(), state: 'queued', source: 'manual',
+      });
+      this.refreshLibrarySoundSheet();
+      this.renderActiveSoundDownloadsBanner();
+      this.syncSoundDownloadButtons();
+      void this.processSoundDownloadQueue();
+      return;
+    }
+    if (action === 'select' && moduleNumber !== null && this.installedFixedSoundIds.has(soundId)) {
+      this.closeLibrarySoundSheet();
+      const tile = this.modal?.querySelector<HTMLButtonElement>(`[data-fixed-sound-id="${CSS.escape(soundId)}"]`) ?? undefined;
+      void this.selectFixedSound(moduleNumber, soundId, tile);
+      return;
+    }
+    if (action === 'remove') {
+      try {
+        await this.removeInstalledFixedSound(soundId);
+        this.librarySoundSheetError = '';
+      } catch {
+        this.librarySoundSheetError = 'Não foi possível apagar este timbre.';
+      }
+      if (this.modal) {
+        this.syncSoundDownloadButtons(this.modal);
+        this.syncDownloadAllButton(this.modal);
+        void this.renderSoundLibraryTotals(this.modal);
+      }
+      this.refreshLibrarySoundSheet();
+    }
+  }
+
+  // Cancelar (como no Mac): para o timbre baixando e tira os que estão na fila.
+  private cancelAllSoundDownloads(): void {
+    this.soundDownloadBatchIds = null;
+    for (const [id, entry] of [...this.activeSoundDownloads]) {
+      entry.abort.abort();
+      if (entry.state === 'queued') this.activeSoundDownloads.delete(id);
+    }
+    this.syncSoundDownloadButtons();
+    this.syncDownloadAllButton();
+    this.renderActiveSoundDownloadsBanner();
+    this.refreshLibrarySoundSheet();
+  }
+
+  // Barra de download do Mac: no topo da biblioteca e dentro da janela do timbre que está baixando.
+  private renderLibraryDownloadStatus(): void {
+    if (!this.desktopRuntime || !this.modal || this.currentModalKind !== 'sound-selection') return;
+    const entries = [...this.activeSoundDownloads.entries()];
+    const current = entries.find(([, entry]) => entry.state === 'downloading') ?? entries[0];
+    const header = this.modal.querySelector<HTMLElement>('.player-modal__header');
+    const sheetSlot = this.modal.querySelector<HTMLElement>('[data-library-sound-sheet] [data-sheet-status]');
+    const slots: HTMLElement[] = [];
+    if (header) {
+      let slot = header.querySelector<HTMLElement>(':scope > [data-library-download-status]');
+      if (!slot) {
+        slot = document.createElement('div');
+        slot.dataset.libraryDownloadStatus = '';
+        header.appendChild(slot);
+      }
+      slot.hidden = !current;
+      slots.push(slot);
+    }
+    const headerSlot = slots[0] && header ? slots[0] : null;
+    if (sheetSlot) {
+      sheetSlot.hidden = !current || current[0] !== this.librarySoundSheetId;
+      slots.push(sheetSlot);
+    }
+    if (!current) {
+      header?.style.removeProperty('--library-status-h');
+      return;
+    }
+    const [currentId, entry] = current;
+    const batch = this.soundDownloadBatchIds;
+    const total = batch ? batch.size : entries.length;
+    const completed = batch ? [...batch].filter((id) => this.installedFixedSoundIds.has(id)).length : 0;
+    const fraction = entry.percentage === null || entry.state !== 'downloading' ? null : entry.percentage / 100;
+    const overall = total > 0 ? Math.min(1, (completed + (fraction ?? 0)) / total) : 0;
+    const percentText = entry.saving ? 'Salvando…' : fraction === null ? 'Baixando…' : `${Math.round(fraction * 100)}%`;
+    const received = entry.received ?? 0;
+    const expected = entry.total ?? entry.sound.byteSize ?? 0;
+    const bytesText = formatAppleBytes(received) + (expected > 0 ? ` / ${formatAppleBytes(expected)}` : '');
+    for (const slot of slots) {
+      if (slot.hidden) continue;
+      if (!slot.firstElementChild) {
+        slot.className = 'library-download-status';
+        slot.innerHTML = `
+          <div class="library-download-status__row">
+            <span data-status-name></span><span data-status-percent></span>
+            <button type="button" data-sheet-action="cancel-download" data-library-download-cancel>Cancelar</button>
+          </div>
+          <div class="library-download-status__bar"><i data-status-bar></i></div>
+          <div class="library-download-status__row library-download-status__row--small">
+            <span data-status-bytes></span><span data-status-batch></span>
+          </div>
+          <div class="library-download-status__bar library-download-status__bar--bronze" data-status-overall><i></i></div>
+        `;
+        slot.querySelector('[data-library-download-cancel]')?.addEventListener('click', (event) => {
+          event.stopPropagation();
+          this.cancelAllSoundDownloads();
+        });
+      }
+      const set = (selector: string, text: string) => {
+        const element = slot.querySelector<HTMLElement>(selector);
+        if (element && element.textContent !== text) element.textContent = text;
+      };
+      set('[data-status-name]', this.soundCatalog.get(currentId)?.name ?? entry.sound.name);
+      set('[data-status-percent]', percentText);
+      set('[data-status-bytes]', bytesText);
+      set('[data-status-batch]', total > 1 ? `${completed}/${total} timbres · Total ${Math.round(overall * 100)}%` : '');
+      slot.querySelector<HTMLElement>('[data-status-bar]')?.style.setProperty('width', `${Math.round((fraction ?? 0) * 1000) / 10}%`);
+      const overallBar = slot.querySelector<HTMLElement>('[data-status-overall]');
+      if (overallBar) {
+        overallBar.hidden = total <= 1;
+        overallBar.querySelector('i')?.style.setProperty('width', `${Math.round(overall * 1000) / 10}%`);
+      }
+    }
+    if (header && headerSlot) header.style.setProperty('--library-status-h', `${headerSlot.offsetHeight}px`);
   }
 
   private syncSoundDownloadButtons(container: ParentNode = this.root): void {
@@ -10566,6 +10844,9 @@ export class PlayerScreen {
         try {
           await this.soundLibraryEngine.install(soundId, (progress) => {
             entry.percentage = progress.percentage;
+            entry.received = progress.receivedBytes;
+            entry.total = progress.totalBytes;
+            entry.saving = progress.phase === 'saving';
             this.renderActiveSoundDownloadsBanner();
             this.syncSoundDownloadButtons();
             if (this.currentModalKind === 'sound-download' && this.selectedCatalogSoundId === soundId) {
@@ -10608,6 +10889,7 @@ export class PlayerScreen {
           this.syncSoundDownloadButtons();
           this.syncDownloadAllButton();
           this.renderActiveSoundDownloadsBanner();
+          this.refreshLibrarySoundSheet();
           if (installed) void this.syncNativeEngine();
         }
       }
@@ -10740,7 +11022,7 @@ export class PlayerScreen {
         }
       }
       this.nativeLoadedTimbres.fill(null);
-    this.nativeBankSignature = '';
+      this.nativeBankSignature = '';
       this.restoreActivePresetState();
       this.markPlayerStateChanged();
       void this.syncNativeEngine();
@@ -11312,6 +11594,7 @@ export class PlayerScreen {
     const workspace = modal.querySelector<HTMLElement>('[data-module-settings-workspace]');
     const row = modal.querySelector<HTMLElement>('.module-settings-pages');
     if (!moduleState || !workspace || !row || this.moduleConfigPage === page) return;
+    if (page === 'config' && this.moduleConfigPage !== 'config') this.moduleConfigReturnPages.set(moduleNumber, this.moduleConfigPage);
     this.moduleConfigPage = page;
     this.moduleConfigPages.set(moduleNumber, page);
     workspace.dataset.page = page;
@@ -13772,6 +14055,16 @@ export class PlayerScreen {
     if (!soundId) return;
     button.disabled = true;
     try {
+      await this.removeInstalledFixedSound(soundId);
+      this.returnToPreviousModal();
+    } catch {
+      this.updateSoundDownloadMessage('Não foi possível desinstalar este timbre.');
+      button.disabled = false;
+    }
+  }
+
+  private async removeInstalledFixedSound(soundId: string): Promise<void> {
+    {
       await this.soundLibraryEngine.remove(soundId);
       this.installedFixedSoundIds.delete(soundId);
       const reference = `fixed:${soundId}`;
@@ -13788,13 +14081,9 @@ export class PlayerScreen {
         }
       }
       this.nativeLoadedTimbres.fill(null);
-    this.nativeBankSignature = '';
+      this.nativeBankSignature = '';
       this.restoreActivePresetState();
       this.markPlayerStateChanged();
-      this.returnToPreviousModal();
-    } catch {
-      this.updateSoundDownloadMessage('Não foi possível desinstalar este timbre.');
-      button.disabled = false;
     }
   }
 
