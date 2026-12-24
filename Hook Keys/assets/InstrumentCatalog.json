@@ -1,5 +1,5 @@
 {
-  "revision": 178,
+  "revision": 179,
   "defaultSettings": {
     "modules1To6": {}
   },
@@ -1069,17 +1069,6 @@
           "legacyObjectKey": "library/1-Grand Piano/S6 Grand.sf2"
         },
         {
-          "id": "sound-6f0d49a4cf028dc21eeac7e2",
-          "name": "S700 Intimate",
-          "order": 11,
-          "color": "#d80303",
-          "assetVersion": 1,
-          "byteSize": 267491834,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/01-Grand%20Piano/S700%20Intimate.sf2",
-          "legacyObjectKey": "library/1-Grand Piano/S700 Intimate.sf2"
-        },
-        {
           "id": "sound-2de36b7e76807e4138e02861",
           "name": "S700 Natural",
           "order": 12,
@@ -1089,28 +1078,6 @@
           "publishedAt": "2026-09-18T22:21:22.930Z",
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/01-Grand%20Piano/S700%20Natural.sf2",
           "legacyObjectKey": "library/1-Grand Piano/S700 Natural.sf2"
-        },
-        {
-          "id": "sound-363840687a39c6bf86f77013",
-          "name": "Salsa Grand 1",
-          "order": 13,
-          "color": "#d80303",
-          "assetVersion": 1,
-          "byteSize": 60257630,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/01-Grand%20Piano/Salsa%20Grand%201.sf2",
-          "legacyObjectKey": "library/1-Grand Piano/Salsa Grand 1.sf2"
-        },
-        {
-          "id": "sound-90058cc54be115d3e17ffa0b",
-          "name": "Salsa Grand 2",
-          "order": 14,
-          "color": "#d80303",
-          "assetVersion": 1,
-          "byteSize": 60458806,
-          "publishedAt": "2026-09-18T22:21:22.930Z",
-          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/01-Grand%20Piano/Salsa%20Grand%202.sf2",
-          "legacyObjectKey": "library/1-Grand Piano/Salsa Grand 2.sf2"
         },
         {
           "id": "sound-ffaa82b38aaa09e290c9db1c",
