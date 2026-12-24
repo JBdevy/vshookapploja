@@ -672,7 +672,7 @@ bool NativeEngineRuntime::setModulePerformance(std::size_t moduleIndex, ModuleCo
   if (moduleIndex >= 4) config.releaseNoise = false;
   // Felt: só nos módulos de timbre (SF2).
   if (!isSampleModule(moduleIndex)) config.felt = false;
-  config.feltDb = std::isfinite(config.feltDb) ? std::clamp(config.feltDb, -40.0f, 12.0f) : -10.0f;
+  config.feltDb = std::isfinite(config.feltDb) ? std::clamp(config.feltDb, -40.0f, 12.0f) : -14.0f;
   config.normalize();
   if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, config)) return false;
   controlLayer_->configs[moduleIndex] = config;

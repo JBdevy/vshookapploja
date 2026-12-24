@@ -787,11 +787,11 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     // Volume do Pedal Noise em dB (nil = 0 dB, a gravação como está).
     var pedalNoiseDb: Double?
     static let pedalNoiseRange = -40.0...12.0
-    /// Volume padrão enquanto o módulo não guarda um próprio (nil): Pedal Noise -14 dB,
-    /// Release Noise -29 dB e Felt -10 dB.
-    static let pedalNoiseDefaultDb = -14.0
-    static let releaseNoiseDefaultDb = -29.0
-    static let feltDefaultDb = -10.0
+    /// Volume padrão enquanto o módulo não guarda um próprio (nil): Pedal Noise -21 dB,
+    /// Release Noise -33 dB e Felt -14 dB.
+    static let pedalNoiseDefaultDb = -21.0
+    static let releaseNoiseDefaultDb = -33.0
+    static let feltDefaultDb = -14.0
     // Release Noise: o barulho do abafador a cada note off, no volume que o
     // amplificador do timbre deu à nota. Mesma faixa e padrão do Pedal Noise.
     var releaseNoise: Bool?

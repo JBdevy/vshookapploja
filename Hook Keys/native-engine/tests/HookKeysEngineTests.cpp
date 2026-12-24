@@ -3953,7 +3953,7 @@ void testPedalNoiseIsShortAndQuiet() {
   expect(peak(release) > 0.02f && peak(release) < 0.3f && !releaseActive, "releasing the pedal plays its short recording");
   expect(peak(press) > 0.02f && peak(press) < 0.3f && !pressActive, "pressing the pedal plays its recording and ends by itself");
   expect(!std::equal(release.begin(), release.end(), press.begin()), "pressing and releasing the pedal play different recordings");
-  expect(hook_keys::ModuleConfig{}.pedalNoiseDb == -14.0f, "the pedal noise volume starts at -14 dB");
+  expect(hook_keys::ModuleConfig{}.pedalNoiseDb == -21.0f, "the pedal noise volume starts at -21 dB");
   const float quieter = peak(render(-22.0f, true, 48000 * 3).first) / peak(press);
   expect(std::abs(quieter - std::pow(10.0f, -22.0f / 20.0f)) < 0.01f, "-22 dB lowers the pedal noise by 22 dB");
   expect(std::abs(peak(render(6.0f, false, 48000).first) / peak(release) - 1.995f) < 0.05f, "the pedal volume follows the dB setting");
@@ -3993,7 +3993,7 @@ void testReleaseNoisePlaysPerNoteOff() {
   expect(std::all_of(l.begin(), l.end(), [](float v) { return v == 0.0f; }) && !idle.active(), "release noise is silent until a key is released");
   const auto [full, fullActive] = render(0.0f, {1.0f}, 48000 * 3);
   expect(peak(full) > 0.02f && peak(full) < 0.5f && !fullActive, "a note off plays the release recording and it ends by itself");
-  expect(hook_keys::ModuleConfig{}.releaseNoiseDb == -29.0f && !hook_keys::ModuleConfig{}.releaseNoise, "release noise starts off at -29 dB");
+  expect(hook_keys::ModuleConfig{}.releaseNoiseDb == -33.0f && !hook_keys::ModuleConfig{}.releaseNoise, "release noise starts off at -33 dB");
   expect(std::abs(peak(render(-22.0f, {1.0f}, 48000 * 3).first) / peak(full) - std::pow(10.0f, -22.0f / 20.0f)) < 0.01f,
       "the release noise volume follows the dB setting");
   expect(std::abs(peak(render(0.0f, {0.25f}, 48000 * 3).first) / peak(full) - 0.25f) < 0.01f,

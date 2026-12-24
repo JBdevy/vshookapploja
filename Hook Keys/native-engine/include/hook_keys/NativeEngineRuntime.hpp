@@ -74,7 +74,7 @@ public:
   [[nodiscard]] bool setModulePitch(std::size_t moduleIndex, float tuningSemitones, int transposeSemitones, float lowCutHz) noexcept;
   /// Pedal Noise e Release Noise sem mexer no resto do módulo (tela do Android).
   [[nodiscard]] bool setModuleNoise(std::size_t moduleIndex, bool pedalNoise, float pedalNoiseDb, bool releaseNoise, float releaseNoiseDb,
-      bool felt = false, float feltDb = -10.0f, std::uint8_t sameKeyMode = 0, bool rePedaling = true) noexcept;
+      bool felt = false, float feltDb = -14.0f, std::uint8_t sameKeyMode = 0, bool rePedaling = true) noexcept;
   /// Felt: o SF2 fixo do app (feltro do martelo), carregado uma vez e dividido entre
   /// todas as camadas de preset. Sem ele o botão Felt não toca nada.
   /// Também carrega o ReleaseNoise.sf2 que fica na mesma pasta do Felt.sf2 (se existir).

@@ -7,8 +7,8 @@ export type ModuleNoiseKind = 'pedal' | 'release' | 'felt';
 
 export const NOISE_DB_MIN = -40;
 export const NOISE_DB_MAX = 12;
-// Volume padrão de cada um: Pedal Noise -14 dB, Release Noise -29 dB e Felt -10 dB.
-const NOISE_DB_DEFAULTS: Record<ModuleNoiseKind, number> = { pedal: -14, release: -29, felt: -10 };
+// Volume padrão de cada um: Pedal Noise -21 dB, Release Noise -33 dB e Felt -14 dB.
+const NOISE_DB_DEFAULTS: Record<ModuleNoiseKind, number> = { pedal: -21, release: -33, felt: -14 };
 export function noiseDbDefault(kind: ModuleNoiseKind): number {
   return NOISE_DB_DEFAULTS[kind];
 }

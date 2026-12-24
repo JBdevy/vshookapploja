@@ -32,10 +32,10 @@ test('Felt vale em Grand Piano e Upright (Pro e Premium) e nos Especiales da Pre
   assert(!noise.noiseAcceptsSound('category-20', 'Premium', 'Especiales'));
 });
 
-test('o Felt segue o mesmo contrato dos ruídos: ON/OFF, volume e padrão de -10 dB', () => {
+test('o Felt segue o mesmo contrato dos ruídos: ON/OFF, volume e padrão de -14 dB', () => {
   assert(noise.isModuleNoiseKind('felt'));
   const settings = {};
-  assert.deepEqual({ ...noise.readModuleNoise(settings, 'felt') }, { on: true, db: -10 }, 'vem ligado');
+  assert.deepEqual({ ...noise.readModuleNoise(settings, 'felt') }, { on: true, db: -14 }, 'vem ligado');
   assert.equal(noise.setModuleNoiseDb(settings, 'felt', -6), -6);
   assert(!('felt' in settings), 'ligado é o padrão e não é guardado');
   assert.equal(settings.feltDb, -6);
@@ -43,7 +43,7 @@ test('o Felt segue o mesmo contrato dos ruídos: ON/OFF, volume e padrão de -10
   assert(config.felt && config.feltDb === -6 && !config.pedal && !config.release);
   assert(!noise.moduleNoiseEngineConfig(settings, { pedal: true, release: true, felt: false }).felt,
     'fora dos timbres que aceitam, o Felt fica desligado mesmo salvo ligado');
-  noise.setModuleNoiseDb(settings, 'felt', -10);
+  noise.setModuleNoiseDb(settings, 'felt', -14);
   assert(!('feltDb' in settings), 'o volume padrão não é guardado');
 });
 
@@ -93,7 +93,7 @@ test('Re Pedaling: botão à esquerda do Pedal Noise, ligado por padrão e salvo
 test('trocar de timbre mantém o volume; o ON/OFF volta ao padrão como o resto do Settings', () => {
   const kept = noise.moduleNoiseSettings({ pedalNoise: false, pedalNoiseDb: -3, releaseNoiseDb: -9, felt: false, rePedaling: false, polyphony: 50, attack: 3 });
   assert.deepEqual({ ...kept }, { pedalNoiseDb: -3, releaseNoiseDb: -9 });
-  assert.equal(noise.noiseDbDefault('pedal'), -14);
-  assert.equal(noise.noiseDbDefault('release'), -29);
-  assert.equal(noise.noiseDbDefault('felt'), -10);
+  assert.equal(noise.noiseDbDefault('pedal'), -21);
+  assert.equal(noise.noiseDbDefault('release'), -33);
+  assert.equal(noise.noiseDbDefault('felt'), -14);
 });

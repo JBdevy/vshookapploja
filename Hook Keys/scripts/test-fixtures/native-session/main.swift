@@ -59,16 +59,16 @@ let factorySynth = BronzeModuleSettings.factory(7)
 expect(!factorySynth.reverb.enabled && factorySynth.pulse?.enabled != true
        && !BronzeModuleSnapshot.defaults[7].reverb.enabled && BronzeModuleSnapshot.defaults[7].pulse?.enabled != true,
        "the Bronze Synth factory settings and new presets start with Reverb and Pulse off")
-expect(BronzeModulePerformance.initial(0).pedalNoiseDb == nil && BronzeModulePerformance.pedalNoiseDefaultDb == -14
-       && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[13] == -14 + 60,
-       "Pedal Noise starts at -14 dB")
+expect(BronzeModulePerformance.initial(0).pedalNoiseDb == nil && BronzeModulePerformance.pedalNoiseDefaultDb == -21
+       && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[13] == -21 + 60,
+       "Pedal Noise starts at -21 dB")
 expect(BronzeModulePerformance.initial(0).noSensDepth == nil && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true).count == 32
        && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[14] == 50
        && BronzeModulePerformance.initial(6).velocityDepth == 0
        && Array(BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[15..<25]) == BronzeVelocityInputs.grid + BronzeVelocityInputs.grid,
        "Amp starts at 50% with the Middle curve; the Organ (old No Sens) at 0%")
 var releaseNoiseModule = BronzeModulePerformance.initial(0)
-expect(Array(releaseNoiseModule.engineVelocityValues(pedalNoise: true, releaseNoise: true)[25..<27]) == [1, -29 + 60]
+expect(Array(releaseNoiseModule.engineVelocityValues(pedalNoise: true, releaseNoise: true)[25..<27]) == [1, -33 + 60]
        && releaseNoiseModule.engineVelocityValues(pedalNoise: true)[12] == 1 && releaseNoiseModule.releaseNoise == nil,
        "Pedal Noise and Release Noise start on (nil = padrão ligado) at -12 dB")
 releaseNoiseModule.releaseNoise = false
@@ -83,8 +83,8 @@ releaseNoiseModule.releaseNoiseDb = 30
 expect((try? releaseNoiseModule.validate()) == nil, "a Release Noise volume out of range is rejected")
 // Felt: liga/desliga e volume próprios, no fim do contrato do motor (29 valores).
 var feltModule = BronzeModulePerformance.initial(0)
-expect(Array(feltModule.engineVelocityValues(pedalNoise: true, releaseNoise: true, felt: true)[27..<29]) == [1, -10 + 60],
-       "Felt starts on at -10 dB")
+expect(Array(feltModule.engineVelocityValues(pedalNoise: true, releaseNoise: true, felt: true)[27..<29]) == [1, -14 + 60],
+       "Felt starts on at -14 dB")
 feltModule.felt = true; feltModule.feltDb = -6
 expect(Array(feltModule.engineVelocityValues(pedalNoise: false, felt: true)[27..<29]) == [1, 54]
        && feltModule.engineVelocityValues(pedalNoise: false, felt: false)[27] == 0

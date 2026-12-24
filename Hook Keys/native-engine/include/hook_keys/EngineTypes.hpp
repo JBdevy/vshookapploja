@@ -100,11 +100,11 @@ struct ModuleConfig final {
   std::array<std::uint8_t, 5> velocityCurveInputs{0, 32, 64, 96, 127};
   // Pedal Noise: ruído mecânico ao pisar/soltar o sustain (só pianos).
   bool pedalNoise = false;
-  float pedalNoiseDb = -14.0f; // volume do Pedal Noise, -40..+12 dB (padrão -14)
+  float pedalNoiseDb = -21.0f; // volume do Pedal Noise, -40..+12 dB (padrão -21)
   // Release Noise: o barulho do abafador a cada note off (só pianos), no
   // volume do amplificador do timbre para aquela nota.
   bool releaseNoise = false;
-  float releaseNoiseDb = -29.0f; // volume do Release Noise, -40..+12 dB (padrão -29)
+  float releaseNoiseDb = -33.0f; // volume do Release Noise, -40..+12 dB (padrão -33)
   // Felt: o feltro do martelo, uma amostra fixa do app tocada junto com cada tecla
   // (só pianos), no velocity e na altura da nota. Entra depois dos efeitos.
   // Tocar de novo a mesma tecla: 0 empilha camadas (padrão); 1 (Organ) não soa nada se o pedal de
@@ -114,7 +114,7 @@ struct ModuleConfig final {
   // Re-pedalada: pedal pisado com notas ainda caindo no release as prende de onde estão (só módulos normais).
   bool rePedaling = true;
   bool felt = false;
-  float feltDb = -10.0f; // volume do Felt, -40..+12 dB (padrão -10)
+  float feltDb = -14.0f; // volume do Felt, -40..+12 dB (padrão -14)
   // Limite Velocity: a key struck harder than this plays no note at all.
   std::uint8_t velocityIgnoreAbove = 127;
   // Piso do Limite Velocity: a tecla tocada mais fraca que isto também não toca nota.
