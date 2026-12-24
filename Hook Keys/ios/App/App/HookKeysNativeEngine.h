@@ -322,7 +322,7 @@ typedef void (^HKHostTempoHandler)(double bpm);
                        sustainMs:(float)sustainMs releaseMs:(float)releaseMs
     NS_SWIFT_NAME(configureDrummerEnvelope(_:channel:enabled:attackMs:decayMs:sustainDb:sustainMs:releaseMs:));
 - (BOOL)configureDrummerVelocityDepth:(NSInteger)moduleIndex depth:(float)depth NS_SWIFT_NAME(configureDrummerVelocityDepth(_:depth:));
-/// Batidas da mesma peça: 0 livre (pratos e hihat), 1 duas vozes por nota (FX Percussion),
+/// Batidas da mesma peça: 0 livre (pratos e hihat), 1 quatro vozes por nota (FX Percussion),
 /// 2 mono (Kick, Snare, Toms: a batida nova tira a anterior do mesmo canal em 30 ms).
 - (BOOL)configureDrummerStrikeMode:(NSInteger)moduleIndex channel:(NSInteger)channel mode:(NSInteger)mode NS_SWIFT_NAME(configureDrummerStrikeMode(_:channel:mode:));
 /// EQ (5 bandas), Compressor (6 valores, como o configureSoundEffects), Reverb e Delay de um canal ou do Master.

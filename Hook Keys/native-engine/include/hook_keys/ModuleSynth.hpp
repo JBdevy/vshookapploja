@@ -47,8 +47,8 @@ public:
   // Voice stealing must release the selected note even while sustain is down.
   // The default keeps simple/test synths source-compatible.
   virtual void stealNote(std::uint8_t note) noexcept { noteOff(note); }
-  // Mesma tecla de novo (polifonia de 2 por tecla): antes da nova batida, deixa soando no máximo
-  // `previous` batidas anteriores dessa tecla e tira as mais antigas com o fim rápido, pedal
+  // Mesma tecla de novo (polifonia de 4 por tecla): antes da nova batida, deixa soando no máximo
+  // `previous` batidas anteriores dessa tecla e tira as mais antigas numa descida de 300 ms, pedal
   // pisado ou não. O padrão (synths sem controle de batidas) tira todas as vozes dessa tecla.
   virtual void keepNoteStrikes(std::uint8_t note, std::size_t /*previous*/) noexcept { stealNote(note); }
   // A tecla desta nota foi pressionada de novo enquanto o pedal de sustain ainda

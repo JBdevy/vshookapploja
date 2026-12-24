@@ -730,8 +730,8 @@ void testPianoKeyIsMonoOnItself() {
   const auto noteOns = std::count_if(piano.events.begin(), piano.events.end(), [](const Event& e) { return e.type == Event::Type::noteOn; });
   expect(noteOns == 3, "the new strike of the same key does sound");
   expect(piano.stealCount == 0, "the previous strike of the key is not cut on the second strike");
-  expect(piano.keepStrikesCount == 3 && piano.keptPreviousStrikes == 1,
-      "every strike keeps at most one previous strike of its own key (two per key)");
+  expect(piano.keepStrikesCount == 3 && piano.keptPreviousStrikes == 3,
+      "every strike keeps at most three previous strikes of its own key (four per key)");
   // Soltar a tecla com o pedal solto encerra a tecla normalmente.
   expect(engine.enqueueMidi(midi(0xB0, 64, 0, 0)), "pedal up");
   expect(engine.enqueueMidi(midi(0x80, 60, 0, 0)), "release the key");
@@ -741,8 +741,8 @@ void testPianoKeyIsMonoOnItself() {
   expect(offs60 >= 2, "the key ends normally afterwards");
 }
 
-// Com o SF2 de verdade (TinySoundFont), pedal pisado: a segunda batida da mesma tecla soma com a
-// primeira; na terceira, a mais antiga sai e sobram exatamente as duas últimas.
+// Com o SF2 de verdade (TinySoundFont), pedal pisado: até a quarta batida da mesma tecla tudo soma;
+// na quinta, a mais antiga sai (em 300 ms) e sobram exatamente as quatro últimas.
 void testPianoKeyMonoWithRealSoundFont() {
   // Batidas da tecla 60 nos "slots" first..last (um slot = 44 blocos de 512 amostras).
   const auto render = [](std::uint8_t sameKeyMode, int first, int last) {
@@ -758,7 +758,7 @@ void testPianoKeyMonoWithRealSoundFont() {
     std::vector<float> left(512), right(512);
     const auto block = [&](int count) { for (int i = 0; i < count; ++i) engine.render(left.data(), right.data(), left.size()); };
     expect(engine.enqueueMidi(midi(0xB0, 64, 127)), "pedal down");
-    for (int slot = 0; slot <= 2; ++slot) {
+    for (int slot = 0; slot <= 4; ++slot) {
       if (slot >= first && slot <= last) expect(engine.enqueueMidi(midi(0x90, 60, 110)), "strike");
       block(40);
       if (slot >= first && slot <= last) expect(engine.enqueueMidi(midi(0x80, 60, 0)), "release under the pedal");
@@ -771,13 +771,13 @@ void testPianoKeyMonoWithRealSoundFont() {
     }
     return energy;
   };
-  const auto lastTwo = render(0, 1, 2);
-  const auto twoStrikes = render(2, 1, 2);
-  const auto threeStrikes = render(2, 0, 2);
-  const auto stacked = render(0, 0, 2);
+  const auto lastTwo = render(0, 1, 4);
+  const auto twoStrikes = render(2, 1, 4);
+  const auto threeStrikes = render(2, 0, 4);
+  const auto stacked = render(0, 0, 4);
   expect(lastTwo > 0.0001, "the reference strikes are audible");
-  expect(std::abs(twoStrikes - lastTwo) < lastTwo * 0.02, "the second strike keeps the first one sounding");
-  expect(std::abs(threeStrikes - lastTwo) < lastTwo * 0.05, "on the third strike only the two latest strikes remain");
+  expect(std::abs(twoStrikes - lastTwo) < lastTwo * 0.02, "four strikes of the same key all keep sounding");
+  expect(std::abs(threeStrikes - lastTwo) < lastTwo * 0.05, "on the fifth strike only the four latest strikes remain");
   // Camadas do mesmo sample se somam com fase diferente: sem a regra o resultado muda (não
   // necessariamente para mais), porque a primeira batida continua misturada.
   expect(std::abs(stacked - lastTwo) > lastTwo * 0.05, "without the rule the first strike still mixes in");
@@ -6303,10 +6303,42 @@ void testNativePerformanceAndTonePreserveEffects() {
   expect(!actual->setModulePerformance(hook_keys::kModuleCount, module), "performance rejects invalid module");
 }
 
-void testDrummerKeepsTwoStrikesPerNote() {
-  // Bronze Drummer: FX Percussion é mono sobre a própria nota com duas vozes (três batidas na mesma
-  // nota soam como duas); pratos e hihat ficam livres (soam as três); Kick, Snare e Toms são mono.
-  const auto level = [](int mode, std::initializer_list<std::uint8_t> keys) {
+// Timbres da biblioteca: a batida mais antiga da mesma tecla, quando sai, desce em reta por 300 ms.
+void testSameKeyOldestStrikeFadesOver300Ms() {
+  const char* path = "assets/hook-b3/drawbar-0.sf2";
+  const std::size_t first = 9600, second = 19200, total = 19200 + 24000;
+  std::vector<float> both(total, 0.0f), bothRight(total, 0.0f), later(total, 0.0f), laterRight(total, 0.0f);
+  hook_keys::TinySoundFontModule all(48000.0, 128), recent(48000.0, 128);
+  expect(all.loadFromFile(path) && recent.loadFromFile(path), "load drawbar SF2 for the same-key fade test");
+  all.beginBlock();
+  recent.beginBlock();
+  all.noteOn(48, 100);
+  all.renderAdd(both.data(), bothRight.data(), first, 1.0f);
+  recent.renderAdd(later.data(), laterRight.data(), first, 1.0f);
+  all.keepNoteStrikes(48, 1);
+  all.noteOn(48, 100);
+  recent.noteOn(48, 100);
+  all.renderAdd(both.data() + first, bothRight.data() + first, second - first, 1.0f);
+  recent.renderAdd(later.data() + first, laterRight.data() + first, second - first, 1.0f);
+  // Só a primeira batida passa do limite de uma anterior: ela sai e a diferença entre os dois é ela.
+  all.keepNoteStrikes(48, 1);
+  recent.keepNoteStrikes(48, 1);
+  all.noteOn(48, 100);
+  recent.noteOn(48, 100);
+  all.renderAdd(both.data() + second, bothRight.data() + second, total - second, 1.0f);
+  recent.renderAdd(later.data() + second, laterRight.data() + second, total - second, 1.0f);
+  float level = 0.0f;
+  for (std::size_t i = first; i < second; ++i) level = std::max(level, std::abs(both[i] - later[i]));
+  std::size_t last = second;
+  for (std::size_t i = second; i < total; ++i) if (std::abs(both[i] - later[i]) > level * 0.01f) last = i;
+  const double fadeMs = static_cast<double>(last - second) / 48.0;
+  expect(level > 0.01f && fadeMs > 285.0 && fadeMs < 305.0, "the oldest strike of a key fades over 300 ms");
+}
+
+void testDrummerKeepsFourStrikesPerNote() {
+  // Bronze Drummer: FX Percussion é mono sobre a própria nota com quatro vozes (cinco batidas na mesma
+  // nota soam como quatro); pratos e hihat ficam livres (soam todas); Kick, Snare e Toms são mono.
+  const auto level = [](int mode, std::initializer_list<std::uint8_t> keys, int blocks = 160) {
     hook_keys::DrummerBus bus(48000.0, 128);
     std::vector<float> dc(48000 * 2, 0.05f);
     expect(bus.loadChannelSample(0, dc.data(), 48000, "dc"), "load drummer WAV for same-key test");
@@ -6315,7 +6347,7 @@ void testDrummerKeepsTwoStrikesPerNote() {
     for (auto key : keys) expect(bus.trigger(0, key, 127), "queue drummer hit");
     std::vector<float> left(128), right(128);
     float last = 0.0f;
-    for (int block = 0; block < 40; ++block) {
+    for (int block = 0; block < blocks; ++block) {
       std::fill(left.begin(), left.end(), 0.0f);
       std::fill(right.begin(), right.end(), 0.0f);
       if (block > 0) bus.beginBlock();
@@ -6325,16 +6357,20 @@ void testDrummerKeepsTwoStrikesPerNote() {
     return last;
   };
   using Bus = hook_keys::DrummerBus;
-  const auto one = level(Bus::kStrikeTwoPerNote, {36});
+  const auto one = level(Bus::kStrikeFourPerNote, {36});
   expect(one > 0.001f, "the drummer WAV sounds");
-  expect(std::abs(level(Bus::kStrikeTwoPerNote, {36, 36, 36}) - 2.0f * one) < one * 0.02f, "FX Percussion keeps only two strikes per note");
-  expect(std::abs(level(Bus::kStrikeTwoPerNote, {36, 38, 40}) - 3.0f * one) < one * 0.02f, "different notes keep all strikes");
+  expect(std::abs(level(Bus::kStrikeFourPerNote, {36, 36, 36, 36}) - 4.0f * one) < one * 0.02f, "FX Percussion keeps four strikes per note");
+  expect(std::abs(level(Bus::kStrikeFourPerNote, {36, 36, 36, 36, 36}) - 4.0f * one) < one * 0.02f, "the fifth strike takes the oldest one out");
+  // A mais antiga não some na hora: desce em 300 ms (aos ~107 ms ainda soa).
+  expect(level(Bus::kStrikeFourPerNote, {36, 36, 36, 36, 36}, 40) > 4.3f * one, "the oldest strike is still fading after 100 ms");
+  expect(std::abs(level(Bus::kStrikeFourPerNote, {36, 38, 40}) - 3.0f * one) < one * 0.02f, "different notes keep all strikes");
   expect(std::abs(level(Bus::kStrikeFree, {36, 36, 36}) - 3.0f * one) < one * 0.02f, "cymbals and hihat stack every strike");
   expect(std::abs(level(Bus::kStrikeMono, {36, 36, 36}) - one) < one * 0.02f, "kick, snare and toms stay mono");
 }
 
 int main() {
-  testDrummerKeepsTwoStrikesPerNote();
+  testDrummerKeepsFourStrikesPerNote();
+  testSameKeyOldestStrikeFadesOver300Ms();
   testWahPhaserAmpProcessing();
   testVelocityCurveFreePoints();
   testPedalNoiseIsShortAndQuiet();

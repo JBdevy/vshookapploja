@@ -753,7 +753,7 @@ enum BronzeFelt {
 
 /// O que acontece ao tocar de novo a mesma tecla: só o módulo Organ usa o modo 1 (não soa nada enquanto o pedal
 /// de sustain ainda segura a nota). Todos os timbres, inclusive os da categoria Organ da biblioteca, usam o
-/// modo 2: polifonia de 2 por tecla; a batida anterior soa junto com a nova e, na terceira, a mais antiga sai.
+/// modo 2: polifonia de 4 por tecla; as batidas anteriores soam junto com a nova e, na quinta, a mais antiga desce em 300 ms.
 enum BronzeSameKey {
     static let organModule = 1
     static let monoOnItself = 2

@@ -269,7 +269,7 @@ export class DrummerController {
             sustainDb: envelope.sustainDb, sustainMs: envelope.sustainTimeMs, releaseMs: envelope.releaseMs,
           });
         }
-        // Kick, Snare e Toms são mono; FX Percussion fica com duas vozes por nota; pratos e hihat livres.
+        // Kick, Snare e Toms são mono; FX Percussion fica com quatro vozes por nota; pratos e hihat livres.
         const mode = strikeMode(channel);
         if (this.cache.monos.get(id) !== mode) {
           this.cache.monos.set(id, mode);

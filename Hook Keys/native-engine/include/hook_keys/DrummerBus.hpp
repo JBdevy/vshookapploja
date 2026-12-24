@@ -167,10 +167,10 @@ public:
   }
 
   // Como as batidas da mesma peça se somam. Livre: pratos e hihat soam todas por cima.
-  // Duas por nota: FX Percussion (na terceira batida da mesma nota a mais antiga sai em 10 ms).
+  // Quatro por nota: FX Percussion (na quinta batida da mesma nota a mais antiga desce em 300 ms).
   // Mono: Kick, Snare e Toms (a batida nova tira a anterior da mesma peça em 30 ms).
   static constexpr int kStrikeFree = 0;
-  static constexpr int kStrikeTwoPerNote = 1;
+  static constexpr int kStrikeFourPerNote = 1;
   static constexpr int kStrikeMono = 2;
   void setChannelStrikeMode(std::size_t index, int mode) noexcept {
     if (index >= kChannels) return;
@@ -400,9 +400,9 @@ private:
         if (voice.sample == nullptr || (voice.stage == 4 && voice.stageFrames <= fade)) continue;
         startRelease(voice, kMonoFadeMs);
       }
-    } else if (strikeMode == kStrikeTwoPerNote) {
-      // Mono sobre a própria nota com duas vozes (como os timbres da biblioteca): a batida anterior
-      // dessa nota segue soando junto com a nova; na terceira, a mais antiga sai em 10 ms.
+    } else if (strikeMode == kStrikeFourPerNote) {
+      // Mono sobre a própria nota com quatro vozes (como os timbres da biblioteca): as batidas anteriores
+      // dessa nota seguem soando junto com a nova; na quinta, a mais antiga desce em 300 ms.
       keepSampleStrikes(channel, event.key, kSameKeyPreviousStrikes);
       channel.synth->keepNoteStrikes(event.key, kSameKeyPreviousStrikes);
     }
@@ -450,7 +450,7 @@ private:
     }
   }
 
-  // WAV: deixa só as `previous` batidas mais novas da nota; as outras saem no fim rápido.
+  // WAV: deixa só as `previous` batidas mais novas da nota; as outras descem em 300 ms.
   void keepSampleStrikes(Channel& channel, std::uint8_t key, std::size_t previous) noexcept {
     const auto fade = framesFor(kSameKeyFadeMs);
     const auto alive = [&](const SampleVoice& voice) {
@@ -632,9 +632,9 @@ private:
   std::array<bool, kChannels + 1> effectsActive_{};
   std::array<std::atomic<std::uint8_t>, kChannels> strikeMode_{};
   static constexpr float kMonoFadeMs = 30.0f;
-  // Batidas anteriores da mesma nota que continuam soando junto com a nova (2 vozes por nota).
-  static constexpr std::size_t kSameKeyPreviousStrikes = 1;
-  static constexpr float kSameKeyFadeMs = 10.0f;
+  // Batidas anteriores da mesma nota que continuam soando junto com a nova (4 vozes por nota).
+  static constexpr std::size_t kSameKeyPreviousStrikes = 3;
+  static constexpr float kSameKeyFadeMs = 300.0f;
   EqSpectrum* spectrumTap_ = nullptr;
   std::size_t spectrumChannel_ = kChannels + 1;
   std::array<std::atomic<float>, kPeakCount> peaks_{};

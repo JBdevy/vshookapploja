@@ -354,7 +354,7 @@ export function isMonophonic(channel: DrummerChannel): boolean {
   const family = channelFamily(channel);
   return family === 'kick' || family === 'snare' || family === 'tom' || family === 'floortom';
 }
-/** Batidas da mesma peça no motor: 2 mono (Kick, Snare, Toms), 1 duas vozes por nota (FX Percussion), 0 livre (pratos e hihat). */
+/** Batidas da mesma peça no motor: 2 mono (Kick, Snare, Toms), 1 quatro vozes por nota (FX Percussion), 0 livre (pratos e hihat). */
 export function strikeMode(channel: DrummerChannel): 0 | 1 | 2 {
   if (isMonophonic(channel)) return 2;
   return channelFamily(channel) === 'percussion' ? 1 : 0;

@@ -234,8 +234,10 @@ void hook_keys_tsf_keep_key_strikes(tsf* synth, HookKeysGlideState& state,
     int channel, std::uint8_t note, std::size_t previous) noexcept {
   if (!synth) return;
   const auto count = std::min(synth->voiceNum, static_cast<int>(state.voices.size()));
+  constexpr float kStrikeFadeSeconds = 0.3f;
+  const int fadeSamples = std::max(1, static_cast<int>(kStrikeFadeSeconds * synth->outSampleRate));
   // Cada Note On do TSF dá o mesmo playIndex a todas as suas vozes: uma batida = um playIndex.
-  // Voz já no fim rápido (roubada antes) não conta mais como batida.
+  // Voz já cortada (fim rápido ou a descida de 300 ms) não conta mais como batida.
   const auto alive = [&](const tsf_voice& voice) {
     return voice.playingPreset >= 0 && voice.playingChannel == channel && voice.playingKey == note &&
         !(voice.ampenv.segment == TSF_SEGMENT_RELEASE && voice.ampenv.parameters.release <= TSF_FASTRELEASETIME);
@@ -256,9 +258,18 @@ void hook_keys_tsf_keep_key_strikes(tsf* synth, HookKeysGlideState& state,
     for (int i = 0; i < count; ++i) {
       auto& voice = synth->voices[i];
       if (!alive(voice) || voice.playIndex != oldest) continue;
-      // Fim rápido de 10 ms, mesmo com o pedal pisado (como no roubo de voz).
+      // A batida mais antiga desce em reta por 300 ms, mesmo com o pedal pisado.
       voice.heldSustain = 0;
-      tsf_voice_endquick(synth, &voice);
+      auto& envelope = voice.ampenv;
+      if (!(envelope.segment == TSF_SEGMENT_RELEASE && envelope.samplesUntilNextSegment <= fadeSamples)) {
+        envelope.segment = TSF_SEGMENT_RELEASE;
+        envelope.segmentIsExponential = TSF_FALSE;
+        envelope.samplesUntilNextSegment = fadeSamples;
+        envelope.slope = -envelope.level / static_cast<float>(fadeSamples);
+      }
+      // Marca de batida já cortada: sai da contagem e o pedal não a segura de volta. Release
+      // 0 faria o TSF tratar a voz como livre e reaproveitá-la no meio da descida.
+      envelope.parameters.release = TSF_FASTRELEASETIME;
       state.voices[i] = {};
     }
   }

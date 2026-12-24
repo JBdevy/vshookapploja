@@ -11144,7 +11144,7 @@ export class PlayerScreen {
   }
 
   // Pedal Noise e Release Noise só existem com piano acústico no módulo; o Felt também vale nos Especiales.
-  /** Mesma tecla de novo: só o módulo Organ (7) usa o modo 1; todos os timbres usam o modo 2 (polifonia de 2 por tecla). */
+  /** Mesma tecla de novo: só o módulo Organ (7) usa o modo 1; todos os timbres usam o modo 2 (polifonia de 4 por tecla). */
   private moduleSameKeyMode(moduleIndex: number): number {
     return moduleIndex === 6 ? SAME_KEY_ORGAN_MODULE : SAME_KEY_MONO_ON_ITSELF;
   }

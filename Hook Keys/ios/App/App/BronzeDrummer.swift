@@ -677,7 +677,7 @@ struct BronzeDrummerChannel: Codable, Equatable, Sendable {
         guard let family else { return false }
         return [.kick, .snare, .tom, .floortom].contains(family)
     }
-    /// Batidas da mesma peça no motor: 2 mono (Kick, Snare, Toms), 1 duas vozes por nota
+    /// Batidas da mesma peça no motor: 2 mono (Kick, Snare, Toms), 1 quatro vozes por nota
     /// (FX Percussion), 0 livre (pratos e hihat soam todas por cima).
     var strikeMode: Int {
         if monophonic { return 2 }
@@ -1104,7 +1104,7 @@ extension BronzeNativeAppModel {
                             sustainMs: Float(envelope.sustainTimeMs), releaseMs: Float(envelope.releaseMs))
                     }
                 }
-                // Kick, Snare e Toms são mono (fade de 30 ms); FX Percussion fica com duas vozes por
+                // Kick, Snare e Toms são mono (fade de 30 ms); FX Percussion fica com quatro vozes por
                 // nota; pratos e hihat soam livres por cima.
                 let mode = channel.strikeMode
                 if cache.monos[id] != mode {

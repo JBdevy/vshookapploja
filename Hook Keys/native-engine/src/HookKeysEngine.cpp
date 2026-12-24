@@ -801,10 +801,10 @@ void HookKeysEngine::routeNoteOn(
         continue;
       }
     } else if (generatedModule < 0 && config.sameKeyMode == 2) {
-      // Timbres da biblioteca: polifonia de 2 por tecla. A batida anterior dessa tecla continua
-      // soando junto com a nova; na terceira, a mais antiga (solta, presa pelo pedal ou na cauda do
-      // release) sai com o release rápido. Nunca mais de duas camadas da mesma tecla.
-      constexpr std::size_t kSameKeyPreviousStrikes = 1;
+      // Timbres da biblioteca: polifonia de 4 por tecla. As batidas anteriores dessa tecla continuam
+      // soando junto com a nova; na quinta, a mais antiga (solta, presa pelo pedal ou na cauda do
+      // release) desce em 300 ms. Nunca mais de quatro camadas da mesma tecla.
+      constexpr std::size_t kSameKeyPreviousStrikes = 3;
       synth->keepNoteStrikes(static_cast<std::uint8_t>(targetNote), kSameKeyPreviousStrikes);
       if (config.felt && feltSynths_[index] != nullptr) {
         feltSynths_[index]->keepNoteStrikes(static_cast<std::uint8_t>(targetNote), kSameKeyPreviousStrikes);
