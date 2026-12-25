@@ -101,7 +101,7 @@ struct BronzeNativeCatalogList: View {
     }
     private var sounds: [BronzeCatalogSound] { sections.flatMap(\.sounds) }
 
-    private func tile(_ sound: BronzeCatalogSound, current: String?) -> BronzeTile {
+    private func tile(_ sound: BronzeCatalogSound, current: String?, percent: Int?) -> BronzeTile {
         let font = model.catalogFont(sound.id)
         let locked = !account.canAccess(sound)
         var tile = BronzeTile(id: sound.id, title: sound.name, color: sound.color)
@@ -111,8 +111,8 @@ struct BronzeNativeCatalogList: View {
         if locked {
             tile.status = "🔒 Comprar biblioteca"; tile.statusColor = 0xffffffff
         } else if model.catalogDownloadID == sound.id {
-            tile.progress = model.catalogDownloadProgress.fraction ?? 0
-            tile.status = model.catalogDownloadInstalling ? "Salvando…" : model.catalogDownloadProgress.fraction.map { "\(Int($0 * 100))%" } ?? "Baixando…"
+            tile.progress = Double(percent ?? 0) / 100
+            tile.status = model.catalogDownloadInstalling ? "Salvando…" : percent.map { "\($0)%" } ?? "Baixando…"
             tile.statusColor = 0xffffffff
         } else {
             tile.status = model.catalogDownloadQueued(sound.id) ? "Aguardando" : font == nil ? "Baixar" : "No dispositivo"
@@ -128,9 +128,10 @@ struct BronzeNativeCatalogList: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } else {
             let current = model.soundFont(forModule: moduleIndex)?.id
+            BronzeLiveContent(source: model.catalogDownloadPercent) { percent in
             BronzeTileGrid(
                 sections: sections.map { section in
-                    BronzeTileSection(id: section.id, name: section.name, tiles: section.sounds.map { tile($0, current: current) })
+                    BronzeTileSection(id: section.id, name: section.name, tiles: section.sounds.map { tile($0, current: current, percent: percent) })
                 },
                 // Abre já no timbre que está no módulo.
                 initial: model.catalogSound(forModule: moduleIndex)?.id,
@@ -143,6 +144,7 @@ struct BronzeNativeCatalogList: View {
                     guard let sound = sounds.first(where: { $0.id == id }) else { return }
                     if account.canAccess(sound) { preview(sound) } else { purchase(sound) }
                 })
+            }
                 .accessibilityIdentifier("bronze.library.grid")
         }
     }
@@ -203,19 +205,24 @@ struct BronzeCatalogSurface: ViewModifier {
 
 struct BronzeCatalogDownloadStatus: View {
     @ObservedObject var model: BronzeNativeAppModel
+    @ObservedObject private var progress: BronzeLiveValue<BronzeDownloadProgress>
+    init(model: BronzeNativeAppModel) {
+        self.model = model
+        self.progress = model.catalogDownloadLive
+    }
     var body: some View {
         VStack(spacing: 4) {
             HStack(spacing: 8) {
                 Text(model.catalogDownloadName ?? "Download").lineLimit(1)
                 Spacer(minLength: 0)
-                Text(model.catalogDownloadInstalling ? "Salvando…" : model.catalogDownloadProgress.fraction.map { "\(Int($0 * 100))%" } ?? "Baixando…")
+                Text(model.catalogDownloadInstalling ? "Salvando…" : progress.value.fraction.map { "\(Int($0 * 100))%" } ?? "Baixando…")
                 Button("Cancelar") { model.cancelCatalogDownload() }.foregroundStyle(Color.bronzeLight)
             }.font(.bronzeUI(11))
-            ProgressView(value: model.catalogDownloadProgress.fraction).progressViewStyle(.linear).tint(.green)
+            ProgressView(value: progress.value.fraction).progressViewStyle(.linear).tint(.green)
                 .accessibilityLabel("Download do timbre").accessibilityIdentifier("bronze.library.downloadProgress")
             HStack {
-                Text(ByteCountFormatter.string(fromByteCount: model.catalogDownloadProgress.received, countStyle: .file) +
-                     (model.catalogDownloadProgress.expected > 0 ? " / " + ByteCountFormatter.string(fromByteCount: model.catalogDownloadProgress.expected, countStyle: .file) : ""))
+                Text(ByteCountFormatter.string(fromByteCount: progress.value.received, countStyle: .file) +
+                     (progress.value.expected > 0 ? " / " + ByteCountFormatter.string(fromByteCount: progress.value.expected, countStyle: .file) : ""))
                 Spacer(minLength: 0)
                 if model.catalogDownloadTotal > 1 { Text("\(model.catalogDownloadCompleted)/\(model.catalogDownloadTotal) timbres · Total \(Int(model.catalogDownloadOverall * 100))%") }
             }.font(.bronzeUI(9)).foregroundStyle(.secondary)

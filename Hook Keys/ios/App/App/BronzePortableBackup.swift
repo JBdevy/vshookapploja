@@ -31,6 +31,9 @@ struct BronzePortableBackup {
                 for (i, key) in kind.webParameters.enumerated() { keys["fx:\(module):\(kind.rawValue):\(i)"] = prefix + effect + ":" + key }
             }
             for key in ["gate", "swing"] { keys["arp:\(module):\(key)"] = prefix + "arpeggiator:" + key }
+            keys["arp:\(module):rate"] = prefix + "arpeggiator:rateMs"
+            keys["arp:\(module):depth"] = prefix + "arpeggiator:autoFaderDepthDb"
+            keys["pulse:\(module):rate"] = prefix + "tranceGate:rateMs"
             for (name, key) in [("Gate","gate"),("Depth","depth"),("Attack","attackMs"),("Release","releaseMs"),("Swing","swing")] {
                 keys["pulse:\(module):\(name)"] = prefix + "tranceGate:" + key
             }
@@ -114,6 +117,19 @@ struct BronzePortableBackup {
         guard let layout = state["libraryLayout"] as? String,
               [BronzeLibraryLayout.split, BronzeLibraryLayout.bands].contains(layout) else { return }
         defaults.set(layout, forKey: BronzeLibraryLayout.defaultsKey)
+    }
+
+    /// CAM: qualidade da gravação e filtro escolhidos (as mesmas chaves no Android e no Windows). Sem a chave, fica como está.
+    static let cameraQualities = ["720p", "1080p", "4K"]
+    static let cameraFilters = ["Normal", "P&B", "Noir", "Sépia", "Vívido", "Quente", "Frio", "Fade", "Neon"]
+    func restoreCamera(into defaults: UserDefaults = .standard) {
+        if let quality = state["cameraQuality"] as? String, Self.cameraQualities.contains(quality) { defaults.set(quality, forKey: "bronze.cam.quality") }
+        if let filter = state["cameraFilter"] as? String, Self.cameraFilters.contains(filter) { defaults.set(filter, forKey: "bronze.cam.filter") }
+        if let mic = state["cameraMic"] as? Bool { defaults.set(mic, forKey: "bronze.cam.mic") }
+        if let input = state["cameraMicInput"] as? String, input == "device" || input == "external" {
+            defaults.set(input, forKey: "bronze.cam.micInput")
+        }
+        if let layout = state["cameraLayout"] as? [String: Any] { defaults.set(Self.cameraLayout(layout), forKey: "bronze.cam.layout") }
     }
 
     init(url: URL) throws {
@@ -267,7 +283,9 @@ struct BronzePortableBackup {
         }
         var organ = portableModule(session.modules[6], index: 6)["settings"] as? Object ?? [:]
         let rotary = session.organRotary ?? BronzeOrganRotary(speed: session.organRotaryFast ? 2 : 1)
-        organ["organ"] = ["drawbars": session.organDrawbars, "cabinetEnabled": session.organCabinetEnabled]
+        organ["organ"] = ["drawbars": session.organDrawbars, "cabinetEnabled": session.organCabinetEnabled,
+                          "lowerDrawbars": session.organLowerDrawbars ?? Array(repeating: 0, count: 9),
+                          "upperInput": session.organUpperInput ?? -2, "lowerInput": session.organLowerInput ?? -2]
         organ["rotary"] = ["speed": ["brake","slow","fast"][rotary.speed], "slowHz": rotary.slowHz, "fastHz": rotary.fastHz,
                            "rampSeconds": rotary.rampSeconds, "depth": rotary.depth * 100, "cabinetEnabled": session.organCabinetEnabled]
         var state: Object = ["version": 1, "activeBank": bankIDs[session.bank], "banks": banks, "organModuleSettings": organ,
@@ -309,6 +327,11 @@ struct BronzePortableBackup {
         }
         state["appleDrummer"] = drummer
         state["libraryLayout"] = UserDefaults.standard.string(forKey: BronzeLibraryLayout.defaultsKey) ?? BronzeLibraryLayout.split
+        state["cameraQuality"] = UserDefaults.standard.string(forKey: "bronze.cam.quality") ?? "1080p"
+        state["cameraFilter"] = UserDefaults.standard.string(forKey: "bronze.cam.filter") ?? "Normal"
+        state["cameraMic"] = UserDefaults.standard.bool(forKey: "bronze.cam.mic")
+        state["cameraMicInput"] = UserDefaults.standard.string(forKey: "bronze.cam.micInput") ?? "device"
+        state["cameraLayout"] = UserDefaults.standard.dictionary(forKey: "bronze.cam.layout") ?? [String: Any]()
         state["seamlessPresetSwitching"] = seamless
         state["liteMode"] = liteMode
         let meta = try JSONSerialization.data(withJSONObject: ["format": "bronze-keys", "version": 1, "state": state, "assets": assets])
@@ -318,6 +341,29 @@ struct BronzePortableBackup {
             meta.subdata(in: Int(offset)..<min(meta.count, Int(offset) + size))
         }
         for (path, source) in sources { try zip.addEntry(with: path, fileURL: source) }
+    }
+
+    /// CAM: posição, visibilidade e zoom do teclado e do display — só campos conhecidos e dentro dos limites
+    /// (zoom do teclado 0.4–2, do display 0.5–3). O mesmo formato da versão web.
+    static func cameraLayout(_ source: [String: Any]) -> [String: Any] {
+        var value: [String: Any] = [:]
+        for box in ["keyboard", "chord"] {
+            for side in ["Landscape", "Portrait"] {
+                guard let point = source[box + side] as? [String: Any],
+                      let x = (point["x"] as? NSNumber)?.doubleValue, let y = (point["y"] as? NSNumber)?.doubleValue,
+                      x.isFinite, y.isFinite else { continue }
+                value[box + side] = ["x": min(1, max(0, x)), "y": min(1, max(0, y))]
+            }
+        }
+        if let show = source["showKeyboard"] as? Bool { value["showKeyboard"] = show }
+        if let show = source["showChords"] as? Bool { value["showChords"] = show }
+        if let scale = (source["keyboardScale"] as? NSNumber)?.doubleValue, scale.isFinite {
+            value["keyboardScale"] = min(Double(2), max(Double(0.4), scale))
+        }
+        if let scale = (source["chordScale"] as? NSNumber)?.doubleValue, scale.isFinite {
+            value["chordScale"] = min(Double(3), max(Double(0.5), scale))
+        }
+        return value
     }
 
     static func db(_ fader: Double) -> Double { BronzeModuleGain.decibels(fader) }
@@ -371,6 +417,10 @@ extension BronzePortableBackup {
                             "allRepeat": workspace.playlistSidebar?.repeatEnabled ?? false]
         apple["activeSynthPreset"] = workspace.activeSynthPreset
         state["appleSettings"] = apple
+        // Velocity Global: a curva dos módulos em Global.
+        if let global = workspace.globalVelocity {
+            state["globalVelocityCurve"] = ["points": global.curve, "inputs": global.inputs ?? BronzeVelocityInputs.grid] as Object
+        }
         for (key, value) in ["velocityCurveDefault":"soft-v2", "fixedModuleVelocityDefault":"v2", "filterVelocityDefault":"fixed-v1",
                              "moduleGlideDefault":"ms-v1", "modulationRateDefault":"6.85", "organTranceGateDefault":"off-v1",
                              "organModulationDefault":"rotary-r-tg-v1", "moduleReverbDefault":"room-v1"] { state[key] = value }
@@ -409,6 +459,15 @@ extension BronzePortableBackup {
         workspace.mixer = mixer
         if let value = apple["allAuto"] as? Bool { workspace.playlistSidebar?.autoAdvance = value }
         if let value = apple["allRepeat"] as? Bool { workspace.playlistSidebar?.repeatEnabled = value }
+        if let global = state["globalVelocityCurve"] as? Object, let points = global["points"] as? [Double], points.count == 5,
+           points.allSatisfy({ $0.isFinite }) {
+            let inputs = (global["inputs"] as? [Double]).flatMap { values in
+                values.count == 5 && values.allSatisfy({ $0.isFinite }) ? values.map { Int(min(127, max(0, $0)).rounded()) } : nil
+            }
+            let curve = BronzeGlobalVelocityCurve(curve: points.map { Int(min(127, max(0, $0)).rounded()) },
+                                                  inputs: BronzeVelocityInputs.valid(inputs) ? inputs : nil)
+            if (try? curve.validate()) != nil { workspace.globalVelocity = curve }
+        }
     }
 
     struct PlaylistLibrary: Codable {
@@ -548,7 +607,7 @@ extension BronzePortableBackup {
     static func portableModule(_ module: BronzeModuleSnapshot, index: Int) -> Object {
         let p = module.performance ?? .initial(index)
         let env = module.envelope, reverb = module.reverb, delay = module.delay
-        let spaces = BronzeReverb.keys, curves = ["soft","middle","hard","fixed","user"]
+        let spaces = BronzeReverb.keys, curves = ["soft","middle","hard","fixed","user","global"]
         var settings: Object = [
             "attackMs": env.attackMs, "holdMs": env.holdMs, "decayMs": env.decayMs, "sustainDb": env.sustainDb, "releaseMs": env.releaseMs,
             "eqEnabled": module.equalizer.enabled, "eqBands": module.equalizer.bands.map { band -> Object in
@@ -604,7 +663,11 @@ extension BronzePortableBackup {
         if index == 7 {
             let s = module.synth ?? BronzeSynth()
             settings["synthBankRevision"] = BronzeCatSynthCatalog.shared.bankRevision
-            settings["synth"] = ["catPatch": s.catPatch, "holdMs": s.holdMs, "noVelocitySensitivity": p.velocityDepth == 0] as Object
+            var synth: Object = ["catPatch": s.catPatch, "holdMs": s.holdMs, "noVelocitySensitivity": p.velocityDepth == 0]
+            // OSC desligados e Glide Auto também vão para o web (mesmas chaves do BronzeSynth).
+            if let off = s.oscillatorsOff { synth["oscillatorsOff"] = off }
+            if s.glideAuto == true { synth["glideAuto"] = true }
+            settings["synth"] = synth as Object
         }
         var row: Object = ["enabled": module.enabled, "volumeDb": db(module.fader), "lowNote": p.lowNote,
             "highNote": p.highNote, "octaveShift": p.octave, "modulationInputEnabled": p.modulation,
@@ -778,6 +841,11 @@ extension BronzePortableBackup {
         result.workspace = ws
         if let organ = state["organModuleSettings"] as? Object {
             if let raw = organ["organ"] as? Object, let bars = raw["drawbars"] as? [Int] { result.organDrawbars = bars }
+            if let raw = organ["organ"] as? Object {
+                if let bars = raw["lowerDrawbars"] as? [Int], bars.count == 9 { result.organLowerDrawbars = bars.map { min(8, max(0, $0)) } }
+                if let value = raw["upperInput"] as? Int, (-2...2).contains(value) { result.organUpperInput = value }
+                if let value = raw["lowerInput"] as? Int, (-2...2).contains(value) { result.organLowerInput = value }
+            }
             if let raw = organ["rotary"] as? Object {
                 let speed = ["brake","slow","fast"].firstIndex(of: raw["speed"] as? String ?? "slow") ?? 1
                 result.organRotary = BronzeOrganRotary(speed: speed, slowHz: raw["slowHz"] as? Double ?? 1.2,

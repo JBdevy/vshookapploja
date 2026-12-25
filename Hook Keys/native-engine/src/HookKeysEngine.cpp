@@ -559,6 +559,11 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
           modules_[index]->controlChange(kModulationController, 0);
           effects_[index].setModulation(0);
         }
+        // PITCH desligado com a roda fora do centro: o módulo volta à afinação normal.
+        if (configs_[index].pitchBendInputEnabled && !command.moduleConfig.pitchBendInputEnabled && modules_[index] != nullptr) {
+          modules_[index]->pitchBend(8192);
+          if (feltSynths_[index] != nullptr) feltSynths_[index]->pitchBend(8192);
+        }
         if (!command.moduleConfig.effects.compressor.enabled) {
           compressorInputPeaks_[index].store(0.0f, std::memory_order_relaxed);
           compressorOutputPeaks_[index].store(0.0f, std::memory_order_relaxed);
@@ -697,9 +702,12 @@ void HookKeysEngine::routeMidi(const MidiMessage& message) noexcept {
       // pelo controlador do arpejo: repassá-lo ao synth prenderia cada nota
       // gerada e formaria um acorde por baixo da sequência.
       const auto generatedNotes = config.midiInputSlot != kAllMidiInputs && config.midiInputSlot >= kArpeggiatorInputBase;
-      const auto acceptsInput = config.midiInputSlot == kAllMidiInputs || generatedNotes ||
-                                message.inputSlot == kKeyboardBroadcastInput ||
-                                message.inputSlot == config.midiInputSlot;
+      // Organ: o controle de qualquer um dos dispositivos dos manuais (Map Keyboard) chega ao módulo.
+      const auto manuals = generatedNotes ? ModuleSynth::kNoManuals : synth->manualsForInput(message.inputSlot, config.midiInputSlot);
+      const auto acceptsInput = manuals != ModuleSynth::kNoManuals ? manuals != 0
+                                : config.midiInputSlot == kAllMidiInputs || generatedNotes ||
+                                  message.inputSlot == kKeyboardBroadcastInput ||
+                                  message.inputSlot == config.midiInputSlot;
       if (!acceptsInput) continue;
       if (sustainMessage && (generatedNotes || config.nativeArpeggiator.enabled)) continue;
       if (message.data1 == kSustainController && !config.sustainInputEnabled) continue;
@@ -732,10 +740,13 @@ void HookKeysEngine::routeMidi(const MidiMessage& message) noexcept {
     for (std::size_t index = 0; index < kModuleCount; ++index) {
       const auto& config = configs_[index];
       const auto generatedNotes = config.midiInputSlot != kAllMidiInputs && config.midiInputSlot >= kArpeggiatorInputBase;
-      if (modules_[index] != nullptr && config.enabled &&
-          (config.midiInputSlot == kAllMidiInputs || generatedNotes ||
-           message.inputSlot == kKeyboardBroadcastInput ||
-           message.inputSlot == config.midiInputSlot)) {
+      const auto manuals = modules_[index] == nullptr || generatedNotes ? ModuleSynth::kNoManuals
+          : modules_[index]->manualsForInput(message.inputSlot, config.midiInputSlot);
+      const auto acceptsInput = manuals != ModuleSynth::kNoManuals ? manuals != 0
+          : config.midiInputSlot == kAllMidiInputs || generatedNotes ||
+            message.inputSlot == kKeyboardBroadcastInput ||
+            message.inputSlot == config.midiInputSlot;
+      if (modules_[index] != nullptr && config.enabled && config.pitchBendInputEnabled && acceptsInput) {
         modules_[index]->pitchBend(value);
         if (feltSynths_[index] != nullptr) feltSynths_[index]->pitchBend(value);
       }
@@ -756,10 +767,13 @@ void HookKeysEngine::routeNoteOn(
         index != static_cast<std::size_t>(generatedModule);
     if (config.nativeArpeggiator.enabled && generatedModule < 0) continue;
     const auto generatedConfig = config.midiInputSlot != kAllMidiInputs && config.midiInputSlot >= kArpeggiatorInputBase;
-    const auto regularInputMismatch = generatedModule < 0 && (
+    // Organ: cada manual escuta o seu dispositivo (Map Keyboard); a nota toca nos manuais que aceitam a entrada.
+    const auto manuals = synth == nullptr || generatedModule >= 0 || generatedConfig
+        ? ModuleSynth::kNoManuals : synth->manualsForInput(inputSlot, config.midiInputSlot);
+    const auto regularInputMismatch = generatedModule < 0 && (manuals != ModuleSynth::kNoManuals ? manuals == 0 : (
         (inputSlot == kKeyboardBroadcastInput && generatedConfig) ||
         (inputSlot != kKeyboardBroadcastInput && config.midiInputSlot != kAllMidiInputs &&
-         inputSlot != config.midiInputSlot));
+         inputSlot != config.midiInputSlot)));
     // Limite Velocity reads the raw key: above the top or below the floor the key plays nothing here.
     if (velocity > config.velocityIgnoreAbove || velocity < config.velocityIgnoreBelow) continue;
     if (synth == nullptr || synth->suspended() || !config.enabled ||
@@ -767,6 +781,8 @@ void HookKeysEngine::routeNoteOn(
         (generatedModule < 0 && (sourceNote < config.lowNote || sourceNote > config.highNote))) {
       continue;
     }
+    // Antes de qualquer chamada ao synth nesta nota (retomada, roubo da mesma tecla ou Note On).
+    synth->setNextNoteManuals(manuals == ModuleSynth::kNoManuals ? 0xff : manuals);
     const auto isGmHiHat = config.gmDrumHiHatChoke &&
         (sourceNote == 42 || sourceNote == 44 || sourceNote == 46);
     if (isGmHiHat) {
@@ -817,8 +833,11 @@ void HookKeysEngine::routeNoteOn(
     // Lido antes do roubo: no Mono a nota nova tira a anterior, e o Trance Gate
     // não pode recomeçar o padrão a cada nota tocada ligada.
     const auto startsFromSilence = !moduleHasActiveNotes(index);
+    // O roubo da nota mais antiga vale para os dois manuais do Organ.
+    synth->setNextNoteManuals(0xff);
     while (moduleHeldNoteCount(index) >= config.polyphony) {
       if (!stealOldestNote(index)) break;
+      synth->setNextNoteManuals(0xff);
     }
     // Uma voz roubada leva 10 ms para morrer, entao a contagem interna nao
     // cai na hora: um resgate por nota basta para acompanhar quem toca, e
@@ -843,6 +862,7 @@ void HookKeysEngine::routeNoteOn(
     const auto moduleVelocity =
         std::min(applyVelocityCurve(velocity, config.velocityCurve, config.velocityCurveInputs), config.velocityCeiling);
     activeNoteVelocities_[index][inputSlot][sourceNote] = moduleVelocity;
+    synth->setNextNoteManuals(manuals == ModuleSynth::kNoManuals ? 0xff : manuals);
     synth->noteOnWithFilterVelocity(targetNote, moduleVelocity, velocity);
     if (config.felt && feltSynths_[index] != nullptr) feltSynths_[index]->noteOn(targetNote, moduleVelocity);
     if (isGmHiHat) hiHatTailNotes_[index][targetNote] = true;
@@ -882,6 +902,12 @@ void HookKeysEngine::routeNoteOff(std::uint8_t inputSlot, std::uint8_t sourceNot
     }
     if (configs_[index].felt && feltSynths_[index] != nullptr) feltSynths_[index]->noteOff(static_cast<std::uint8_t>(targetNote));
     if (modules_[index] != nullptr) {
+      // Organ: solta a nota só nos manuais que escutam esta entrada.
+      const auto generatedConfig = configs_[index].midiInputSlot != kAllMidiInputs &&
+          configs_[index].midiInputSlot >= kArpeggiatorInputBase;
+      const auto manuals = generatedNote || generatedConfig ? ModuleSynth::kNoManuals
+          : modules_[index]->manualsForInput(inputSlot, configs_[index].midiInputSlot);
+      modules_[index]->setNextNoteManuals(manuals == ModuleSynth::kNoManuals || manuals == 0 ? 0xff : manuals);
       if (generatedNote || (configs_[index].gmDrumHiHatChoke && configs_[index].drumNoteUsesZeroRelease(sourceNote))) {
         // O Gate do arpejador define o comprimento real da nota. Uma soltura
         // curta anti-click evita que envelopes longos acumulem vozes e virem

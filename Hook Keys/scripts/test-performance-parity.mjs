@@ -45,29 +45,30 @@ test('Reverb Decay persists independently in each environment', () => {
   const saved = JSON.parse(JSON.stringify(settings)); assert.equal(window.Parity.readReverbSpaceDecay(saved, 'hall1'), 70);
   assert.equal(window.Parity.readReverbSpaceMix(saved, 'room1'), 35); window.happyDOM.abort();
 });
-test('transport opens empty library and suppresses click after hold', () => {
+test('transport opens the library and a seek drag does not open it', () => {
   const window = setup(), root = window.document.createElement('div'); root.innerHTML = window.Parity.createTrackTransportMarkup();
-  let libraries = 0, positions = 0;
-  const controller = new window.Parity.TrackTransportController(root, {}, () => {}, () => {}, () => positions++, null, async () => {}, () => libraries++);
+  let libraries = 0;
+  const controller = new window.Parity.TrackTransportController(root, {}, () => {}, () => {}, null, async () => {}, () => libraries++);
   const name = root.querySelector('[data-transport-track-name]'); controller.onClick({ target: name }); assert.equal(libraries, 1);
-  controller.selectedTrack = { id: 'song' }; controller.nameHoldGesture = { start: (_event, activate) => activate() };
-  controller.onPointerDown({ target: name, pointerType: 'touch', pointerId: 1 }); assert.equal(positions, 1);
-  controller.onClick({ target: name }); assert.equal(libraries, 1); window.happyDOM.abort();
+  controller.selectedTrack = { id: 'song' }; controller.state = 'stopped';
+  Object.defineProperty(controller.audio, 'duration', { configurable: true, get: () => 100 });
+  const bar = root.querySelector('[data-transport-seek]');
+  bar.getBoundingClientRect = () => ({ left: 0, width: 100 }); bar.setPointerCapture = () => {};
+  controller.onPointerDown({ target: bar, pointerType: 'touch', pointerId: 1, clientX: 50, preventDefault() {} });
+  controller.onClick({ target: bar }); assert.equal(libraries, 1); window.happyDOM.abort();
 });
 
-test('desktop right-click opens position from clock, name and Play without triggering playback', () => {
+test('desktop right-click on the transport opens nothing and does not play', () => {
   const window = setup(); window.__TAURI_INTERNALS__ = {};
   const root = window.document.createElement('div'); root.innerHTML = window.Parity.createTrackTransportMarkup();
-  let positions = 0, libraries = 0, playback = 0;
-  const controller = new window.Parity.TrackTransportController(root, {}, () => {}, () => {}, () => positions++, null, async () => {}, () => libraries++);
+  let libraries = 0, playback = 0;
+  const controller = new window.Parity.TrackTransportController(root, {}, () => {}, () => {}, null, async () => {}, () => libraries++);
   controller.togglePlayStop = () => playback++;
   controller.mount();
   for (const selector of ['[data-transport-remaining]', '[data-transport-track-name]', '[data-transport-action]']) {
-    const target = root.querySelector(selector);
-    const event = new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
-    target.dispatchEvent(event); assert.equal(event.defaultPrevented, true);
+    root.querySelector(selector).dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
   }
-  assert.equal(positions, 3); assert.equal(libraries, 0); assert.equal(playback, 0);
+  assert.equal(libraries, 0); assert.equal(playback, 0);
   root.querySelector('[data-transport-remaining]').click(); assert.equal(libraries, 1);
   controller.destroy(); window.happyDOM.abort();
 });

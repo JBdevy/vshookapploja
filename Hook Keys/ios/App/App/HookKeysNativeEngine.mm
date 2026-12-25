@@ -98,22 +98,50 @@ NSString *const kBronzeSpeakerDefaultsKey = @"bronze.audio.speakerOutput";
 // Playback segue a última saída conectada. Para tocar no alto-falante com uma
 // interface externa presente, a sessão precisa de PlayAndRecord e do override
 // para o alto-falante (a entrada nunca é aberta: o motor só usa a saída).
+// CAM com o microfone ligado: a entrada precisa da PlayAndRecord (a saída continua a mesma).
+static BOOL gBronzeMicrophoneCapture = NO;
+// Entrada escolhida no CAM (o microfone do aparelho com a placa ligada, por exemplo).
+static NSString *gBronzePreferredInputUID = nil;
+static BOOL gBronzeSpeakerOverrideActive = NO;
+
+static NSString *bronzePreferredInputUID() {
+  @synchronized([HookKeysNativeEngine class]) { return gBronzePreferredInputUID; }
+}
+
+
 BOOL applyBronzeSessionCategory(AVAudioSession *session, BOOL speaker, NSError **error) {
-  if (speaker) {
-    return [session setCategory:AVAudioSessionCategoryPlayAndRecord
-                           mode:AVAudioSessionModeDefault
-                        options:AVAudioSessionCategoryOptionMixWithOthers | AVAudioSessionCategoryOptionDefaultToSpeaker
-                          error:error];
+  AVAudioSessionCategory category = AVAudioSessionCategoryPlayback;
+  AVAudioSessionCategoryOptions options = AVAudioSessionCategoryOptionMixWithOthers;
+  if (speaker || gBronzeMicrophoneCapture) {
+    category = AVAudioSessionCategoryPlayAndRecord;
+    options |= AVAudioSessionCategoryOptionDefaultToSpeaker;
+    if (!speaker) options |= AVAudioSessionCategoryOptionAllowBluetoothA2DP;
   }
-  return [session setCategory:AVAudioSessionCategoryPlayback
-                         mode:AVAudioSessionModeDefault
-                      options:AVAudioSessionCategoryOptionMixWithOthers
-                        error:error];
+  // Já está assim: pedir de novo faz o iOS refazer a rota e esquecer a entrada escolhida no CAM.
+  if ([session.category isEqualToString:category] && [session.mode isEqualToString:AVAudioSessionModeDefault]
+      && session.categoryOptions == options) return YES;
+  return [session setCategory:category mode:AVAudioSessionModeDefault options:options error:error];
 }
 
 void applyBronzeSpeakerOverride(AVAudioSession *session, BOOL speaker) {
 #if !TARGET_OS_MACCATALYST
+  // Só desfaz o alto-falante se ele foi pedido: o pedido à toa também refaz a rota.
+  if (!speaker && !gBronzeSpeakerOverrideActive) return;
   [session overrideOutputAudioPort:speaker ? AVAudioSessionPortOverrideSpeaker : AVAudioSessionPortOverrideNone error:nil];
+  gBronzeSpeakerOverrideActive = speaker;
+#endif
+}
+
+// CAM com o microfone ligado: volta para a entrada escolhida se a sessão reaberta a perdeu.
+void applyBronzePreferredInput(AVAudioSession *session) {
+#if !TARGET_OS_MACCATALYST
+  NSString *uid = bronzePreferredInputUID();
+  if (!gBronzeMicrophoneCapture || uid.length == 0 || [session.preferredInput.UID isEqualToString:uid]) return;
+  for (AVAudioSessionPortDescription *port in session.availableInputs) {
+    if ([port.UID isEqualToString:uid]) { [session setPreferredInput:port error:nil]; return; }
+  }
+#else
+  (void)session;
 #endif
 }
 
@@ -689,6 +717,7 @@ void allNotesOff(void *context) noexcept {
 #if !TARGET_OS_MACCATALYST
     requestWiredChannels(session);
     applyBronzeSpeakerOverride(session, _speakerOutput);
+    applyBronzePreferredInput(session);
 #endif
     // A troca de rota (placa plugada depois do boot, por exemplo) muda a
     // quantidade de canais da saída. Um gerador de 2 canais passando pelo mixer
@@ -737,6 +766,7 @@ void allNotesOff(void *context) noexcept {
 #if !TARGET_OS_MACCATALYST
   requestWiredChannels(session);
   applyBronzeSpeakerOverride(session, _speakerOutput);
+  applyBronzePreferredInput(session);
 #endif
 
   // A taxa da sessão é uma preferência negociada. O callback precisa usar o
@@ -962,6 +992,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
     [NSUserDefaults.standardUserDefaults setBool:speaker forKey:kBronzeSpeakerDefaultsKey];
     [speakerSession setActive:YES error:nil];
     applyBronzeSpeakerOverride(speakerSession, speaker);
+    applyBronzePreferredInput(speakerSession);
   }
   if (speaker || deviceId.length == 0) {
     _wiredOutputUID = nil;
@@ -1024,6 +1055,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
       return NO;
     }
     applyBronzeSpeakerOverride(session, _speakerOutput);
+    applyBronzePreferredInput(session);
     // The source retains the runtime's rate; AVAudioEngine resamples into the
     // negotiated hardware format without discarding voices or loaded SF2s.
     if (sampleRate == 44100.0 || sampleRate == 48000.0) {
@@ -1217,12 +1249,38 @@ static NSString *describeFormat(AVAudioFormat *format) {
   return YES;
 }
 
+- (BOOL)configureOrganLowerDrawbars:(NSArray<NSNumber *> *)drawbars {
+  auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
+  if (runtime == nullptr || drawbars.count != 9) return NO;
+  for (NSInteger index = 0; index < 9; ++index) {
+    runtime->setOrganManualDrawbarPosition(hook_keys::OrganModule::kLowerManual, static_cast<std::size_t>(index),
+        static_cast<std::uint8_t>(std::clamp<NSInteger>(drawbars[index].integerValue, 0, 8)));
+  }
+  return YES;
+}
+
+static std::uint8_t organManualInputSlot(NSInteger value) {
+  if (value == -1) return hook_keys::kAllMidiInputs;
+  if (value >= 0 && value <= 2) return static_cast<std::uint8_t>(value);
+  return hook_keys::OrganModule::kModuleInput;
+}
+
+- (BOOL)setOrganManualInputsUpper:(NSInteger)upper lower:(NSInteger)lower {
+  auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
+  if (runtime == nullptr) return NO;
+  runtime->setOrganManualInputs(organManualInputSlot(upper), organManualInputSlot(lower));
+  return YES;
+}
+
 - (BOOL)applyOrganFactoryDefaults {
   auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
   if (runtime == nullptr) return NO;
   for (std::size_t index = 0; index < 9; ++index) {
     runtime->setOrganDrawbarPosition(index, index < 3 ? 8 : 0);
+    // O Lower vem todo fechado.
+    runtime->setOrganManualDrawbarPosition(hook_keys::OrganModule::kLowerManual, index, 0);
   }
+  runtime->setOrganManualInputs(hook_keys::OrganModule::kModuleInput, hook_keys::OrganModule::kModuleInput);
   hook_keys::ModuleConfig module;
   // Mudo até a sessão salva chegar: senão o Organ toca na tela de carregamento.
   module.enabled = false;
@@ -1519,7 +1577,8 @@ static NSString *describeFormat(AVAudioFormat *format) {
   // volume dele (dB + 60).
   if (!runtime || moduleIndex < 0 || moduleIndex >= static_cast<NSInteger>(hook_keys::kModuleCount) || routing.count != 8 ||
       (velocity.count != 7 && velocity.count != 12 && velocity.count != 13 && velocity.count != 14 &&
-       velocity.count != 15 && velocity.count != 25 && velocity.count != 27 && velocity.count != 29 && velocity.count != 30 && velocity.count != 31 && velocity.count != 32)) return NO;
+       velocity.count != 15 && velocity.count != 25 && velocity.count != 27 && velocity.count != 29 && velocity.count != 30 && velocity.count != 31 && velocity.count != 32 &&
+       velocity.count != 33)) return NO;
   const std::array<int, 8> lower{-1, 0, 0, -3, 1, 0, 1, 0}, upper{2, 127, 127, 3, 256, 31, 2, 2};
   for (std::size_t index = 0; index < lower.size(); ++index) {
     const auto value = routing[index].doubleValue;
@@ -1560,6 +1619,8 @@ static NSString *describeFormat(AVAudioFormat *format) {
   config.sameKeyMode = velocity.count >= 30 ? static_cast<std::uint8_t>(std::clamp<NSInteger>(velocity[29].intValue, 0, 2)) : 0;
   config.rePedaling = velocity.count >= 31 ? velocity[30].intValue > 0 : true;
   config.velocityIgnoreBelow = velocity.count >= 32 ? static_cast<std::uint8_t>(std::clamp<NSInteger>(velocity[31].intValue, 0, 127)) : 0;
+  // Último valor: PITCH do módulo (1 = segue a roda de pitch, 0 = ignora).
+  config.pitchBendInputEnabled = velocity.count >= 33 ? velocity[32].intValue > 0 : true;
   if (velocity.count >= 29) config.feltDb = static_cast<float>(std::min(72, velocity[28].intValue) - 60);
   return runtime->setModulePerformance(static_cast<std::size_t>(moduleIndex), config);
 }
@@ -2011,6 +2072,26 @@ static NSString *describeFormat(AVAudioFormat *format) {
 - (double)recordingSeconds {
   std::scoped_lock lock(_controlMutex);
   return _audioState && _audioState->runtime ? _audioState->runtime->recordingSeconds() : 0;
+}
+
+- (void)setMicrophoneCapture:(BOOL)enabled {
+#if !TARGET_OS_MACCATALYST
+  if (_hostedBridge) return;
+  std::scoped_lock lock(_controlMutex);
+  if (gBronzeMicrophoneCapture == enabled) return;
+  gBronzeMicrophoneCapture = enabled;
+  AVAudioSession *session = AVAudioSession.sharedInstance;
+  applyBronzeSessionCategory(session, _speakerOutput, nil);
+  [session setActive:YES error:nil];
+  applyBronzeSpeakerOverride(session, _speakerOutput);
+  applyBronzePreferredInput(session);
+#else
+  (void)enabled;
+#endif
+}
+
++ (void)setPreferredMicrophoneInput:(NSString *)uid {
+  @synchronized(self) { gBronzePreferredInputUID = [uid copy]; }
 }
 
 + (BOOL)encodeMP3FromWav:(NSString *)source to:(NSString *)destination {

@@ -250,82 +250,114 @@ struct BronzeNativePlaylistLibrary: View {
     private var isLoops: Bool { model.workspace.selectedPlaylist == BronzeUserWorkspace.loopsPlaylistID }
     private var bundled: Bool { !BronzePlayerLayout.mobile && model.workspace.selectedPlaylist == nil }
     private var busy: Bool { model.importingMedia || model.loadingLoop }
+    // Visual estúdio: sets numa coluna de vidro (cada um na sua cor), músicas no visual dos presets
+    // e a selecionada no neon do transporte.
     var body: some View {
         GeometryReader { g in
             let compact = g.size.height < 500
-            VStack(spacing: compact ? 5 : 10) {
-                Text("Playlist").font(.bronzeUI(compact ? 15 : 22)).frame(height: compact ? 20 : 30)
-                HStack(spacing: compact ? 5 : 10) {
+            let gap: CGFloat = compact ? 6 : 10
+            let tint = BronzePlaylistLook.tint(model.workspace.selectedPlaylist, playlists: model.workspace.playlists)
+            let tileHeight: CGFloat = compact ? 44 : 56
+            let tileFont: CGFloat = compact ? 11 : 13
+            let playGap: CGFloat = compact ? 4 : 5
+            VStack(spacing: gap) {
+                header(compact: compact, tint: tint)
+                HStack(spacing: gap) {
                     ScrollView {
-                        LazyVStack(spacing: 5) {
-                            setButton("All", id: BronzeUserWorkspace.libraryPlaylistID, height: compact ? 32 : 44)
-                            Divider()
-                            if !BronzePlayerLayout.mobile { setButton("Loops Gospel", id: nil, height: compact ? 32 : 44) }
+                        LazyVStack(spacing: compact ? 5 : 6) {
+                            setButton("All", id: BronzeUserWorkspace.libraryPlaylistID, compact: compact)
+                            BronzePlaylistLook.divider
+                            if !BronzePlayerLayout.mobile { setButton("Loops Gospel", id: nil, compact: compact) }
                             ForEach(model.workspace.playlists) { list in
                                 if BronzeUserWorkspace.isFixed(list.id) {
-                                    setButton(list.name, id: list.id, height: compact ? 32 : 44)
+                                    setButton(list.name, id: list.id, compact: compact)
                                 } else {
-                                    setButton(list.name, id: list.id, height: compact ? 32 : 44)
+                                    setButton(list.name, id: list.id, compact: compact)
                                         .bronzeTapHold(tap: { model.selectPlaylist(list.id) }, hold: { edit(list) })
                                 }
                             }
-                        }.padding(5)
-                    }.frame(width: compact ? 120 : 190).background(.black.opacity(0.2)).cornerRadius(6)
+                        }.padding(compact ? 5 : 7)
+                    }.frame(width: compact ? 140 : 214).modifier(BronzeStudioPanel(radius: 14))
                     GeometryReader { _ in
                         ScrollView {
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: compact ? 5 : 7), count: 4), spacing: compact ? 5 : 7) {
                                 if bundled {
-                                    ForEach(model.bundledLoops) { track in
-                                        Button(track.name) { model.selectLoop(track) }
-                                            .buttonStyle(BronzePlaylistMusicStyle(palette: track.id == 1 ? .green : track.id == 2 ? .blue : .bronze, selected: model.selectedLoop?.id == track.id))
-                                            .frame(height: compact ? 44 : 56)
+                                    ForEach(Array(model.bundledLoops.enumerated()), id: \.element.id) { index, track in
+                                        let selected = model.selectedLoop?.id == track.id && model.selectedLoop?.mediaKey == nil
+                                        HStack(spacing: playGap) {
+                                            trackPlayButton(selected: selected, compact: compact) {
+                                                if selected { model.toggleLoopPlayback() } else { model.selectLoop(track, autoplay: true) }
+                                            }.frame(width: tileHeight)
+                                            Button(track.name) { model.selectLoop(track) }
+                                                .buttonStyle(BronzePlaylistMusicStyle(number: index + 1, tint: BronzePlaylistLook.bundledTint(track.id),
+                                                                                      selected: model.selectedLoop?.id == track.id, playing: model.loopPlaying, size: tileFont))
+                                        }.frame(height: tileHeight)
                                     }
                                 } else {
-                                    ForEach(playlist?.tracks ?? []) { track in
+                                    ForEach(Array((playlist?.tracks ?? []).enumerated()), id: \.element.id) { index, track in
+                                        let selected = model.selectedLoop?.trackID == track.id
                                         let button = Button(track.name) { model.selectUserTrack(track.id) }
-                                            .buttonStyle(BronzePlaylistMusicStyle(selected: model.selectedLoop?.trackID == track.id))
-                                            .frame(height: compact ? 44 : 56)
-                                        if isRecords {
-                                            button.modifier(BronzeRecordingMenu(model: model, track: track))
-                                        } else if isLoops {
-                                            button.modifier(BronzeLoopTrackMenu(model: model, account: model.account, track: track))
-                                        } else {
-                                            button.contextMenu {
-                                                Button(isAll ? "Apagar música da biblioteca" : "Retirar da playlist", role: .destructive) {
-                                                    if isAll { model.removeLibraryTrack(track.id) }
-                                                    else if let id = playlist?.id { model.removeTrack(track.id, playlistID: id) }
+                                            .buttonStyle(BronzePlaylistMusicStyle(number: index + 1, tint: tint, selected: selected,
+                                                                                  playing: model.loopPlaying, size: tileFont))
+                                        HStack(spacing: playGap) {
+                                            // Play de cada música: tocar uma para a que estava tocando.
+                                            trackPlayButton(selected: selected, compact: compact) {
+                                                if selected { model.toggleLoopPlayback() } else { model.selectUserTrack(track.id, autoplay: true) }
+                                            }.frame(width: tileHeight)
+                                            if isRecords {
+                                                button.modifier(BronzeRecordingMenu(model: model, track: track))
+                                            } else if isLoops {
+                                                button.modifier(BronzeLoopTrackMenu(model: model, account: model.account, track: track))
+                                            } else {
+                                                button.contextMenu {
+                                                    Button(isAll ? "Apagar música da biblioteca" : "Retirar da playlist", role: .destructive) {
+                                                        if isAll { model.removeLibraryTrack(track.id) }
+                                                        else if let id = playlist?.id { model.removeTrack(track.id, playlistID: id) }
+                                                    }
                                                 }
                                             }
-                                        }
+                                        }.frame(height: tileHeight)
                                     }
                                     // Loops do R2 ainda não baixados: tocar baixa (com cadeado se a biblioteca está bloqueada).
+                                    // O Play fica apagado até o loop estar no aparelho.
                                     if isLoops {
                                         ForEach(model.pendingCatalogLoops) { item in
-                                            BronzeCatalogLoopButton(model: model, account: model.account, item: item, sidebar: false)
-                                                .frame(height: compact ? 44 : 56)
+                                            HStack(spacing: playGap) {
+                                                trackPlayButton(selected: false, compact: compact) {}.frame(width: tileHeight).disabled(true)
+                                                BronzeCatalogLoopButton(model: model, account: model.account, item: item, sidebar: false)
+                                            }.frame(height: tileHeight)
                                         }
                                     }
                                 }
                             }
                             if !bundled && !isLoops && playlist?.tracks.isEmpty != false {
-                                Text(isAll ? "Nenhuma música adicionada." : isRecords ? "Nenhuma gravação ainda. Use o botão REC ao lado do tempo da música." : "Esta playlist ainda não possui músicas.").font(.bronzeUI(12)).foregroundStyle(.secondary).padding(20)
+                                BronzePlaylistEmpty(icon: isRecords ? "record.circle" : "music.note", tint: tint,
+                                                    message: isAll ? "Nenhuma música adicionada." : isRecords ? "Nenhuma gravação ainda. Use o botão REC ao lado do tempo da música." : "Esta playlist ainda não possui músicas.")
                             }
-                        }.padding(5)
-                    }.background(.black.opacity(0.2)).cornerRadius(6)
+                        }.padding(compact ? 5 : 8)
+                    }.modifier(BronzeStudioPanel(radius: 14))
                 }.disabled(busy)
-                if busy { ProgressView("Adicionando músicas…").font(.bronzeUI(11)) }
-                HStack(spacing: compact ? 5 : 10) {
-                    Button("Voltar") { dismiss() }.buttonStyle(BronzeConfigActionStyle(kind: .back))
-                    Button("Delete All") { deleteAll = true }.buttonStyle(BronzeConfigActionStyle(kind: .off)).disabled(bundled || isRecords || isLoops || playlist?.tracks.isEmpty != false)
-                    Button("Add música") { importTarget = playlist?.id ?? BronzeUserWorkspace.libraryPlaylistID; importing = true }.buttonStyle(BronzeConfigActionStyle(kind: .on)).disabled(isRecords || isLoops)
-                    Button("Create playlist") { editorID = nil; selectedTracks = []; name = ""; loop = false; editorStage = BronzePlayerLayout.mobile ? 2 : 1 }.buttonStyle(BronzeConfigActionStyle(kind: .reset))
-                }.frame(height: compact ? 36 : 50).disabled(busy)
-            }.padding(10)
+                if busy { ProgressView("Adicionando músicas…").font(.bronzeUI(11)).tint(BronzePlaylistLook.neon) }
+                HStack(spacing: gap) {
+                    let size: CGFloat = compact ? 12 : 15
+                    Button { dismiss() } label: { Label("Voltar", systemImage: "chevron.left") }
+                        .buttonStyle(BronzeGlassButtonStyle(size: size))
+                    Button { deleteAll = true } label: { Label("Delete All", systemImage: "trash") }
+                        .buttonStyle(BronzeGlassButtonStyle(tint: BronzePlaylistLook.red, size: size, idleTint: true))
+                        .disabled(bundled || isRecords || isLoops || playlist?.tracks.isEmpty != false)
+                    Button { importTarget = playlist?.id ?? BronzeUserWorkspace.libraryPlaylistID; importing = true } label: { Label("Add música", systemImage: "plus") }
+                        .buttonStyle(BronzeGlassButtonStyle(tint: BronzePlaylistLook.green, active: true, size: size))
+                        .disabled(isRecords || isLoops)
+                    Button { editorID = nil; selectedTracks = []; name = ""; loop = false; editorStage = BronzePlayerLayout.mobile ? 2 : 1 } label: {
+                        Label("Create playlist", systemImage: "music.note.list")
+                    }.buttonStyle(BronzeGlassButtonStyle(tint: BronzePlaylistLook.neon, size: size, idleTint: true))
+                }.frame(height: compact ? 38 : 50).disabled(busy)
+            }.padding(compact ? 8 : 12)
             if editorStage > 0 {
                 editor(compact: compact).padding(compact ? 12 : 30).frame(width: g.size.width, height: g.size.height)
-                    .background(BronzeScreenBackground())
+                    .background(BronzePlaylistBackdrop())
             }
-        }.background(BronzeScreenBackground()).preferredColorScheme(.dark)
+        }.background(BronzePlaylistBackdrop()).preferredColorScheme(.dark)
         .onAppear { if model.workspace.selectedPlaylist == nil { model.selectPlaylist(BronzeUserWorkspace.libraryPlaylistID) } }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
             switch result {
@@ -350,8 +382,46 @@ struct BronzeNativePlaylistLibrary: View {
             Button("OK") { model.controlError = nil }
         } message: { Text(model.controlError ?? "") }
     }
-    private func setButton(_ title: String, id: UUID?, height: CGFloat) -> some View {
-        Button(title) { model.selectPlaylist(id) }.buttonStyle(BronzeDeckButtonStyle(palette: model.workspace.selectedPlaylist == id ? .green : .grey, selected: model.workspace.selectedPlaylist == id)).frame(height: height)
+    /// Play/Stop à esquerda de cada música, no mesmo vidro verde/vermelho do Play do transporte.
+    private func trackPlayButton(selected: Bool, compact: Bool, action: @escaping () -> Void) -> some View {
+        let playing = selected && model.loopPlaying
+        return Button(action: action) { Image(systemName: playing ? "stop.fill" : "play.fill") }
+            .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: playing ? 0xff4d5e : 0x3ee07a), active: true,
+                                                size: compact ? 13 : 16, radius: 9))
+            .disabled(model.loadingLoop)
+            .accessibilityLabel(playing ? "Parar música" : "Tocar música")
+    }
+    /// Título com o LED neon e, à direita, o set aberto na cor dele com quantas músicas tem.
+    private func header(compact: Bool, tint: Color) -> some View {
+        let id = model.workspace.selectedPlaylist
+        return HStack(spacing: 10) {
+            BronzeSectionTitle(title: "Playlist", tint: BronzePlaylistLook.neon, size: compact ? 12 : 15).fixedSize()
+            Spacer(minLength: 8)
+            HStack(spacing: 6) {
+                Image(systemName: BronzePlaylistLook.icon(id, loop: playlist?.isLoop == true))
+                    .font(.system(size: compact ? 10 : 12, weight: .semibold)).foregroundStyle(tint)
+                Text(bundled ? "Loops Gospel" : playlist?.name ?? "All").foregroundStyle(Color.white.opacity(0.88)).lineLimit(1)
+                if let count = BronzePlaylistLook.count(id, model: model) {
+                    Text(count).foregroundStyle(Color.white.opacity(0.45)).monospacedDigit()
+                }
+            }
+            .font(.bronzeUI(compact ? 10 : 12))
+            .padding(.horizontal, 10).frame(height: compact ? 22 : 28)
+            .background(Capsule().fill(tint.opacity(0.12)))
+            .overlay(Capsule().stroke(tint.opacity(0.45), lineWidth: 1))
+        }.frame(height: compact ? 22 : 30)
+    }
+    private func setButton(_ title: String, id: UUID?, compact: Bool) -> some View {
+        let selected = model.workspace.selectedPlaylist == id
+        let list = model.workspace.playlists.first { $0.id == id }
+        return Button { model.selectPlaylist(id) } label: {
+            BronzePlaylistSetFace(name: title, icon: BronzePlaylistLook.icon(id, loop: list?.isLoop == true),
+                                  tint: BronzePlaylistLook.tint(id, playlists: model.workspace.playlists),
+                                  count: BronzePlaylistLook.count(id, model: model), loop: list?.isLoop == true,
+                                  selected: selected, size: compact ? 11 : 13)
+        }
+        .buttonStyle(BronzePlaylistPressStyle()).frame(height: compact ? 34 : 44)
+        .accessibilityLabel(title).accessibilityAddTraits(selected ? .isSelected : [])
     }
     private func edit(_ list: BronzeUserPlaylist) {
         editorID = list.id; name = list.name; loop = list.isLoop
@@ -360,48 +430,82 @@ struct BronzeNativePlaylistLibrary: View {
         editorStage = 2
     }
     @ViewBuilder private func editor(compact: Bool) -> some View {
-        VStack(spacing: 12) {
-            Text(editorID == nil ? "Nova playlist" : "Editar playlist").font(.bronzeUI(compact ? 18 : 26))
+        VStack(spacing: compact ? 8 : 14) {
+            BronzeSectionTitle(title: editorID == nil ? "Nova playlist" : "Editar playlist", tint: BronzePlaylistLook.neon, size: compact ? 13 : 17)
             if editorStage == 1 {
                 Spacer(minLength: 0)
-                Text("Escolha o tipo").font(.bronzeUI(18))
+                Text("Escolha o tipo").font(.bronzeUI(compact ? 13 : 16)).foregroundStyle(Color.white.opacity(0.7))
                 HStack(spacing: 12) {
-                    Button { loop = false; editorStage = 2 } label: { VStack(spacing: 8) { Text("Normal Playlist"); Text("Músicas na velocidade original").font(.bronzeUI(11)) } }
-                        .buttonStyle(BronzeDeckButtonStyle(palette: .grey))
-                    Button { loop = true; editorStage = 2 } label: { VStack(spacing: 8) { Text("Playlist de loop"); Text("Sincronizada com o BPM do Bronze Keys").font(.bronzeUI(11)) } }
-                        .buttonStyle(BronzeDeckButtonStyle(palette: .grey))
-                }.frame(height: compact ? 80 : 140)
+                    Button { loop = false; editorStage = 2 } label: {
+                        typeCard("Normal Playlist", detail: "Músicas na velocidade original", icon: "music.note.list", tint: Color(bronzeHex: BronzePlaylistLook.all), compact: compact)
+                    }
+                    Button { loop = true; editorStage = 2 } label: {
+                        typeCard("Playlist de loop", detail: "Sincronizada com o BPM do Bronze Keys", icon: "infinity", tint: Color(bronzeHex: BronzePlaylistLook.loops), compact: compact)
+                    }
+                }.buttonStyle(BronzePlaylistPressStyle()).frame(height: compact ? 90 : 150)
                 Text("Importe arquivos em 120 BPM com edição pronta para loop.").font(.bronzeUI(11)).foregroundStyle(Color.bronzeLight)
                 Spacer(minLength: 0)
             } else if editorStage == 2 {
                 Spacer(minLength: 0)
-                TextField("Nome da playlist", text: $name).textFieldStyle(BronzeNativeFieldStyle()).font(.bronzeUI(20))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("NOME DA PLAYLIST").font(.bronzeUI(10)).tracking(1.4).foregroundStyle(Color.white.opacity(0.5))
+                    TextField("Nome da playlist", text: $name).textFieldStyle(BronzeNativeFieldStyle()).font(.bronzeUI(20))
+                }.padding(compact ? 10 : 16).modifier(BronzeStudioPanel(radius: 14))
                 Spacer(minLength: 0)
             } else {
-                Text(name).font(.bronzeUI(18)).foregroundStyle(Color.bronzeLight)
-                if loop { Text("Importe arquivos em 120 BPM com edição pronta para loop.").font(.bronzeUI(11)) }
+                let tint = Color(bronzeHex: loop ? BronzePlaylistLook.loops : BronzePlaylistLook.all)
+                HStack(spacing: 8) {
+                    Image(systemName: loop ? "infinity" : "music.note.list").font(.system(size: compact ? 13 : 16, weight: .semibold)).foregroundStyle(tint)
+                    Text(name).font(.bronzeUI(compact ? 14 : 18)).foregroundStyle(Color.white.opacity(0.9)).lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text("\(selectedTracks.count) músicas").font(.bronzeUI(11)).foregroundStyle(Color.white.opacity(0.5))
+                }
+                if loop { Text("Importe arquivos em 120 BPM com edição pronta para loop.").font(.bronzeUI(11)).foregroundStyle(.secondary) }
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
-                        ForEach(model.workspace.allLibraryTracks) { track in
+                        ForEach(Array(model.workspace.allLibraryTracks.enumerated()), id: \.element.id) { index, track in
                             Button(track.name) { if selectedTracks.contains(track.id) { selectedTracks.remove(track.id) } else { selectedTracks.insert(track.id) } }
-                                .buttonStyle(BronzePlaylistMusicStyle(selected: selectedTracks.contains(track.id)))
+                                .buttonStyle(BronzePlaylistMusicStyle(number: index + 1, tint: tint, selected: selectedTracks.contains(track.id), check: true,
+                                                                      size: compact ? 11 : 13))
                                 .frame(height: compact ? 44 : 56)
                         }
                     }
-                    if model.workspace.allLibraryTracks.isEmpty { Text("Nenhuma música adicionada. Você pode criar a playlist vazia.").font(.bronzeUI(12)).padding(20) }
-                }
+                    if model.workspace.allLibraryTracks.isEmpty {
+                        BronzePlaylistEmpty(icon: "music.note", tint: tint, message: "Nenhuma música adicionada. Você pode criar a playlist vazia.")
+                    }
+                }.padding(compact ? 5 : 8).modifier(BronzeStudioPanel(radius: 14))
             }
             HStack(spacing: 10) {
-                Button(editorStage == 3 ? "Voltar" : "Cancelar") { if editorStage == 3 { editorStage = 2 } else { editorStage = 0 } }.buttonStyle(BronzeConfigActionStyle(kind: .back))
-                if editorStage == 2 && editorID != nil { Button("Apagar playlist") { deleteList = true }.buttonStyle(BronzeConfigActionStyle(kind: .off)) }
+                let size: CGFloat = compact ? 12 : 15
+                Button(editorStage == 3 ? "Voltar" : "Cancelar") { if editorStage == 3 { editorStage = 2 } else { editorStage = 0 } }
+                    .buttonStyle(BronzeGlassButtonStyle(size: size))
+                if editorStage == 2 && editorID != nil {
+                    Button("Apagar playlist") { deleteList = true }.buttonStyle(BronzeGlassButtonStyle(tint: BronzePlaylistLook.red, size: size, idleTint: true))
+                }
                 if editorStage > 1 {
                     Button(editorStage == 3 ? "Salvar" : "Continuar") {
                         if editorStage == 2 { editorStage = 3 }
                         else { model.savePlaylist(editorID, name: name, loop: loop, trackIDs: selectedTracks); editorStage = 0 }
-                    }.buttonStyle(BronzeConfigActionStyle(kind: .on)).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }.buttonStyle(BronzeGlassButtonStyle(tint: BronzePlaylistLook.green, active: true, size: size))
+                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-            }.frame(height: compact ? 36 : 48)
+            }.frame(height: compact ? 38 : 48)
         }
+    }
+    /// Cartão do tipo de playlist: ícone grande na cor, nome e a explicação.
+    private func typeCard(_ title: String, detail: String, icon: String, tint: Color, compact: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return VStack(spacing: compact ? 4 : 8) {
+            Image(systemName: icon).font(.system(size: compact ? 20 : 30, weight: .semibold)).foregroundStyle(tint)
+                .shadow(color: tint.opacity(0.6), radius: 6)
+            Text(title).font(.bronzeUI(compact ? 13 : 17)).foregroundStyle(Color.white).lineLimit(1).minimumScaleFactor(0.6)
+            Text(detail).font(.bronzeUI(compact ? 9 : 11)).foregroundStyle(Color.white.opacity(0.55)).multilineTextAlignment(.center)
+        }
+        .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(LinearGradient(colors: [tint.opacity(0.2), Color(bronzeHex: 0x0b0d12)], startPoint: .top, endPoint: .bottom))
+        .clipShape(shape)
+        .overlay(shape.stroke(tint.opacity(0.45), lineWidth: 1))
+        .contentShape(shape)
     }
 }
 
@@ -517,20 +621,45 @@ private extension BronzeCatSynthCatalog.PresetColor {
     var tint: Color { Color(bronzeHex: UInt32(hex.dropFirst(), radix: 16) ?? 0xab85ff) }
 }
 
+/// Preset do Bronze Synth com o mesmo visual dos presets da tela principal: vidro escuro com o número,
+/// o nome e o LED da cor na lateral; o selecionado acende com a cor cheia e o texto escuro.
 struct BronzeSynthPresetFace: View {
     let name: String
     let color: Int
     let selected: Bool
     let size: CGFloat
+    var number: Int? = nil
 
     var body: some View {
         let tint = BronzeCatSynthCatalog.shared.presetColor(color).tint
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        Text(name).font(.bronzeUI(size)).lineLimit(1).minimumScaleFactor(0.7)
-            .foregroundStyle(.white).padding(.horizontal, 5)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(tint.opacity(0.38)).background(Color(bronzeHex: 0x18191d)).clipShape(shape)
-            .overlay(shape.strokeBorder(selected ? .white : tint.opacity(0.85), lineWidth: selected ? 2.5 : 1))
+        let shape = BronzeTheme.buttonShape
+        let tight = size < 12
+        HStack(spacing: tight ? 6 : 8) {
+            if let number {
+                Text(String(format: "%02d", number)).font(.bronzeUI(tight ? 9 : 11)).monospacedDigit()
+                    .foregroundStyle(selected ? Color.black.opacity(0.65) : tint.opacity(0.9))
+            }
+            Text(name).font(.bronzeUI(tight ? 10 : 13)).lineLimit(1).minimumScaleFactor(0.6)
+                .foregroundStyle(selected ? Color.black : Color.white.opacity(0.88))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.leading, tight ? 9 : 13).padding(.trailing, 6).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                ZStack(alignment: .leading) {
+                    if selected {
+                        LinearGradient(colors: [tint, tint.opacity(0.72)], startPoint: .top, endPoint: .bottom)
+                        LinearGradient(colors: [Color.white.opacity(0.25), .clear], startPoint: .top, endPoint: .center)
+                    } else {
+                        Color(bronzeHex: 0x10131a)
+                        LinearGradient(colors: [tint.opacity(0.16), Color.white.opacity(0.02)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    }
+                    Capsule().fill(selected ? Color.white.opacity(0.85) : tint)
+                        .frame(width: 3).padding(.vertical, tight ? 5 : 8).padding(.leading, tight ? 3 : 5)
+                        .shadow(color: tint, radius: selected ? 0 : 4)
+                }
+            }
+            .clipShape(shape)
+            .overlay(shape.stroke(selected ? tint : tint.opacity(0.28), lineWidth: 1).allowsHitTesting(false))
+            .shadow(color: selected ? tint.opacity(0.5) : .clear, radius: 8)
     }
 }
 
@@ -627,58 +756,77 @@ struct BronzeNativePlaylistSidebar: View {
     private var isLoop: Bool { bundled || playlist?.isLoop == true }
     private var isLoops: Bool { playlist?.id == BronzeUserWorkspace.loopsPlaylistID }
 
+    /// Set do escopo da lateral ("all", "bundled" ou o id da playlist).
+    private func playlistID(_ scope: String) -> UUID? {
+        scope == "all" ? BronzeUserWorkspace.libraryPlaylistID : scope == "bundled" ? nil : UUID(uuidString: scope)
+    }
+
     var body: some View {
+        let tint = BronzePlaylistLook.tint(playlistID(scope), playlists: model.workspace.playlists)
+        let title = bundled ? "Loops Gospel" : playlist?.name ?? "All"
         VStack(spacing: 8) {
+            // Seletor do set: na cor dele, com quantas músicas tem; abre a lista dos sets por cima.
             Button { setsOpen.toggle() } label: {
-                HStack { Text(bundled ? "Loops Gospel" : playlist?.name ?? "All").lineLimit(1); Spacer(); Image(systemName: "chevron.down") }
-            }.buttonStyle(BronzeDeckButtonStyle(palette: .grey)).frame(height: 40)
+                BronzePlaylistSetFace(name: title, icon: BronzePlaylistLook.icon(playlistID(scope), loop: playlist?.isLoop == true), tint: tint,
+                                      count: BronzePlaylistLook.count(playlistID(scope), model: model), loop: playlist?.isLoop == true,
+                                      selected: true, size: 12, chevron: true, open: setsOpen)
+            }.buttonStyle(BronzePlaylistPressStyle()).frame(height: 42)
+                .accessibilityLabel(title).accessibilityHint("Escolher a playlist")
                 .accessibilityIdentifier("bronze.playlist.sets")
             if isLoop {
-                Button(model.loopClickEnabled ? "Click ON" : "Click OFF") {
-                    model.setLoopClickEnabled(!model.loopClickEnabled)
-                }.buttonStyle(BronzeDeckButtonStyle(palette: model.loopClickEnabled ? .green : .red))
-                    .frame(height: 36)
-                    .accessibilityIdentifier("bronze.loop.click")
-                    .accessibilityValue(model.loopClickEnabled ? "Estéreo" : "Canal R nos dois lados")
+                Button { model.setLoopClickEnabled(!model.loopClickEnabled) } label: {
+                    Label(model.loopClickEnabled ? "Click ON" : "Click OFF", systemImage: "metronome")
+                }
+                .buttonStyle(BronzeGlassButtonStyle(tint: model.loopClickEnabled ? BronzePlaylistLook.green : BronzePlaylistLook.red,
+                                                    active: model.loopClickEnabled, size: 12, idleTint: true))
+                .frame(height: 38)
+                .accessibilityIdentifier("bronze.loop.click")
+                .accessibilityValue(model.loopClickEnabled ? "Estéreo" : "Canal R nos dois lados")
             } else {
-            HStack(spacing: 5) {
-                // Na playlist Loops o repeat fica armado e travado.
-                Button { toggleRepeat() } label: {
-                    HStack(spacing: 2) {
-                        Image(systemName: "repeat")
-                        if isLoops { Image(systemName: "lock.fill").font(.system(size: 9)) }
+                HStack(spacing: 5) {
+                    // Na playlist Loops o repeat fica armado e travado.
+                    Button { toggleRepeat() } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: "repeat")
+                            if isLoops { Image(systemName: "lock.fill").font(.system(size: 9)) }
+                        }
                     }
-                }
-                    .buttonStyle(BronzeDeckButtonStyle(palette: repeatEnabled ? .green : .red)).accessibilityLabel("Repetir música")
-                    .accessibilityValue(isLoops ? "Sempre ligado" : repeatEnabled ? "Ligado" : "Desligado").frame(width: isLoops ? 54 : 44)
-                // Loops: sem Auto e sem Add-BL (só o repeat travado e o Edit para mover os baixados).
-                if !isLoops {
-                    Button("Auto") { toggleAuto() }.buttonStyle(BronzeDeckButtonStyle(palette: autoAdvance ? .yellow : .red)).disabled(isLoop)
-                    Button("Add-BL") { addBlock() }.buttonStyle(BronzeDeckButtonStyle(palette: .purple)).disabled(bundled)
-                }
-                Button("Edit") { editing.toggle() }.buttonStyle(BronzeDeckButtonStyle(palette: editing ? .green : .red)).disabled(bundled)
-            }.frame(height: 48)
+                    .buttonStyle(BronzeGlassButtonStyle(tint: BronzePlaylistLook.green, active: repeatEnabled, size: 14, led: true))
+                    .accessibilityLabel("Repetir música")
+                    .accessibilityValue(isLoops ? "Sempre ligado" : repeatEnabled ? "Ligado" : "Desligado").frame(width: isLoops ? 58 : 48)
+                    // Loops: sem Auto e sem Add-BL (só o repeat travado e o Edit para mover os baixados).
+                    if !isLoops {
+                        Button("Auto") { toggleAuto() }
+                            .buttonStyle(BronzeGlassButtonStyle(tint: BronzePlaylistLook.yellow, active: autoAdvance, size: 12, led: true)).disabled(isLoop)
+                        Button("Add-BL") { addBlock() }
+                            .buttonStyle(BronzeGlassButtonStyle(tint: BronzePlaylistLook.block, size: 12, led: true, idleTint: true)).disabled(bundled)
+                    }
+                    Button("Edit") { editing.toggle() }
+                        .buttonStyle(BronzeGlassButtonStyle(tint: BronzePlaylistLook.green, active: editing, size: 12, led: true)).disabled(bundled)
+                }.frame(height: 46)
             }
             ZStack(alignment: .top) {
                 ScrollView {
                     LazyVStack(spacing: 5) {
                         if bundled {
                             ForEach(Array(model.bundledLoops.enumerated()), id: \.element.id) { index, track in
-                                Button { model.selectLoop(track) } label: { row(number: "\(index + 1)", name: track.name) }
-                                    .buttonStyle(BronzeDeckButtonStyle(palette: model.selectedLoop?.id == track.id ? .green : .grey)).frame(height: 48)
+                                Button(track.name) { model.selectLoop(track) }
+                                    .buttonStyle(BronzePlaylistMusicStyle(number: index + 1, tint: BronzePlaylistLook.bundledTint(track.id),
+                                                                          selected: model.selectedLoop?.id == track.id, playing: model.loopPlaying, lines: 1))
+                                    .frame(height: 46)
                             }
                         } else {
                             ForEach(items, id: \.self) { id in
-                                item(id)
+                                item(id, tint: tint)
                                     .onDrag { draggedID = editing ? id : nil; return NSItemProvider(object: id as NSString) }
                                     .onDrop(of: [.plainText], delegate: BronzePlaylistRowDrop(id: id, draggedID: $draggedID, enabled: editing, move: move))
                             }
                             if isLoops {
                                 ForEach(model.pendingCatalogLoops) { item in
-                                    BronzeCatalogLoopButton(model: model, account: model.account, item: item, sidebar: true).frame(height: 48)
+                                    BronzeCatalogLoopButton(model: model, account: model.account, item: item, sidebar: true).frame(height: 46)
                                 }
                             }
-                            if items.isEmpty && !isLoops { Text("Nenhuma música adicionada.").foregroundStyle(.secondary).padding(.vertical, 24) }
+                            if items.isEmpty && !isLoops { BronzePlaylistEmpty(icon: "music.note", tint: tint, message: "Nenhuma música adicionada.") }
                         }
                     }
                 }
@@ -686,14 +834,18 @@ struct BronzeNativePlaylistSidebar: View {
                     ScrollView {
                         VStack(spacing: 5) {
                             setButton("All", id: "all")
-                            Divider()
+                            BronzePlaylistLook.divider
                             if !BronzePlayerLayout.mobile { setButton("Loops Gospel", id: "bundled") }
                             ForEach(model.workspace.playlists) { list in setButton(list.name, id: list.id.uuidString) }
                         }.padding(7)
-                    }.background(BronzeTheme.surface).clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    .background(LinearGradient(colors: [Color(bronzeHex: 0x1b2030), Color(bronzeHex: 0x0d0f15)], startPoint: .top, endPoint: .bottom))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(tint.opacity(0.4), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.6), radius: 14, y: 6)
                 }
             }
-            if model.loadingLoop || model.importingMedia { ProgressView("Carregando…") }
+            if model.loadingLoop || model.importingMedia { ProgressView("Carregando…").tint(BronzePlaylistLook.neon) }
         }.padding(8).font(.bronzeUI(12))
             .onAppear {
                 if model.workspace.playlistSidebar == nil { model.editPlaylistSidebar { _ in } }
@@ -713,18 +865,29 @@ struct BronzeNativePlaylistSidebar: View {
             }
     }
 
-    private func row(number: String, name: String) -> some View {
-        HStack(spacing: 7) {
-            Text(number).foregroundStyle(.secondary).frame(width: 27)
-            Text(name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            if editing { Image(systemName: "line.3.horizontal").foregroundStyle(.secondary) }
-        }.padding(.horizontal, 9)
+    /// Bloco da lista: faixa roxa com o nome em caixa alta, separando as músicas.
+    private func blockRow(_ name: String) -> some View {
+        let tint = BronzePlaylistLook.block
+        let shape = BronzeTheme.buttonShape
+        return HStack(spacing: 7) {
+            Circle().fill(tint).frame(width: 6, height: 6).shadow(color: tint, radius: 4)
+            Text(name.uppercased()).font(.bronzeUI(11)).tracking(1.2).foregroundStyle(tint).lineLimit(1)
+            Rectangle().fill(LinearGradient(colors: [tint.opacity(0.45), tint.opacity(0)], startPoint: .leading, endPoint: .trailing)).frame(height: 1)
+            if editing { Image(systemName: "line.3.horizontal").foregroundStyle(Color.white.opacity(0.4)) }
+        }
+        .padding(.horizontal, 11)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(LinearGradient(colors: [tint.opacity(0.2), tint.opacity(0.04)], startPoint: .leading, endPoint: .trailing))
+        .clipShape(shape)
+        .overlay(shape.stroke(tint.opacity(0.35), lineWidth: 1))
+        .contentShape(shape)
     }
 
-    @ViewBuilder private func item(_ id: String) -> some View {
+    @ViewBuilder private func item(_ id: String, tint: Color) -> some View {
         if let block = blocks.first(where: { $0.id.uuidString == id }) {
-            Button { blockName = block.name; renamedBlock = block } label: { row(number: "–", name: block.name) }
-                .buttonStyle(BronzeDeckButtonStyle(palette: .purple)).frame(height: 48)
+            Button { blockName = block.name; renamedBlock = block } label: { blockRow(block.name) }
+                .buttonStyle(BronzePlaylistPressStyle()).frame(height: 40)
+                .accessibilityLabel("Bloco \(block.name)")
                 .contextMenu {
                     Button("Renomear") { blockName = block.name; renamedBlock = block }
                     Button("Apagar bloco", role: .destructive) {
@@ -733,24 +896,34 @@ struct BronzeNativePlaylistSidebar: View {
                 }
         } else if let entry = tracks.first(where: { $0.track.id.uuidString == id }) {
             let index = items.prefix(while: { $0 != id }).filter { candidate in tracks.contains { $0.track.id.uuidString == candidate } }.count
-            Button {
+            Button(entry.track.name) {
                 guard !editing else { return }
                 model.selectPlaylist(entry.playlist.id, preserveSidebarScope: true)
                 model.selectUserTrack(entry.track.id)
-            } label: { row(number: "\(index + 1)", name: entry.track.name) }
-                .buttonStyle(BronzeDeckButtonStyle(palette: model.selectedLoop?.trackID == entry.track.id ? .green : .grey)).frame(height: 48)
-                .modifier(BronzeTrackMenu(model: model, entry: entry, scope: scope))
+            }
+            .buttonStyle(BronzePlaylistMusicStyle(number: index + 1, tint: tint, selected: model.selectedLoop?.trackID == entry.track.id,
+                                                  playing: model.loopPlaying, grip: editing, lines: 1))
+            .frame(height: 46)
+            .modifier(BronzeTrackMenu(model: model, entry: entry, scope: scope))
         }
     }
 
     private func setButton(_ name: String, id: String) -> some View {
-        Button(name) {
+        let uuid = playlistID(id)
+        let list = model.workspace.playlists.first { $0.id.uuidString == id }
+        return Button {
             model.editPlaylistSidebar { $0.scope = id }
             if id == "all" { model.selectPlaylist(BronzeUserWorkspace.libraryPlaylistID) }
             else if id == "bundled" { model.selectPlaylist(nil) }
             else if let uuid = UUID(uuidString: id) { model.selectPlaylist(uuid) }
             setsOpen = false; editing = false
-        }.buttonStyle(BronzeDeckButtonStyle(palette: scope == id ? .green : .grey)).frame(height: 40)
+        } label: {
+            BronzePlaylistSetFace(name: name, icon: BronzePlaylistLook.icon(uuid, loop: list?.isLoop == true),
+                                  tint: BronzePlaylistLook.tint(uuid, playlists: model.workspace.playlists),
+                                  count: BronzePlaylistLook.count(uuid, model: model), loop: list?.isLoop == true, selected: scope == id)
+        }
+        .buttonStyle(BronzePlaylistPressStyle()).frame(height: 40)
+        .accessibilityLabel(name).accessibilityAddTraits(scope == id ? .isSelected : [])
     }
 
     private func toggleRepeat() {
@@ -823,6 +996,7 @@ struct BronzeLoopTrackMenu: ViewModifier {
 }
 
 /// Loop do R2 ainda não baixado. Biblioteca desbloqueada: tocar baixa. Bloqueada: cadeado.
+/// Fica com o contorno tracejado na cor dos Loops até baixar.
 struct BronzeCatalogLoopButton: View {
     @ObservedObject var model: BronzeNativeAppModel
     @ObservedObject var account: BronzeNativeAccount
@@ -831,19 +1005,19 @@ struct BronzeCatalogLoopButton: View {
     var body: some View {
         let downloading = model.loopDownloads.contains(item.key)
         let locked = !account.libraryUnlocked
-        let button = Button { model.downloadCatalogLoop(item) } label: {
+        let tint = Color(bronzeHex: BronzePlaylistLook.loops)
+        Button { model.downloadCatalogLoop(item) } label: {
             HStack(spacing: 7) {
                 Group {
-                    if downloading { ProgressView().tint(.white).scaleEffect(0.7) }
-                    else { Image(systemName: locked ? "lock.fill" : "arrow.down.circle") }
-                }.frame(width: sidebar ? 27 : 18)
+                    if downloading { ProgressView().tint(tint).scaleEffect(0.7) }
+                    else { Image(systemName: locked ? "lock.fill" : "arrow.down.circle").foregroundStyle(tint) }
+                }.frame(width: 18)
                 Text(item.name).lineLimit(sidebar ? 1 : 2).frame(maxWidth: .infinity, alignment: .leading)
-            }.padding(.horizontal, sidebar ? 9 : 0).opacity(locked ? 0.55 : 0.85)
+            }.opacity(locked ? 0.55 : 0.9)
         }
+        .buttonStyle(BronzePlaylistMusicStyle(tint: tint, pending: true, lines: sidebar ? 1 : 2))
         .disabled(downloading)
         .accessibilityLabel(locked ? "\(item.name), bloqueado" : downloading ? "\(item.name), baixando" : "Baixar \(item.name)")
-        if sidebar { button.buttonStyle(BronzeDeckButtonStyle(palette: .grey)) }
-        else { button.buttonStyle(BronzePlaylistMusicStyle()) }
     }
 }
 
@@ -893,7 +1067,8 @@ private struct BronzePlaylistRowDrop: DropDelegate {
 }
 
 struct BronzeLearnOnHold: ViewModifier {
-    @ObservedObject var model: BronzeNativeAppModel
+    /// Só repassa o model ao MIDI Learn (que o observa); observar aqui recalculava cada botão a cada mudança.
+    let model: BronzeNativeAppModel
     let target: String
     var tapAction: (() -> Void)? = nil
     @State private var open = false
@@ -926,7 +1101,8 @@ extension EnvironmentValues {
     }
 }
 struct BronzeConfigLearn: ViewModifier {
-    @ObservedObject var model: BronzeNativeAppModel
+    /// Só repassa o model ao MIDI Learn (que o observa); observar aqui recalculava cada botão a cada mudança.
+    let model: BronzeNativeAppModel
     let target: String
     @State private var open = false
     func body(content: Content) -> some View {
@@ -1133,20 +1309,221 @@ struct BronzeMIDILearnDialog: View {
     }
 }
 
+/// Música da playlist no visual dos presets: número, LED na cor do set e o nome. A selecionada acende
+/// no neon do transporte, com o equalizador dançando enquanto toca; `check` marca a escolhida no editor
+/// e `pending` (loop ainda não baixado) fica com o contorno tracejado.
 private struct BronzePlaylistMusicStyle: ButtonStyle {
-    var palette: BronzeDeckPalette? = nil
+    var number: Int? = nil
+    var tint = Color(bronzeHex: BronzePlaylistLook.all)
     var selected = false
+    var playing = false
+    var check = false
+    var grip = false
+    var pending = false
+    var lines = 2
+    var size: CGFloat = 12
+    @Environment(\.isEnabled) private var enabled
+
     func makeBody(configuration: Configuration) -> some View {
-        let colors = palette?.colors ?? (selected
-            ? [Color(bronzeHex: 0x168b3d), Color(bronzeHex: 0x063c1a)]
-            : [Color(bronzeHex: 0x2f2f33), Color(bronzeHex: 0x0f0f11)])
-        configuration.label.font(.bronzeUI(12)).lineLimit(2)
-            .multilineTextAlignment(.leading).foregroundStyle(Color.white)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .padding(.horizontal, 8)
-            .background(LinearGradient(colors: Array(colors.prefix(2)), startPoint: .topLeading, endPoint: .bottomTrailing))
-            .clipShape(BronzeTheme.buttonShape)
-            .overlay(BronzeTheme.buttonShape.strokeBorder(selected ? Color(bronzeHex: 0x41ea77) : Color(bronzeHex: 0x65564c), lineWidth: 1.5).allowsHitTesting(false))
-            .brightness(configuration.isPressed ? 0.12 : 0)
+        let shape = BronzeTheme.buttonShape
+        return HStack(spacing: 7) {
+            if let number {
+                Text(String(format: "%02d", number)).font(.bronzeUI(max(8, size - 2))).monospacedDigit()
+                    .foregroundStyle(selected ? Color.black.opacity(0.6) : tint.opacity(0.9))
+            }
+            configuration.label.font(.bronzeUI(size)).lineLimit(lines).minimumScaleFactor(0.75)
+                .multilineTextAlignment(.leading)
+                .foregroundStyle(selected ? Color.black : Color.white.opacity(pending ? 0.62 : 0.88))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if selected {
+                if check {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: size + 2, weight: .bold)).foregroundStyle(Color.black.opacity(0.7))
+                } else {
+                    BronzeNowPlayingBars(playing: playing, color: Color.black.opacity(0.7)).frame(width: size + 2, height: size)
+                }
+            }
+            if grip {
+                Image(systemName: "line.3.horizontal").font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(selected ? Color.black.opacity(0.55) : Color.white.opacity(0.4))
+            }
+        }
+        .padding(.leading, 13).padding(.trailing, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            ZStack(alignment: .leading) {
+                if selected {
+                    LinearGradient(colors: [BronzePlaylistLook.neon, BronzePlaylistLook.pink], startPoint: .leading, endPoint: .trailing)
+                    LinearGradient(colors: [Color.white.opacity(0.25), .clear], startPoint: .top, endPoint: .center)
+                } else {
+                    Color(bronzeHex: 0x10131a)
+                    LinearGradient(colors: [tint.opacity(pending ? 0.07 : 0.16), Color.white.opacity(0.02)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
+                Capsule().fill(selected ? Color.white.opacity(0.85) : tint.opacity(pending ? 0.45 : 1)).frame(width: 3)
+                    .padding(.vertical, 8).padding(.leading, 5)
+                    .shadow(color: selected || pending ? .clear : tint, radius: 4)
+            }
+        }
+        .clipShape(shape)
+        .overlay {
+            if pending { shape.stroke(tint.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [4, 3])) }
+            else { shape.stroke(selected ? BronzePlaylistLook.pink : tint.opacity(0.28), lineWidth: 1) }
+        }
+        .shadow(color: selected ? BronzePlaylistLook.neon.opacity(0.55) : .clear, radius: 8)
+        .contentShape(shape)
+        .brightness(configuration.isPressed ? 0.12 : 0)
+        .opacity(enabled ? 1 : 0.5)
+    }
+}
+
+/// Visual estúdio da playlist: cada set tem a sua cor (All azul, Loops âmbar, My Record vermelho e as
+/// do usuário num rodízio de cores) e a música selecionada acende no neon do transporte.
+enum BronzePlaylistLook {
+    static let neon = Color(bronzeHex: 0xc04dff)
+    static let pink = Color(bronzeHex: 0xff4fd8)
+    static let green = Color(bronzeHex: 0x3ee07a)
+    static let red = Color(bronzeHex: 0xff5a5a)
+    static let yellow = Color(bronzeHex: 0xffd25a)
+    static let block = Color(bronzeHex: 0xb18cff)
+    static let all: UInt32 = 0x5ec8ff
+    static let loops: UInt32 = 0xffb02e
+    private static let lists: [UInt32] = [0x5ee8c0, 0xff8a5c, 0xb18cff, 0x7fd8ff, 0xff7aa8, 0x9be15d, 0xffd25a, 0x8f9bff]
+
+    static func tint(_ id: UUID?, playlists: [BronzeUserPlaylist]) -> Color {
+        guard let id else { return green } // Loops Gospel (os beats embutidos do Mac)
+        if id == BronzeUserWorkspace.libraryPlaylistID { return Color(bronzeHex: all) }
+        if id == BronzeUserWorkspace.myRecordPlaylistID { return red }
+        if id == BronzeUserWorkspace.loopsPlaylistID { return Color(bronzeHex: loops) }
+        let index = playlists.filter { !BronzeUserWorkspace.isFixed($0.id) }.firstIndex { $0.id == id } ?? 0
+        return Color(bronzeHex: lists[index % lists.count])
+    }
+    static func icon(_ id: UUID?, loop: Bool) -> String {
+        guard let id else { return "metronome" }
+        if id == BronzeUserWorkspace.libraryPlaylistID { return "music.note.house" }
+        if id == BronzeUserWorkspace.myRecordPlaylistID { return "record.circle" }
+        if id == BronzeUserWorkspace.loopsPlaylistID { return "arrow.triangle.2.circlepath" }
+        return loop ? "infinity" : "music.note.list"
+    }
+    /// Loops Gospel do Mac: cada beat com a cor que já tinha (verde, azul e bronze).
+    static func bundledTint(_ id: Int) -> Color { Color(bronzeHex: id == 1 ? 0x3ee07a : id == 2 ? 0x5ea8ff : 0xe8ad70) }
+    /// Quantas músicas o set tem (Loops: baixados de quantos existem).
+    @MainActor static func count(_ id: UUID?, model: BronzeNativeAppModel) -> String? {
+        guard let id else { return "\(model.bundledLoops.count)" }
+        if id == BronzeUserWorkspace.libraryPlaylistID { return "\(model.workspace.allLibraryTracks.count)" }
+        guard let list = model.workspace.playlists.first(where: { $0.id == id }) else { return nil }
+        if id == BronzeUserWorkspace.loopsPlaylistID { return "\(list.tracks.count)/\(list.tracks.count + model.pendingCatalogLoops.count)" }
+        return "\(list.tracks.count)"
+    }
+    static var divider: some View {
+        Rectangle().fill(LinearGradient(colors: [.clear, Color.white.opacity(0.16), .clear], startPoint: .leading, endPoint: .trailing))
+            .frame(height: 1).padding(.vertical, 2)
+    }
+}
+
+/// Set da playlist (All, Loops, My Record e as do usuário): ícone e LED na cor do set, o nome e quantas
+/// músicas tem; o escolhido acende na própria cor. `chevron` é o seletor da lateral (abre a lista).
+struct BronzePlaylistSetFace: View {
+    let name: String
+    let icon: String
+    let tint: Color
+    var count: String? = nil
+    var loop = false
+    var selected = false
+    var size: CGFloat = 12
+    var chevron = false
+    var open = false
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        HStack(spacing: 7) {
+            Image(systemName: icon).font(.system(size: size, weight: .semibold))
+                .foregroundStyle(selected ? tint : tint.opacity(0.7)).frame(width: size + 8)
+            Text(name).font(.bronzeUI(size)).lineLimit(1).minimumScaleFactor(0.6)
+                .foregroundStyle(selected ? Color.white : Color.white.opacity(0.72))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if loop {
+                Text("LOOP").font(.bronzeUI(max(7, size - 4))).tracking(0.8).foregroundStyle(tint)
+                    .padding(.horizontal, 4).padding(.vertical, 2)
+                    .background(Capsule().fill(tint.opacity(0.16)))
+            }
+            if let count {
+                Text(count).font(.bronzeUI(max(8, size - 2))).monospacedDigit()
+                    .foregroundStyle(selected ? tint : Color.white.opacity(0.4))
+            }
+            if chevron {
+                Image(systemName: "chevron.down").font(.system(size: max(8, size - 2), weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.55)).rotationEffect(.degrees(open ? 180 : 0))
+            }
+        }
+        .padding(.leading, 12).padding(.trailing, 9)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            ZStack(alignment: .leading) {
+                LinearGradient(colors: selected ? [tint.opacity(0.3), tint.opacity(0.08)] : [Color.white.opacity(0.06), Color.white.opacity(0.015)],
+                               startPoint: .top, endPoint: .bottom)
+                Capsule().fill(selected ? tint : tint.opacity(0.35)).frame(width: 3).padding(.vertical, 7).padding(.leading, 4)
+                    .shadow(color: selected ? tint : .clear, radius: 5)
+            }
+        }
+        .clipShape(shape)
+        .overlay(shape.stroke(selected ? tint.opacity(0.8) : Color.white.opacity(0.08), lineWidth: 1))
+        .shadow(color: selected ? tint.opacity(0.3) : .clear, radius: 6)
+        .contentShape(shape)
+    }
+}
+
+/// Equalizador da música selecionada: as barras dançam enquanto toca e ficam paradas quando para.
+struct BronzeNowPlayingBars: View {
+    let playing: Bool
+    var color: Color = .black
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        let moving = playing && !reduceMotion
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !moving)) { timeline in
+            let time = timeline.date.timeIntervalSinceReferenceDate
+            Canvas { context, size in
+                let gap = size.width * 0.18
+                let width = (size.width - gap * 2) / 3
+                let rest: [Double] = [0.45, 0.85, 0.6]
+                for bar in 0..<3 {
+                    let level = moving ? 0.25 + 0.75 * abs(sin(time * (4.6 + Double(bar) * 1.7) + Double(bar) * 1.9)) : rest[bar]
+                    let height = size.height * CGFloat(level)
+                    context.fill(Path(roundedRect: CGRect(x: CGFloat(bar) * (width + gap), y: size.height - height, width: width, height: height),
+                                      cornerRadius: width / 2), with: .color(color))
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Lista vazia: ícone na cor do set e a mensagem.
+private struct BronzePlaylistEmpty: View {
+    let icon: String
+    let tint: Color
+    let message: String
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: icon).font(.system(size: 26, weight: .semibold)).foregroundStyle(tint.opacity(0.7))
+                .shadow(color: tint.opacity(0.5), radius: 6)
+            Text(message).font(.bronzeUI(12)).foregroundStyle(Color.white.opacity(0.55)).multilineTextAlignment(.center)
+        }.frame(maxWidth: .infinity).padding(.vertical, 28).padding(.horizontal, 16)
+    }
+}
+
+/// Fundo das telas da playlist: grafite escuro com um brilho neon no canto, como o transporte.
+struct BronzePlaylistBackdrop: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(bronzeHex: 0x11141c), Color(bronzeHex: 0x07080c)], startPoint: .top, endPoint: .bottom)
+            RadialGradient(colors: [BronzePlaylistLook.neon.opacity(0.16), .clear], center: .topTrailing, startRadius: 0, endRadius: 460)
+        }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// Botão sem moldura própria (o desenho vem do conteúdo): só clareia ao tocar.
+private struct BronzePlaylistPressStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.contentShape(Rectangle())
+            .brightness(configuration.isPressed ? 0.12 : 0).opacity(enabled ? 1 : 0.45)
     }
 }

@@ -97,7 +97,7 @@ export class MetronomeEngine {
 
   setTimeSignature(numerator: number, denominator: number): void {
     this.timeSignatureNumerator = Math.min(16, Math.max(1, Math.round(numerator)));
-    this.timeSignatureDenominator = [2, 4, 8, 16].includes(Math.round(denominator))
+    this.timeSignatureDenominator = Math.round(denominator) >= 1 && Math.round(denominator) <= 16
       ? Math.round(denominator)
       : 4;
     this.beatIndex %= this.timeSignatureNumerator;
@@ -210,7 +210,7 @@ export class MetronomeEngine {
     this.accentEnabled = accentEnabled;
     this.doubleTimeEnabled = doubleTimeEnabled;
     this.timeSignatureNumerator = Math.min(16, Math.max(1, Math.round(numerator)));
-    this.timeSignatureDenominator = [2, 4, 8, 16].includes(Math.round(denominator))
+    this.timeSignatureDenominator = Math.round(denominator) >= 1 && Math.round(denominator) <= 16
       ? Math.round(denominator)
       : 4;
     if (this.audioContext && this.masterGain) {

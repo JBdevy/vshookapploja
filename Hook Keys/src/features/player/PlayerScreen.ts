@@ -1,3 +1,4 @@
+import { watchModuleLabels } from './ModuleLabelFit';
 import { desktopPlayer, hasNoiseControls, isTimbreModuleNumber, mobilePlayer, moduleCount, moduleNumbers, moduleIndices, presetColumns as PRESETS_PER_ROW, presetCount as PRESET_COUNT } from './PlayerLayout';
 import type { HookKeysAccount } from '../auth/types';
 import {
@@ -120,6 +121,9 @@ import {
   eqGainFromRatio,
   eqXFromFrequency,
   eqYFromGain,
+  eqHandlePosition,
+  eqQualityFromRatio,
+  eqQualityToRatio,
   formatEqFrequency,
   formatEqGain,
   formatCutoffFrequency,
@@ -172,6 +176,9 @@ import {
   DELAY_DIVISIONS,
   delayMillisecondsForBpm,
   formatModuleEffectValue,
+  rangeInputProgress,
+  rangeInputValueAt,
+  effectRangeValue,
   readModuleCompressorSettings,
   readModuleDelaySettings,
   readModuleReverbSettings,
@@ -189,6 +196,7 @@ import {
   type CutoffFilterType,
 } from './ModuleEffectsView';
 import {
+  createVelocityCardMarkup,
   createVelocityCurveMarkup,
   DEFAULT_VELOCITY_CURVE,
   VELOCITY_CURVES,
@@ -201,9 +209,26 @@ import {
   velocityCeilingFromClientY,
   velocityCurvePreset,
   velocityFromClientY,
+  readGlobalVelocityCurve,
+  readVelocityInputs,
+  moveVelocityInput,
+  VELOCITY_INPUT_GRID,
+  type GlobalVelocityCurve,
   type VelocityCurveMode,
   type VelocityCurveSettings,
+  type VelocityPoints,
 } from './VelocityCurveView';
+import {
+  createStudioGlideMarkup,
+  createStudioVelocityMarkup,
+  isPerformanceSection,
+  mountStudioPerformance,
+  setStudioSliderFill,
+  studioGraphValue,
+  updateStudioGlideMarkup,
+  updateStudioVelocityCurve,
+  type PerformanceSection,
+} from './StudioPerformance';
 import {
   createAmpDepthMarkup,
   createModuleNoiseButtonsMarkup,
@@ -243,7 +268,6 @@ import {
 import { createOutputFaderPanelMarkup, OutputFaderPanelController } from './OutputFaderPanel';
 import {
   createTrackTransportMarkup,
-  TRACK_WAVEFORM_BARS,
   TrackTransportController,
   type TrackPlaybackSnapshot,
 } from '../tracks/TrackTransport';
@@ -269,35 +293,41 @@ import {
   createRecordConfigMarkup,
   deleteRecording,
   exportRecording,
+  recordSources,
   recordingAvailable,
   setRecordSource,
 } from '../tracks/RecordingController';
+import { CameraStage, cameraPreferences, restoreCameraPreferences } from './CameraStage';
 import { backupSoundIDs, portableBackupName, readPortableBackup, restoreAvailablePresets, writePortableBackup } from '../account/PortablePlayerBackup';
 import {
   presetTransferFileName, readPresetTransfer, transferSlot, transferSlotSounds, writePresetTransfer,
   type PresetTransferKind, type TransferSlot,
 } from '../account/PresetTransfer';
 import { LibraryUnlock, libraryTermsText } from '../account/LibraryUnlock';
-import { isDesktopRuntime } from '../../platform/runtime';
+import { isDesktopRuntime, setOrientationOverride } from '../../platform/runtime';
 import { Capacitor } from '@capacitor/core';
 import { ApiError } from '../../shared/api/ApiError';
 import {
   createPerformanceKeyboardMarkup,
   createPerformanceKeyboardSettingsMarkup,
+  FULL_KEYBOARD_RANGE,
   PerformanceKeyboardController,
+  SPLIT_KEYBOARD_RANGE,
   type PerformanceKeyboardStyle,
   type PlayerBottomView,
 } from './PerformanceKeyboard';
 import { ComputerKeyboardController } from './ComputerKeyboardController';
+import { paintStudioDial } from './StudioWidgets';
 import { bronzeChordName, performanceNotesLabel } from './PerformanceChordDisplay';
 import {
-  createOrganMarkup, ORGAN_DRAWBAR_MAX, ORGAN_DRAWBARS, readOrganSettings,
+  createEditorKeyboardMarkup, createOrganMapKeyboardMarkup, createOrganMarkup, ORGAN_DRAWBAR_MAX, ORGAN_DRAWBARS,
+  organDrawbarsMarkup, organRegistration, readOrganSettings,
 } from './OrganView';
 import moduleFactory from '../../../assets/ModuleFactory.json';
 import { DrummerController } from '../drummer/DrummerController';
 import { DrummerEditor } from '../drummer/DrummerEditor';
 import { drummerPackMessage, runDrummerDownload } from '../drummer/DrummerDownload';
-import { createTranceGateMarkup, readTranceGateSettings, tranceGateStepBeats } from './TranceGateView';
+import { createTranceGateMarkup, formatTranceGateValue, readTranceGateSettings, tranceGateStepBeats } from './TranceGateView';
 import {
   createSynthModuleMarkup,
   createSynthPresetAppearance,
@@ -319,6 +349,9 @@ import {
   synthEnvelope,
   setSynthEnvelopeValue,
   type SynthModuleSettings,
+  setSynthOscillator,
+  synthEngineOptions,
+  synthOscillatorOn,
 } from './SynthModuleView';
 import {
   ARPEGGIATOR_MODES,
@@ -326,10 +359,12 @@ import {
   autoFaderCycleBeats,
   createArpeggiatorMarkup,
   DEFAULT_ARPEGGIATOR_SETTINGS,
+  formatAutoFaderDepth,
   readArpeggiatorSettings,
   readModuleAutoFaderSettings,
   updatePatternRangeOutput,
   type ArpeggiatorMode,
+  type ArpeggiatorSettings,
   type PatternDivision,
 } from './PatternModulesView';
 import {
@@ -340,7 +375,7 @@ import {
 } from './PatternPlaybackController';
 
 type LogoutCallback = () => Promise<void>;
-type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-wah' | 'module-phaser' | 'module-amp' | 'module-lofi' | 'module-organ' | 'module-power-learn-choice' | 'module-solo-learn-menu' | 'sound-selection' | 'library-unlock' | 'library-terms' | 'library-blocked' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'track-position' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm' | 'module-favorite-save' | 'appearance-background' | 'appearance-fader' | 'appearance-modules' | 'module-view' | 'app-settings-record' | 'module-amp-curve';
+type ModalKind = 'module-settings' | 'module-polyphony' | 'module-velocity' | 'module-filter-velocity' | 'module-env-filter' | 'glide-config' | 'module-voice-mode' | 'module-arpeggiator' | 'module-trance-gate' | 'module-synth' | 'synth-preset-name' | 'module-eq' | 'module-compressor' | 'module-reverb' | 'module-delay' | 'module-rotary' | 'module-chorus' | 'module-wah' | 'module-phaser' | 'module-amp' | 'module-lofi' | 'module-organ' | 'organ-map-keyboard' | 'module-power-learn-choice' | 'module-solo-learn-menu' | 'sound-selection' | 'library-unlock' | 'library-terms' | 'library-blocked' | 'sound-download' | 'performance-download' | 'backup-download' | 'about' | 'app-settings' | 'app-settings-midi' | 'app-settings-audio' | 'keyboard-settings' | 'password-reset' | 'preset-name' | 'bank-name' | 'effect-bank-name' | 'bank-advanced' | 'effect-pad' | 'user' | 'user-name' | 'tracks' | 'output-volume' | 'cc-learn' | 'cc-clear-confirm' | 'metronome' | 'tempo-edit' | 'compatibility-mode' | 'compatibility-preset-learn-blocked' | 'module-config-copy-confirm' | 'module-favorite-save' | 'appearance-background' | 'appearance-fader' | 'appearance-modules' | 'module-view' | 'app-settings-record' | 'module-amp-curve';
 type BankId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 const faderModeLabels = { default: 'Default', master: 'Master', bank2: 'Remap' } as const;
 type FaderBehaviorMode = keyof typeof faderModeLabels;
@@ -413,6 +448,8 @@ interface ModulePresetState {
   highNote: number;
   lowNote: number;
   modulationInputEnabled: boolean;
+  // BEND (segurar o MOD): desligado, o módulo ignora a roda de pitch. Salvo no preset e no backup.
+  pitchBendInputEnabled: boolean;
   midiInputId: string | null;
   octaveShift: number;
   // Trs: transposição em semitons (-12..+12), nos mesmos botões do Oct.
@@ -636,23 +673,27 @@ function formatCcLimit(target: CcLearnTarget, limitPercent: number): string {
   if (control.startsWith('arpeggiator:')) {
     const parameter = control.slice('arpeggiator:'.length);
     const ranges: Record<string, readonly [number, number]> = {
-      octaves: [1, 4], gate: [10, 100], swing: [0, 75],
+      octaves: [1, 4], gate: [10, 100], swing: [0, 75], rateMs: [20, 2_000], autoFaderDepthDb: [0, 40],
     };
     const range = ranges[parameter];
     if (!range) return `${limitPercent}%`;
     const value = range[0] + (range[1] - range[0]) * progress;
+    if (parameter === 'rateMs') return `${Math.round(value)} ms`;
+    if (parameter === 'autoFaderDepthDb') return formatAutoFaderDepth(Math.round(value * 2) / 2);
     return parameter === 'octaves' ? String(Math.round(value)) : `${Math.round(value)}%`;
   }
 
   if (control.startsWith('tranceGate:')) {
     const parameter = control.slice('tranceGate:'.length);
     const ranges: Record<string, readonly [number, number]> = {
-      gate: [5, 100], depth: [0, 100], attackMs: [0.1, 100], releaseMs: [0.1, 100], swing: [0, 75],
+      gate: [5, 100], depth: [0, 100], attackMs: [0.1, 100], releaseMs: [0.1, 100], swing: [0, 75], rateMs: [20, 2_000],
     };
     const range = ranges[parameter];
     if (!range) return `${limitPercent}%`;
-    const value = range[0] + (range[1] - range[0]) * progress;
-    return parameter.endsWith('Ms') ? `${value.toFixed(value < 10 ? 1 : 0)} ms` : `${Math.round(value)}%`;
+    const value = parameter === 'attackMs' || parameter === 'releaseMs'
+      ? range[0] * (range[1] / range[0]) ** progress
+      : range[0] + (range[1] - range[0]) * progress;
+    return formatTranceGateValue(parameter, value);
   }
 
   const separator = control.indexOf(':');
@@ -660,9 +701,10 @@ function formatCcLimit(target: CcLearnTarget, limitPercent: number): string {
   const effectControl = control.slice(separator + 1);
   if (!isModuleEffectKind(effectKind) || !effectControl) return `${limitPercent}%`;
   const ranges: Record<string, readonly [number, number]> = {
-    'compressor:thresholdDb': [-60, 0], 'compressor:ratio': [1, 20], 'compressor:gainDb': [0, 24],
-    'compressor:attackMs': [0.1, 100], 'compressor:releaseMs': [10, 1_000], 'compressor:mix': [0, 100],
+    'compressor:thresholdDb': [-60, 0], 'compressor:ratio': [1, 20], 'compressor:gainDb': [-24, 24],
+    'compressor:attackMs': [1, 250], 'compressor:releaseMs': [5, 3_000], 'compressor:mix': [0, 100],
     'reverb:decay': [10, 100], 'reverb:dampen': [0, 100], 'reverb:size': [0, 100], 'reverb:mix': [0, 100], 'reverb:mod': [0, 100],
+    'reverb:lowCutHz': [20, 1_000],
     'delay:feedback': [0, 95], 'delay:mix': [0, 100], 'delay:milliseconds': [1, 2_000],
     'rotary:slowHz': [0.2, 2], 'rotary:fastHz': [2, 10], 'rotary:rampSeconds': [0.1, 10],
     'rotary:depth': [0, 100], 'rotary:mix': [0, 100],
@@ -680,7 +722,7 @@ function formatCcLimit(target: CcLearnTarget, limitPercent: number): string {
   return formatModuleEffectValue(
     effectKind,
     effectControl,
-    range[0] + (range[1] - range[0]) * progress,
+    effectRangeValue(control, range, progress),
   );
 }
 
@@ -854,6 +896,36 @@ function ccLearnTargetLabel(target: CcLearnTarget): string {
   return `FX ${target.bank} · Efeito ${target.effectNumber}`;
 }
 
+// O texto do iOS/macOS nunca deixa uma palavra sozinha na última linha: o sistema
+// leva a penúltima junto. Nos cartões do web, um espaço fixo entre as duas últimas
+// palavras dos parágrafos faz a mesma quebra.
+function keepLastWordsTogether(root: ParentNode): void {
+  for (const element of root.querySelectorAll<HTMLElement>('.player-modal__body :is(p, small)')) {
+    if (element.childElementCount > 0) continue;
+    const text = element.textContent ?? '';
+    const glued = text.replace(/ (\S+\s*)$/, '\u00a0$1');
+    if (glued !== text) element.textContent = glued;
+  }
+}
+
+// Título do BronzeMIDILearnDialog: o mesmo nome do alvo que o app Swift
+// mostra (BronzeMIDITarget.name), para o Learn ficar igual em todas as plataformas.
+function ccLearnDialogTitle(target: CcLearnTarget): string {
+  const module = 'moduleNumber' in target ? `Módulo ${moduleDisplayName(target.moduleNumber)} · ` : '';
+  if (target.kind === 'module-volume') return `${module}Volume`;
+  if (target.kind === 'module-power') return `${module}ON/OFF`;
+  if (target.kind === 'module-solo') return `${module}Solo`;
+  if (target.kind === 'output-volume') {
+    return `Volume · ${{ music: 'Playlist', pads: 'Pads', effects: 'Effects', master: 'Master' }[target.bus]}`;
+  }
+  if (target.kind === 'pad-filter') return target.filter === 'low' ? 'Pads · Low' : 'Pads · High';
+  if (target.kind === 'metronome-volume') return 'Volume · Metrônomo';
+  if (target.kind === 'metronome-toggle') return 'Metrônomo ON/OFF';
+  if (target.kind === 'tempo-adjust') return target.direction > 0 ? 'BPM +0,5' : 'BPM −0,5';
+  if (target.kind === 'preset') return `Preset ${target.presetNumber} · Banco selecionado`;
+  return ccLearnTargetLabel(target);
+}
+
 // No Remap, tudo o que pertence a um módulo (ON/OFF, SOLO, OCT, HLD/MOD e os
 // controles de Settings) ganha Learn próprio por preset, como o volume.
 function isRemapScopedKey(value: string): boolean {
@@ -868,12 +940,12 @@ function isCcMappingKey(value: string): boolean {
   if (/^module-bank:[A-F]:([1-9]|1[0-6]):(?:[1-9]|10)$/.test(value)) return true;
   const remap = remapKeyParts(value);
   if (remap) return isRemapScopedKey(remap[3] ?? '') && isCcMappingKey(remap[3] ?? '');
-  if (/^module-control:(?:[1-9]|10):tranceGate:(gate|depth|attackMs|releaseMs|swing)$/.test(value)) return true;
+  if (/^module-control:(?:[1-9]|10):tranceGate:(gate|depth|attackMs|releaseMs|swing|rateMs)$/.test(value)) return true;
   if (/^module-control:(?:[1-9]|10):synth:sustain$/.test(value)) return false;
   if (/^module:(?:[1-9]|10)$/.test(value)) return true;
   if (/^module-control:7:rotary:(slowHz|fastHz|rampSeconds|depth|mix|toggle|speed:(brake|slow|fast))$/.test(value)) return true;
   if (/^module-control:7:organ:drawbar:[0-8]$/.test(value)) return true;
-  if (/^module-control:(?:[1-9]|10):(attackMs|releaseMs|holdMs|decayMs|cutoff|(compressor|reverb|delay|chorus|wah|phaser|amp|lofi|cutoffEnvelope):[A-Za-z]+|synth:(?:cat[0-9]+|holdMs)|arpeggiator:(octaves|gate|swing))$/.test(value)) return true;
+  if (/^module-control:(?:[1-9]|10):(attackMs|releaseMs|holdMs|decayMs|cutoff|(compressor|reverb|delay|chorus|wah|phaser|amp|lofi|cutoffEnvelope):[A-Za-z]+|synth:(?:cat[0-9]+|holdMs)|arpeggiator:(octaves|gate|swing|rateMs|autoFaderDepthDb))$/.test(value)) return true;
   if (/^octave:(?:[1-9]|10):(up|down)$/.test(value)) return true;
   if (/^power:(?:[1-9]|10)$/.test(value)) return true;
   if (/^solo:(?:[1-9]|10)$/.test(value)) return true;
@@ -899,17 +971,19 @@ function createEffectPadStates(bank?: EffectBankId): EffectPadState[] {
   return Array.from({ length: EFFECT_COUNT }, (_, index) => ({
     active: false,
     audioFileName: null,
-    colorIndex: index % (mobilePlayer ? 8 : EFFECT_PAD_COLORS.length),
+    colorIndex: index % EFFECT_PAD_COLORS.length,
     gateRelease: 'infinite',
     name: bank === '1'
-      ? bundledFxOne(index + 1)?.name ?? `Efeito ${index + 1}`
-      : `Efeito ${index + 1}`,
+      ? bundledFxOne(index + 1)?.name ?? `FX ${index + 1}`
+      : `FX ${index + 1}`,
     triggerMode: bank === '1' ? 'gate' : 'toggle',
     volumeDb: EFFECT_PAD_MAX_DB,
   }));
 }
 
 let playerScreenSequence = 0;
+// Organ, Synth e módulo vazio: o verde dos botões do módulo (BronzeModuleLook.noSound).
+const MODULE_NO_SOUND_ACCENT = '#3ee07a';
 
 function requiredElement<T extends Element>(parent: ParentNode, selector: string): T {
   const element = parent.querySelector<T>(selector);
@@ -939,16 +1013,16 @@ function createModuleMarkup(moduleNumber: number): string {
         data-action="${synthModule ? 'open-synth' : organModule ? 'open-organ' : 'open-sound-selection'}"
         data-module="${moduleNumber}"
         aria-label="${synthModule ? 'Abrir editor do ' + SYNTH_NAME
-          : organModule ? 'Abrir os drawbars do Organ'
+          : organModule ? 'Abrir o Bronze B3'
           : `Escolher timbre do módulo ${displayName}. Atual: ${emptySoundName}`}"
       >
         <span class="player-module__sound-label${synthModule || organModule ? '' : ' is-empty'}">${
-          synthModule ? SYNTH_NAME : organModule ? 'Organ' : '+'}</span>
+          synthModule ? SYNTH_NAME : organModule ? 'Bronze B3' : '+'}</span>
       </button>
 
       <div class="player-module__control-body">
         <div class="player-module__fader-stack">
-          ${createModuleFaderMarkup(moduleNumber)}
+          ${createModuleFaderMarkup(moduleNumber, displayName)}
           <button
             class="player-module__power-button is-on"
             type="button"
@@ -993,7 +1067,7 @@ function createModuleMarkup(moduleNumber: number): string {
               data-action="octave-down"
               data-module="${moduleNumber}"
               aria-label="Descer uma oitava no módulo ${displayName}"
-            >OCT -</button>
+            >OCT −</button>
           </div>
           <div class="player-module__action-pair">
             <button
@@ -1054,12 +1128,6 @@ function createPresetRowsMarkup(selectedPreset: number | null): string {
 
     return `<div class="player-presets__row">${row}</div>`;
   }).join('');
-}
-
-// Barras baixas enquanto a música decodifica; a waveform real chega depois
-// que o modal já apareceu.
-function createWaveformBarsMarkup(): string {
-  return Array.from({ length: TRACK_WAVEFORM_BARS }, () => '<i style="--wave-height:8%"></i>').join('');
 }
 
 function createNewPasswordMarkup(useTabletKeyboard: boolean): string {
@@ -1227,6 +1295,7 @@ function createBankState(selectedPreset: number | null = null): BankState {
         highNote: DEFAULT_MODULE_HIGH_NOTE,
         lowNote: DEFAULT_MODULE_LOW_NOTE,
         modulationInputEnabled: true,
+        pitchBendInputEnabled: true,
         midiInputId: null,
         octaveShift: 0,
         transposeShift: 0,
@@ -1349,6 +1418,7 @@ export class PlayerScreen {
   private outputFaderController: OutputFaderPanelController | null = null;
   private trackTransport: TrackTransportController | null = null;
   private recordingController: RecordingController | null = null;
+  private cameraStage: CameraStage | null = null;
   private tracksAutoEnabled = false;
   private loopPlaylistSelected = false;
   private loopClickEnabled = true;
@@ -1429,6 +1499,9 @@ export class PlayerScreen {
   private readonly moduleConfigHoldGesture = new LongPressGesture(560, 10);
   private readonly noteRangeHoldGesture = new LongPressGesture(560, 10);
   private readonly moduleModulationIntensityHoldGesture = new LongPressGesture(560, 10);
+  private readonly arpeggiatorRateMenuHoldGesture = new LongPressGesture(560, 10);
+  private studioContextMenuCleanup: (() => void) | null = null;
+  private suppressNextArpeggiatorDivisionClick = false;
   private suppressNextFixedSoundClick = false;
   private suppressNextUserSoundfontClick = false;
   private suppressNextSynthPresetClick = 0;
@@ -1510,6 +1583,10 @@ export class PlayerScreen {
   private synthPage = 0;
   private moduleConfigPage: ModuleSettingsPage = 'envelope';
   private readonly moduleConfigPages = new Map<number, ModuleSettingsPage>();
+  // Página de performance aberta no lugar do workspace (Velocity, Amp ou Glide), como no Mac.
+  private modulePerformanceSection: PerformanceSection | null = null;
+  // Config aberto por cima de uma página de performance: o Voltar dele volta para ela.
+  private modulePerformanceBeforeConfig: PerformanceSection | null = null;
   // O visor flutuante do knob fica mais um instante depois que o dedo sai:
   // dá para soltar e voltar a arrastar sem recomeçar o gesto.
   private knobFocusHideTimer: number | null = null;
@@ -1518,6 +1595,10 @@ export class PlayerScreen {
     startBpm: number; moved: boolean; held: boolean } | null = null;
   private lastDelayTapAt: number | null = null;
   private performanceKeyboard: PerformanceKeyboardController | null = null;
+  // Teclados das telas do B3 e do Synth; `midi`: acende as notas do controlador (manual de cima e o do Synth).
+  private editorKeyboards: { controller: PerformanceKeyboardController; midi: boolean }[] = [];
+  // Abas UPPER/LOWER do B3: só trocam quais drawbars aparecem; voltam ao UPPER ao abrir o órgão.
+  private organEditingLower = false;
   private computerKeyboard: ComputerKeyboardController | null = null;
   private keyboardMidiRouter: KeyboardMidiRouter | null = null;
   private keyboardExpression: KeyboardExpressionController | null = null;
@@ -1532,6 +1613,8 @@ export class PlayerScreen {
   private readonly ccControlHoldGesture = new LongPressGesture();
   // Módulos cujos botões Oct estão na página Trs (toque longo alterna).
   private readonly transposePages = new Set<number>();
+  // Módulos com o MOD virado para BEND (segurar o MOD vira a página e segurar de novo volta).
+  private readonly bendPages = new Set<number>();
   private readonly knobCcLearnGesture = new LongPressGesture(2_000, 8);
   private readonly faderDoubleTap = new DoubleTapTracker();
   private bankClipboard: { source: BankId; bank: BankState; mappings: PresetFaderMapping[][] } | null = null;
@@ -1655,6 +1738,8 @@ export class PlayerScreen {
   // Somente os oito módulos: Mono soma L+R e duplica a soma em cada canal da
   // rota escolhida. Playlist, pads, efeitos e metrônomo não usam este estado.
   private moduleOutputMono = false;
+  // Velocity Global (como o workspace.globalVelocity do Swift): fora dos presets.
+  private globalVelocityCurve: GlobalVelocityCurve | null = null;
   private outputLevels: OutputLevels = { ...DEFAULT_OUTPUT_LEVELS };
   private outputEnabled: OutputEnabledState = { ...DEFAULT_OUTPUT_ENABLED };
   private activeView: PlayerView = 'bank';
@@ -1755,19 +1840,27 @@ export class PlayerScreen {
               <output data-track-download-percent>0%</output>
             </section>
             <div class="player-global-pitch" role="group" aria-label="Oitava e transpose gerais">
+              ${this.cellularLayout ? `
+              <button
+                class="player-global-pitch__button player-global-pitch__menu-button${this.globalOctaveShift || this.globalTransposeSemitones ? ' is-octave-active' : ''}"
+                type="button"
+                data-action="global-pitch-menu"
+                aria-haspopup="dialog"
+                aria-label="OCT/TRS: Oct ${this.globalOctaveShift}, Trs ${this.globalTransposeSemitones}"
+              >OCT/TRS</button>` : `
               <div class="player-global-pitch__group" aria-label="Oitava geral">
                 <button
                   class="player-global-pitch__button"
                   type="button"
                   data-action="global-octave-down"
                   aria-label="Descer uma oitava na entrada geral. Ajuste atual: ${this.globalOctaveShift}"
-                >${this.globalOctaveShift < 0 ? `OCT − ${Math.abs(this.globalOctaveShift)}` : 'OCT −'}</button>
+                >${this.globalOctaveShift < 0 ? `OCT −${Math.abs(this.globalOctaveShift)}` : 'OCT −'}</button>
                 <button
                   class="player-global-pitch__button"
                   type="button"
                   data-action="global-octave-up"
                   aria-label="Subir uma oitava na entrada geral. Ajuste atual: ${this.globalOctaveShift}"
-                >${this.globalOctaveShift > 0 ? `OCT + ${this.globalOctaveShift}` : 'OCT +'}</button>
+                >${this.globalOctaveShift > 0 ? `OCT +${this.globalOctaveShift}` : 'OCT +'}</button>
               </div>
               <span class="player-global-pitch__separator" aria-hidden="true">|</span>
               <div class="player-global-pitch__group" aria-label="Transpose geral">
@@ -1776,14 +1869,15 @@ export class PlayerScreen {
                   type="button"
                   data-action="global-transpose-down"
                   aria-label="Descer um semitom o transpose geral. Ajuste atual: ${this.globalTransposeSemitones}"
-                >${this.globalTransposeSemitones < 0 ? `TRS − ${Math.abs(this.globalTransposeSemitones)}` : 'TRS −'}</button>
+                >${this.globalTransposeSemitones < 0 ? `TRS −${Math.abs(this.globalTransposeSemitones)}` : 'TRS −'}</button>
                 <button
                   class="player-global-pitch__button"
                   type="button"
                   data-action="global-transpose-up"
                   aria-label="Subir um semitom o transpose geral. Ajuste atual: ${this.globalTransposeSemitones}"
-                >${this.globalTransposeSemitones > 0 ? `TRS + ${this.globalTransposeSemitones}` : 'TRS +'}</button>
+                >${this.globalTransposeSemitones > 0 ? `TRS +${this.globalTransposeSemitones}` : 'TRS +'}</button>
               </div>
+              `}
               <span class="player-global-pitch__separator" aria-hidden="true">|</span>
               ${mobilePlayer || desktopPlayer ? '' : `${stereoControl}
               <span class="player-global-pitch__separator" aria-hidden="true">|</span>`}
@@ -1824,7 +1918,7 @@ export class PlayerScreen {
             <section class="player-header-knobs" aria-label="Volumes principais">
               ${createOutputKnobMarkup('music', 'Playlist', this.outputLevels.music)}
               ${createOutputKnobMarkup('pads', 'Pads', this.outputLevels.pads)}
-              ${createOutputKnobMarkup('effects', 'Effects', this.outputLevels.effects)}
+              ${createOutputKnobMarkup('effects', 'Efects', this.outputLevels.effects)}
               ${createMetronomeKnobMarkup(this.metronome.getVolume())}
               ${createOutputKnobMarkup('master', 'Módulos', this.outputLevels.master)}
             </section>
@@ -1839,14 +1933,15 @@ export class PlayerScreen {
                 </select>
                 <span aria-hidden="true">/</span>
                 <select data-transport-signature="denominator" aria-label="Denominador do compasso">
-                  ${[2, 4, 8, 16].map(value => `<option>${value}</option>`).join('')}
+                  ${Array.from({ length: 16 }, (_, index) => `<option>${index + 1}</option>`).join('')}
                 </select>
               </div>
             </div>` : ''}
             <button class="player-metronome-button" type="button" data-action="toggle-metronome" aria-pressed="false" aria-label="Ligar metrônomo">
-              <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
-                <path d="m7.5 19 5-13a2 2 0 0 1 3.6 0L25 24H12M6 24H4l-1.2 3.5h25.4L27 24h-2"/>
-                <path d="M18 22 5 8"/>
+              <svg viewBox="0 0 36 27" fill="none" stroke="currentColor" stroke-width="2.9" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+                <path d="M7.4 19.6 16.2 2.6a2 2 0 0 1 3.6 0l8.8 17"/>
+                <rect x="1.4" y="19.4" width="33.2" height="6.2" rx="3.1"/>
+                <path d="M18 6.6v6.8M23.6 19.4 3.4 5.4"/>
               </svg>
             </button>
             <div class="player-tempo-stepper" aria-label="Controle de BPM">
@@ -1888,7 +1983,7 @@ export class PlayerScreen {
               <button type="button" data-knob-focus-step="1" aria-label="Aumentar um passo">+</button>
               <button type="button" data-knob-focus-step="-1" aria-label="Diminuir um passo">−</button>
             </div>
-            <span class="knob-focus__face"><i></i></span>
+            <canvas class="knob-focus__dial" data-knob-focus-dial aria-hidden="true"></canvas>
             <div class="knob-focus__fader" aria-label="Ajuste vertical do parâmetro">
               <input type="range" min="0" max="100" step="1" value="0" data-knob-focus-fader>
             </div>
@@ -1897,6 +1992,8 @@ export class PlayerScreen {
         </div>
       </div>
     `;
+    // Settings e nome do timbre encolhem para caber, como no Mac (minimumScaleFactor).
+    watchModuleLabels(this.root);
     for (const meter of this.root.querySelectorAll<HTMLElement>('[data-output-meter]')) {
       const bus = meter.dataset.outputMeter!;
       this.outputMeterFills.set(bus, Array.from(meter.querySelectorAll<HTMLElement>('[data-output-meter-channel]')));
@@ -1940,13 +2037,7 @@ export class PlayerScreen {
       this.performanceKeyboard = new PerformanceKeyboardController(
         keyboardRoot,
         () => this.selectBottomView('presets'),
-        (noteNumber, pressed, velocity) => {
-          const inputId = this.keyboardMidiRouter?.note(noteNumber, pressed, velocity) ?? null;
-          this.updatePerformanceNoteDisplay(`touch:${noteNumber}`, noteNumber, pressed);
-          this.patternPlayback.handleInput({ inputId, noteNumber, pressed, velocity });
-          if (pressed) this.learnNoteRangeFrom(noteNumber, inputId);
-          return inputId;
-        },
+        this.screenKeyboardNote,
       );
       this.performanceKeyboard.mount();
       this.keyboardExpression = new KeyboardExpressionController(keyboardRoot, (kind, value, active) => {
@@ -1971,7 +2062,6 @@ export class PlayerScreen {
       this.trackLibrary,
       (snapshot) => this.handleTrackPlaybackSnapshot(snapshot),
       (message) => this.setStatus(message),
-      (trigger) => this.openModal('track-position', null, trigger),
       hookKeysNative.tracksAvailable() ? new NativeTrackPlayer(hookKeysNative.trackBridge) : null,
       async () => {
         this.metronome.stop();
@@ -1981,6 +2071,7 @@ export class PlayerScreen {
     );
     this.trackTransport.setLoopClickEnabled(this.loopClickEnabled);
     this.trackTransport.mount();
+    this.mountCameraButton();
     this.syncRecordingAvailability();
     if (this.desktopRuntime) {
       document.addEventListener('keydown', this.handleDesktopPlaylistKeydown);
@@ -2061,8 +2152,10 @@ export class PlayerScreen {
       : 'Memória usada no aparelho';
     meter.title = label;
     meter.setAttribute('aria-label', `${label} (${text})`);
-    meter.classList.toggle('is-critical', percent >= 95);
-    meter.classList.toggle('is-warning', percent >= 85 && percent < 95);
+    // Barrinha embaixo do valor, com as mesmas faixas de cor do Mac (âmbar > 65%, vermelho > 85%).
+    meter.style.setProperty('--usage', (percent / 100).toFixed(3));
+    meter.classList.toggle('is-critical', percent > 85);
+    meter.classList.toggle('is-warning', percent > 65 && percent <= 85);
   }
 
   private scheduleModuleMeters(): void {
@@ -2136,9 +2229,9 @@ export class PlayerScreen {
     const text = `${Math.round(percent)}%`;
     if (value.textContent !== text) value.textContent = text;
     meter.setAttribute('aria-label', `CPU usada pelo Bronze Keys: ${text}`);
-    const critical = percent >= 90;
-    meter.classList.toggle('is-critical', critical);
-    meter.classList.toggle('is-warning', !critical && percent >= 70);
+    meter.style.setProperty('--usage', (percent / 100).toFixed(3));
+    meter.classList.toggle('is-critical', percent > 85);
+    meter.classList.toggle('is-warning', percent > 65 && percent <= 85);
   }
 
   setModuleMeterLevel(moduleNumber: number, leftDb: number, rightDb = leftDb): void {
@@ -2408,6 +2501,8 @@ export class PlayerScreen {
     this.metronome.destroy();
     this.playerState.destroy();
     this.playerBackup.destroy();
+    this.cameraStage?.close();
+    this.cameraStage = null;
     this.recordingController?.destroy();
     this.recordingController = null;
     this.trackTransport?.destroy();
@@ -2663,13 +2758,9 @@ export class PlayerScreen {
       const bank = actionButton.dataset.effectBank;
       if (this.isEffectBankId(bank)) {
         if (this.effectEditMode) {
+          // Como no Mac: na edição a aba só troca o banco; o nome muda em "Renomear banco" no editor do efeito.
           this.activeEffectBank = bank;
           this.renderActiveEffectBank();
-          // Somente FX 1 é banco de fábrica. FX 2–8 pertencem ao usuário.
-          if (bank !== '1') {
-            this.pendingEffectBankEdit = bank;
-            this.openModal('effect-bank-name', null, actionButton);
-          }
         } else {
           this.selectEffectBank(bank);
         }
@@ -2696,6 +2787,7 @@ export class PlayerScreen {
         this.suppressNextModuleSoundClick = false;
         return;
       }
+      if (action === 'open-organ') this.organEditingLower = false;
       this.openModal(action === 'open-synth' ? 'module-synth' : 'module-organ', action === 'open-synth' ? 8 : 7, actionButton);
       return;
     }
@@ -2730,6 +2822,24 @@ export class PlayerScreen {
       return;
     }
 
+    // Celular: um botão só, OCT/TRS, abre o menu flutuante do Oct e do Trs global (como no iPhone).
+    if (action === 'global-pitch-menu') {
+      this.togglePitchMenu();
+      return;
+    }
+
+    if (action === 'global-pitch-step') {
+      const direction = actionButton.dataset.pitchDirection === '-1' ? -1 : 1;
+      if (actionButton.dataset.pitchKind === 'octave') this.shiftGlobalOctave(direction);
+      else this.shiftGlobalTranspose(direction);
+      return;
+    }
+
+    if (action === 'close-pitch-menu') {
+      this.togglePitchMenu(false);
+      return;
+    }
+
     if (action === 'global-transpose-up' || action === 'global-transpose-down') {
       this.shiftGlobalTranspose(action === 'global-transpose-up' ? 1 : -1);
       return;
@@ -2745,7 +2855,8 @@ export class PlayerScreen {
       if (Number.isInteger(moduleNumber)) {
         this.toggleModuleInput(
           moduleNumber,
-          action === 'toggle-sustain-input' ? 'sustain' : 'modulation',
+          action === 'toggle-sustain-input' ? 'sustain'
+            : this.bendPages.has(moduleNumber) ? 'pitchBend' : 'modulation',
         );
       }
       return;
@@ -2854,7 +2965,10 @@ export class PlayerScreen {
     if (input.matches('[data-knob-focus-fader]')) {
       const source = this.knobFocusInput;
       if (!source?.isConnected || source.disabled) return;
-      source.value = input.value;
+      // Em escala log o fader anda em posição (0–1), como o normalized do Swift.
+      source.value = source.dataset.scale === 'log'
+        ? String(rangeInputValueAt(source, Number(input.value)))
+        : input.value;
       source.dispatchEvent(new Event('input', { bubbles: true }));
       this.syncKnobFocus(source);
       return;
@@ -2960,6 +3074,8 @@ export class PlayerScreen {
     const denominator = this.root.querySelector<HTMLSelectElement>('[data-transport-signature="denominator"]');
     if (numerator) numerator.value = String(this.metronome.getTimeSignatureNumerator());
     if (denominator) denominator.value = String(this.metronome.getTimeSignatureDenominator());
+    // Quantos dígitos o número tem: o CSS centraliza número + setinha como no Mac.
+    for (const select of [numerator, denominator]) select?.style.setProperty('--sig-chars', String(select.value.length));
     const tempoButton = this.root.querySelector<HTMLButtonElement>('[data-action="tap-tempo"]');
     const bpm = this.metronome.getBpm();
     // Somente faixas marcadas como loop usam este BPM; o transporte mantém
@@ -3127,6 +3243,14 @@ export class PlayerScreen {
     const eventTarget = event.target;
     if (!(eventTarget instanceof Element)) return;
 
+    // Volume dos efeitos em LEDs (BronzeLEDFader): arrastar para os lados ajusta a partir
+    // de onde está, sem pular para o ponto do toque.
+    const ledFader = eventTarget.closest<HTMLElement>('[data-effect-led-fader]');
+    if (ledFader) {
+      this.startEffectLedDrag(event, ledFader);
+      return;
+    }
+
     // Toque longo no Play/Stop ou no REC abre o Learn (no desktop é o clique direito).
     const transportLearn = this.desktopRuntime ? null : this.transportLearnTargetAt(event);
     if (transportLearn) {
@@ -3167,6 +3291,19 @@ export class PlayerScreen {
     if (inputButton && this.root.contains(inputButton)) {
       const moduleNumber = Number.parseInt(inputButton.dataset.module ?? '', 10);
       const input = inputButton.dataset.action === 'toggle-sustain-input' ? 'sustain' : 'modulation';
+      if (Number.isInteger(moduleNumber) && input === 'modulation') {
+        // Segurar o MOD vira a página: MOD ⇄ BEND (igual ao iPad/Mac).
+        if (!this.desktopRuntime) {
+          this.ccControlHoldGesture.start(event, () => {
+            this.suppressNextCcControlClick = inputButton;
+            window.setTimeout(() => {
+              if (this.suppressNextCcControlClick === inputButton) this.suppressNextCcControlClick = null;
+            }, 900);
+            this.toggleModuleBendPage(moduleNumber);
+          });
+        }
+        return;
+      }
       if (Number.isInteger(moduleNumber)) {
         this.startCcControlLearn(event, inputButton, { kind: 'module-input', moduleNumber, input });
       }
@@ -3568,7 +3705,8 @@ export class PlayerScreen {
       window.setTimeout(() => {
         if (this.suppressNextCcControlClick === trigger) this.suppressNextCcControlClick = null;
       }, 900);
-      this.openModal('module-power-learn-choice', moduleNumber, trigger);
+      if (mobilePlayer || desktopPlayer) this.openCcLearn({ kind: 'module-power', moduleNumber }, trigger);
+      else this.openModal('module-power-learn-choice', moduleNumber, trigger);
     });
   }
 
@@ -3656,8 +3794,9 @@ export class PlayerScreen {
       return;
     }
 
+    // O Mac não tem o Legato no Modo: lá o clique direito não abre nada.
     const voiceModeButton = target.closest<HTMLButtonElement>('button[data-module-setting-action="toggle-voice-mode"]');
-    if (voiceModeButton && this.modal && this.currentModalKind === 'module-settings' && this.currentModalModuleNumber !== null) {
+    if (voiceModeButton && !desktopPlayer && this.modal && this.currentModalKind === 'module-settings' && this.currentModalModuleNumber !== null) {
       this.openChildModal('module-voice-mode', this.currentModalModuleNumber, voiceModeButton);
       return;
     }
@@ -3741,8 +3880,7 @@ export class PlayerScreen {
     const fixedSound = target.closest<HTMLButtonElement>('[data-fixed-sound-id]');
     const fixedSoundId = fixedSound?.dataset.fixedSoundId;
     if (
-      this.desktopRuntime
-      && fixedSound
+      fixedSound
       && fixedSoundId
       && !this.isLockedLibrarySound(fixedSoundId)
       && this.modal
@@ -3768,6 +3906,19 @@ export class PlayerScreen {
     if (organDrawbar && this.currentModalKind === 'module-organ' && this.currentModalModuleNumber === 7) {
       const learnTarget = this.ccLearnTargetForOrganDrawbar(organDrawbar, this.currentModalModuleNumber);
       if (learnTarget) this.openCcLearn(learnTarget, organDrawbar);
+      return;
+    }
+
+    if (target.closest('[data-arpeggiator-divisions]') && this.modal && this.currentModalModuleNumber !== null) {
+      const mouse = event as MouseEvent;
+      this.showArpeggiatorRateMenu(mouse.clientX, mouse.clientY);
+      return;
+    }
+
+    const faderInput = target.closest('bronze-vfader')?.querySelector<HTMLInputElement>('input[type="range"]');
+    if (faderInput && this.currentModalModuleNumber !== null) {
+      const learnTarget = this.ccLearnTargetForKnob(faderInput, this.currentModalModuleNumber);
+      if (learnTarget) this.openCcLearn(learnTarget, faderInput);
       return;
     }
 
@@ -3830,6 +3981,11 @@ export class PlayerScreen {
     if (inputToggle) {
       const inputModule = Number(inputToggle.dataset.module);
       const input = inputToggle.dataset.action === 'toggle-sustain-input' ? 'sustain' : 'modulation';
+      // Clique direito no MOD vira a página MOD ⇄ BEND, como no Mac.
+      if (Number.isInteger(inputModule) && input === 'modulation') {
+        this.toggleModuleBendPage(inputModule);
+        return;
+      }
       if (Number.isInteger(inputModule)) {
         this.openCcLearn({ kind: 'module-input', moduleNumber: inputModule, input }, inputToggle);
       }
@@ -3839,7 +3995,11 @@ export class PlayerScreen {
     const power = target.closest<HTMLButtonElement>('[data-action="toggle-module"]');
     if (power) {
       const powerModule = Number(power.dataset.module);
-      if (Number.isInteger(powerModule)) this.openModal('module-power-learn-choice', powerModule, power);
+      // Mac/iPad: o ON/OFF abre direto o Learn dele (o SOLO fica no Pads - Efects).
+      if (Number.isInteger(powerModule)) {
+        if (mobilePlayer || desktopPlayer) this.openCcLearn({ kind: 'module-power', moduleNumber: powerModule }, power);
+        else this.openModal('module-power-learn-choice', powerModule, power);
+      }
       return;
     }
 
@@ -3878,12 +4038,6 @@ export class PlayerScreen {
     const brandButton = target.closest<HTMLButtonElement>('[data-action="open-about"]');
     if (brandButton) {
       this.setChordDisplay(!this.showChords);
-      return;
-    }
-
-    const trackName = target.closest<HTMLButtonElement>('[data-transport-track-name]');
-    if (trackName && !trackName.disabled) {
-      this.openModal('track-position', null, trackName);
       return;
     }
 
@@ -3990,6 +4144,7 @@ export class PlayerScreen {
     padsView.hidden = false;
     this.padsSplitOpen = true;
     screen.classList.add('is-tracks-split', 'is-pads-split');
+    this.syncKeyboardRange();
     this.renderActivePadBank();
     this.renderActiveEffectBank();
     this.renderBottomView();
@@ -4009,6 +4164,7 @@ export class PlayerScreen {
     this.padsViewHome = null;
     screen?.querySelector('[data-pads-split-panel]')?.remove();
     screen?.classList.remove('is-tracks-split', 'is-pads-split');
+    this.syncKeyboardRange();
     if (padsView) padsView.hidden = this.activeView === 'bank';
     this.renderBottomView();
   }
@@ -4025,6 +4181,7 @@ export class PlayerScreen {
     const panel = screen.querySelector<HTMLElement>('.tracks-split-panel');
     if (!panel) return;
     screen.classList.add('is-tracks-split');
+    this.syncKeyboardRange();
     this.splitTracksController = new TracksPanelController(
       panel,
       this.trackLibrary,
@@ -4044,6 +4201,7 @@ export class PlayerScreen {
         onAutoEnabledChanged: (enabled) => this.setTracksAutoEnabled(enabled),
         onLoopEnabledChanged: (enabled) => this.setTracksLoopEnabled(enabled),
         onTrackSelected: (track) => this.selectTrack(track),
+        onTrackPlayToggled: (track) => { void this.trackTransport?.playTrackNow(track); },
         onVisibleTracksChanged: (tracks) => this.updateVisibleTrackSequence(tracks),
         onTracksDeleting: (tracks) => this.deleteStoredTracks(tracks),
         onRecordingExport: (track, format) => exportRecording(track, format),
@@ -4061,6 +4219,14 @@ export class PlayerScreen {
     const screen = this.root.querySelector<HTMLElement>('.player-screen');
     screen?.classList.remove('is-tracks-split');
     screen?.querySelector('.tracks-split-panel')?.remove();
+    this.syncKeyboardRange();
+  }
+
+  /** Com a tela dividida (playlist ou Pads + FX ao lado) o teclado fica com cinco oitavas, C1 a C6. */
+  private syncKeyboardRange(): void {
+    const split = this.root.querySelector('.player-screen')?.classList.contains('is-tracks-split') ?? false;
+    const [first, last] = split ? SPLIT_KEYBOARD_RANGE : FULL_KEYBOARD_RANGE;
+    this.performanceKeyboard?.setRange(first, last);
   }
 
   private selectTrack(track: LocalTrack): void {
@@ -4529,10 +4695,48 @@ export class PlayerScreen {
 
   private updateEffectVolumeLabel(slider: HTMLInputElement, db: number): void {
     const label = formatOutputDb(db);
+    const ratio = (db - Number(slider.min)) / (Number(slider.max) - Number(slider.min));
     slider.setAttribute('aria-valuetext', label);
-    slider.style.setProperty('--effect-fill', `${100 * (db - Number(slider.min)) / (Number(slider.max) - Number(slider.min))}%`);
+    slider.style.setProperty('--effect-fill', `${100 * ratio}%`);
+    slider.parentElement?.style.setProperty('--effect-level', String(Math.min(1, Math.max(0, ratio))));
     const output = slider.parentElement?.querySelector('output');
-    if (output) output.value = mobilePlayer ? db.toFixed(0) : label;
+    // Como no Swift: só o número em dB (sem a unidade), na cor do efeito.
+    if (output) output.value = db.toFixed(0);
+  }
+
+  private startEffectLedDrag(event: PointerEvent, fader: HTMLElement): void {
+    const input = fader.querySelector<HTMLInputElement>('[data-effect-inline-volume]');
+    if (!input || input.disabled) return;
+    const track = fader.getBoundingClientRect();
+    const width = Math.max(1, track.width - (fader.querySelector('output')?.getBoundingClientRect().width ?? 0));
+    const min = Number(input.min), max = Number(input.max);
+    const startValue = Number(input.value);
+    const startX = event.clientX;
+    let moved = false;
+    fader.setPointerCapture(event.pointerId);
+    const move = (next: PointerEvent): void => {
+      if (next.pointerId !== event.pointerId) return;
+      const dx = next.clientX - startX;
+      if (!moved && Math.abs(dx) < 3) return;
+      moved = true;
+      next.preventDefault();
+      const value = Math.min(max, Math.max(min, startValue + dx / width * (max - min)));
+      const rounded = Math.round(value);
+      if (Number(input.value) === rounded) return;
+      input.value = String(rounded);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const end = (next: PointerEvent): void => {
+      if (next.pointerId !== event.pointerId) return;
+      fader.removeEventListener('pointermove', move);
+      fader.removeEventListener('pointerup', end);
+      fader.removeEventListener('pointercancel', end);
+      if (fader.hasPointerCapture(event.pointerId)) fader.releasePointerCapture(event.pointerId);
+      if (moved) input.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    fader.addEventListener('pointermove', move);
+    fader.addEventListener('pointerup', end);
+    fader.addEventListener('pointercancel', end);
   }
 
   private renderActiveEffectBank(): void {
@@ -4551,6 +4755,9 @@ export class PlayerScreen {
     }
     const bankName = this.root.querySelector<HTMLOutputElement>('[data-effect-bank-name]');
     if (bankName) bankName.value = this.effectBankNames.get(this.activeEffectBank) ?? (this.activeEffectBank === '1' ? 'Church' : `FX ${this.activeEffectBank}`);
+    for (const dot of this.root.querySelectorAll<HTMLElement>('[data-effect-bank-dot]')) {
+      dot.classList.toggle('is-selected', dot.dataset.effectBankDot === this.activeEffectBank);
+    }
     const effectsSection = this.root.querySelector<HTMLElement>('.performance-grid--effects')
       ?.closest<HTMLElement>('.performance-section');
     effectsSection?.classList.toggle('is-editing', this.effectEditMode);
@@ -4564,15 +4771,17 @@ export class PlayerScreen {
       if (!Number.isInteger(effectNumber) || effectNumber < 1 || effectNumber > EFFECT_COUNT) continue;
       const effectIndex = effectNumber - 1;
       const state = effectStates[effectIndex];
-      const colors = EFFECT_PAD_COLORS[state?.colorIndex ?? effectIndex % EFFECT_PAD_COLORS.length]
+      const colors = EFFECT_PAD_COLORS[(state?.colorIndex ?? effectIndex) % EFFECT_PAD_COLORS.length]
         ?? EFFECT_PAD_COLORS[0];
       const name = this.activeEffectBank === '1'
         ? bundledFxOne(effectIndex + 1)?.name ?? state?.name ?? `Efeito ${effectIndex + 1}`
-        : state?.name ?? `Efeito ${effectIndex + 1}`;
+        : state?.name ?? `FX ${effectIndex + 1}`;
       const label = button.querySelector<HTMLElement>('span');
       if (label) label.textContent = name;
       button.style.setProperty('--effect-accent', colors[0]);
       button.style.setProperty('--effect-dark', colors[1]);
+      // O volume em LEDs fica na cor do efeito.
+      button.parentElement?.style.setProperty('--effect-accent', colors[0]);
       button.setAttribute('aria-label', name);
       button.classList.toggle('is-active', state?.active === true);
       button.setAttribute('aria-pressed', String(state?.active === true));
@@ -4710,11 +4919,15 @@ export class PlayerScreen {
       const output = this.root.querySelector<HTMLOutputElement>(control.output);
       if (output) output.value = formatted;
       const kind = control.selector === '[data-pad-low-cut]' ? 'low' : 'high';
-      this.root.querySelector<HTMLElement>(`[data-pad-split-knob="${kind}"]`)?.style.setProperty('--knob-angle', `${-135 + ratio * 270}deg`);
+      const splitKnob = this.root.querySelector<HTMLElement>(`[data-pad-split-knob="${kind}"]`);
+      splitKnob?.style.setProperty('--knob-angle', `${-135 + ratio * 270}deg`);
+      splitKnob?.style.setProperty('--knob-progress', String(ratio));
       const splitOutput = this.root.querySelector<HTMLOutputElement>(`[data-pad-split-value="${kind}"]`);
       if (splitOutput) splitOutput.value = formatted;
     }
     const filterActive = this.padLowCutHz > 20.5 || this.padHighCutHz < 19_900;
+    const summary = this.root.querySelector<HTMLElement>('[data-pad-filter-summary]');
+    if (summary) summary.textContent = `${formatCutoffFrequency(this.padLowCutHz)} · ${formatCutoffFrequency(this.padHighCutHz)}`;
     const filterButton = this.root.querySelector<HTMLElement>('[data-pad-filter-button]');
     filterButton?.classList.toggle('is-active', filterActive);
     filterButton?.setAttribute('aria-pressed', String(filterActive));
@@ -5104,10 +5317,9 @@ export class PlayerScreen {
       this.root,
       '[data-action="show-pads-effects"]',
     );
-    if (mobilePlayer) {
-      requiredElement<HTMLElement>(padsButton, '.player-navigation__pads-label').textContent =
-        showingBank ? PADS_EFFECTS_LABEL : 'Módulos';
-    }
+    // Como no Mac: na tela de Pads o botão vira "Módulos" (volta para os módulos).
+    requiredElement<HTMLElement>(padsButton, '.player-navigation__pads-label').textContent =
+      showingBank ? PADS_EFFECTS_LABEL : 'Módulos';
     padsButton.classList.toggle('is-selected', !showingBank);
     padsButton.setAttribute('aria-pressed', String(!showingBank));
 
@@ -5186,17 +5398,23 @@ export class PlayerScreen {
         const soundLabel = requiredElement<HTMLElement>(moduleElement, '.player-module__sound-label');
         const soundButton = requiredElement<HTMLButtonElement>(moduleElement, '.player-module__sound-button');
         const powerButton = requiredElement<HTMLButtonElement>(moduleElement, '.player-module__power-button');
+        if (moduleNumber === 8 || moduleNumber === 7) {
+          moduleElement.style.setProperty('--module-accent', MODULE_NO_SOUND_ACCENT);
+          fader.setMeterTint(MODULE_NO_SOUND_ACCENT);
+        }
         if (moduleNumber === 8) {
           soundLabel.textContent = SYNTH_NAME;
           soundButton.setAttribute('aria-label', 'Abrir editor do ' + SYNTH_NAME);
         } else if (moduleNumber === 7) {
-          soundLabel.textContent = 'Organ';
-          soundButton.setAttribute('aria-label', 'Abrir os drawbars do Organ');
+          soundLabel.textContent = 'Bronze B3';
+          soundButton.setAttribute('aria-label', 'Abrir o Bronze B3');
         } else if (this.drummer && this.drummerOnModule(moduleNumber, moduleState.timbreId)) {
           soundLabel.textContent = 'Bronze Drummer';
           soundLabel.classList.remove('is-empty');
           soundButton.classList.add('has-sound-color');
           soundButton.style.setProperty('--module-sound-color', '#cd7f32');
+          moduleElement.style.setProperty('--module-accent', '#cd7f32');
+          fader.setMeterTint('#cd7f32');
           soundButton.setAttribute('aria-label', `Escolher timbre do módulo ${moduleDisplayName(moduleNumber)}. Atual: Bronze Drummer`);
         } else {
           const displayedTimbreName = moduleState.timbreId
@@ -5214,6 +5432,9 @@ export class PlayerScreen {
           soundButton.classList.toggle('has-sound-color', Boolean(timbreColor));
           if (timbreColor) soundButton.style.setProperty('--module-sound-color', timbreColor);
           else soundButton.style.removeProperty('--module-sound-color');
+          // Cor do módulo no visual estúdio (botão do timbre e chama do medidor); vazio: verde.
+          moduleElement.style.setProperty('--module-accent', timbreColor ?? MODULE_NO_SOUND_ACCENT);
+          fader.setMeterTint(timbreColor ?? MODULE_NO_SOUND_ACCENT);
           soundButton.setAttribute(
             'aria-label',
             `Escolher timbre do módulo ${moduleDisplayName(moduleNumber)}. Atual: ${displayedTimbreName}`,
@@ -5457,6 +5678,43 @@ export class PlayerScreen {
     this.markPlayerStateChanged();
   }
 
+  private synthOscillatorPowerMarkup(moduleState: ModulePresetState | null): string {
+    const page = Number.isInteger(this.synthPage) && this.synthPage >= 0 && this.synthPage <= 2 ? this.synthPage : 0;
+    const on = synthOscillatorOn(readSynthSettings(moduleState?.settings.synth), page);
+    return `<button class="synth-oscillator-power ${on ? 'is-on' : 'is-off'}" type="button" data-synth-oscillator-power aria-pressed="${on}"
+      aria-label="OSC ${page + 1} ${on ? 'ligado' : 'desligado'}">${on ? 'ON' : 'OFF'}</button>`;
+  }
+
+  private renderSynthOscillatorPower(modal: HTMLElement): void {
+    const button = modal.querySelector<HTMLButtonElement>('[data-synth-oscillator-power]');
+    const moduleState = this.getActivePresetState()?.modules[7] ?? null;
+    if (button) button.outerHTML = this.synthOscillatorPowerMarkup(moduleState);
+  }
+
+  // Liga e desliga o OSC da aba aberta, sem perder o Level dele (como no Swift).
+  private toggleSynthOscillator(modal: HTMLElement): void {
+    const moduleState = this.getActivePresetState()?.modules[7];
+    if (!moduleState) return;
+    const page = Number.isInteger(this.synthPage) && this.synthPage >= 0 && this.synthPage <= 2 ? this.synthPage : 0;
+    const settings = readSynthSettings(moduleState.settings.synth);
+    setSynthOscillator(settings, page, !synthOscillatorOn(settings, page));
+    moduleState.settings.synth = settings;
+    this.renderSynthOscillatorPower(modal);
+    this.markPlayerStateChanged();
+  }
+
+  private toggleSynthGlideAuto(button: HTMLButtonElement): void {
+    const moduleState = this.getActivePresetState()?.modules[7];
+    if (!moduleState) return;
+    const settings = readSynthSettings(moduleState.settings.synth);
+    if (settings.glideAuto) delete settings.glideAuto;
+    else settings.glideAuto = true;
+    moduleState.settings.synth = settings;
+    button.classList.toggle('is-selected', Boolean(settings.glideAuto));
+    button.setAttribute('aria-pressed', String(Boolean(settings.glideAuto)));
+    this.markPlayerStateChanged();
+  }
+
   private synthPresetSlots(moduleState: ModulePresetState): Array<SynthModuleSettings | null> {
     const source = Array.isArray(moduleState.settings.synthPresets)
       ? moduleState.settings.synthPresets
@@ -5555,7 +5813,7 @@ export class PlayerScreen {
       </div>
     `;
     confirmation.querySelector('strong')!.textContent = title;
-    modal.querySelector('.player-modal__surface')?.append(confirmation);
+    (mobilePlayer || desktopPlayer ? modal : modal.querySelector('.player-modal__surface'))?.append(confirmation);
     const cancel = confirmation.querySelector<HTMLButtonElement>('[data-synth-reset-choice="cancel"]');
     cancel?.addEventListener('click', () => confirmation.remove());
     confirmation.querySelector('[data-synth-reset-choice="confirm"]')?.addEventListener('click', () => {
@@ -5614,6 +5872,59 @@ export class PlayerScreen {
     this.commitPatternChange();
   }
 
+  /** Sync do arpejo: ligado mostra as divisões; desligado ("Rate livre") mostra o Rate em ms e o botão Sync. */
+  private setArpeggiatorSync(moduleNumber: number, sync: boolean): void {
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    if (!moduleState) return;
+    const settings = readArpeggiatorSettings(moduleState.settings.arpeggiator);
+    if (settings.sync === sync) return;
+    settings.sync = sync;
+    moduleState.settings.arpeggiator = settings;
+    this.renderOpenArpeggiatorEditor(moduleNumber, settings);
+    this.commitPatternChange();
+  }
+
+  private renderOpenArpeggiatorEditor(moduleNumber: number, settings: ArpeggiatorSettings): void {
+    if (this.currentModalModuleNumber !== moduleNumber) return;
+    const editor = this.modal?.querySelector<HTMLElement>('[data-arpeggiator-editor]');
+    if (editor) editor.outerHTML = createArpeggiatorMarkup(settings);
+  }
+
+  /** Menu de contexto das divisões do arpejo (o .contextMenu "Rate livre" do Swift). */
+  private showArpeggiatorRateMenu(x: number, y: number): void {
+    const modal = this.modal;
+    if (!modal) return;
+    this.hideStudioContextMenu();
+    const menu = document.createElement('div');
+    menu.className = 'studio-context-menu';
+    menu.setAttribute('role', 'menu');
+    menu.innerHTML = '<button type="button" role="menuitem" data-arpeggiator-free-rate>Rate livre</button>';
+    modal.appendChild(menu);
+    const box = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - box.width - 4))}px`;
+    menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - box.height - 4))}px`;
+    const dismiss = (event: Event) => {
+      if (event.target instanceof Node && menu.contains(event.target)) return;
+      this.hideStudioContextMenu();
+    };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') this.hideStudioContextMenu(); };
+    window.setTimeout(() => {
+      document.addEventListener('pointerdown', dismiss, true);
+      document.addEventListener('keydown', escape, true);
+    }, 0);
+    this.studioContextMenuCleanup = () => {
+      document.removeEventListener('pointerdown', dismiss, true);
+      document.removeEventListener('keydown', escape, true);
+      menu.remove();
+    };
+  }
+
+  private hideStudioContextMenu(): void {
+    const cleanup = this.studioContextMenuCleanup;
+    this.studioContextMenuCleanup = null;
+    cleanup?.();
+  }
+
   private selectArpeggiatorOctaves(modal: HTMLElement, moduleNumber: number, octaves: number): void {
     if (!Number.isInteger(octaves) || octaves < 1 || octaves > 4) return;
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
@@ -5629,7 +5940,7 @@ export class PlayerScreen {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     const parameter = input.dataset.patternParameter;
     if (!moduleState) return;
-    if (parameter !== 'gate' && parameter !== 'swing' && parameter !== 'autoFaderDepthDb') return;
+    if (parameter !== 'gate' && parameter !== 'swing' && parameter !== 'rateMs' && parameter !== 'autoFaderDepthDb') return;
     const settings = readArpeggiatorSettings(moduleState.settings.arpeggiator);
     const value = updatePatternRangeOutput(input);
     settings[parameter] = value;
@@ -5717,11 +6028,11 @@ export class PlayerScreen {
       ...readTranceGateSettings(moduleState.settings.tranceGate), [parameter]: Number(input.value),
     });
     moduleState.settings.tranceGate = settings;
-    const progress = (Number(input.value) - Number(input.min)) / (Number(input.max) - Number(input.min));
-    const knob = input.closest<HTMLElement>('.module-envelope-knob');
+    const progress = rangeInputProgress(input);
+    const knob = input.closest<HTMLElement>('.pattern-knob');
     knob?.style.setProperty('--knob-progress', String(progress));
     knob?.style.setProperty('--knob-angle', `${-135 + progress * 270}deg`);
-    const formatted = `${Number(input.value)}${parameter.endsWith('Ms') ? ' ms' : '%'}`;
+    const formatted = formatTranceGateValue(parameter, Number(input.value));
     // Com o Sync ligado o knob fica travado e o rodapé mostra o andamento.
     if (parameter === 'rateMs' && settings.sync) return;
     input.setAttribute('aria-valuetext', formatted);
@@ -5813,14 +6124,13 @@ export class PlayerScreen {
       if (input.pressed && isPadNoteTarget(this.pendingCcLearn)
           && this.modal?.classList.contains('player-modal--cc-learn')) {
         this.pendingCcController = input.noteNumber;
-        const formatted = formatMidiNote(input.noteNumber);
         const status = this.modal.querySelector<HTMLElement>('[data-cc-learn-status]');
         if (status) {
-          status.textContent = `Última nota: ${formatted} no canal 10. Toque em OK para salvar.`;
+          status.textContent = `Nota ${input.noteNumber} recebida · CH 10`;
           status.classList.add('is-complete');
         }
         const current = this.modal.querySelector<HTMLElement>('[data-cc-learn-current]');
-        if (current) current.textContent = `Selecionado: ${formatted} · CH 10`;
+        if (current) current.textContent = `Mapeamento: Nota ${input.noteNumber} · CH 10`;
         this.modal.querySelector<HTMLButtonElement>('[data-modal-action="confirm-cc-learn"]')?.removeAttribute('disabled');
         return;
       }
@@ -5849,7 +6159,7 @@ export class PlayerScreen {
     const matchesKeyboard = keyboardInputId === null || input.inputId === null || input.inputId === keyboardInputId;
     if (matchesKeyboard) {
       if (this.iosRuntime) this.pendingKeyboardNoteStates.set(input.noteNumber, input.pressed);
-      else this.performanceKeyboard?.setMidiNote(input.noteNumber, input.pressed);
+      else this.setKeyboardMidiNote(input.noteNumber, input.pressed);
       this.updatePerformanceNoteDisplay(
         `midi:${input.inputId ?? 'virtual'}:${input.channel}:${input.noteNumber}`,
         input.noteNumber,
@@ -5871,14 +6181,14 @@ export class PlayerScreen {
       this.pendingCcProgram = false;
       this.pendingCcNote = true;
       this.pendingCcSource = { channel: input.channel, device };
-      const label = `${formatMidiNote(input.noteNumber)} · CH ${input.channel}`;
+      const label = `Nota ${formatMidiNote(input.noteNumber)}`;
       const status = this.modal.querySelector<HTMLElement>('[data-cc-learn-status]');
       if (status) {
-        status.textContent = `Última nota: ${label}. Toque outra ou toque em OK.`;
+        status.textContent = `${label} recebida · Canal ${input.channel}`;
         status.classList.add('is-complete');
       }
       const current = this.modal.querySelector<HTMLElement>('[data-cc-learn-current]');
-      if (current) current.textContent = `Selecionado: ${label}`;
+      if (current) current.textContent = `Mapeamento: ${label} · CH ${input.channel}`;
       this.modal.querySelector<HTMLButtonElement>('[data-modal-action="confirm-cc-learn"]')?.removeAttribute('disabled');
       return true;
     }
@@ -5943,9 +6253,16 @@ export class PlayerScreen {
     } else this.renderPerformanceNoteDisplay();
   }
 
+  /** Nota do MIDI acesa no teclado principal e no manual de cima do B3 / teclado do Synth. */
+  private setKeyboardMidiNote(note: number, pressed: boolean): void {
+    this.performanceKeyboard?.setMidiNote(note, pressed);
+    for (const keyboard of this.editorKeyboards) if (keyboard.midi) keyboard.controller.setMidiNote(note, pressed);
+    this.cameraStage?.setMidiNote(note, pressed);
+  }
+
   private renderPerformanceNoteDisplay(): void {
     for (const [note, pressed] of this.pendingKeyboardNoteStates) {
-      this.performanceKeyboard?.setMidiNote(note, pressed);
+      this.setKeyboardMidiNote(note, pressed);
     }
     this.pendingKeyboardNoteStates.clear();
     const output = this.root.querySelector<HTMLElement>('[data-note-chord-display]');
@@ -6001,12 +6318,18 @@ export class PlayerScreen {
   }
 
   // Sem nada tocando (nem preso pelo sustain) o display volta para "–".
+  private chordText(): string {
+    const sounding = new Set([...this.chordNotes.keys(), ...this.chordSustained]);
+    return sounding.size ? bronzeChordName([...sounding]) : '–';
+  }
+
   private updateChordDisplay(): void {
+    // O display do CAM mostra o acorde mesmo com a logo no lugar do display.
+    if (this.cameraStage) this.cameraStage.setChord(this.chordText());
     if (!this.showChords) return;
     const output = this.root.querySelector<HTMLElement>('[data-brand-chord]');
     if (!output) return;
-    const sounding = new Set([...this.chordNotes.keys(), ...this.chordSustained]);
-    const text = sounding.size ? bronzeChordName([...sounding]) : '–';
+    const text = this.chordText();
     if (output.textContent !== text) output.textContent = text;
   }
 
@@ -6032,6 +6355,62 @@ export class PlayerScreen {
     this.clearPerformanceNoteDisplay();
     void hookKeysNative.stopAllNotes();
     this.setStatus('Panic: notas, pads, efeitos, música e metrônomo interrompidos.');
+  }
+
+  private clearCcMapping(target: CcLearnTarget): void {
+    const key = this.ccMappingKeyForTarget(target);
+    this.ccMappings.delete(key);
+    this.ccMappingOptions.delete(key);
+    this.ccMappingSources.delete(key);
+    this.markPlayerStateChanged(false);
+  }
+
+  // No Mac/iPad, "Limpar mapeamento?" é o alerta do sistema por cima do diálogo
+  // aberto (o do Learn com a mensagem); no web desktop/mobile ele fica igual. O
+  // espaço fixo antes da última palavra imita o alerta do sistema, que nunca
+  // deixa uma palavra sozinha na última linha.
+  private openCcClear(trigger: HTMLElement, fromLearn = false): void {
+    if (mobilePlayer || desktopPlayer) this.showCcClearAlert(fromLearn);
+    else this.openChildModal('cc-clear-confirm', null, trigger);
+  }
+
+  private showCcClearAlert(fromLearn: boolean): void {
+    const modal = this.modal;
+    if (!modal || !this.pendingCcClear || modal.querySelector('[data-cc-clear-alert]')) return;
+    const confirmation = document.createElement('div');
+    confirmation.className = 'module-processor-reset-confirmation';
+    confirmation.dataset.ccClearAlert = '';
+    confirmation.setAttribute('role', 'alertdialog');
+    confirmation.setAttribute('aria-modal', 'true');
+    confirmation.setAttribute('aria-label', 'Limpar mapeamento?');
+    confirmation.innerHTML = `
+      <div>
+        <strong>Limpar mapeamento?</strong>
+        ${fromLearn ? '<p>O mapeamento deste controle será\u00a0removido.</p>' : ''}
+        <footer>
+          <button type="button" data-cc-clear-choice="cancel">Cancelar</button>
+          <button class="is-danger" type="button" data-cc-clear-choice="confirm">Limpar</button>
+        </footer>
+      </div>
+    `;
+    modal.append(confirmation);
+    const cancel = confirmation.querySelector<HTMLButtonElement>('[data-cc-clear-choice="cancel"]');
+    cancel?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      confirmation.remove();
+      this.pendingCcClear = null;
+    });
+    confirmation.querySelector('[data-cc-clear-choice="confirm"]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const target = this.pendingCcClear;
+      confirmation.remove();
+      this.pendingCcClear = null;
+      if (!target) return;
+      this.clearCcMapping(target);
+      if (fromLearn) this.returnToPreviousModal();
+      else this.reopenCurrentModal();
+    });
+    cancel?.focus();
   }
 
   private leaveCcClearConfirmation(cleared = false): void {
@@ -6130,11 +6509,11 @@ export class PlayerScreen {
       const label = formatMidiMapping(input.program, true) + formatCcSourceBank(this.pendingCcSource);
       const status = this.modal.querySelector<HTMLElement>('[data-cc-learn-status]');
       if (status) {
-        status.textContent = `Último controle: ${label}. Envie outro ou toque em OK.`;
+        status.textContent = `${label} recebido · Canal ${input.channel}`;
         status.classList.add('is-complete');
       }
       const current = this.modal.querySelector<HTMLElement>('[data-cc-learn-current]');
-      if (current) current.textContent = `Selecionado: ${label} · CH ${input.channel}`;
+      if (current) current.textContent = `Mapeamento: ${label} · CH ${input.channel}`;
       this.modal.querySelector<HTMLButtonElement>('[data-modal-action="confirm-cc-learn"]')?.removeAttribute('disabled');
       return true;
     }
@@ -6234,11 +6613,11 @@ export class PlayerScreen {
       this.pendingCcSource = { channel: input.channel, device: this.midiInput?.mappingDeviceKey?.(input.inputId) ?? input.inputId };
       const status = this.modal.querySelector<HTMLElement>('[data-cc-learn-status]');
       if (status) {
-        status.textContent = `Último controle: CC ${input.controller}. Continue movendo ou toque em OK.`;
+        status.textContent = `CC ${input.controller} recebido · Canal ${input.channel}`;
         status.classList.add('is-complete');
       }
       const current = this.modal.querySelector<HTMLElement>('[data-cc-learn-current]');
-      if (current) current.textContent = `Selecionado: CC ${input.controller} · CH ${input.channel}`;
+      if (current) current.textContent = `Mapeamento: CC ${input.controller} · CH ${input.channel}`;
       this.modal.querySelector<HTMLButtonElement>('[data-modal-action="confirm-cc-learn"]')?.removeAttribute('disabled');
       return;
     }
@@ -6356,7 +6735,9 @@ export class PlayerScreen {
       }
 
       if (targetKey === 'track:rec') {
-        if (risingEdge) void this.recordingController?.toggleFromMidi();
+        // Com o CAM aberto, o REC do MIDI liga e desliga o vídeo.
+        if (risingEdge && this.cameraStage?.isOpen) this.cameraStage.toggleRecordFromMidi();
+        else if (risingEdge) void this.recordingController?.toggleFromMidi();
         continue;
       }
 
@@ -6575,18 +6956,68 @@ export class PlayerScreen {
     this.setStatus(`Oitava geral de entrada: ${this.globalOctaveShift}.`);
   }
 
+  private togglePitchMenu(open = !this.root.querySelector('[data-pitch-menu]')): void {
+    this.root.querySelectorAll('[data-pitch-menu], [data-pitch-menu-backdrop]').forEach((element) => element.remove());
+    const button = this.root.querySelector<HTMLElement>('[data-action="global-pitch-menu"]');
+    button?.setAttribute('aria-expanded', String(open));
+    button?.classList.toggle('is-menu-open', open);
+    if (!open || !button) return;
+    const screen = this.root.querySelector<HTMLElement>('.player-screen') ?? this.root;
+    const rect = button.getBoundingClientRect();
+    const row = (title: string, kind: 'octave' | 'transpose') => `
+      <div class="player-pitch-menu__row">
+        <strong>${title}</strong>
+        <button class="player-global-pitch__button" type="button" data-action="global-pitch-step" data-pitch-kind="${kind}" data-pitch-direction="-1" aria-label="${title} menos">−</button>
+        <output data-pitch-menu-value="${kind}"></output>
+        <button class="player-global-pitch__button" type="button" data-action="global-pitch-step" data-pitch-kind="${kind}" data-pitch-direction="1" aria-label="${title} mais">+</button>
+      </div>`;
+    screen.insertAdjacentHTML('beforeend', `
+      <button class="player-pitch-menu-backdrop" type="button" data-pitch-menu-backdrop data-action="close-pitch-menu" aria-label="Fechar"></button>
+      <div class="player-pitch-menu" data-pitch-menu role="dialog" aria-label="Oct e Trs global">
+        ${row('OCT', 'octave')}${row('TRS', 'transpose')}
+      </div>`);
+    const menu = this.root.querySelector<HTMLElement>('[data-pitch-menu]');
+    if (menu) {
+      const width = menu.offsetWidth;
+      menu.style.left = `${Math.min(Math.max(4, rect.left + rect.width / 2 - width / 2), window.innerWidth - width - 4)}px`;
+      menu.style.top = `${rect.bottom + 6}px`;
+    }
+    this.renderPitchMenu();
+  }
+
+  private renderPitchMenu(): void {
+    const octave = this.globalOctaveShift;
+    const transpose = this.globalTransposeSemitones;
+    const button = this.root.querySelector<HTMLElement>('[data-action="global-pitch-menu"]');
+    button?.classList.toggle('is-octave-active', octave !== 0 || transpose !== 0);
+    button?.setAttribute('aria-label', `OCT/TRS: Oct ${octave}, Trs ${transpose}`);
+    const menu = this.root.querySelector<HTMLElement>('[data-pitch-menu]');
+    if (!menu) return;
+    for (const [kind, value] of [['octave', octave], ['transpose', transpose]] as const) {
+      const output = menu.querySelector<HTMLElement>(`[data-pitch-menu-value="${kind}"]`);
+      if (output) output.textContent = value > 0 ? `+${value}` : String(value);
+      const down = menu.querySelector<HTMLButtonElement>(`[data-pitch-kind="${kind}"][data-pitch-direction="-1"]`);
+      const up = menu.querySelector<HTMLButtonElement>(`[data-pitch-kind="${kind}"][data-pitch-direction="1"]`);
+      down?.classList.toggle('is-octave-active', value < 0);
+      up?.classList.toggle('is-octave-active', value > 0);
+      if (down) down.disabled = kind === 'octave' ? value <= -3 : value <= -24;
+      if (up) up.disabled = kind === 'octave' ? value >= 3 : value >= 24;
+    }
+  }
+
   private renderGlobalOctaveButtons(): void {
+    this.renderPitchMenu();
     const downButton = this.root.querySelector<HTMLButtonElement>('[data-action="global-octave-down"]');
     const upButton = this.root.querySelector<HTMLButtonElement>('[data-action="global-octave-up"]');
     const value = this.globalOctaveShift;
     if (downButton) {
-      downButton.textContent = value < 0 ? `OCT − ${Math.abs(value)}` : 'OCT −';
+      downButton.textContent = value < 0 ? `OCT −${Math.abs(value)}` : 'OCT −';
       downButton.classList.toggle('is-octave-active', value < 0);
       downButton.disabled = value <= -3;
       downButton.setAttribute('aria-label', `Descer uma oitava na entrada geral. Ajuste atual: ${value}`);
     }
     if (upButton) {
-      upButton.textContent = value > 0 ? `OCT + ${value}` : 'OCT +';
+      upButton.textContent = value > 0 ? `OCT +${value}` : 'OCT +';
       upButton.classList.toggle('is-octave-active', value > 0);
       upButton.disabled = value >= 3;
       upButton.setAttribute('aria-label', `Subir uma oitava na entrada geral. Ajuste atual: ${value}`);
@@ -6602,16 +7033,17 @@ export class PlayerScreen {
   }
 
   private renderGlobalTransposeButtons(): void {
+    this.renderPitchMenu();
     const downButton = this.root.querySelector<HTMLButtonElement>('[data-action="global-transpose-down"]');
     const upButton = this.root.querySelector<HTMLButtonElement>('[data-action="global-transpose-up"]');
     const value = this.globalTransposeSemitones;
     if (downButton) {
-      downButton.textContent = value < 0 ? `TRS − ${Math.abs(value)}` : 'TRS −';
+      downButton.textContent = value < 0 ? `TRS −${Math.abs(value)}` : 'TRS −';
       downButton.classList.toggle('is-octave-active', value < 0);
       downButton.setAttribute('aria-label', `Descer um semitom o transpose geral. Ajuste atual: ${value}`);
     }
     if (upButton) {
-      upButton.textContent = value > 0 ? `TRS + ${value}` : 'TRS +';
+      upButton.textContent = value > 0 ? `TRS +${value}` : 'TRS +';
       upButton.classList.toggle('is-octave-active', value > 0);
       upButton.setAttribute('aria-label', `Subir um semitom o transpose geral. Ajuste atual: ${value}`);
     }
@@ -6641,9 +7073,19 @@ export class PlayerScreen {
       `Saída dos módulos em ${this.moduleOutputMono ? 'Mono dual' : 'Stereo'}. Alternar para ${this.moduleOutputMono ? 'Stereo' : 'Mono dual'}`);
   }
 
+  private toggleModuleBendPage(moduleNumber: number): void {
+    if (this.bendPages.has(moduleNumber)) this.bendPages.delete(moduleNumber);
+    else this.bendPages.add(moduleNumber);
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    const moduleElement = this.root.querySelector<HTMLElement>(
+      `.player-module[data-module="${moduleNumber}"]`,
+    );
+    if (moduleState && moduleElement) this.renderModuleActionState(moduleElement, moduleNumber, moduleState);
+  }
+
   private toggleModuleInput(
     moduleNumber: number,
-    input: 'sustain' | 'modulation',
+    input: 'sustain' | 'modulation' | 'pitchBend',
   ): void {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     const moduleElement = this.root.querySelector<HTMLElement>(
@@ -6653,6 +7095,9 @@ export class PlayerScreen {
 
     if (input === 'sustain') {
       moduleState.sustainInputEnabled = !moduleState.sustainInputEnabled;
+    } else if (input === 'pitchBend') {
+      moduleState.pitchBendInputEnabled = moduleState.pitchBendInputEnabled === false;
+      void this.syncNativeEngine();
     } else {
       moduleState.modulationInputEnabled = !moduleState.modulationInputEnabled;
     }
@@ -6694,11 +7139,14 @@ export class PlayerScreen {
       moduleNumber,
       state.sustainInputEnabled,
     );
+    const bend = this.bendPages.has(moduleNumber);
+    modulationButton.textContent = bend ? 'BEND' : 'MOD';
+    modulationButton.classList.toggle('is-bend-page', bend);
     this.renderInputFilterButton(
       modulationButton,
-      'modulation CC1',
+      bend ? 'a roda de pitch (BEND)' : 'modulation CC1',
       moduleNumber,
-      state.modulationInputEnabled,
+      bend ? state.pitchBendInputEnabled !== false : state.modulationInputEnabled,
     );
   }
 
@@ -6709,10 +7157,19 @@ export class PlayerScreen {
   ): void {
     const upButton = requiredElement<HTMLButtonElement>(moduleElement, '[data-action="octave-up"]');
     const downButton = requiredElement<HTMLButtonElement>(moduleElement, '[data-action="octave-down"]');
-    if (this.transposePages.has(moduleNumber)) {
+    // Nome em cima e, aceso, quanto andou embaixo (ex.: +2, −1), dentro do botão.
+    const label = (button: HTMLButtonElement, name: string, value: number, active: boolean) => {
+      const amount = value > 0 ? `+${value}` : value < 0 ? `−${Math.abs(value)}` : '0';
+      button.innerHTML = `<span class="module-key__name">${name}</span>${
+        active ? `<span class="module-key__detail">${amount}</span>` : ''}`;
+    };
+    const transposePage = this.transposePages.has(moduleNumber);
+    upButton.classList.toggle('is-transpose-page', transposePage);
+    downButton.classList.toggle('is-transpose-page', transposePage);
+    if (transposePage) {
       const transpose = this.getActivePresetState()?.modules[moduleNumber - 1]?.transposeShift ?? 0;
-      upButton.textContent = transpose > 0 ? `TRS + ${transpose}` : 'TRS +';
-      downButton.textContent = transpose < 0 ? `TRS - ${Math.abs(transpose)}` : 'TRS -';
+      label(upButton, 'TRS +', transpose, transpose > 0);
+      label(downButton, 'TRS −', transpose, transpose < 0);
       upButton.classList.toggle('is-octave-active', transpose > 0);
       downButton.classList.toggle('is-octave-active', transpose < 0);
       upButton.setAttribute('aria-label',
@@ -6721,8 +7178,8 @@ export class PlayerScreen {
         `Descer um semitom no módulo ${moduleDisplayName(moduleNumber)}. Ajuste atual: ${transpose}. Segure para voltar para Oct.`);
       return;
     }
-    upButton.textContent = octaveShift > 0 ? `OCT + ${octaveShift}` : 'OCT +';
-    downButton.textContent = octaveShift < 0 ? `OCT - ${Math.abs(octaveShift)}` : 'OCT -';
+    label(upButton, 'OCT +', octaveShift, octaveShift > 0);
+    label(downButton, 'OCT −', octaveShift, octaveShift < 0);
     upButton.classList.toggle('is-octave-active', octaveShift > 0);
     downButton.classList.toggle('is-octave-active', octaveShift < 0);
     upButton.setAttribute(
@@ -6768,7 +7225,7 @@ export class PlayerScreen {
     const modal = document.createElement('section');
     let velocityCurveDrag: { pointerId: number; pointIndex: number; plot: HTMLElement } | null = null;
     const settingsDetail = kind === 'app-settings-midi' || kind === 'app-settings-audio';
-    modal.className = `player-modal player-modal--${kind}${settingsDetail ? ' player-modal--app-settings' : ''}`;
+    modal.className = `player-modal player-modal--${kind}${settingsDetail ? ' player-modal--app-settings' : ''}${this.cellularLayout ? ' player-modal--cellular' : ''}`;
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
     modal.setAttribute('aria-labelledby', titleId);
@@ -6840,11 +7297,17 @@ export class PlayerScreen {
         : moduleNumber === 8 ? 'synth' : 'chorus';
       if (moduleNumber === 8 && moduleState) Object.assign(moduleState.settings, synthEnvelope(readSynthSettings(moduleState.settings.synth)));
       const pages = moduleSettingsPages(replacement);
+      // Abrir o módulo de novo começa fora das páginas de performance; voltar de um diálogo mantém.
+      if (!preserveHistory) {
+        this.modulePerformanceSection = null;
+        this.modulePerformanceBeforeConfig = null;
+      }
       const remembered = moduleNumber === null ? undefined : this.moduleConfigPages.get(moduleNumber);
       this.moduleConfigPage = remembered && pages.includes(remembered)
         ? remembered : defaultModuleSettingsPage(pages);
-      // Desktop: Config é uma janela por cima (como no Mac), não a página em que o painel abre.
-      if (this.desktopRuntime && this.moduleConfigPage === 'config') {
+      // Config é uma janela por cima (como no Swift), não a página em que o painel abre.
+      // Ao voltar de um diálogo dele (Polifonia), o Config continua aberto como no Mac.
+      if (this.moduleConfigPage === 'config' && !preserveHistory) {
         const back = moduleNumber === null ? undefined : this.moduleConfigReturnPages.get(moduleNumber);
         this.moduleConfigPage = back && pages.includes(back) ? back
           : pages.includes('envelope') ? 'envelope' : pages.find((item) => item !== 'config') ?? this.moduleConfigPage;
@@ -6872,7 +7335,7 @@ export class PlayerScreen {
             <span>Quantidade máxima de vozes</span>
             <input type="number" min="1" max="${moduleNumber === 7 ? 256 : 128}" step="1" inputmode="numeric" value="${polyphony}" data-module-polyphony-input>
           </label>
-          <p>Escolha entre 1 e ${moduleNumber === 7 ? 256 : 128} vozes simultâneas para este módulo.</p>
+          <p>Escolha entre 1 e ${moduleNumber === 7 ? 256 : 128} vozes simultâneas para este módulo. O padrão é ${modulePolyphony(undefined, moduleNumber === 7, moduleNumber === 8)}.</p>
         </section>
       `;
     } else if (kind === 'module-amp-curve') {
@@ -6912,7 +7375,7 @@ export class PlayerScreen {
     } else if (kind === 'module-arpeggiator') {
       bodyMarkup = createArpeggiatorMarkup(moduleState?.settings.arpeggiator);
     } else if (kind === 'module-trance-gate') {
-      bodyMarkup = createTranceGateMarkup(moduleState?.settings.tranceGate);
+      bodyMarkup = createTranceGateMarkup(moduleState?.settings.tranceGate, this.metronome.getBpm());
     } else if (kind === 'module-synth') {
       const synthPresets = moduleState ? this.synthPresetSlots(moduleState) : [];
       bodyMarkup = createSynthModuleMarkup(
@@ -6931,13 +7394,6 @@ export class PlayerScreen {
       bodyMarkup = `
         <section class="preset-name-editor synth-preset-name-editor">
           ${createSynthPresetAppearance(name ?? `Preset ${moduleNumber}`, color)}
-          <div class="cc-action-pair preset-name-editor__cc-actions">
-            <button class="preset-name-editor__learn" type="button" data-modal-action="learn-synth-preset-cc">
-              <span>Learn CC</span>
-              <small>${this.ccMappingLabel({ kind: 'synth-preset', presetNumber: moduleNumber })}</small>
-            </button>
-            <button class="cc-action-pair__clean" type="button" data-modal-action="clean-synth-preset-cc">Clean</button>
-          </div>
         </section>
       `;
     } else if (kind === 'module-eq') {
@@ -6945,7 +7401,9 @@ export class PlayerScreen {
     } else if (kind === 'module-compressor') {
       bodyMarkup = createModuleCompressorMarkup(moduleState?.settings ?? {});
     } else if (kind === 'module-organ') {
-      bodyMarkup = createOrganMarkup(moduleState?.settings ?? {});
+      bodyMarkup = createOrganMarkup(moduleState?.settings ?? {}, !this.cellularLayout, this.organEditingLower);
+    } else if (kind === 'organ-map-keyboard') {
+      bodyMarkup = createOrganMapKeyboardMarkup(moduleState?.settings ?? {}, [0, 1, 2].map((slot) => this.midiSlotName(slot)));
     } else if (kind === 'module-rotary') {
       bodyMarkup = createModuleRotaryMarkup(moduleState?.settings ?? {});
     } else if (kind === 'module-chorus') {
@@ -6973,7 +7431,8 @@ export class PlayerScreen {
         // O celular também escolhe o MIDI e o estilo do teclado; no desktop, como no Mac, não há esse card.
         !this.desktopRuntime,
         this.liteMode,
-        !this.desktopRuntime,
+        // Modo Lite em todos, como no Mac.
+        true,
         this.libraryUnlock.unlocked,
         recordingAvailable(this.libraryUnlock.unlocked),
       );
@@ -7082,10 +7541,11 @@ export class PlayerScreen {
               value="${escapeMarkup(bankState?.name || this.pendingBankEdit)}">
           </label>
           <div class="bank-editor-options">
-          <button class="preset-name-editor__learn" type="button" data-modal-action="learn-bank-cc">Learn CC · ${this.ccMappingLabel({ kind: 'bank', bank: this.pendingBankEdit })}</button>
+          <button class="preset-name-editor__learn" type="button" data-modal-action="learn-bank-cc">${
+  mobilePlayer || desktopPlayer ? 'Learn CC' : `Learn CC · ${this.ccMappingLabel({ kind: 'bank', bank: this.pendingBankEdit })}`}</button>
           <button class="bank-name-editor__advanced" type="button" data-modal-action="open-bank-advanced" aria-expanded="false">Advanced</button>
           </div>
-          ${mobilePlayer ? `<div class="bank-advanced-panel__modes" role="radiogroup" aria-label="Modo dos faders" data-bank-modes hidden>
+          ${mobilePlayer || desktopPlayer ? `<div class="bank-advanced-panel__modes" role="radiogroup" aria-label="Modo dos faders" data-bank-modes hidden>
             ${bankModeOptions(bankState?.faderMode ?? 'default')}
           </div>` : ''}
           <div class="bank-clipboard-actions">
@@ -7199,18 +7659,20 @@ export class PlayerScreen {
       const ccMaximum = formatCcLimit(this.pendingCcLearn, this.pendingCcMaximumPercent);
       const mx61Learn = this.compatibilityMode === 2 && this.pendingCcLearn.kind === 'preset';
       const presetNoteLearn = this.compatibilityMode === 3 && this.pendingCcLearn.kind === 'preset';
+      // Textos do BronzeMIDILearnDialog (Swift): só os Pads/FX aprendem "NOTE";
+      // presets em Modo PC Sy ou Learn Note continuam no "Learn CC" com a dica do modo.
       bodyMarkup = `
         <section class="cc-learn-panel">
-          <div class="cc-learn-panel__badge" aria-hidden="true">${padNoteLearn || presetNoteLearn ? 'NOTE' : mx61Learn ? 'PC' : 'CC'}</div>
-          <strong>${padNoteLearn || presetNoteLearn ? 'Learn Note' : mx61Learn ? 'Learn PC' : 'Learn CC'}</strong>
-          <p data-cc-learn-status>${padNoteLearn ? 'Toque a nota desejada no canal MIDI 10.'
-            : presetNoteLearn ? 'Toque a nota (pad) ou mova o controle CC que vai abrir este preset. Nota em qualquer canal menos o 10 dos Pads/FX.'
+          <div class="cc-learn-panel__badge" aria-hidden="true">${padNoteLearn ? 'NOTE' : 'CC'}</div>
+          <strong>${padNoteLearn ? 'Learn Note' : 'Learn CC'}</strong>
+          <p data-cc-learn-status>${padNoteLearn ? 'Toque a nota no canal MIDI 10.'
+            : presetNoteLearn ? 'Toque a nota (pad) ou mova o controle CC que vai abrir este preset. Nota em qualquer canal menos o 10.'
             : mx61Learn ? 'Aperte no teclado o botão que vai abrir este preset (banco + Program Change).'
-              : acceptsProgramChange(this.pendingCcLearn) ? 'Mova o controle MIDI ou envie um Program Change.' : 'Mova o controle MIDI que deseja usar.'}</p>
+              : acceptsProgramChange(this.pendingCcLearn) ? 'Mova o controle CC ou envie um Program Change.' : 'Mova o controle CC no teclado.'}</p>
           <small data-cc-learn-current>${currentController == null ? 'Ainda não mapeado'
-            : padNoteLearn ? `Mapeamento atual: ${formatMidiNote(currentController)} · CH 10`
-              : this.pendingCcNote ? `${formatMidiNote(currentController)}${this.pendingCcSource ? ` · CH ${this.pendingCcSource.channel}` : ''}`
-              : `${formatMidiMapping(currentController, this.pendingCcProgram)}${formatCcSourceBank(this.pendingCcSource)}${this.pendingCcSource ? ` · CH ${this.pendingCcSource.channel}` : ''}`}</small>
+            : padNoteLearn ? `Mapeamento: Nota ${currentController} · CH 10`
+              : this.pendingCcNote ? `Mapeamento: Nota ${formatMidiNote(currentController)}${this.pendingCcSource ? ` · CH ${this.pendingCcSource.channel}` : ''}`
+              : `Mapeamento: ${formatMidiMapping(currentController, this.pendingCcProgram)}${formatCcSourceBank(this.pendingCcSource)}${this.pendingCcSource ? ` · CH ${this.pendingCcSource.channel}` : ''}`}</small>
           ${continuous ? `
             <div class="cc-learn-curve" aria-label="Curva do controle contínuo">
               <button class="${this.pendingCcInverted ? 'is-selected' : ''}" type="button"
@@ -7235,7 +7697,7 @@ export class PlayerScreen {
                     data-cc-limit="maximum" aria-label="Limite máximo do CC" aria-valuetext="${ccMaximum}">
                 </div>
               </label>
-              <small>Arraste as duas alças da mesma barra para definir o mínimo e o máximo do curso do CC.</small>
+              <small>Arraste as duas alças para definir o mínimo e o máximo do curso do CC.</small>
             </div>
           ` : ''}
         </section>
@@ -7268,7 +7730,7 @@ export class PlayerScreen {
           <div class="player-modal__inline-cc-actions">
             <button type="button" data-modal-action="learn-metronome-cc">
               <span>Learn CC · ON / OFF</span>
-              <small>${this.ccMappingLabel({ kind: 'metronome-toggle' })}</small>
+              <small>${this.ccMappingLabel({ kind: 'metronome-toggle' }).replace(/^Ainda não mapeado$/, 'Não mapeado')}</small>
             </button>
             <button type="button" data-modal-action="clean-metronome-cc">Clean</button>
           </div>
@@ -7279,54 +7741,30 @@ export class PlayerScreen {
         <section class="tempo-editor">
           <label>
             <span>Tempo</span>
-            <input type="${this.desktopRuntime ? 'number' : 'text'}" min="60" max="300" maxlength="5" step="0.5" inputmode="decimal" aria-label="BPM" value="${formatBpm(this.metronome.getBpm())}" data-tempo-input data-keyboard-numeric="true" data-keyboard-decimal="true">
+            <input type="${this.desktopRuntime && !desktopPlayer ? 'number' : 'text'}" min="60" max="300" maxlength="5" step="0.5" inputmode="decimal" aria-label="BPM" value="${mobilePlayer || desktopPlayer ? this.metronome.getBpm().toFixed(1) : formatBpm(this.metronome.getBpm())}" data-tempo-input data-keyboard-numeric="true" data-keyboard-decimal="true">
             <small>60 a 300 BPM</small>
           </label>
           <div class="player-modal__inline-cc-actions">
             <button type="button" data-modal-action="learn-tempo-cc">
               <span>Learn CC · Tap Tempo</span>
-              <small>${this.ccMappingLabel({ kind: 'tap-tempo' })}</small>
+              ${mobilePlayer || desktopPlayer ? '' : `<small>${this.ccMappingLabel({ kind: 'tap-tempo' })}</small>`}
             </button>
             <button type="button" data-modal-action="clean-tempo-cc">Clean</button>
           </div>
         </section>
       `;
-    } else if (kind === 'track-position') {
-      const snapshot = this.trackTransport?.getSnapshot() ?? this.trackPlaybackSnapshot;
-      const canSeek = snapshot.selectedTrackId !== null && snapshot.state !== 'loading';
-      bodyMarkup = `
-        <section class="track-position-panel">
-          <div class="waveform-position${snapshot.state === 'playing' ? ' is-locked' : ''}" style="--track-progress:${snapshot.progress * 100}%;--track-ratio:${snapshot.progress}">
-            <div class="waveform-position__bars is-loading" data-waveform-bars aria-hidden="true">
-              ${createWaveformBarsMarkup()}
-            </div>
-            <span class="waveform-position__played" aria-hidden="true"></span>
-            <span class="waveform-position__needle" aria-hidden="true"></span>
-            <span class="waveform-position__progress" aria-hidden="true"></span>
-            <input
-              type="range"
-              min="0"
-              max="1000"
-              step="1"
-              value="${Math.round(snapshot.progress * 1000)}"
-              data-transport-progress
-              aria-label="Posição da música"
-              style="--track-progress:${snapshot.progress * 100}%"
-              ${canSeek ? '' : 'disabled'}
-            >
-          </div>
-        </section>
-      `;
     } else if (kind === 'effect-pad' && moduleNumber !== null) {
-      const activeColorIndex = effectPadState?.colorIndex ?? (moduleNumber - 1) % EFFECT_PAD_COLORS.length;
+      const activeColorIndex = (effectPadState?.colorIndex ?? moduleNumber - 1) % EFFECT_PAD_COLORS.length;
       const activeColors = EFFECT_PAD_COLORS[activeColorIndex] ?? EFFECT_PAD_COLORS[0];
       const hasFixedEffectName = this.activeEffectBank === '1';
       const effectName = hasFixedEffectName
         ? bundledFxOne(moduleNumber)?.name
           ?? effectPadState?.name
           ?? `Efeito ${moduleNumber}`
-        : effectPadState?.name ?? `Efeito ${moduleNumber}`;
+        : effectPadState?.name ?? `FX ${moduleNumber}`;
       const supportsAudioAssignment = this.activeEffectBank !== '1';
+      // Learn Note do Mac: "Nota 36 · CH 10" ou "Ainda não mapeado".
+      const effectLearnNote = this.ccMappings.get(this.ccMappingKeyForTarget({ kind: 'effect', bank: this.activeEffectBank, effectNumber: moduleNumber }));
       bodyMarkup = `
         <section
           class="effect-pad-editor${supportsAudioAssignment ? ' has-audio-options' : ''}${hasFixedEffectName ? ' has-fixed-name' : ''}"
@@ -7337,7 +7775,7 @@ export class PlayerScreen {
           ${hasFixedEffectName ? '' : `
             <label class="effect-pad-editor__field">
               <span>Nome do efeito</span>
-              <input type="text" maxlength="12" autocomplete="off" data-effect-name-input>
+              <input type="text" maxlength="12" autocomplete="off" placeholder="Nome do efeito" aria-label="Nome do efeito" data-effect-name-input>
             </label>
           `}
           <div class="effect-pad-editor__preview" aria-label="Prévia do pad">
@@ -7363,20 +7801,18 @@ export class PlayerScreen {
           </div>
           <div class="cc-action-pair effect-pad-editor__cc-actions">
             <button class="effect-pad-editor__learn" type="button" data-modal-action="learn-effect-cc">
-              <span>Learn Note · CH 10</span>
-              <small>${this.ccMappingLabel({ kind: 'effect', bank: this.activeEffectBank, effectNumber: moduleNumber })}</small>
+              <span>Learn Note</span>
+              <small>${effectLearnNote === undefined ? 'Ainda não mapeado' : `Nota ${effectLearnNote} · CH 10`}</small>
             </button>
             <button class="cc-action-pair__clean" type="button" data-modal-action="clean-effect-cc">Clean</button>
           </div>
           ${supportsAudioAssignment ? `
             <div class="effect-pad-editor__options">
               <button type="button" data-modal-action="toggle-effect-mode-options">
-                <span>Modo</span>
-                <small data-effect-mode-label>${effectPadState?.triggerMode === 'gate' ? 'Gate' : 'Toggle'}</small>
+                <span>Modo · <b data-effect-mode-label>${effectPadState?.triggerMode === 'gate' ? 'Gate' : 'Toggle'}</b></span>
               </button>
               <button type="button" data-modal-action="choose-effect-audio">
                 <span>Escolher FX</span>
-                <small data-effect-audio-label>${escapeMarkup(effectPadState?.audioFileName ?? 'Nenhum arquivo')}</small>
               </button>
               <input
                 type="file"
@@ -7395,6 +7831,8 @@ export class PlayerScreen {
                 <button class="${effectPadState?.gateRelease === 'continue-press' ? 'is-selected' : ''}" type="button" data-effect-gate-release="continue-press">Continue Press</button>
               </div>
             </div>
+            <p class="effect-pad-editor__file" data-effect-audio-label>${effectPadState?.audioFileName ? 'Arquivo importado' : 'Nenhum arquivo'}</p>
+            <button class="effect-pad-editor__rename-bank" type="button" data-modal-action="rename-effect-bank">Renomear banco</button>
           ` : ''}
         </section>
       `;
@@ -7518,17 +7956,10 @@ export class PlayerScreen {
         ? `<button class="player-modal__back-button" type="button" data-modal-action="cancel">Voltar</button>`
       : kind === 'tracks'
         ? `
-          <button class="player-modal__back-button" type="button" data-modal-action="cancel">Voltar</button>
-          <button class="tracks-footer-button tracks-footer-button--delete-all" type="button" data-tracks-action="delete-all" disabled aria-disabled="true">Delete All</button>
-          <button class="tracks-footer-button tracks-footer-button--add" type="button" data-tracks-action="add-music">Add música</button>
-          <button class="tracks-footer-button tracks-footer-button--create" type="button" data-tracks-action="create-playlist">Create playlist</button>
-        `
-      : kind === 'track-position'
-        ? `
-          <button class="player-modal__back-button" type="button" data-modal-action="play-track-position"${
-            this.trackTransport?.getSnapshot().selectedTrackId && this.trackTransport.getSnapshot().state !== 'loading'
-              ? '' : ' disabled'}>Play</button>
-          <button class="player-modal__confirm-button" type="button" data-modal-action="confirm">OK</button>
+          <button class="player-modal__back-button tracks-footer-button--back" type="button" data-modal-action="cancel"><svg class="tracks-footer-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Voltar</button>
+          <button class="tracks-footer-button tracks-footer-button--delete-all" type="button" data-tracks-action="delete-all" disabled aria-disabled="true"><svg class="tracks-footer-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/></svg>Delete All</button>
+          <button class="tracks-footer-button tracks-footer-button--add" type="button" data-tracks-action="add-music"><svg class="tracks-footer-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add música</button>
+          <button class="tracks-footer-button tracks-footer-button--create" type="button" data-tracks-action="create-playlist"><svg class="tracks-footer-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M4 11h10M4 16h6"/><path d="M18 18.5V6l3-1"/><circle cx="16" cy="18.5" r="2"/></svg>Create playlist</button>
         `
       : kind === 'compatibility-mode'
         ? `
@@ -7558,10 +7989,11 @@ export class PlayerScreen {
             this.pendingCcController === null ? ' disabled' : ''
           }>OK</button>
         `
+      // BronzeNativeSynthPresetEditor: Cancelar (cinza) e OK (verde), sem Learn CC.
       : kind === 'synth-preset-name'
         ? `
           <button class="player-modal__back-button" type="button" data-modal-action="cancel">Cancelar</button>
-          <button class="player-modal__confirm-button" type="button" data-modal-action="confirm">Salvar</button>
+          <button class="player-modal__confirm-button" type="button" data-modal-action="confirm">OK</button>
         `
       : kind === 'module-favorite-save'
         ? `
@@ -7579,15 +8011,14 @@ export class PlayerScreen {
           <button class="player-modal__back-button" type="button" data-modal-action="cancel-cc-clear">Cancelar</button>
           <button class="player-modal__confirm-button is-danger" type="button" data-modal-action="confirm-cc-clear">Limpar</button>
         `
+      // Bronze B3: como o BronzeNativeModal do Swift, o Voltar fica no topo e não há ON.
       : kind === 'module-organ'
-        ? `
-          <button class="player-modal__back-button" type="button" data-modal-action="cancel">Voltar</button>
-          ${this.desktopRuntime ? `<button class="module-effect-power ${readModuleRotarySettings(moduleState?.settings.rotary).enabled ? 'is-on' : 'is-off'}" type="button"
-            data-module-effect-power="rotary" aria-pressed="${readModuleRotarySettings(moduleState?.settings.rotary).enabled}">${
-              readModuleRotarySettings(moduleState?.settings.rotary).enabled ? 'ON' : 'OFF'}</button>` : ''}
-        `
+        ? ''
+      : kind === 'organ-map-keyboard'
+        ? '<button class="player-modal__back-button" type="button" data-modal-action="cancel">Voltar</button>'
+      // Synth: ON/OFF do OSC aberto à esquerda e Reset Preset à direita (BronzeNativeSynthEditor).
       : kind === 'module-synth'
-        ? '<button class="player-modal__reset-button" type="button" data-modal-action="reset-synth-preset">Reset Preset</button>'
+        ? `${this.synthOscillatorPowerMarkup(moduleState)}<button class="player-modal__reset-button" type="button" data-modal-action="reset-synth-preset">Reset Preset</button>`
       : kind === 'module-settings'
         ? `
           <button class="player-modal__back-button" type="button" data-modal-action="cancel">Voltar</button>
@@ -7614,16 +8045,17 @@ export class PlayerScreen {
     const editorHeights: Partial<Record<ModalKind, number>> = {
       'cc-learn': this.pendingCcLearn && isContinuousCcTarget(this.pendingCcLearn) ? 480 : 310,
       'cc-clear-confirm': 230, metronome: 330, 'tempo-edit': 290, 'bank-name': 440,
-      'preset-name': 520, 'effect-pad': 490, 'effect-bank-name': 240, 'synth-preset-name': 360,
-      'track-position': 320, 'module-polyphony': 270, 'module-power-learn-choice': 260,
-      'module-solo-learn-menu': moduleNumbers.length > 6 ? 340 : 320,
+      'preset-name': 540, 'effect-pad': this.activeEffectBank === '1' ? 360 : 460, 'effect-bank-name': 240, 'synth-preset-name': 368, 'organ-map-keyboard': 320,
+      'module-polyphony': 270, 'module-power-learn-choice': 260,
+      'module-solo-learn-menu': mobilePlayer || desktopPlayer ? 350 : moduleNumbers.length > 6 ? 340 : 320,
       'module-voice-mode': 300, 'compatibility-mode': 280, 'compatibility-preset-learn-blocked': 240,
       'module-config-copy-confirm': 250, 'module-favorite-save': 430, 'sound-download': 360, 'performance-download': 310,
       'backup-download': 310, 'glide-config': 330, 'library-terms': 330, 'library-blocked': 240,
     };
-    if (mobilePlayer) {
+    if (mobilePlayer || desktopPlayer) {
       const height = editorHeights[kind];
-      modal.dataset.presentation = height ? 'card' : 'workspace';
+      // No Mac o editor do banco é um .sheet: painel sobre o app escurecido.
+      modal.dataset.presentation = desktopPlayer && (kind === 'bank-name' || kind === 'tempo-edit') ? 'sheet' : height ? 'card' : 'workspace';
       if (height) modal.style.setProperty('--editor-height', `${height}px`);
     }
     modal.innerHTML = `
@@ -7632,7 +8064,9 @@ export class PlayerScreen {
           <p class="player-modal__eyebrow"></p>
           <h2 id="${titleId}"></h2>
           ${kind === 'module-synth' ? '<button class="player-modal__back-button" type="button" data-modal-action="confirm">Voltar</button>' : ''}
-          ${mobilePlayer && (kind === 'bank-name' || kind === 'tempo-edit') ? '<button type="button" class="player-modal__back-button" data-modal-action="cancel">Voltar</button>' : ''}
+          ${kind === 'module-organ' ? '<button class="player-modal__back-button" type="button" data-modal-action="cancel">Voltar</button>' : ''}
+          ${kind === 'tracks' ? '<span class="tracks-set-badge" data-tracks-set-badge aria-live="polite"></span>' : ''}
+          ${(mobilePlayer || desktopPlayer) && (kind === 'bank-name' || kind === 'tempo-edit') ? '<button type="button" class="player-modal__back-button" data-modal-action="cancel">Voltar</button>' : ''}
           ${kind === 'sound-selection' ? `
             <span class="sound-library-total">
               <span data-sound-library-size>Total - ${formatSoundfontTotal(
@@ -7673,23 +8107,25 @@ export class PlayerScreen {
         </div>
 
         <footer class="player-modal__actions">
-          ${mobilePlayer && kind === 'app-settings' ? '<p class="app-settings-contact"><a href="https://www.privacidade.vshook.app/hook-keys/" aria-label="Política de privacidade">Privacidade</a></p>' : ''}
-          ${mobilePlayer && (kind === 'bank-name' || kind === 'tempo-edit')
+          ${kind === 'app-settings' ? '<p class="app-settings-contact"><a href="https://www.privacidade.vshook.app/hook-keys/" aria-label="Política de privacidade">Privacidade</a></p>' : ''}
+          ${(mobilePlayer || desktopPlayer) && (kind === 'bank-name' || kind === 'tempo-edit')
             ? '<button class="player-modal__confirm-button" type="button" data-modal-action="confirm">Salvar</button>'
-            : mobilePlayer && (kind === 'metronome' || kind === 'app-settings' || settingsDetail)
+            : (mobilePlayer && (kind === 'metronome' || kind === 'app-settings' || settingsDetail)) || (desktopPlayer && kind === 'metronome')
             ? '<button class="player-modal__back-button" type="button" data-modal-action="cancel">Voltar</button>' : footerMarkup}
         </footer>
+        ${kind === 'module-synth' && !this.cellularLayout ? createEditorKeyboardMarkup('neon', true, `Teclado do ${SYNTH_NAME}`) : ''}
       </div>
     `;
 
     const eyebrow = requiredElement<HTMLElement>(modal, '.player-modal__eyebrow');
     const title = requiredElement<HTMLElement>(modal, `#${titleId}`);
     const description = requiredElement<HTMLElement>(modal, '.player-modal__description');
+    if (modal.dataset.presentation === 'card' || modal.dataset.presentation === 'sheet') keepLastWordsTogether(modal);
     if (kind === 'module-settings') {
       eyebrow.textContent = '';
       title.textContent = moduleNumber === 8
         ? SYNTH_NAME
-        : moduleNumber === 7 ? 'Organ'
+        : moduleNumber === 7 ? 'Bronze B3'
         : moduleState?.timbreId && moduleState.timbreName !== 'Sem timbre'
         ? moduleState.timbreName
         : 'Empty';
@@ -7728,9 +8164,12 @@ export class PlayerScreen {
       title.textContent = 'Pulse';
     } else if (kind === 'module-synth') {
       title.textContent = SYNTH_NAME;
+    } else if (kind === 'organ-map-keyboard') {
+      eyebrow.textContent = 'Bronze B3';
+      title.textContent = 'Map Keyboard';
     } else if (kind === 'synth-preset-name') {
       eyebrow.textContent = SYNTH_NAME;
-      title.textContent = `Preset ${moduleNumber ?? ''}`;
+      title.textContent = `${SYNTH_NAME} · Preset ${moduleNumber ?? ''}`;
     } else if (kind === 'module-eq') {
       eyebrow.textContent = moduleState?.timbreId && moduleState.timbreName !== 'Sem timbre'
         ? moduleState.timbreName
@@ -7751,10 +8190,10 @@ export class PlayerScreen {
               : kind === 'module-lofi' ? 'Vibes' : 'Delay';
     } else if (kind === 'module-organ') {
       eyebrow.textContent = `Módulo ${moduleDisplayName(moduleNumber ?? 0).padStart(2, '0')}`;
-      title.textContent = 'Bronze B3';
+      title.textContent = 'Organ · Bronze B3';
     } else if (kind === 'sound-selection') {
       eyebrow.textContent = `Módulo ${moduleDisplayName(moduleNumber ?? 0).padStart(2, '0')}`;
-      title.textContent = desktopPlayer ? 'Biblioteca' : 'Library';
+      title.textContent = 'Biblioteca';
     } else if (kind === 'library-unlock') {
       title.textContent = 'Desbloquear biblioteca';
     } else if (kind === 'sound-download') {
@@ -7768,7 +8207,7 @@ export class PlayerScreen {
       eyebrow.textContent = 'Backup restaurado';
       title.textContent = 'Baixar timbres usados?';
     } else if (kind === 'about') {
-      eyebrow.textContent = 'Version 1.0.10';
+      eyebrow.textContent = 'Version 1.0.12';
       title.textContent = 'ReiVs';
       description.textContent = 'Copyright 2026';
     } else if (kind === 'app-settings') {
@@ -7809,10 +8248,11 @@ export class PlayerScreen {
       title.textContent = 'Volume';
     } else if (kind === 'effect-pad') {
       eyebrow.textContent = `FX ${this.activeEffectBank} · Pad ${(moduleNumber ?? 0).toString().padStart(2, '0')}`;
-      title.textContent = 'Editar efeito';
+      // Mesmo título do BronzeNativeFXEditor: "Church · Efeito 1".
+      title.textContent = `${this.effectBankNames.get(this.activeEffectBank) ?? `FX ${this.activeEffectBank}`} · Efeito ${moduleNumber ?? 0}`;
     } else if (kind === 'bank-name' && this.pendingBankEdit) {
       eyebrow.textContent = `Banco ${this.pendingBankEdit}`;
-      title.textContent = mobilePlayer ? `Banco ${this.bankStates.get(this.pendingBankEdit)?.name || this.pendingBankEdit}` : 'Nome do banco';
+      title.textContent = mobilePlayer || desktopPlayer ? `Banco ${this.bankStates.get(this.pendingBankEdit)?.name || this.pendingBankEdit}` : 'Nome do banco';
     } else if (kind === 'effect-bank-name' && this.pendingEffectBankEdit) {
       eyebrow.textContent = `FX ${this.pendingEffectBankEdit}`;
       title.textContent = 'Nome do FX';
@@ -7828,7 +8268,7 @@ export class PlayerScreen {
     } else if (kind === 'cc-learn' && this.pendingCcLearn) {
       eyebrow.textContent = ccLearnTargetLabel(this.pendingCcLearn);
       const presetLearn = this.pendingCcLearn.kind === 'preset';
-      title.textContent = mobilePlayer ? ccLearnTargetLabel(this.pendingCcLearn) : isPadNoteTarget(this.pendingCcLearn) ? 'Learn Note · CH 10'
+      title.textContent = mobilePlayer || desktopPlayer ? ccLearnDialogTitle(this.pendingCcLearn) : isPadNoteTarget(this.pendingCcLearn) ? 'Learn Note · CH 10'
         : presetLearn && this.compatibilityMode === 3 ? 'Learn Note' : presetLearn && this.compatibilityMode === 2 ? 'Learn PC' : 'Learn CC';
     } else if (kind === 'cc-clear-confirm' && this.pendingCcClear) {
       eyebrow.textContent = ccLearnTargetLabel(this.pendingCcClear);
@@ -7838,10 +8278,7 @@ export class PlayerScreen {
       title.textContent = 'Metrônomo';
     } else if (kind === 'tempo-edit') {
       eyebrow.textContent = 'Tap Tempo';
-      title.textContent = mobilePlayer ? 'BPM' : 'Definir tempo';
-    } else if (kind === 'track-position') {
-      eyebrow.textContent = 'Playlist';
-      title.textContent = 'Posição da música';
+      title.textContent = mobilePlayer || desktopPlayer ? 'BPM' : 'Definir tempo';
     } else if (kind === 'module-favorite-save') {
       eyebrow.textContent = 'Settings · Favorites';
       title.textContent = 'Salvar favorito';
@@ -7857,6 +8294,10 @@ export class PlayerScreen {
     } else if (kind === 'library-terms' || kind === 'library-blocked') {
       eyebrow.textContent = 'Biblioteca';
       title.textContent = kind === 'library-terms' ? 'Termos de uso' : 'Acesso bloqueado';
+    } else if (kind === 'preset-name') {
+      // Mesmo título do BronzeNativePresetEditor.
+      eyebrow.textContent = `Banco ${this.activeBank} · Preset ${(moduleNumber ?? 0).toString().padStart(2, '0')}`;
+      title.textContent = `Preset ${moduleNumber ?? 0} · Banco ${this.activeBank}`;
     } else {
       eyebrow.textContent = `Banco ${this.activeBank} · Preset ${(moduleNumber ?? 0).toString().padStart(2, '0')}`;
       title.textContent = 'Nome do preset';
@@ -7914,11 +8355,35 @@ export class PlayerScreen {
         }
         return;
       }
+      // Celular: Limite Velocity abre/fecha o cartão flutuante com o fader.
+      if (kind === 'module-settings' && target instanceof Element) {
+        const velocityCard = target.closest<HTMLElement>('[data-module-velocity-limit-card]');
+        if (velocityCard && target.closest('[data-velocity-limit-open]')) {
+          velocityCard.classList.add('is-open');
+          return;
+        }
+        if (velocityCard && target.closest('[data-velocity-limit-close]')) {
+          velocityCard.classList.remove('is-open');
+          return;
+        }
+      }
       // Troca de página do Config.
       if (kind === 'module-settings' && moduleNumber !== null && target instanceof Element) {
         if (target.closest('[data-module-config-back]')) {
           const back = this.moduleConfigReturnPages.get(moduleNumber);
+          const performance = this.modulePerformanceBeforeConfig;
+          this.modulePerformanceBeforeConfig = null;
           this.selectModuleSettingsPage(modal, moduleNumber, back && back !== 'config' ? back : 'envelope');
+          if (performance) this.showModulePerformancePage(modal, moduleNumber, performance);
+          return;
+        }
+        // Páginas de performance: Voltar volta para a página inicial (Envelope/Geral), como no Mac.
+        if (this.modulePerformanceSection && target.closest('.player-modal__actions [data-modal-action="cancel"]')) {
+          this.closeModulePerformancePage(modal, moduleNumber);
+          return;
+        }
+        if (this.modulePerformanceSection && target.closest('[data-studio-performance]')
+            && this.handleModulePerformanceClick(modal, moduleNumber, target)) {
           return;
         }
         const pageButton = target.closest<HTMLButtonElement>('[data-module-settings-page]');
@@ -7982,7 +8447,8 @@ export class PlayerScreen {
         }
         const glideConfig = target.closest<HTMLButtonElement>('[data-glide-config]');
         if (glideConfig) {
-          this.openChildModal('glide-config', moduleNumber, glideConfig);
+          if (desktopPlayer && kind === 'module-settings') this.showModulePerformancePage(modal, moduleNumber, 'glide');
+          else this.openChildModal('glide-config', moduleNumber, glideConfig);
           return;
         }
         const legatoButton = target.closest<HTMLButtonElement>('[data-voice-mode-legato]');
@@ -8172,6 +8638,11 @@ export class PlayerScreen {
           if (button) this.toggleModuleVoiceMode(modal, button, moduleNumber);
           return;
         }
+        // Desktop: Velocity e Amp abrem dentro do Config, no lugar da página (como no Mac).
+        if (desktopPlayer && (moduleSettingAction === 'open-velocity' || moduleSettingAction === 'open-amp')) {
+          this.showModulePerformancePage(modal, moduleNumber, moduleSettingAction === 'open-velocity' ? 'velocity' : 'amp');
+          return;
+        }
         const childKind = moduleSettingAction === 'open-compressor'
           ? 'module-compressor'
           : moduleSettingAction === 'open-arpeggiator'
@@ -8202,7 +8673,20 @@ export class PlayerScreen {
         if (pageButton) {
           const page = Number(pageButton.dataset.synthPage);
           const editor = pageButton.closest<HTMLElement>('[data-synth-editor]');
-          if (editor && selectSynthPage(editor, page)) this.synthPage = page;
+          if (editor && selectSynthPage(editor, page)) {
+            this.synthPage = page;
+            this.renderSynthOscillatorPower(modal);
+          }
+          return;
+        }
+        const oscillatorPower = target instanceof Element ? target.closest<HTMLButtonElement>('[data-synth-oscillator-power]') : null;
+        if (oscillatorPower) {
+          this.toggleSynthOscillator(modal);
+          return;
+        }
+        const glideAuto = target instanceof Element ? target.closest<HTMLButtonElement>('[data-synth-glide-auto]') : null;
+        if (glideAuto) {
+          this.toggleSynthGlideAuto(glideAuto);
           return;
         }
         const voiceModeButton = target instanceof Element
@@ -8234,10 +8718,23 @@ export class PlayerScreen {
           this.selectArpeggiatorMode(modal, moduleNumber, mode);
           return;
         }
+        if (target instanceof Element && target.closest('[data-arpeggiator-free-rate]')) {
+          this.hideStudioContextMenu();
+          this.setArpeggiatorSync(moduleNumber, false);
+          return;
+        }
+        if (target instanceof Element && target.closest('[data-arpeggiator-sync]')) {
+          this.setArpeggiatorSync(moduleNumber, true);
+          return;
+        }
         const divisionButton = target instanceof Element
           ? target.closest<HTMLButtonElement>('[data-arpeggiator-division]')
           : null;
         const division = divisionButton?.dataset.arpeggiatorDivision;
+        if (divisionButton && this.suppressNextArpeggiatorDivisionClick) {
+          this.suppressNextArpeggiatorDivisionClick = false;
+          return;
+        }
         if (divisionButton && isArpeggiatorDivisionValue(division)) {
           this.selectArpeggiatorDivision(modal, moduleNumber, division);
           return;
@@ -8331,6 +8828,12 @@ export class PlayerScreen {
         ? target.closest<HTMLButtonElement>('[data-module-rotary-cabinet]') : null;
       if (kind === 'module-organ' && moduleNumber === 7 && rotaryCabinetButton) {
         this.toggleModuleRotaryCabinet(rotaryCabinetButton);
+        return;
+      }
+      const organManualTab = target instanceof Element
+        ? target.closest<HTMLButtonElement>('[data-organ-manual-tab]') : null;
+      if (kind === 'module-organ' && organManualTab) {
+        this.showOrganManualDrawbars(modal, organManualTab.dataset.organManualTab === 'lower');
         return;
       }
       const vibesVinylButton = target instanceof Element
@@ -8525,11 +9028,9 @@ export class PlayerScreen {
         this.markSoundSeen(soundId, fixedSoundButton, modal);
         if (this.installedFixedSoundIds.has(soundId)) {
           void this.selectFixedSound(moduleNumber, soundId, fixedSoundButton);
-        } else if (this.desktopRuntime) {
-          this.openLibrarySoundSheet(soundId);
         } else {
-          this.selectedCatalogSoundId = soundId;
-          this.openChildModal('sound-download', moduleNumber, fixedSoundButton);
+          // Janela do timbre igual à do Mac em todas as plataformas (Android também).
+          this.openLibrarySoundSheet(soundId);
         }
         return;
       }
@@ -8637,6 +9138,10 @@ export class PlayerScreen {
         this.showSynthPresetResetConfirmation(modal);
         return;
       }
+      if (kind === 'module-settings' && moduleNumber !== null && modalAction === 'reset-processor' && this.modulePerformanceSection) {
+        this.showProcessorResetConfirmation(modal, moduleNumber, 'performance');
+        return;
+      }
       if (moduleNumber !== null && modalAction === 'reset-processor') {
         const requested = target instanceof Element
           ? target.closest<HTMLElement>('[data-reset-processor]')?.dataset.resetProcessor
@@ -8666,6 +9171,11 @@ export class PlayerScreen {
         const confirmationProcessor = target instanceof Element
           ? target.closest<HTMLElement>('[data-processor-reset-confirmation]')?.dataset.processorResetConfirmation
           : undefined;
+        if (confirmationProcessor === 'performance') {
+          modal.querySelector('[data-processor-reset-confirmation]')?.remove();
+          if (processorResetChoice === 'confirm') this.confirmPerformanceReset(modal, moduleNumber);
+          return;
+        }
         const processor = isModuleSettingsPage(confirmationProcessor) || isModuleEffectKind(confirmationProcessor)
           ? confirmationProcessor : processorKind;
         if (processor) {
@@ -8726,7 +9236,7 @@ export class PlayerScreen {
           ? target.closest<HTMLButtonElement>('[data-modal-action="clean-preset-cc"]') : null;
         if (button) {
           this.pendingCcClear = { kind: 'preset', bank: this.activeBank, presetNumber: moduleNumber };
-          this.openChildModal('cc-clear-confirm', null, button);
+          this.openCcClear(button);
         }
         return;
       }
@@ -8736,7 +9246,7 @@ export class PlayerScreen {
           ? target.closest<HTMLButtonElement>('[data-modal-action="clean-synth-preset-cc"]') : null;
         if (button) {
           this.pendingCcClear = { kind: 'synth-preset', presetNumber: moduleNumber };
-          this.openChildModal('cc-clear-confirm', null, button);
+          this.openCcClear(button);
         }
         return;
       }
@@ -8746,7 +9256,7 @@ export class PlayerScreen {
           ? target.closest<HTMLButtonElement>('[data-modal-action="clean-effect-cc"]') : null;
         if (button) {
           this.pendingCcClear = { kind: 'effect', bank: this.activeEffectBank, effectNumber: moduleNumber };
-          this.openChildModal('cc-clear-confirm', null, button);
+          this.openCcClear(button);
         }
         return;
       }
@@ -8763,7 +9273,7 @@ export class PlayerScreen {
           ? target.closest<HTMLButtonElement>('[data-modal-action="clean-tempo-cc"]') : null;
         if (button) {
           this.pendingCcClear = { kind: 'tap-tempo' };
-          this.openChildModal('cc-clear-confirm', null, button);
+          this.openCcClear(button);
         }
         return;
       }
@@ -8778,7 +9288,7 @@ export class PlayerScreen {
           ? target.closest<HTMLButtonElement>('[data-modal-action="clean-metronome-cc"]') : null;
         if (button) {
           this.pendingCcClear = { kind: 'metronome-toggle' };
-          this.openChildModal('cc-clear-confirm', null, button);
+          this.openCcClear(button);
         }
         return;
       }
@@ -8804,8 +9314,7 @@ export class PlayerScreen {
       }
       if (kind === 'cc-learn' && modalAction === 'open-cc-clear' && this.pendingCcLearn) {
         this.pendingCcClear = this.pendingCcLearn;
-        this.openChildModal('cc-clear-confirm', null,
-          target instanceof HTMLElement ? target : this.modal ?? this.root);
+        this.openCcClear(target instanceof HTMLElement ? target : this.modal ?? this.root, true);
         return;
       }
       if (kind === 'cc-learn' && modalAction === 'confirm-cc-learn') {
@@ -8892,13 +9401,7 @@ export class PlayerScreen {
         return;
       }
       if (kind === 'cc-clear-confirm' && modalAction === 'confirm-cc-clear') {
-        if (this.pendingCcClear) {
-          const key = this.ccMappingKeyForTarget(this.pendingCcClear);
-          this.ccMappings.delete(key);
-          this.ccMappingOptions.delete(key);
-          this.ccMappingSources.delete(key);
-          this.markPlayerStateChanged(false);
-        }
+        if (this.pendingCcClear) this.clearCcMapping(this.pendingCcClear);
         this.leaveCcClearConfirmation(true);
         return;
       }
@@ -8938,6 +9441,19 @@ export class PlayerScreen {
       if (kind === 'effect-pad' && modalAction === 'toggle-effect-mode-options') {
         const options = modal.querySelector<HTMLElement>('[data-effect-mode-options]');
         if (options) options.hidden = !options.hidden;
+        // Como no Mac: o editor cresce de 460 para 570 com as opções do modo abertas.
+        if (options && modal.style.getPropertyValue('--editor-height')) {
+          modal.style.setProperty('--editor-height', `${options.hidden ? 460 : 570}px`);
+        }
+        return;
+      }
+      if (kind === 'effect-pad' && modalAction === 'rename-effect-bank' && moduleNumber !== null && this.activeEffectBank !== '1') {
+        // Como o Learn: guarda o efeito e volta para ele depois do nome do banco.
+        const button = target instanceof Element ? target.closest<HTMLButtonElement>('button') : null;
+        if (!button) return;
+        this.commitEffectPad(modal, moduleNumber);
+        this.pendingEffectBankEdit = this.activeEffectBank;
+        this.openChildModal('effect-bank-name', null, button);
         return;
       }
       if (kind === 'effect-pad' && modalAction === 'choose-effect-audio') {
@@ -9004,11 +9520,6 @@ export class PlayerScreen {
         if (button) void this.saveUserProfilePhoto(modal, button);
         return;
       }
-      if (kind === 'track-position' && modalAction === 'play-track-position') {
-        void this.trackTransport?.playFromCurrentPosition();
-        this.closeModal();
-        return;
-      }
       if (modalAction === 'confirm' || modalAction === 'cancel') {
         if (kind === 'library-unlock') {
           this.returnToPreviousModal();
@@ -9034,7 +9545,7 @@ export class PlayerScreen {
         if (modalAction === 'confirm' && kind === 'module-polyphony' && moduleNumber !== null) {
           this.commitModulePolyphony(modal, moduleNumber);
         }
-        if ((modalAction === 'cancel' || modalAction === 'confirm') && ((kind === 'bank-advanced' || kind === 'synth-preset-name' || kind === 'module-polyphony' || kind === 'module-velocity' || kind === 'module-filter-velocity' || kind === 'module-env-filter' || kind === 'glide-config' || kind === 'module-voice-mode' || kind === 'module-arpeggiator' || kind === 'module-trance-gate' || kind === 'module-synth' || kind === 'module-rotary') || (modalAction === 'cancel' && (kind === 'user-name' || kind === 'sound-download' || kind === 'cc-learn' || kind === 'keyboard-settings' || kind === 'app-settings-midi' || kind === 'app-settings-audio' || kind === 'module-eq' || kind === 'module-compressor' || kind === 'module-reverb' || kind === 'module-delay' || kind === 'module-chorus' || kind === 'module-lofi'))) && this.modalHistory.length > 0) {
+        if ((modalAction === 'cancel' || modalAction === 'confirm') && ((kind === 'bank-advanced' || kind === 'effect-bank-name' || kind === 'synth-preset-name' || kind === 'organ-map-keyboard' || kind === 'module-polyphony' || kind === 'module-velocity' || kind === 'module-filter-velocity' || kind === 'module-env-filter' || kind === 'glide-config' || kind === 'module-voice-mode' || kind === 'module-arpeggiator' || kind === 'module-trance-gate' || kind === 'module-synth' || kind === 'module-rotary') || (modalAction === 'cancel' && (kind === 'user-name' || kind === 'sound-download' || kind === 'cc-learn' || kind === 'keyboard-settings' || kind === 'app-settings-midi' || kind === 'app-settings-audio' || kind === 'module-eq' || kind === 'module-compressor' || kind === 'module-reverb' || kind === 'module-delay' || kind === 'module-chorus' || kind === 'module-lofi'))) && this.modalHistory.length > 0) {
           this.returnToPreviousModal();
         } else {
           this.closeModal();
@@ -9047,6 +9558,12 @@ export class PlayerScreen {
         if (target instanceof Element) target.closest<HTMLButtonElement>('button')?.setAttribute('hidden', '');
         const deviceList = modal.querySelector<HTMLElement>('.user-device-list');
         if (deviceList) deviceList.hidden = false;
+        return;
+      }
+
+      if (kind === 'module-organ' && modalAction === 'open-organ-map-keyboard') {
+        const button = target instanceof Element ? target.closest<HTMLButtonElement>('button') : null;
+        if (button) this.openChildModal('organ-map-keyboard', 7, button);
         return;
       }
 
@@ -9130,6 +9647,40 @@ export class PlayerScreen {
       modal.querySelector<HTMLButtonElement>('[data-filter-velocity-power]')?.addEventListener('click', (event) => {
         event.stopPropagation();
         this.toggleFilterVelocity(modal, moduleNumber);
+      });
+    }
+    if (kind === 'module-settings' && moduleNumber !== null && desktopPlayer) {
+      // Páginas de performance: o ponto anda livre (User/Global) ou move a linha inteira (Fixed).
+      let performanceDrag: { pointerId: number; index: number; editor: HTMLElement; graph: HTMLElement } | null = null;
+      modal.addEventListener('pointerdown', (event) => {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        const point = event.target instanceof Element ? event.target.closest<SVGCircleElement>('[data-performance-point]') : null;
+        const graph = point?.closest<HTMLElement>('[data-performance-graph]');
+        const editor = graph?.closest<HTMLElement>('[data-studio-performance]');
+        const index = Number(point?.dataset.performancePoint);
+        if (!point || !graph || !editor || !Number.isInteger(index)) return;
+        event.preventDefault();
+        capturePointer(graph, event.pointerId);
+        performanceDrag = { pointerId: event.pointerId, index, editor, graph };
+        this.dragModulePerformancePoint(moduleNumber, editor, index, event.clientX, event.clientY);
+      });
+      modal.addEventListener('pointermove', (event) => {
+        if (performanceDrag?.pointerId !== event.pointerId) return;
+        event.preventDefault();
+        this.dragModulePerformancePoint(moduleNumber, performanceDrag.editor, performanceDrag.index, event.clientX, event.clientY);
+      });
+      const endPerformanceDrag = (event: PointerEvent) => {
+        if (performanceDrag?.pointerId !== event.pointerId) return;
+        releasePointer(performanceDrag.graph, event.pointerId);
+        performanceDrag = null;
+      };
+      modal.addEventListener('pointerup', endPerformanceDrag);
+      modal.addEventListener('pointercancel', endPerformanceDrag);
+      modal.addEventListener('input', (event) => {
+        const input = event.target instanceof HTMLInputElement ? event.target : null;
+        if (!input?.closest('[data-studio-performance]')) return;
+        event.stopPropagation();
+        this.updateModulePerformanceInput(moduleNumber, input);
       });
     }
     if ((kind === 'module-velocity' || kind === 'module-filter-velocity' || kind === 'module-amp-curve') && moduleNumber !== null) {
@@ -9313,6 +9864,20 @@ export class PlayerScreen {
       modal.addEventListener('pointermove', (event) => this.moduleModulationIntensityHoldGesture.move(event));
       modal.addEventListener('pointerup', (event) => this.moduleModulationIntensityHoldGesture.end(event));
       modal.addEventListener('pointercancel', (event) => this.moduleModulationIntensityHoldGesture.end(event));
+      // Segurar as divisões do arpejo abre o menu "Rate livre" (no mouse é o clique direito).
+      modal.addEventListener('pointerdown', (event) => {
+        const divisions = event.target instanceof Element ? event.target.closest('[data-arpeggiator-divisions]') : null;
+        if (!divisions || event.pointerType === 'mouse') return;
+        const { clientX, clientY } = event;
+        this.arpeggiatorRateMenuHoldGesture.start(event, () => {
+          this.suppressNextArpeggiatorDivisionClick = true;
+          window.setTimeout(() => { this.suppressNextArpeggiatorDivisionClick = false; }, 900);
+          this.showArpeggiatorRateMenu(clientX, clientY);
+        });
+      });
+      modal.addEventListener('pointermove', (event) => this.arpeggiatorRateMenuHoldGesture.move(event));
+      modal.addEventListener('pointerup', (event) => this.arpeggiatorRateMenuHoldGesture.end(event));
+      modal.addEventListener('pointercancel', (event) => this.arpeggiatorRateMenuHoldGesture.end(event));
       modal.addEventListener('pointerdown', (event) => {
         const button = moduleNumber === 7 && event.target instanceof Element
           ? event.target.closest<HTMLButtonElement>('[data-module-rotary-toggle]') : null;
@@ -9401,8 +9966,7 @@ export class PlayerScreen {
           this.fixedSoundHoldGesture.start(event, () => {
             this.suppressNextFixedSoundClick = true;
             window.setTimeout(() => { this.suppressNextFixedSoundClick = false; }, 650);
-            this.selectedCatalogSoundId = soundId;
-            this.openChildModal('sound-download', moduleNumber, button);
+            this.openLibrarySoundSheet(soundId);
           });
         }
       });
@@ -9490,6 +10054,9 @@ export class PlayerScreen {
         return;
       }
       if (kind === 'about' || kind === 'app-settings' || kind === 'app-settings-midi' || kind === 'app-settings-audio') this.handleAppSettingsChange(event);
+      if (kind === 'organ-map-keyboard' && input instanceof HTMLSelectElement && input.matches('[data-organ-manual]')) {
+        this.setOrganManualInput(input.dataset.organManual === 'lower', Number(input.value));
+      }
       if ((kind === 'module-settings' || kind === 'module-voice-mode') && moduleNumber !== null) {
         this.handleModuleSettingsChange(event, moduleNumber);
       }
@@ -9594,7 +10161,7 @@ export class PlayerScreen {
         if (preview) preview.textContent = input.value || 'Preset';
       } else if (input.matches('[data-effect-name-input]')) {
         const preview = modal.querySelector<HTMLElement>('.effect-pad-editor__preview-button span');
-        if (preview) preview.textContent = input.value || `Efeito ${moduleNumber ?? ''}`;
+        if (preview) preview.textContent = input.value || `FX ${moduleNumber ?? ''}`;
       } else if (kind === 'effect-pad' && input.matches('[data-effect-pad-volume]')) {
         this.updateEffectPadVolumeControl(modal, input);
       } else if (kind === 'glide-config' && moduleNumber !== null && input.matches('[data-glide-velocity-threshold]')) {
@@ -9628,16 +10195,20 @@ export class PlayerScreen {
     screen.setAttribute('aria-hidden', 'true');
     this.root.append(modal);
     this.modal = modal;
+    this.mountEditorKeyboards(modal);
     if (moduleNumber !== null) this.startEqSpectrum(modal, moduleNumber);
     // Barra de páginas com rolagem: a aba lembrada aparece já à vista.
     modal.querySelector<HTMLElement>('.module-settings-pages [role="tablist"] button.is-selected')
       ?.scrollIntoView({ block: 'nearest', inline: 'center' });
     this.bindModuleSettingsScrollbar(modal);
+    if (kind === 'module-settings' && moduleNumber !== null && this.modulePerformanceSection) {
+      this.showModulePerformancePage(modal, moduleNumber, this.modulePerformanceSection);
+    }
     if (kind === 'app-settings') {
       const selector = modal.querySelector<HTMLSelectElement>('[data-setting="compatibility-mode"]');
       if (selector) selector.value = String(this.compatibilityMode);
     }
-    if (kind === 'app-settings' || kind === 'app-settings-midi' || kind === 'app-settings-audio' || kind === 'module-settings') {
+    if (kind === 'app-settings' || kind === 'app-settings-midi' || kind === 'app-settings-audio' || kind === 'module-settings' || kind === 'organ-map-keyboard') {
       this.enhanceAppSelects(modal);
     }
     if (!this.desktopRuntime && !mobilePlayer) {
@@ -9681,6 +10252,7 @@ export class PlayerScreen {
             this.markPlayerStateChanged();
           },
           onTrackSelected: (track) => this.selectTrack(track),
+          onTrackPlayToggled: (track) => { void this.trackTransport?.playTrackNow(track); },
           onTracksDeleting: (tracks) => this.deleteStoredTracks(tracks),
           onRecordingExport: (track, format) => exportRecording(track, format),
           onRecordingDelete: (track) => this.deleteRecordingTrack(track),
@@ -9694,9 +10266,6 @@ export class PlayerScreen {
         },
       );
       this.tracksPanelController.mount();
-    } else if (kind === 'track-position') {
-      this.trackTransport?.refreshView();
-      this.renderTrackWaveform(modal);
     } else if (kind === 'output-volume') {
       this.outputFaderController = new OutputFaderPanelController(
         modal,
@@ -9736,11 +10305,11 @@ export class PlayerScreen {
     } else if (kind === 'synth-preset-name') {
       const input = requiredElement<HTMLInputElement>(modal, '[data-synth-preset-name-input]');
       const originalName = input.value;
+      // Como o TextField do BronzeNativeSynthPresetEditor: abre sem foco nem seleção.
       modal.addEventListener('input', () => updateSynthPresetPreview(modal, originalName));
-      if (this.desktopRuntime) input.focus();
     } else if (kind === 'bank-name') {
-      const input = requiredElement<HTMLInputElement>(modal, '[data-bank-name-input]');
-      if (this.desktopRuntime) input.focus();
+      // O TextField do editor do banco (Swift) abre sem foco.
+      requiredElement<HTMLInputElement>(modal, '[data-bank-name-input]');
     } else if (kind === 'effect-bank-name') {
       const input = requiredElement<HTMLInputElement>(modal, '[data-effect-bank-name-input]');
       if (this.desktopRuntime) input.focus();
@@ -9748,7 +10317,7 @@ export class PlayerScreen {
       const preview = requiredElement<HTMLElement>(modal, '.effect-pad-editor__preview-button span');
       const input = modal.querySelector<HTMLInputElement>('[data-effect-name-input]');
       if (input) {
-        input.value = effectPadState?.name ?? `Efeito ${moduleNumber ?? ''}`;
+        input.value = effectPadState?.name ?? `FX ${moduleNumber ?? ''}`;
         preview.textContent = input.value;
       }
       const volumeInput = modal.querySelector<HTMLInputElement>('[data-effect-pad-volume]');
@@ -10573,7 +11142,7 @@ export class PlayerScreen {
     this.showBackgroundDownload(label, active.percentage);
   }
 
-  // Desktop: a janela do timbre (Baixar / Selecionar / Apagar) por cima da biblioteca, igual ao Mac.
+  // A janela do timbre (Baixar / Selecionar / Apagar) por cima da biblioteca, igual ao Mac (desktop e Android).
   private openLibrarySoundSheet(soundId: string): void {
     const modal = this.modal;
     if (!modal || this.currentModalKind !== 'sound-selection') return;
@@ -10684,7 +11253,7 @@ export class PlayerScreen {
 
   // Barra de download do Mac: no topo da biblioteca e dentro da janela do timbre que está baixando.
   private renderLibraryDownloadStatus(): void {
-    if (!this.desktopRuntime || !this.modal || this.currentModalKind !== 'sound-selection') return;
+    if (!this.modal || this.currentModalKind !== 'sound-selection') return;
     const entries = [...this.activeSoundDownloads.entries()];
     const current = entries.find(([, entry]) => entry.state === 'downloading') ?? entries[0];
     const header = this.modal.querySelector<HTMLElement>('.player-modal__header');
@@ -11268,6 +11837,7 @@ export class PlayerScreen {
       const value = Number.parseInt(select.value, 10);
       if (isBufferSize(value)) {
         this.bufferSize = value;
+        this.refreshAudioCaptions();
         this.markPlayerStateChanged();
         void this.applyNativeAudioOutputWithFeedback(true);
       }
@@ -11277,6 +11847,7 @@ export class PlayerScreen {
       const value = Number.parseInt(select.value, 10);
       if (isSampleRate(value) && value !== this.sampleRate) {
         this.sampleRate = value;
+        this.refreshAudioCaptions();
         this.markPlayerStateChanged();
         void this.applyNativeAudioOutputWithFeedback(false);
       }
@@ -11286,6 +11857,7 @@ export class PlayerScreen {
       this.selectedAudioDeviceId = select.value;
       this.normalizeAudioRoutes();
       this.refreshAudioRoutingSelects(this.modal);
+      this.refreshAudioCaptions();
       this.markPlayerStateChanged();
       void this.applyNativeAudioOutput();
       return;
@@ -11302,6 +11874,17 @@ export class PlayerScreen {
         if (bus === 'timbres') void this.syncNativeEngine();
       }
     }
+  }
+
+  /** Legendas "Em uso" da página de áudio (dispositivo e buffer), como no Mac. */
+  private refreshAudioCaptions(): void {
+    const modal = this.modal;
+    if (!modal || this.currentModalKind !== 'app-settings-audio') return;
+    const buffer = modal.querySelector<HTMLElement>('.app-settings-field--buffer .app-settings-field__caption');
+    if (buffer) buffer.textContent = `Em uso: ${this.bufferSize} amostras · ${(this.bufferSize / this.sampleRate * 1000).toFixed(2)} ms`;
+    const device = this.audioDevices.find(({ id }) => id === this.selectedAudioDeviceId);
+    const caption = modal.querySelector<HTMLElement>('.app-settings-field--audio-device .app-settings-field__caption');
+    if (caption) caption.textContent = `Em uso: ${device?.name ?? 'saída padrão do sistema'}`;
   }
 
   private handleModuleSettingsChange(event: Event, moduleNumber: number): void {
@@ -11585,6 +12168,13 @@ export class PlayerScreen {
     void this.syncNativeEngine();
   }
 
+  // Curva que vale no motor: no Global, a curva Global (alturas e posições); nos outros modos, a do módulo.
+  private resolvedVelocityCurve(value: unknown): VelocityCurveSettings {
+    const velocity = readVelocityCurveSettings(value);
+    if (velocity.mode !== 'global' || !this.globalVelocityCurve) return velocity;
+    return { ...velocity, points: [...this.globalVelocityCurve.curve], inputs: this.globalVelocityCurve.inputs };
+  }
+
   private selectModuleSettingsPage(
     modal: HTMLElement,
     moduleNumber: number,
@@ -11593,11 +12183,22 @@ export class PlayerScreen {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     const workspace = modal.querySelector<HTMLElement>('[data-module-settings-workspace]');
     const row = modal.querySelector<HTMLElement>('.module-settings-pages');
-    if (!moduleState || !workspace || !row || this.moduleConfigPage === page) return;
+    if (!moduleState || !workspace || !row || (this.moduleConfigPage === page && !this.modulePerformanceSection)) return;
+    // Sair de uma página de performance: o Config (que fica por cima) volta para ela depois.
+    if (this.modulePerformanceSection) {
+      this.modulePerformanceBeforeConfig = page === 'config' ? this.modulePerformanceSection : null;
+      this.modulePerformanceSection = null;
+      // Os cartões de baixo voltam com o que mudou na página (modo do Velocity, Settings do Glide).
+      const velocityCard = modal.querySelector<HTMLElement>('.module-settings-bottom-row .module-velocity-card');
+      if (velocityCard) velocityCard.outerHTML = createVelocityCardMarkup(moduleState.settings);
+      if (modal.querySelector('.module-settings-bottom-row [data-module-glide-card]')) this.renderGlideCard(modal, moduleNumber);
+    }
     if (page === 'config' && this.moduleConfigPage !== 'config') this.moduleConfigReturnPages.set(moduleNumber, this.moduleConfigPage);
     this.moduleConfigPage = page;
     this.moduleConfigPages.set(moduleNumber, page);
     workspace.dataset.page = page;
+    // O Swift esconde os cartões de performance na página do EQ.
+    workspace.closest<HTMLElement>('.module-settings-panel')?.setAttribute('data-settings-page', page);
     workspace.innerHTML = createModuleSettingsPageMarkup(
       page,
       moduleState.settings,
@@ -11613,6 +12214,224 @@ export class PlayerScreen {
       if (selected) button.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
     }
     this.renderModuleSettingsPagePower(modal, moduleNumber);
+  }
+
+  // Páginas de performance (BronzeNativePerformanceEditor): ocupam o workspace com as abas
+  // à vista e nenhuma selecionada; os cartões de baixo somem e o rodapé fica Voltar + Reset.
+  private showModulePerformancePage(modal: HTMLElement, moduleNumber: number, section: PerformanceSection): void {
+    const workspace = modal.querySelector<HTMLElement>('[data-module-settings-workspace]');
+    const row = modal.querySelector<HTMLElement>('.module-settings-pages');
+    if (!this.getActivePresetState()?.modules[moduleNumber - 1] || !workspace || !row) return;
+    this.modulePerformanceSection = section;
+    workspace.dataset.page = 'performance';
+    workspace.closest<HTMLElement>('.module-settings-panel')?.setAttribute('data-settings-page', 'performance');
+    workspace.innerHTML = this.modulePerformanceMarkup(moduleNumber, section);
+    mountStudioPerformance(workspace);
+    for (const button of row.querySelectorAll<HTMLButtonElement>('[data-module-settings-page]')) {
+      button.classList.remove('is-selected');
+      button.setAttribute('aria-selected', 'false');
+    }
+    const power = modal.querySelector<HTMLButtonElement>('.player-modal__actions [data-module-effect-power]');
+    if (power) power.hidden = true;
+    const reset = modal.querySelector<HTMLButtonElement>('.player-modal__actions [data-reset-processor]');
+    if (reset) reset.dataset.resetProcessor = 'performance';
+  }
+
+  private closeModulePerformancePage(modal: HTMLElement, moduleNumber: number): void {
+    const pages = moduleSettingsPages(moduleNumber === 7 ? 'organ' : moduleNumber === 8 ? 'synth' : 'chorus');
+    const initial = pages.includes('envelope') ? 'envelope' : pages.includes('general') ? 'general'
+      : pages.find((page) => page !== 'config') ?? this.moduleConfigPage;
+    this.selectModuleSettingsPage(modal, moduleNumber, initial);
+  }
+
+  private modulePerformanceMarkup(moduleNumber: number, section: PerformanceSection): string {
+    const settings = this.getActivePresetState()?.modules[moduleNumber - 1]?.settings ?? {};
+    if (section === 'glide') return createStudioGlideMarkup(readGlideVelocity(this.glideSettings(moduleNumber)));
+    return createStudioVelocityMarkup({
+      section,
+      curve: section === 'amp' ? readAmpCurve(settings.ampCurve) : this.resolvedVelocityCurve(settings.velocityCurve),
+      ceiling: Math.max(1, readVelocityLimit(settings.velocityCeiling)),
+      depth: readAmpDepth(settings),
+      globalModules: this.globalVelocityModules(),
+    });
+  }
+
+  /** Quem usa a curva Global agora, na ordem dos módulos da tela. */
+  private globalVelocityModules(): string[] {
+    const modules = this.getActivePresetState()?.modules ?? [];
+    return moduleNumbers
+      .filter((number) => readVelocityCurveSettings(modules[number - 1]?.settings.velocityCurve).mode === 'global')
+      .map((number) => moduleDisplayName(number));
+  }
+
+  private handleModulePerformanceClick(modal: HTMLElement, moduleNumber: number, target: Element): boolean {
+    const editor = target.closest<HTMLElement>('[data-studio-performance]');
+    const section = editor?.dataset.studioPerformance;
+    if (!editor || !isPerformanceSection(section)) return false;
+    const modeButton = target.closest<HTMLButtonElement>('[data-performance-mode]');
+    const mode = modeButton?.dataset.performanceMode;
+    if (modeButton && section !== 'glide' && isVelocityCurveMode(mode)) {
+      this.selectModulePerformanceMode(modal, moduleNumber, section, mode);
+      return true;
+    }
+    const power = target.closest('[data-performance-glide-power]');
+    const invert = target.closest('[data-performance-glide-invert]');
+    if (section === 'glide' && (power || invert)) {
+      this.updateGlideSettings(moduleNumber, (settings) => {
+        if (power) settings.glideVelocityEnabled = !readGlideVelocity(settings).enabled;
+        else settings.glideVelocityInverted = !readGlideVelocity(settings).inverted;
+      });
+      updateStudioGlideMarkup(editor, readGlideVelocity(this.glideSettings(moduleNumber)));
+      return true;
+    }
+    return false;
+  }
+
+  // select() do Swift: o Global, na primeira vez, nasce da curva User deste módulo.
+  private selectModulePerformanceMode(
+    modal: HTMLElement,
+    moduleNumber: number,
+    section: 'velocity' | 'amp',
+    mode: VelocityCurveMode,
+  ): void {
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    if (!moduleState || (section === 'amp' && mode === 'global')) return;
+    const key = section === 'amp' ? 'ampCurve' : 'velocityCurve';
+    const current = readCurveSetting(key, moduleState.settings[key]);
+    if (section === 'velocity' && mode === 'global') {
+      if (!this.globalVelocityCurve) {
+        this.globalVelocityCurve = current.mode === 'user'
+          ? { curve: [...current.points] as VelocityPoints, inputs: current.inputs ?? null }
+          : { curve: [...current.userPoints] as VelocityPoints, inputs: current.userInputs ?? null };
+      }
+      moduleState.settings.velocityCurve = {
+        ...current,
+        mode: 'global',
+        points: [...this.globalVelocityCurve.curve],
+        inputs: this.globalVelocityCurve.inputs,
+      } satisfies VelocityCurveSettings;
+    } else {
+      moduleState.settings[key] = velocityCurvePreset(mode, current);
+    }
+    this.markPlayerStateChanged();
+    this.showModulePerformancePage(modal, moduleNumber, section);
+  }
+
+  private dragModulePerformancePoint(moduleNumber: number, editor: HTMLElement, index: number, clientX: number, clientY: number): void {
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    const section = editor.dataset.studioPerformance;
+    if (!moduleState || (section !== 'velocity' && section !== 'amp') || index < 0 || index > 4) return;
+    const key = section === 'amp' ? 'ampCurve' : 'velocityCurve';
+    const current = readCurveSetting(key, moduleState.settings[key]);
+    const { value, input } = studioGraphValue(editor, clientX, clientY);
+    let next: VelocityCurveSettings;
+    if (current.mode === 'fixed') {
+      // Fixed: qualquer ponto move a linha inteira, sem sair do Fixed.
+      next = { ...current, points: [value, value, value, value, value], fixedValue: value, inputs: null };
+    } else if (key === 'velocityCurve' && current.mode === 'global' && this.globalVelocityCurve) {
+      // Global: anda como no User, mas muda a curva de todos os módulos em Global.
+      const curve = [...this.globalVelocityCurve.curve] as VelocityPoints;
+      curve[index] = value;
+      const inputs = readVelocityInputs(moveVelocityInput(this.globalVelocityCurve.inputs, index, input));
+      this.globalVelocityCurve = { curve, inputs };
+      for (const module of this.getActivePresetState()?.modules ?? []) {
+        const velocity = readVelocityCurveSettings(module.settings.velocityCurve);
+        if (velocity.mode === 'global') module.settings.velocityCurve = { ...velocity, points: [...curve], inputs };
+      }
+      next = { ...current, points: [...curve], inputs };
+    } else {
+      const points = [...current.points] as VelocityPoints;
+      points[index] = value;
+      const inputs = readVelocityInputs(moveVelocityInput(current.inputs, index, input));
+      next = { ...current, mode: 'user', points, userPoints: [...points], inputs, userInputs: inputs };
+    }
+    moduleState.settings[key] = next;
+    if (editor.dataset.mode !== next.mode) {
+      editor.dataset.mode = next.mode;
+      for (const button of editor.querySelectorAll<HTMLButtonElement>('[data-performance-mode]')) {
+        const selected = button.dataset.performanceMode === next.mode;
+        button.classList.toggle('is-selected', selected);
+        button.setAttribute('aria-pressed', String(selected));
+      }
+    }
+    updateStudioVelocityCurve(editor, next);
+    this.markPlayerStateChanged();
+  }
+
+  private updateModulePerformanceInput(moduleNumber: number, input: HTMLInputElement): void {
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    const editor = input.closest<HTMLElement>('[data-studio-performance]');
+    if (!moduleState || !editor) return;
+    const value = Math.round(Number(input.value));
+    setStudioSliderFill(input);
+    if (input.matches('[data-performance-ceiling]')) {
+      const ceiling = Math.max(1, readVelocityLimit(value));
+      moduleState.settings.velocityCeiling = ceiling;
+      editor.dataset.ceiling = String(ceiling);
+      const output = editor.querySelector<HTMLOutputElement>('[data-performance-ceiling-output]');
+      if (output) output.value = String(ceiling);
+      updateStudioVelocityCurve(editor, readVelocityCurveSettings(moduleState.settings.velocityCurve));
+    } else if (input.matches('[data-performance-depth]')) {
+      const depth = setAmpDepth(moduleState.settings, value);
+      const output = editor.querySelector<HTMLOutputElement>('[data-performance-depth-output]');
+      if (output) output.value = `${depth}%`;
+      const help = editor.querySelector<HTMLElement>('[data-performance-depth-help]');
+      if (help) help.textContent = depth === 0 ? 'Volume igual em qualquer toque' : 'Volume segue o velocity';
+    } else if (input.matches('[data-performance-fixed]')) {
+      const key = editor.dataset.studioPerformance === 'amp' ? 'ampCurve' : 'velocityCurve';
+      const current = readCurveSetting(key, moduleState.settings[key]);
+      if (current.mode !== 'fixed') return;
+      const fixed = Math.min(127, Math.max(0, value));
+      const next = { ...current, points: [fixed, fixed, fixed, fixed, fixed] as VelocityPoints, fixedValue: fixed };
+      moduleState.settings[key] = next;
+      updateStudioVelocityCurve(editor, next);
+    } else if (input.matches('[data-performance-glide-threshold]')) {
+      this.updateGlideSettings(moduleNumber, (settings) => {
+        settings.glideVelocityThreshold = Math.min(127, Math.max(0, value));
+      });
+      updateStudioGlideMarkup(editor, readGlideVelocity(this.glideSettings(moduleNumber)));
+      return;
+    } else {
+      return;
+    }
+    this.markPlayerStateChanged();
+  }
+
+  // Reset da página de performance: só o que o Swift restaura em cada seção.
+  private confirmPerformanceReset(modal: HTMLElement, moduleNumber: number): void {
+    const section = this.modulePerformanceSection;
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    if (!section || !moduleState) return;
+    const moduleDefaults = createDefaultModuleSettings(moduleNumber - 1);
+    const catalogDefaults = this.timbreModuleDefaults(moduleState.timbreId);
+    const reference = catalogDefaults ? mergeSettings(moduleDefaults, catalogDefaults) : moduleDefaults;
+    const settings = moduleState.settings;
+    const restore = (key: string) => {
+      const value = reference[key];
+      if (value === undefined) delete settings[key];
+      else settings[key] = value !== null && typeof value === 'object' ? cloneSettings(value as Record<string, unknown>) : value;
+    };
+    if (section === 'velocity') {
+      restore('velocityCurve');
+      restore('velocityCeiling');
+    } else if (section === 'amp') {
+      restore('noVelocitySensitivity');
+      restore('noSensDepth');
+      restore('ampCurve');
+    } else {
+      const previousMode = readGlideMode(settings);
+      restore('glideMs');
+      restore('glideSync');
+      restore('glideMode');
+      restore('glideVelocityEnabled');
+      const glideMode = readGlideMode(settings);
+      // Porta e Mono andam juntos.
+      if (glideMode !== previousMode) settings.voiceMode = glideMode === 'portamento' ? 'mono' : 'poly';
+      this.renderGlideCard(modal, moduleNumber);
+      this.syncVoiceModeFromGlideMode(modal, moduleNumber);
+    }
+    this.markPlayerStateChanged();
+    this.showModulePerformancePage(modal, moduleNumber, section);
   }
 
   // Barrinha embaixo das abas: mostra que a barra rola e onde ela está.
@@ -11706,11 +12525,13 @@ export class PlayerScreen {
   // Drawbars do Bronze B3: são faders. O dedo cai na calha e a barra vai para
   // onde ele está; quanto mais para baixo, mais aquela voz entra.
   private organDrawbarPositionAt(track: HTMLElement, clientY: number): number {
+    // Mesma conta do BronzeOrganDrawbar: alça = min(20% da calha, 46 pt) e o
+    // estágio é (y − alça/2) / curso, arredondado em oitavos.
     const rect = track.getBoundingClientRect();
-    const grip = Number.parseFloat(getComputedStyle(track.closest<HTMLElement>('.organ-drawbar') ?? track)
-      .getPropertyValue('--drawbar-grip')) || 16;
-    const travel = Math.max(1, rect.height - grip);
-    const offset = clientY - rect.top - grip / 2;
+    const pointScale = this.desktopRuntime ? 0.77 : 1;
+    const handle = Math.min(rect.height * 0.2, 46 * pointScale);
+    const travel = Math.max(1, rect.height - handle);
+    const offset = clientY - rect.top - handle / 2;
     return Math.min(ORGAN_DRAWBAR_MAX, Math.max(0, Math.round(offset / travel * ORGAN_DRAWBAR_MAX)));
   }
 
@@ -11771,21 +12592,28 @@ export class PlayerScreen {
     const index = Number(track.dataset.organDrawbarTrack);
     if (!moduleState || !Number.isInteger(index)) return;
     const settings = readOrganSettings(moduleState.settings.organ);
-    if (settings.drawbars[index] === position) return;
-    settings.drawbars[index] = position;
+    // Aba LOWER aberta: o arrasto mexe nos drawbars do segundo manual.
+    const bars = track.closest<HTMLElement>('[data-organ-drawbars]')?.dataset.organManual === 'lower'
+      ? settings.lowerDrawbars
+      : settings.drawbars;
+    if (bars[index] === position) return;
+    bars[index] = position;
     moduleState.settings.organ = settings;
-    const bar = track.closest<HTMLElement>('.organ-drawbar');
+    const bar = track.closest<HTMLElement>('.b3-drawbar');
     bar?.style.setProperty('--drawbar-position', String(position));
+    bar?.classList.toggle('is-closed', position === 0);
     track.setAttribute('aria-valuenow', String(position));
     track.setAttribute('aria-valuetext', `${position} de ${ORGAN_DRAWBAR_MAX}`);
     const input = bar?.querySelector<HTMLInputElement>('[data-organ-drawbar]');
     if (input) input.value = String(position);
     const output = bar?.querySelector<HTMLOutputElement>('[data-organ-drawbar-value]');
     if (output) output.value = String(position);
-    // Dois LEDs por estágio: o mesmo cálculo do createOrganMarkup.
-    bar?.querySelectorAll('.organ-drawbar__leds i').forEach((led, ledIndex) => {
-      led.classList.toggle('is-lit', ledIndex + 1 <= position * 2);
+    // Marcas acesas até o estágio, como o Canvas do Swift.
+    bar?.querySelectorAll('.b3-drawbar__tick').forEach((tick, stage) => {
+      tick.classList.toggle('is-lit', stage > 0 && stage <= position);
     });
+    const registration = track.closest('[data-organ-panel]')?.querySelector<HTMLOutputElement>('[data-organ-registration]');
+    if (registration) registration.value = organRegistration(bars);
     this.markPlayerStateChanged();
   }
 
@@ -12050,9 +12878,10 @@ export class PlayerScreen {
     overlay.querySelector<HTMLElement>('[data-knob-focus-label]')!.textContent = label?.textContent?.trim() || input.ariaLabel || '';
     const fader = overlay.querySelector<HTMLInputElement>('[data-knob-focus-fader]');
     if (fader) {
-      fader.min = input.min;
-      fader.max = input.max;
-      fader.step = input.step;
+      const logarithmic = input.dataset.scale === 'log';
+      fader.min = logarithmic ? '0' : input.min;
+      fader.max = logarithmic ? '1' : input.max;
+      fader.step = logarithmic ? '0.001' : input.step;
       fader.disabled = input.disabled;
       fader.setAttribute('aria-label', input.ariaLabel || label?.textContent?.trim() || 'Parâmetro');
       const faderTrack = fader.parentElement;
@@ -12225,18 +13054,27 @@ export class PlayerScreen {
     overlay.style.setProperty('--knob-progress', getComputedStyle(knob).getPropertyValue('--knob-progress'));
     const fader = overlay.querySelector<HTMLInputElement>('[data-knob-focus-fader]');
     if (fader) {
-      fader.value = input.value;
+      const logarithmic = input.dataset.scale === 'log';
+      fader.value = logarithmic ? String(rangeInputProgress(input)) : input.value;
       fader.setAttribute('aria-valuetext', input.getAttribute('aria-valuetext') || input.value);
       const minimum = Number(fader.min);
       const maximum = Number(fader.max);
       const current = Number(fader.value);
-      const progress = Number.isFinite(minimum) && Number.isFinite(maximum) && maximum > minimum
+      const progress = logarithmic ? rangeInputProgress(input) : Number.isFinite(minimum) && Number.isFinite(maximum) && maximum > minimum
         ? Math.min(1, Math.max(0, (current - minimum) / (maximum - minimum)))
         : 0;
       fader.parentElement?.style.setProperty('--focus-fader-progress', String(progress));
     }
     const sourceOutput = knob.querySelector<HTMLOutputElement>('output');
     overlay.querySelector<HTMLOutputElement>('[data-knob-focus-value]')!.value = sourceOutput?.value || input.getAttribute('aria-valuetext') || input.value;
+    // Knob grande do cartão: BronzeDialFace do Swift (arco de 270° na cor do parâmetro).
+    const dial = overlay.querySelector<HTMLCanvasElement>('[data-knob-focus-dial]');
+    if (dial) {
+      const style = getComputedStyle(knob);
+      const progress = Number(style.getPropertyValue('--knob-progress')) || 0;
+      const accent = getComputedStyle(overlay).getPropertyValue('--knob-accent').trim() || '#f0ad66';
+      paintStudioDial(dial, progress, accent);
+    }
   }
 
   private hideKnobFocus(delayMs = 0): void {
@@ -12323,15 +13161,19 @@ export class PlayerScreen {
     if (moduleNumber === 7 && control.startsWith('organ:drawbar:')) {
       const index = Number(control.slice('organ:drawbar:'.length));
       if (!Number.isInteger(index)) return;
-      const settings = readOrganSettings(moduleState.settings.organ);
       const position = Math.round(progress * ORGAN_DRAWBAR_MAX);
+      // Tela do B3 aberta: só a barra muda (redesenhar tudo soltaria as notas dos manuais).
+      const track = this.currentModalKind === 'module-organ' && !this.organEditingLower
+        ? this.modal?.querySelector<HTMLElement>(`[data-organ-drawbar-track="${index}"]`)
+        : null;
+      if (track) {
+        this.applyOrganDrawbar(track, moduleNumber, position);
+        return;
+      }
+      const settings = readOrganSettings(moduleState.settings.organ);
       if (settings.drawbars[index] === position) return;
       settings.drawbars[index] = position;
       moduleState.settings.organ = settings;
-      if (this.currentModalKind === 'module-organ') {
-        const panel = this.modal?.querySelector<HTMLElement>('[data-organ-panel]');
-        if (panel) panel.outerHTML = createOrganMarkup(moduleState.settings);
-      }
       this.markPlayerStateChanged();
       return;
     }
@@ -12353,31 +13195,41 @@ export class PlayerScreen {
         octaves: [1, 4],
         gate: [10, 100],
         swing: [0, 75],
+        rateMs: [20, 2_000],
+        autoFaderDepthDb: [0, 40],
       };
       const range = ranges[parameter];
       if (!range) return;
       const settings = readArpeggiatorSettings(moduleState.settings.arpeggiator);
       const value = range[0] + (range[1] - range[0]) * progress;
       if (parameter === 'octaves') settings.octaves = Math.round(value);
-      else if (parameter === 'gate' || parameter === 'swing') settings[parameter] = value;
+      else if (parameter === 'autoFaderDepthDb') settings.autoFaderDepthDb = Math.round(value * 2) / 2;
+      else if (parameter === 'gate' || parameter === 'swing' || parameter === 'rateMs') settings[parameter] = value;
       moduleState.settings.arpeggiator = settings;
+      this.renderOpenArpeggiatorEditor(moduleNumber, settings);
       this.commitPatternChange();
+      if (parameter === 'autoFaderDepthDb') void this.syncNativeEngine();
       return;
     }
 
     if (control.startsWith('tranceGate:')) {
       const parameter = control.slice('tranceGate:'.length);
       const ranges: Record<string, readonly [number, number]> = {
-        gate: [5, 100], depth: [0, 100], attackMs: [0.1, 100], releaseMs: [0.1, 100], swing: [0, 75],
+        gate: [5, 100], depth: [0, 100], attackMs: [0.1, 100], releaseMs: [0.1, 100], swing: [0, 75], rateMs: [20, 2_000],
       };
       const range = ranges[parameter];
       if (!range) return;
+      // Attack e Release em log, como o Swift.
+      const mapped = parameter === 'attackMs' || parameter === 'releaseMs'
+        ? range[0] * (range[1] / range[0]) ** progress
+        : range[0] + (range[1] - range[0]) * progress;
       const settings = readTranceGateSettings({ ...readTranceGateSettings(moduleState.settings.tranceGate),
-        [parameter]: range[0] + (range[1] - range[0]) * progress });
+        [parameter]: mapped });
       moduleState.settings.tranceGate = settings;
-      if (this.currentModalKind === 'module-trance-gate' && this.currentModalModuleNumber === moduleNumber) {
+      // O Pulse abre como página do Settings ou como modal próprio.
+      if (this.currentModalModuleNumber === moduleNumber) {
         const editor = this.modal?.querySelector<HTMLElement>('[data-trance-gate-editor]');
-        if (editor) editor.outerHTML = createTranceGateMarkup(settings);
+        if (editor) editor.outerHTML = createTranceGateMarkup(settings, this.metronome.getBpm());
       }
       this.commitPatternChange();
       return;
@@ -12390,15 +13242,16 @@ export class PlayerScreen {
     const ranges: Record<string, readonly [number, number]> = {
       'compressor:thresholdDb': [-60, 0],
       'compressor:ratio': [1, 20],
-      'compressor:gainDb': [0, 24],
-      'compressor:attackMs': [0.1, 100],
-      'compressor:releaseMs': [10, 1_000],
+      'compressor:gainDb': [-24, 24],
+      'compressor:attackMs': [1, 250],
+      'compressor:releaseMs': [5, 3_000],
       'compressor:mix': [0, 100],
       'reverb:decay': [10, 100],
       'reverb:dampen': [0, 100],
       'reverb:size': [0, 100],
       'reverb:mix': [0, 100],
       'reverb:mod': [0, 100],
+      'reverb:lowCutHz': [20, 1_000],
       'delay:feedback': [0, 95],
       'delay:mix': [0, 100],
       'delay:milliseconds': [1, 2_000],
@@ -12434,7 +13287,7 @@ export class PlayerScreen {
     };
     const range = ranges[control];
     if (!range) return;
-    const value = range[0] + (range[1] - range[0]) * progress;
+    const value = effectRangeValue(control, range, progress);
     const settings = readModuleEffectSettings(effectKind, moduleState.settings[effectKind]);
     const reverbMixes = effectKind === 'reverb' && (effectControl === 'mix' || effectControl === 'decay')
       ? ensureReverbMixPresets(moduleState.settings) : null;
@@ -12473,11 +13326,12 @@ export class PlayerScreen {
     if (requestedType === 'low-cut' || requestedType === 'high-cut') band.gain = 0;
     moduleState.settings.eqBands = bands;
     if (this.modal) this.updateModuleEqCurve(this.modal, bands, bandIndex);
-    const point = this.modal?.querySelector<SVGGElement>(`[data-module-eq-band="${bandIndex}"]`);
-    point?.setAttribute('transform', `translate(${eqXFromFrequency(band.frequency)} ${eqYFromGain(band.gain)})`);
+    const point = this.modal?.querySelector<HTMLElement>(`[data-module-eq-band="${bandIndex}"]`);
+    if (point) point.style.cssText = `--eq-band-color:${point.style.getPropertyValue('--eq-band-color')};${eqHandlePosition(band)}`;
+    if (this.modal) this.selectModuleEqBand(this.modal, bandIndex);
     const readout = this.modal?.querySelector<HTMLElement>(`[data-module-eq-readout="${bandIndex}"]`);
     const gain = readout?.querySelector<HTMLElement>('[data-eq-gain]');
-    if (gain) gain.textContent = formatEqGain(band.gain);
+    if (gain) gain.textContent = isEqCutType(band.type) ? '—' : formatEqGain(band.gain);
     const shape = readout?.querySelector('.module-eq-shape');
     if (shape) shape.outerHTML = createEqShapeControl(band, bandIndex);
     for (const option of button.parentElement?.querySelectorAll<HTMLButtonElement>('button[data-module-eq-type]') ?? []) {
@@ -12503,7 +13357,7 @@ export class PlayerScreen {
       }
       return;
     }
-    const handle = target instanceof Element ? target.closest<SVGGElement>('[data-module-eq-band]') : null;
+    const handle = target instanceof Element ? target.closest<HTMLElement>('[data-module-eq-band]') : null;
     const plot = handle?.closest<HTMLElement>('[data-module-eq-plot]');
     const bandIndex = Number(handle?.dataset.moduleEqBand);
     const state = this.getActivePresetState()?.modules[moduleNumber - 1];
@@ -12518,6 +13372,15 @@ export class PlayerScreen {
       offsetY: bounds.top + bounds.height * eqYFromGain(band.gain) / MODULE_EQ_HEIGHT - event.clientY,
       qualityPointer: null, lastQualityY: 0, adjustingQuality: false };
     handle.classList.add('is-dragging');
+    this.selectModuleEqBand(plot.closest<HTMLElement>('.module-eq-editor') ?? plot, bandIndex);
+  }
+
+  // Banda selecionada, como o selectedBand do Swift: borda branca no cartão e na alça.
+  private selectModuleEqBand(container: ParentNode, bandIndex: number): void {
+    for (const element of container.querySelectorAll<HTMLElement>('[data-module-eq-band], [data-module-eq-readout]')) {
+      const index = Number(element.dataset.moduleEqBand ?? element.dataset.moduleEqReadout);
+      element.classList.toggle('is-selected', index === bandIndex);
+    }
   }
 
   private moveEqBandDrag(event: PointerEvent): void {
@@ -12544,7 +13407,11 @@ export class PlayerScreen {
     const readout = this.modal?.querySelector<HTMLElement>('[data-module-eq-readout="' + drag.bandIndex + '"]');
     const input = readout?.querySelector<HTMLInputElement>('[data-module-eq-q]');
     const output = readout?.querySelector<HTMLOutputElement>('[data-eq-q-value]');
-    if (input) input.value = String(band.q);
+    if (input) {
+      input.value = String(eqQualityToRatio(band.q));
+      input.setAttribute('aria-valuetext', band.q.toFixed(2));
+      input.closest<HTMLElement>('.module-eq-q-control')?.style.setProperty('--eq-q', input.value);
+    }
     if (output) output.value = band.q.toFixed(2);
     this.updateModuleEqCurve(drag.plot, bands, drag.bandIndex);
     this.scheduleNativeEngineSync();
@@ -12580,14 +13447,14 @@ export class PlayerScreen {
     band.gain = band.type === 'low-cut' || band.type === 'high-cut' ? 0 : eqGainFromRatio(yRatio);
     moduleState.settings.eqBands = bands;
 
-    const point = drag.plot.querySelector<SVGGElement>(`[data-module-eq-band="${drag.bandIndex}"]`);
-    point?.setAttribute('transform', `translate(${eqXFromFrequency(band.frequency)} ${eqYFromGain(band.gain)})`);
+    const point = drag.plot.querySelector<HTMLElement>(`[data-module-eq-band="${drag.bandIndex}"]`);
+    if (point) point.style.cssText = `--eq-band-color:${point.style.getPropertyValue('--eq-band-color')};${eqHandlePosition(band)}`;
     this.updateModuleEqCurve(drag.plot, bands, drag.bandIndex);
     const readout = this.modal?.querySelector<HTMLElement>(`[data-module-eq-readout="${drag.bandIndex}"]`);
     const frequency = readout?.querySelector<HTMLElement>('[data-eq-frequency]');
     const gain = readout?.querySelector<HTMLElement>('[data-eq-gain]');
     if (frequency) frequency.textContent = formatEqFrequency(band.frequency);
-    if (gain) gain.textContent = formatEqGain(band.gain);
+    if (gain) gain.textContent = isEqCutType(band.type) ? '—' : formatEqGain(band.gain);
     // O estado só é persistido no fim do gesto, mas o motor precisa receber
     // frequência e ganho enquanto a banda se move para o EQ responder ao vivo.
     this.scheduleNativeEngineSync();
@@ -12601,9 +13468,12 @@ export class PlayerScreen {
     const bands = readModuleEqBands(moduleState.settings.eqBands);
     const band = bands[bandIndex];
     if (!band) return;
-    band.q = Math.min(12, Math.max(0.1, requestedValue));
+    band.q = eqQualityFromRatio(requestedValue);
     moduleState.settings.eqBands = bands;
-    const output = input.closest('.module-eq-q-control')?.querySelector<HTMLOutputElement>('[data-eq-q-value]');
+    const control = input.closest<HTMLElement>('.module-eq-q-control');
+    control?.style.setProperty('--eq-q', String(eqQualityToRatio(band.q)));
+    input.setAttribute('aria-valuetext', band.q.toFixed(2));
+    const output = control?.querySelector<HTMLOutputElement>('[data-eq-q-value]');
     if (output) output.value = band.q.toFixed(2);
     this.updateModuleEqCurve(modal, bands, bandIndex);
     this.markPlayerStateChanged();
@@ -12646,13 +13516,11 @@ export class PlayerScreen {
     moduleState.settings[kind] = settings;
     if (reverbMixes && (key === 'mix' || key === 'decay')) reverbMixes[readReverbSpace(moduleState.settings.reverbSpace)][key] = value;
 
-    const minimum = Number(input.min);
-    const maximum = Number(input.max);
-    const progress = maximum > minimum ? (value - minimum) / (maximum - minimum) : 0;
+    const progress = rangeInputProgress(input, value);
     input.closest<HTMLElement>('.module-effect-knob')
-      ?.style.setProperty('--knob-angle', `${-135 + Math.min(1, Math.max(0, progress)) * 270}deg`);
+      ?.style.setProperty('--knob-angle', `${-135 + progress * 270}deg`);
     input.closest<HTMLElement>('.module-effect-knob')
-      ?.style.setProperty('--knob-progress', String(Math.min(1, Math.max(0, progress))));
+      ?.style.setProperty('--knob-progress', String(progress));
     const formatted = formatModuleEffectValue(kind, key, value, readReverbSpace(moduleState.settings.reverbSpace));
     input.setAttribute('aria-valuetext', formatted);
     const output = input.closest<HTMLElement>('.module-effect-knob')
@@ -12751,7 +13619,7 @@ export class PlayerScreen {
         </footer>
       </div>
     `;
-    modal.querySelector('.player-modal__surface')?.append(confirmation);
+    (mobilePlayer || desktopPlayer ? modal : modal.querySelector('.player-modal__surface'))?.append(confirmation);
     confirmation.querySelector<HTMLButtonElement>('[data-module-reset-choice="cancel"]')?.focus();
   }
 
@@ -12829,10 +13697,10 @@ export class PlayerScreen {
   private showProcessorResetConfirmation(
     modal: HTMLElement,
     moduleNumber: number,
-    processor: ModuleSettingsPage | ModuleEffectKind,
+    processor: ModuleSettingsPage | ModuleEffectKind | 'performance',
   ): void {
     if (modal.querySelector('[data-processor-reset-confirmation]')) return;
-    const label = processor === 'general' ? 'Geral' : processor === 'eq' ? 'EQ'
+    const label = processor === 'performance' ? 'Performance' : processor === 'general' ? 'Geral' : processor === 'eq' ? 'EQ'
       : processor === 'envelope' ? 'Envelope'
         : processor === 'compressor' ? 'Compressor'
           : processor === 'reverb' ? 'Reverb'
@@ -12850,10 +13718,21 @@ export class PlayerScreen {
     // o fechamento não é reaberto por aba (processorKind fica fixo em
     // 'module-settings').
     confirmation.dataset.processorResetConfirmation = processor;
+    // O Swift declara a mensagem (vazia fora do Synth): o macOS alinha o título à esquerda.
+    if (mobilePlayer || desktopPlayer) confirmation.dataset.alertLeft = '';
     confirmation.setAttribute('role', 'alertdialog');
     confirmation.setAttribute('aria-modal', 'true');
     confirmation.setAttribute('aria-label', `Confirmar reset de ${label} do módulo ${moduleDisplayName(moduleNumber)}`);
-    confirmation.innerHTML = `
+    // Mac/iPad: o alerta do editor do módulo é sempre o mesmo, com a mensagem vazia.
+    confirmation.innerHTML = mobilePlayer || desktopPlayer ? `
+      <div>
+        <strong>Restaurar os parâmetros desta\u00a0página?</strong>
+        <footer>
+          <button type="button" data-processor-reset-choice="cancel">Cancelar</button>
+          <button class="is-danger" type="button" data-processor-reset-choice="confirm">Restaurar</button>
+        </footer>
+      </div>
+    ` : `
       <div>
         <span>${label}</span>
         <strong>Resetar ${label}?</strong>
@@ -12864,7 +13743,7 @@ export class PlayerScreen {
         </footer>
       </div>
     `;
-    modal.querySelector('.player-modal__surface')?.append(confirmation);
+    (mobilePlayer || desktopPlayer ? modal : modal.querySelector('.player-modal__surface'))?.append(confirmation);
     confirmation.querySelector<HTMLButtonElement>('[data-processor-reset-choice="cancel"]')?.focus();
   }
 
@@ -13027,6 +13906,8 @@ export class PlayerScreen {
       option.classList.toggle('is-selected', selected);
       option.setAttribute('aria-pressed', String(selected));
     }
+    // Cor do Leslie do Bronze B3 (ponto do título e rotor) segue a velocidade.
+    modal?.querySelector<HTMLElement>('[data-organ-leslie]')?.setAttribute('data-speed', speed);
     const toggle = modal?.querySelector<HTMLButtonElement>('[data-module-rotary-toggle]');
     if (toggle) {
       const fast = speed === 'fast';
@@ -13112,11 +13993,11 @@ export class PlayerScreen {
     if (input) {
       input.disabled = settings.sync;
       input.value = String(milliseconds);
-      const minimum = Number(input.min);
-      const maximum = Number(input.max);
-      const progress = maximum > minimum ? (milliseconds - minimum) / (maximum - minimum) : 0;
+      const progress = rangeInputProgress(input, milliseconds);
       input.closest<HTMLElement>('.module-effect-knob')
-        ?.style.setProperty('--knob-angle', `${-135 + Math.min(1, Math.max(0, progress)) * 270}deg`);
+        ?.style.setProperty('--knob-angle', `${-135 + progress * 270}deg`);
+      input.closest<HTMLElement>('.module-effect-knob')
+        ?.style.setProperty('--knob-progress', String(progress));
       const output = input.closest<HTMLElement>('.module-effect-knob')
         ?.querySelector<HTMLOutputElement>('[data-module-effect-output="milliseconds"]');
       if (output) output.value = settings.sync ? `${Math.round(bpm)} BPM` : `${Math.round(milliseconds)} ms`;
@@ -13678,7 +14559,16 @@ export class PlayerScreen {
       this.disposeEffectPadAudio(`${this.activeEffectBank}:${effectNumber}`);
       const effect = this.effectPadStates.get(this.activeEffectBank)?.[effectNumber - 1];
       if (effect) effect.audioFileName = file.name.slice(0, 180);
-      if (modal.isConnected && label) label.textContent = file.name;
+      if (modal.isConnected && label) label.textContent = 'Arquivo importado';
+      // Como no Mac: o arquivo importado dá o nome ao efeito (sem a extensão).
+      const baseName = file.name.replace(/\.[^.]+$/, '').trim() || `FX ${effectNumber}`;
+      if (effect) effect.name = baseName.slice(0, 120);
+      const nameInput = modal.isConnected ? modal.querySelector<HTMLInputElement>('[data-effect-name-input]') : null;
+      if (nameInput) {
+        nameInput.value = baseName.slice(0, 12);
+        const previewName = modal.querySelector<HTMLElement>('.effect-pad-editor__preview-button span');
+        if (previewName) previewName.textContent = nameInput.value;
+      }
       this.markPlayerStateChanged();
     } catch {
       if (modal.isConnected && label) label.textContent = 'Não foi possível adicionar';
@@ -13694,7 +14584,7 @@ export class PlayerScreen {
     if (!editor || !effect) return;
     const requestedColorIndex = Number.parseInt(editor.dataset.effectColorIndex ?? '', 10);
     if (this.activeEffectBank !== '1' && input) {
-      effect.name = input.value.trim().slice(0, 12) || `Efeito ${effectNumber}`;
+      effect.name = input.value.trim().slice(0, 12) || `FX ${effectNumber}`;
     }
     effect.colorIndex = EFFECT_PAD_COLORS[requestedColorIndex]
       ? requestedColorIndex
@@ -14204,6 +15094,18 @@ export class PlayerScreen {
   }
 
   private openChildModal(kind: ModalKind, moduleNumber: number | null, trigger: HTMLElement): void {
+    this.pushModalHistory();
+    this.openModal(kind, moduleNumber, trigger, true);
+  }
+
+  // Redesenha o diálogo aberto (com o rascunho do campo) depois de uma mudança feita nele.
+  private reopenCurrentModal(): void {
+    if (!this.currentModalKind || !this.modalTrigger) return;
+    this.pushModalHistory();
+    this.returnToPreviousModal();
+  }
+
+  private pushModalHistory(): void {
     if (this.currentModalKind && this.modalTrigger) {
       const field = this.currentModalKind === 'bank-name' ? '[data-bank-name-input]'
         : this.currentModalKind === 'tempo-edit' ? '[data-tempo-input]' : undefined;
@@ -14221,7 +15123,6 @@ export class PlayerScreen {
         trigger: this.modalTrigger,
       });
     }
-    this.openModal(kind, moduleNumber, trigger, true);
   }
 
   private returnToPreviousModal(): void {
@@ -14249,9 +15150,94 @@ export class PlayerScreen {
     }
   }
 
+  /** Nota de um teclado da tela (o principal ou os das telas do B3 e do Synth). */
+  private readonly screenKeyboardNote = (noteNumber: number, pressed: boolean, velocity: number): string | null => {
+    const inputId = this.keyboardMidiRouter?.note(noteNumber, pressed, velocity) ?? null;
+    this.updatePerformanceNoteDisplay(`touch:${noteNumber}`, noteNumber, pressed);
+    this.patternPlayback.handleInput({ inputId, noteNumber, pressed, velocity });
+    if (pressed) this.learnNoteRangeFrom(noteNumber, inputId);
+    return inputId;
+  };
+
+  /** Liga os teclados das telas do B3 (dois manuais) e do Synth que estão na janela aberta. */
+  private mountEditorKeyboards(modal: HTMLElement): void {
+    this.destroyEditorKeyboards();
+    for (const root of modal.querySelectorAll<HTMLElement>('[data-editor-keyboard]')) {
+      const manual = root.dataset.organManual;
+      const controller = new PerformanceKeyboardController(root, () => {},
+        manual ? this.organManualNote(manual === 'lower') : this.screenKeyboardNote);
+      controller.mount();
+      controller.setKeyLighting(!this.liteMode);
+      this.editorKeyboards.push({ controller, midi: root.hasAttribute('data-editor-keyboard-midi') });
+    }
+  }
+
+  /** Manual do B3 na tela: toca pelo dispositivo escolhido no Map Keyboard; no Padrão, como o teclado da tela. */
+  private organManualNote(lower: boolean): (noteNumber: number, pressed: boolean, velocity: number) => string | null {
+    const held = new Map<number, number>();
+    return (noteNumber, pressed, velocity) => {
+      const settings = readOrganSettings(this.getActivePresetState()?.modules[6]?.settings.organ);
+      const input = lower ? settings.lowerInput : settings.upperInput;
+      const slot = pressed ? (input >= 0 && input <= 2 ? input : -1) : held.get(noteNumber) ?? -1;
+      if (pressed) held.set(noteNumber, slot);
+      else held.delete(noteNumber);
+      if (slot < 0) return this.screenKeyboardNote(noteNumber, pressed, velocity);
+      this.sendNativeMidi(slot, pressed ? 0x90 : 0x80, noteNumber, pressed ? velocity : 0);
+      const inputId = this.selectedMidiInputIds[slot] ?? null;
+      this.updatePerformanceNoteDisplay(`touch:${noteNumber}`, noteNumber, pressed);
+      this.patternPlayback.handleInput({ inputId, noteNumber, pressed, velocity });
+      return inputId;
+    };
+  }
+
+  /** Nome do dispositivo em MIDI 1 a 3, como o midiSlotName do Swift. */
+  private midiSlotName(slot: number): string {
+    const deviceId = this.selectedMidiInputIds[slot];
+    if (!deviceId) return 'Nenhum';
+    return this.midiInput.getInputDevices().find(({ id }) => id === deviceId)?.name ?? 'Não conectado';
+  }
+
+  private setOrganManualInput(lower: boolean, input: number): void {
+    const moduleState = this.getActivePresetState()?.modules[6];
+    if (!moduleState) return;
+    const settings = readOrganSettings(moduleState.settings.organ);
+    const slot = Number.isInteger(input) && input >= 0 && input <= 2 ? input : -2;
+    if (lower) settings.lowerInput = slot;
+    else settings.upperInput = slot;
+    moduleState.settings.organ = settings;
+    this.markPlayerStateChanged();
+    void this.syncNativeEngine();
+  }
+
+  /** Abas UPPER/LOWER: só os drawbars e o registro mudam (os manuais seguem tocando). */
+  private showOrganManualDrawbars(modal: HTMLElement, lower: boolean): void {
+    this.organEditingLower = lower;
+    const settings = readOrganSettings(this.getActivePresetState()?.modules[6]?.settings.organ);
+    const bars = lower ? settings.lowerDrawbars : settings.drawbars;
+    const console = modal.querySelector<HTMLElement>('[data-organ-drawbars]');
+    if (console) {
+      console.dataset.organManual = lower ? 'lower' : 'upper';
+      console.innerHTML = organDrawbarsMarkup(bars);
+    }
+    const registration = modal.querySelector<HTMLOutputElement>('[data-organ-registration]');
+    if (registration) registration.value = organRegistration(bars);
+    for (const tab of modal.querySelectorAll<HTMLButtonElement>('[data-organ-manual-tab]')) {
+      const selected = (tab.dataset.organManualTab === 'lower') === lower;
+      tab.classList.toggle('is-selected', selected);
+      tab.setAttribute('aria-pressed', String(selected));
+    }
+  }
+
+  private destroyEditorKeyboards(): void {
+    for (const { controller } of this.editorKeyboards) controller.destroy();
+    this.editorKeyboards = [];
+  }
+
   private closeModal(restoreFocus = true, preserveHistory = false): void {
     if (!this.modal) return;
+    this.destroyEditorKeyboards();
     queueMicrotask(() => this.syncBlockedNotes());
+    this.hideStudioContextMenu();
 
     if (this.currentModalKind === 'user') this.userPhotoCrop = null;
     this.eqBandDrag = null;
@@ -14352,6 +15338,12 @@ export class PlayerScreen {
     if (event.key === 'Escape') {
       event.preventDefault();
       if (this.currentModalKind === 'library-terms') return;
+      const ccClearAlert = this.modal.querySelector('[data-cc-clear-alert]');
+      if (ccClearAlert) {
+        ccClearAlert.remove();
+        this.pendingCcClear = null;
+        return;
+      }
       if (this.currentModalKind === 'cc-clear-confirm' && this.modalHistory.length > 0) {
         this.leaveCcClearConfirmation();
         return;
@@ -14664,7 +15656,7 @@ export class PlayerScreen {
         ? synthSettings.noVelocitySensitivity
         : readAmpDepth(moduleState?.settings ?? {}) === 0;
 
-      const velocityCurve = readVelocityCurveSettings(moduleState?.settings.velocityCurve);
+      const velocityCurve = this.resolvedVelocityCurve(moduleState?.settings.velocityCurve);
       // Mono/Legato agora é o motor quem decide (substitui e devolve a nota
       // anterior ainda presa): não força mais a polifonia a 1, senão o
       // roteador rouba a nota antes do motor conseguir devolvê-la.
@@ -14696,6 +15688,7 @@ export class PlayerScreen {
         // motor não repassa CC64 às vozes geradas, para não formar um acorde.
         sustain: moduleState?.sustainInputEnabled ?? true,
         modulation: moduleState?.modulationInputEnabled ?? true,
+        pitchBend: moduleState?.pitchBendInputEnabled ?? true,
         gmDrumHiHatChoke: drumSound !== null,
         drumZeroReleaseMask0: drumZeroReleaseMasks[0],
         drumZeroReleaseMask1: drumZeroReleaseMasks[1],
@@ -14736,6 +15729,12 @@ export class PlayerScreen {
           }));
         }
       }
+      // Pontos livres (User e Global) das curvas de velocity e do Amp, depois do Amp.
+      configurationTasks.push(hookKeysNative.configureModuleVelocityInputs({
+        moduleIndex,
+        velocity: [...(velocityCurve.inputs ?? VELOCITY_INPUT_GRID)],
+        amp: [...(moduleIndex < 4 && moduleState ? readAmpCurve(moduleState.settings.ampCurve).inputs ?? VELOCITY_INPUT_GRID : VELOCITY_INPUT_GRID)],
+      }));
       if (moduleState) {
         const modulationMode = readModuleModulationMode(moduleState.settings);
         configurationTasks.push(hookKeysNative.configureModuleModulation({
@@ -14770,7 +15769,9 @@ export class PlayerScreen {
         if (moduleIndex === 7 && synthSettings) {
           const catPatch = [...synthSettings.catPatch];
           if (synthSettings.glideSync) catPatch[30] = effectiveGlideMs(glideSource, this.metronome.getBpm()) / 1000;
-          configurationTasks.push(hookKeysNative.configureSynth({ catPatch, holdMs: synthSettings.holdMs }));
+          configurationTasks.push(hookKeysNative.configureSynth({
+            catPatch, holdMs: synthSettings.holdMs, options: synthEngineOptions(synthSettings),
+          }));
         } else {
           configurationTasks.push(hookKeysNative.configureModuleEnvelope({
             moduleIndex,
@@ -14790,7 +15791,10 @@ export class PlayerScreen {
           lowCutHz: hasNoiseControls(moduleIndex + 1) ? readModuleLowCutHz(moduleState.settings) : MODULE_LOW_CUT_OFF_HZ,
         }));
         if (moduleIndex === 6 && organSettings) {
-          configurationTasks.push(hookKeysNative.configureOrgan({ drawbars: organSettings.drawbars }));
+          configurationTasks.push(hookKeysNative.configureOrgan({
+            drawbars: organSettings.drawbars, lowerDrawbars: organSettings.lowerDrawbars,
+            upperInput: organSettings.upperInput, lowerInput: organSettings.lowerInput,
+          }));
         }
         // Todo módulo tem seu próprio Pulse (Trance Gate).
         {
@@ -14862,10 +15866,12 @@ export class PlayerScreen {
           reverbDecay: readReverbSpaceDecay(moduleState.settings) / 100,
           reverbDampen: reverb.dampen / 100,
           reverbMod: reverb.mod / 100,
+          reverbLowCut: reverb.lowCutHz,
           reverbSize: reverb.size / 100,
           reverbMix: reverb.enabled ? readReverbSpaceMix(moduleState.settings) / 100 : 0,
           reverbImpulse: REVERB_SPACES[readReverbSpace(moduleState.settings.reverbSpace)].impulse,
-          rotaryEnabled: moduleIndex === 6 && rotary.enabled,
+          // O Swift não tem ON no Bronze B3: o Leslie do Organ está sempre ligado.
+          rotaryEnabled: moduleIndex === 6,
           rotarySpeed: rotary.speed === 'brake' ? 0 : rotary.speed === 'fast' ? 2 : 1,
           rotarySlowHz: rotary.slowHz,
           rotaryFastHz: rotary.fastHz,
@@ -14913,7 +15919,8 @@ export class PlayerScreen {
             autoFader.division,
           ),
           autoFaderDepthDb: autoFader.depthDb,
-          inputGainDb: readModuleGainDb(moduleState.settings),
+          // Bronze B3 não tem o Gain interno: sempre 0 dB, mesmo de sessões antigas.
+          inputGainDb: moduleIndex === 6 ? 0 : readModuleGainDb(moduleState.settings),
           // O limiter -0.1 dBFS do Gain fica sempre ligado em todos os módulos,
           // menos no Órgão, que trabalha com sinal quente antes do fader.
           gainLimiterEnabled: moduleIndex !== 6,
@@ -14994,6 +16001,65 @@ export class PlayerScreen {
     if (timbreId.startsWith('user:') || this.libraryUnlock.unlocked) return false;
     const id = timbreId.replace(/^fixed:/, '');
     return !this.availableOfficialSounds.some(sound => sound.id === id);
+  }
+
+  /** CAM: a tela toda vira a câmera, com o teclado e o display de acordes por cima (como no iPad e no Mac). */
+  /** CAM no transporte, depois do tempo da música (o REC entra entre os dois quando a biblioteca é desbloqueada).
+   * Aparece sempre; sem a biblioteca desbloqueada a câmera abre sem o REC. */
+  private mountCameraButton(): void {
+    const play = this.root.querySelector<HTMLElement>('.track-transport [data-transport-action="play-stop"]');
+    const transport = play?.closest<HTMLElement>('.track-transport');
+    if (!play || !transport || transport.querySelector('.track-transport__cam')) return;
+    const camera = document.createElement('button');
+    camera.type = 'button';
+    camera.className = 'track-transport__cam';
+    camera.dataset.cameraAction = 'open';
+    camera.textContent = 'CAM';
+    camera.setAttribute('aria-label', 'Abrir câmera');
+    camera.addEventListener('click', () => this.openCamera());
+    const after = transport.querySelector('.track-transport__rec') ?? transport.querySelector('[data-transport-remaining]') ?? play;
+    after.insertAdjacentElement('afterend', camera);
+    transport.classList.add('has-cam');
+  }
+
+  private openCamera(): void {
+    if (this.cameraStage?.isOpen || this.recordingController?.recording) return;
+    const container = this.root.querySelector<HTMLElement>('.player-screen') ?? this.root;
+    const stage: CameraStage = new CameraStage({
+      container,
+      keyboardStyle: this.keyboardStyle,
+      phone: this.cellularLayout,
+      onNote: this.screenKeyboardNote,
+      heldMidiNotes: () => [],
+      chordText: () => this.chordText(),
+      recordSources: () => recordSources(),
+      canRecord: () => recordingAvailable(this.libraryUnlock.unlocked),
+      audioRecordingBusy: () => this.recordingController?.recording ?? false,
+      setStatus: (message) => this.setStatus(message),
+      onClose: () => { if (this.cameraStage === stage) this.cameraStage = null; },
+      keyboardHeight: () => this.playerKeyboardHeight(),
+      setRotation: (mode) => this.setCameraRotation(mode),
+    });
+    this.cameraStage = stage;
+    void stage.open();
+  }
+
+  /** Altura das teclas do teclado do player: a do teclado aberto ou a da grade de presets que ele ocupa. */
+  private playerKeyboardHeight(): number | null {
+    const panel = this.root.querySelector<HTMLElement>('[data-player-bottom-panel]');
+    for (const selector of ['.performance-keyboard', '.player-presets__grid']) {
+      const height = panel?.querySelector<HTMLElement>(selector)?.getBoundingClientRect().height ?? 0;
+      if (height > 0) return height;
+    }
+    return null;
+  }
+
+  /** Android: com a câmera a tela gira também para a vertical; gravando, trava; ao fechar, volta à paisagem. */
+  private setCameraRotation(mode: 'free' | 'locked' | 'landscape' | 'portrait'): boolean {
+    if (document.documentElement.dataset.platform !== 'android') return false;
+    setOrientationOverride(mode === 'landscape' ? null : mode);
+    void hookKeysNative.lockOrientation(mode);
+    return true;
   }
 
   /** REC só com a biblioteca desbloqueada: aparece ao desbloquear e some ao bloquear. */
@@ -15152,6 +16218,10 @@ export class PlayerScreen {
       globalOctaveShift: this.globalOctaveShift,
       globalTransposeSemitones: this.globalTransposeSemitones,
       moduleOutputMono: this.moduleOutputMono,
+      ...(this.globalVelocityCurve ? { globalVelocityCurve: {
+        points: [...this.globalVelocityCurve.curve],
+        inputs: [...(this.globalVelocityCurve.inputs ?? VELOCITY_INPUT_GRID)],
+      } } : {}),
       midiInputIds: [...this.selectedMidiInputIds],
       audioDeviceId: this.selectedAudioDeviceId,
       audioRouting: { ...this.audioRouting },
@@ -15193,6 +16263,7 @@ export class PlayerScreen {
       moduleFavorites: JSON.parse(JSON.stringify(this.moduleFavorites)),
       presetFavorites: JSON.parse(JSON.stringify(this.presetFavorites)),
       libraryLayout: this.libraryLayout,
+      ...cameraPreferences(),
       ...(!this.drummer && this.appleDrummer && { appleDrummer: this.appleDrummer }),
     };
   }
@@ -15226,6 +16297,7 @@ export class PlayerScreen {
     this.moduleFavorites = readModuleFavorites(value.moduleFavorites, createBankState().presets[0]?.modules[0]);
     this.presetFavorites = readPresetFavorites(value.presetFavorites);
     this.libraryLayout = value.libraryLayout === 'bands' ? 'bands' : 'split';
+    restoreCameraPreferences(value.cameraQuality, value.cameraFilter, value.cameraMic, value.cameraMicInput, value.cameraLayout);
     // Bronze Drummer só existe na Apple: o que veio de lá fica guardado e volta no próximo backup.
     this.appleDrummer = isRecord(value.appleDrummer) ? value.appleDrummer : undefined;
     const savedMidiInputIds = Array.isArray(value.midiInputIds) ? value.midiInputIds : [];
@@ -15273,6 +16345,7 @@ export class PlayerScreen {
     this.globalOctaveShift = boundedNumber(value.globalOctaveShift, -3, 3, 0);
     this.globalTransposeSemitones = boundedNumber(value.globalTransposeSemitones, -24, 24, 0);
     this.moduleOutputMono = value.moduleOutputMono === true;
+    this.globalVelocityCurve = readGlobalVelocityCurve(value.globalVelocityCurve);
     this.padLowCutHz = boundedNumber(value.padLowCutHz, 20, 20_000, 20);
     this.padHighCutHz = boundedNumber(
       value.padHighCutHz ?? value.padCutoffHz, 20, 20_000, 20_000,
@@ -15311,7 +16384,7 @@ export class PlayerScreen {
       savedMetronome.accentEnabled === true,
       savedMetronome.doubleTimeEnabled === true,
       boundedNumber(savedMetronome.timeSignatureNumerator, 1, 16, 4),
-      boundedNumber(savedMetronome.timeSignatureDenominator, 2, 16, 4),
+      boundedNumber(savedMetronome.timeSignatureDenominator, 1, 16, 4),
     );
     this.ccMappings.clear();
     this.ccMappingOptions.clear();
@@ -15414,13 +16487,15 @@ export class PlayerScreen {
           return {
             active: false,
             audioFileName: null,
-            colorIndex: Number.isInteger(requestedColorIndex) && EFFECT_PAD_COLORS[requestedColorIndex]
-              ? requestedColorIndex
+            // São 8 cores, como no Mac: cor salva da paleta antiga (9 a 16) dá a volta (12 → 4).
+            colorIndex: Number.isInteger(requestedColorIndex) && requestedColorIndex >= 0
+              ? requestedColorIndex % EFFECT_PAD_COLORS.length
               : effect.colorIndex,
             gateRelease: effectBank === '1'
               ? 'infinite'
               : source.gateRelease === 'continue-press' ? 'continue-press' : 'infinite',
-            name: effectBank !== '1' && typeof source.name === 'string'
+            // O nome padrão é "FX 1", como no Mac; o "Efeito 1" antigo vira o padrão novo.
+            name: effectBank !== '1' && typeof source.name === 'string' && source.name.trim() !== `Efeito ${index + 1}`
               ? source.name.trim().slice(0, 12) || effect.name
               : effect.name,
             triggerMode: effectBank === '1' || source.triggerMode === 'gate' ? 'gate' : 'toggle',
@@ -15567,6 +16642,8 @@ export class PlayerScreen {
               lowNote: boundedNumber(source.lowNote, 0, 127, module.lowNote),
               modulationInputEnabled: typeof source.modulationInputEnabled === 'boolean'
                 ? source.modulationInputEnabled : module.modulationInputEnabled,
+              pitchBendInputEnabled: typeof source.pitchBendInputEnabled === 'boolean'
+                ? source.pitchBendInputEnabled : true,
               midiInputId: typeof source.midiInputId === 'string'
                 ? source.midiInputId.slice(0, 300) : null,
               octaveShift: boundedNumber(source.octaveShift, -3, 3, module.octaveShift),
@@ -15700,23 +16777,6 @@ export class PlayerScreen {
     }
   }
 
-  // Pinta o modal primeiro; decodificar a música fica para depois do quadro.
-  private renderTrackWaveform(modal: HTMLElement): void {
-    const transport = this.trackTransport;
-    const trackId = transport?.getSelectedTrackId();
-    if (!transport || !trackId) return;
-    window.requestAnimationFrame(() => window.setTimeout(() => {
-      void transport.loadWaveformPeaks().then((peaks) => {
-        const bars = modal.querySelector<HTMLElement>('[data-waveform-bars]');
-        if (!peaks || !bars || !modal.isConnected || transport.getSelectedTrackId() !== trackId) return;
-        bars.querySelectorAll<HTMLElement>('i').forEach((bar, index) => {
-          bar.style.setProperty('--wave-height', `${Math.max(6, Math.round((peaks[index] ?? 0) * 94))}%`);
-        });
-        bars.classList.remove('is-loading');
-      });
-    }, 0));
-  }
-
   private setStatus(message: string): void {
     const status = this.root.querySelector<HTMLElement>('.player-screen__status');
     if (status) status.textContent = message;
@@ -15790,7 +16850,7 @@ function delayDivisionMultiplier(division: string): number {
 
 function moduleEmptySoundName(moduleNumber: number): string {
   if (moduleNumber === 8) return SYNTH_NAME;
-  if (moduleNumber === 7) return 'Organ';
+  if (moduleNumber === 7) return 'Bronze B3';
   return 'Sem timbre';
 }
 
@@ -16036,6 +17096,8 @@ function readModuleFavorites(value: unknown, base: ModulePresetState | undefined
         lowNote: boundedNumber(source.lowNote, 0, 127, fallback.lowNote),
         modulationInputEnabled: typeof source.modulationInputEnabled === 'boolean'
           ? source.modulationInputEnabled : fallback.modulationInputEnabled,
+        pitchBendInputEnabled: typeof source.pitchBendInputEnabled === 'boolean'
+          ? source.pitchBendInputEnabled : true,
         midiInputId: null,
         octaveShift: boundedNumber(source.octaveShift, -3, 3, fallback.octaveShift),
         transposeShift: Math.round(boundedNumber(source.transposeShift, -12, 12, fallback.transposeShift)),

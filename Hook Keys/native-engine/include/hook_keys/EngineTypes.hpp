@@ -76,6 +76,8 @@ struct ModuleConfig final {
   bool enabled = true;
   bool sustainInputEnabled = true;
   bool modulationInputEnabled = true;
+  // PITCH do módulo (MOD segurado): desligado, o módulo ignora a roda de pitch.
+  bool pitchBendInputEnabled = true;
   // GM closed/pedal/open hi-hats (42/44/46) form one exclusive choke group.
   bool gmDrumHiHatChoke = false;
   // Bit por nota MIDI. Quando ligado, o Note Off usa a soltura rápida

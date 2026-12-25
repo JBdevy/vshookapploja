@@ -1,5 +1,6 @@
 import catalog from '../../../assets/CatSynth.json';
 import { createParameterKnobMarkup } from './ParameterKnobView';
+import './StudioWidgets';
 import { readGlideMode, readGlideVelocity, type GlideMode } from './GlideView';
 
 export const SYNTH_NAME = 'Bronze Synth';
@@ -57,6 +58,10 @@ export interface SynthModuleSettings {
   glideVelocityThreshold: number;
   voiceMode: 'mono' | 'poly';
   noVelocitySensitivity: boolean;
+  /** OSC 1–3 desligados (igual ao oscillatorsOff do Swift); ausente = todos ligados. */
+  oscillatorsOff?: boolean[];
+  /** Glide Auto: só desliza quando a nota nova entra em legato. */
+  glideAuto?: boolean;
 }
 
 function clamp(value: unknown, min: number, max: number, fallback = min): number {
@@ -79,7 +84,27 @@ export function readSynthSettings(value: unknown): SynthModuleSettings {
     glideVelocityEnabled: velocity.enabled, glideVelocityInverted: velocity.inverted,
     glideVelocityThreshold: velocity.threshold, voiceMode: catPatch[33] ? 'mono' : 'poly',
     noVelocitySensitivity: raw.noVelocitySensitivity === true,
+    ...(Array.isArray(raw.oscillatorsOff) && raw.oscillatorsOff.slice(0, 3).some((off) => off === true)
+      ? { oscillatorsOff: [0, 1, 2].map((i) => (raw.oscillatorsOff as unknown[])[i] === true) } : {}),
+    ...(raw.glideAuto === true ? { glideAuto: true } : {}),
   };
+}
+
+export function synthOscillatorOn(settings: SynthModuleSettings, index: number): boolean {
+  return settings.oscillatorsOff?.[index] !== true;
+}
+
+export function setSynthOscillator(settings: SynthModuleSettings, index: number, on: boolean): void {
+  if (index < 0 || index > 2) return;
+  const off = [0, 1, 2].map((i) => !synthOscillatorOn(settings, i));
+  off[index] = !on;
+  if (off.some(Boolean)) settings.oscillatorsOff = off;
+  else delete settings.oscillatorsOff;
+}
+
+/** Opções do CatSynth no motor: bits 0–2 desligam OSC 1–3, bit 3 é o Glide Auto. */
+export function synthEngineOptions(settings: SynthModuleSettings): number {
+  return [0, 1, 2].reduce((options, i) => options | (synthOscillatorOn(settings, i) ? 0 : 1 << i), settings.glideAuto ? 8 : 0);
 }
 
 export function factorySynthPreset(slot: number): SynthModuleSettings {
@@ -113,12 +138,17 @@ function indexFor(key: string): number {
   return /^cat\d+$/.test(key) ? Number(key.slice(3)) : -1;
 }
 
+/** Igual ao BronzeProcessorParameter do Swift: Hz e ms com mínimo acima de zero andam em log. */
+function logarithmicControl(control: { unit: string; min: number } | undefined): boolean {
+  return Boolean(control && control.min > 0 && ['frequency', 'hertz', 'milliseconds'].includes(control.unit));
+}
+
 export function patchValueAtProgress(key: string, progress: number): number | undefined {
   const p = clamp(progress, 0, 1);
   if (key === 'holdMs') return Math.round(p * 15000);
   const control = catalog.controls[indexFor(key)];
   if (!control) return;
-  const value = control.unit === 'frequency' ? control.min * (control.max / control.min) ** p
+  const value = logarithmicControl(control) ? control.min * (control.max / control.min) ** p
     : control.min + p * (control.max - control.min);
   return control.choices || control.unit === 'semitones' ? Math.round(value) : value;
 }
@@ -149,9 +179,10 @@ export function setSynthEnvelopeValue(settings: SynthModuleSettings, key: keyof 
 
 export function formatSynthValue(key: string, value: number): string {
   const c = catalog.controls[indexFor(key)];
+  // Textos do Swift: "%.0f ms" e, a partir de 1 s, "%.1f s"; Fine em "cents".
   if (key === 'holdMs' || c?.unit === 'milliseconds') {
     const ms = key === 'holdMs' ? value : value * 1000;
-    return ms >= 1000 ? (ms / 1000).toFixed(2) + ' s' : Math.round(ms) + ' ms';
+    return ms >= 1000 ? (ms / 1000).toFixed(1) + ' s' : Math.round(ms) + ' ms';
   }
   if (!c) return '';
   if (c.choices) return c.choices[Math.round(value)] ?? '';
@@ -159,7 +190,8 @@ export function formatSynthValue(key: string, value: number): string {
   if (c.unit === 'percent') return Math.round(value * 100) + '%';
   if (c.unit === 'frequency') return value >= 1000 ? (value / 1000).toFixed(1) + ' kHz' : Math.round(value) + ' Hz';
   if (c.unit === 'hertz') return value.toFixed(2) + ' Hz';
-  return String(Number(value.toFixed(2))) + ({ semitones: ' st', rawCents: ' ct', bend: ' st' }[c.unit] ?? '');
+  if (c.unit === 'rawCents') return Math.round(value) + ' cents';
+  return String(Number(value.toFixed(2))) + ({ semitones: ' st', bend: ' st' }[c.unit] ?? '');
 }
 
 function escapeText(s: string): string {
@@ -173,22 +205,30 @@ function parameterCard(settings: SynthModuleSettings, index: number): string {
   const value = c ? settings.catPatch[index]! : settings.holdMs;
   const display = formatSynthValue(key, value);
   if (c?.choices) {
+    // Escolhas: botões do BronzeDeckButtonStyle (cinza, o escolhido com contorno branco).
     const options = c.choices.map((choice, option) =>
-      `<label><input type="radio" name="synth-${key}" data-synth-option="${key}" value="${option}"${option === value ? ' checked' : ''}><span>${escapeText(choice)}</span></label>`
+      `<label class="cat-choice${option === value ? ' is-selected' : ''}"><input type="radio" name="synth-${key}" data-synth-option="${key}" value="${option}"${option === value ? ' checked' : ''}><span>${escapeText(choice)}</span></label>`
     ).join('');
     return `<div class="cat-control cat-choices" role="radiogroup" aria-label="${escapeText(label)}" data-cat-choice="${key}">${options}</div>`;
   }
   const time = !c || c.unit === 'milliseconds';
   const frequency = c?.unit === 'frequency';
+  const logarithmic = !frequency && logarithmicControl(c);
   const scale = c?.scale ?? 1;
   const min = frequency ? 0 : (c?.min ?? 0) * scale;
   const max = frequency ? 1000 : (c?.max ?? 15000) * scale;
   const position = frequency ? Math.log(value / c.min) / Math.log(c.max / c.min) * 1000 : value * scale;
   const step = time || frequency || c?.unit === 'semitones' || c?.unit === 'rawCents' ? 1 : .001;
+  const progress = logarithmic ? Math.log(Math.max(min, position) / min) / Math.log(max / min) : (position - min) / (max - min);
   const input = '<input type="range" min="' + min + '" max="' + max + '" step="' + step + '" value="' + position +
-    '" data-synth-parameter="' + key + '"' + (time ? ' data-cat-time' : '') + ' aria-label="' + label + '" aria-valuetext="' + display + '">';
-  return '<article class="cat-control"><span>' + label + '</span>' +
-    '<div class="cat-dial-area">' + createParameterKnobMarkup((position - min) / (max - min), input) + '</div><output>' + display + '</output></article>';
+    '" data-synth-parameter="' + key + '"' + (time ? ' data-cat-time' : '') + (logarithmic ? ' data-scale="log"' : '') +
+    ' aria-label="' + label + '" aria-valuetext="' + display + '">';
+  // Glide: o topo do cartão é o botão Auto (topAction do BronzeParameterCard).
+  const head = index === 30
+    ? '<button type="button" class="cat-control__action' + (settings.glideAuto ? ' is-selected' : '') + '" data-synth-glide-auto aria-pressed="' + Boolean(settings.glideAuto) + '">Auto</button>'
+    : '<span>' + label + '</span>';
+  return '<article class="cat-control' + (index === 30 ? ' has-action' : '') + '">' + head +
+    '<div class="cat-dial-area">' + createParameterKnobMarkup(Math.min(1, Math.max(0, progress)), input) + '</div><output>' + display + '</output></article>';
 }
 
 function envelopePoints(settings: SynthModuleSettings, first: number): string {
@@ -215,7 +255,8 @@ export function createSynthModuleMarkup(value: unknown, _occupied: readonly bool
   const presets = synthFactoryNames.map((name,i) =>
     '<button type="button" class="synth-preset-button ' + (i + 1 === active ? 'is-selected' : '') +
     '" data-synth-preset="' + (i+1) + '" style="' + synthColorStyle(colors[i]!) + '" aria-pressed="' +
-    (i+1 === active) + '">' + escapeText(names[i] || name) + '</button>').join('');
+    (i+1 === active) + '"><b class="synth-preset-button__number">' + String(i + 1).padStart(2, '0') +
+    '</b><span class="synth-preset-button__label">' + escapeText(names[i] || name) + '</span></button>').join('');
   const oscillators = catalog.sections.slice(0, 3);
   const activePage = Number.isInteger(page) && oscillators[page] ? page : 0;
   const navigation = oscillators.map((group, index) =>
@@ -258,7 +299,11 @@ export function updateSynthRangeOutput(input: HTMLInputElement): number {
   const key = input.dataset.synthParameter ?? '';
   const c = catalog.controls[indexFor(key)];
   const raw = Number(input.value);
-  const progress = (raw - Number(input.min)) / (Number(input.max) - Number(input.min));
+  const minimum = Number(input.min);
+  const maximum = Number(input.max);
+  const progress = input.dataset.scale === 'log' && minimum > 0
+    ? Math.log(Math.max(minimum, raw) / minimum) / Math.log(maximum / minimum)
+    : (raw - minimum) / (maximum - minimum);
   const value = c?.unit === 'frequency' ? patchValueAtProgress(key,progress)! : raw / (c?.scale ?? 1);
   const display = formatSynthValue(key,value);
   input.setAttribute('aria-valuetext',display);

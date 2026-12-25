@@ -55,8 +55,103 @@ final class BronzeMIDIInbox: @unchecked Sendable {
     }
 }
 
+/// Repassa as mudanças do model para a tela principal, menos enquanto um modal de tela cheia
+/// (Settings, Organ, Drummer, playlist, biblioteca, Config) a cobre: escondida, ela não precisa
+/// ser recalculada a cada passo de um knob. Ao fechar o modal, atualiza uma vez só.
+@MainActor
+final class BronzeCoverGate: ObservableObject {
+    let objectWillChange = ObservableObjectPublisher()
+    private var subscription: AnyCancellable?
+    private var missed = false
+    private(set) var covered = false
+    init(_ source: ObservableObjectPublisher) {
+        subscription = source.sink { [weak self] _ in
+            guard let self else { return }
+            if self.covered { self.missed = true } else { self.objectWillChange.send() }
+        }
+    }
+    func setCovered(_ next: Bool) {
+        guard next != covered else { return }
+        covered = next
+        if !next && missed { missed = false; objectWillChange.send() }
+    }
+}
+
+/// Arraste em andamento num controle de ajuste (knobs do Settings, sliders, drawbars). Enquanto
+/// durar, o model avisa a tela no máximo algumas vezes por segundo: o motor recebe todos os valores
+/// na hora e o controle arrastado desenha a própria posição, então o dedo segue fluido mesmo no
+/// iPad antigo, onde redesenhar o Settings inteiro a cada passo do arraste travava.
+@MainActor
+enum BronzeInteraction {
+    private(set) static var active = false
+    private static var depth = 0
+    fileprivate static var onEnd: [() -> Void] = []
+    static func begin() { depth += 1; active = true }
+    static func end() {
+        guard depth > 0 else { return }
+        depth -= 1
+        guard depth == 0 else { return }
+        active = false
+        onEnd.forEach { $0() }
+    }
+}
+
+/// O @Published do model, com uma diferença: durante um arraste (BronzeInteraction) o aviso à tela
+/// sai no máximo algumas vezes por segundo. Fora disso funciona igual ao @Published.
+@propertyWrapper
+struct BronzeModelState<Value> {
+    private var value: Value
+    init(wrappedValue: Value) { value = wrappedValue }
+    @available(*, unavailable, message: "@BronzeModelState só existe dentro do BronzeNativeAppModel")
+    var wrappedValue: Value { get { fatalError() } set { fatalError() } }
+    @MainActor static subscript(_enclosingInstance model: BronzeNativeAppModel,
+                                wrapped wrappedKeyPath: ReferenceWritableKeyPath<BronzeNativeAppModel, Value>,
+                                storage storageKeyPath: ReferenceWritableKeyPath<BronzeNativeAppModel, BronzeModelState<Value>>) -> Value {
+        get { model[keyPath: storageKeyPath].value }
+        set {
+            model.stateWillChange()
+            model[keyPath: storageKeyPath].value = newValue
+        }
+    }
+}
+
 @MainActor
 final class BronzeNativeAppModel: ObservableObject {
+    let objectWillChange = ObservableObjectPublisher()
+    lazy var coverGate = BronzeCoverGate(objectWillChange)
+    private var interactionPublishPending = false
+    private var lastInteractionPublish: CFTimeInterval = 0
+    private var observesInteractionEnd = false
+    private static let interactionPublishInterval: CFTimeInterval = BronzePlayerLayout.runsOnMac ? 0.08 : 0.16
+    /// Avisa a tela de uma mudança; durante um arraste, junta os avisos (o último valor sempre aparece).
+    func stateWillChange() {
+        guard BronzeInteraction.active else { objectWillChange.send(); return }
+        if !observesInteractionEnd {
+            observesInteractionEnd = true
+            BronzeInteraction.onEnd.append { [weak self] in self?.flushInteractionPublish() }
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let wait = Self.interactionPublishInterval - (now - lastInteractionPublish)
+        if wait <= 0 {
+            lastInteractionPublish = now
+            objectWillChange.send()
+        } else if !interactionPublishPending {
+            interactionPublishPending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.flushInteractionPublish() }
+        }
+    }
+    private func flushInteractionPublish() {
+        guard interactionPublishPending else { return }
+        interactionPublishPending = false
+        lastInteractionPublish = ProcessInfo.processInfo.systemUptime
+        objectWillChange.send()
+    }
+    /// Tela principal coberta: os medidores dela (escondidos) param de animar.
+    private var mainScreenCovered = false
+    func setMainScreenCovered(_ covered: Bool) {
+        mainScreenCovered = covered
+        coverGate.setCovered(covered)
+    }
     enum EnvelopeParameter: String, CaseIterable, Identifiable {
         case attack = "Attack"
         case release = "Release"
@@ -113,9 +208,9 @@ final class BronzeNativeAppModel: ObservableObject {
         BundledLoop(id: 2, name: "Beat 4/4 - 2", fileName: "Beat 4-4 2", numerator: 4, denominator: 4),
         BundledLoop(id: 3, name: "Beat 6/8", fileName: "Beat 6-8", numerator: 6, denominator: 8)
     ]
-    @Published private(set) var selectedLoop: BundledLoop? { didSet { scheduleSessionSave() } }
-    @Published private(set) var loadingLoop = false
-    @Published private(set) var loopPlaying = false
+    @BronzeModelState private(set) var selectedLoop: BundledLoop? { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var loadingLoop = false
+    @BronzeModelState private(set) var loopPlaying = false
     let trackClock = BronzeLiveValue(0.0)
     // Display de acordes do transporte: o último acorde tocado no MIDI 1.
     let chordDisplay = BronzeLiveValue("")
@@ -126,47 +221,59 @@ final class BronzeNativeAppModel: ObservableObject {
         get { trackClock.value }
         set { trackClock.update(newValue) }
     }
-    @Published private(set) var loopDuration = 0.0
+    @BronzeModelState private(set) var loopDuration = 0.0
     private var loopDurations: [Int: Double] = [:]
     private var trackStatusPending = false
 
     let engine: HookKeysNativeEngine
     /// Tempo da DAW quando o Bronze Keys roda como Audio Unit.
     private var hostTempo: Double?
-    @Published private(set) var engineState: EngineState = .idle
-    @Published private(set) var midiDevices: [MidiDevice] = []
-    @Published var selectedModule = 0 { didSet { scheduleSessionSave() } }
-    @Published var page: Page = .modules
-    @Published var tempo = 120.0 { didSet { scheduleSessionSave() } }
-    @Published private(set) var metronomeEnabled = false
-    @Published private(set) var loopClickEnabled = true { didSet { scheduleSessionSave() } }
-    @Published private(set) var metronomeClickSound = 1 { didSet { scheduleSessionSave() } }
-    @Published private(set) var metronomeAccent = false { didSet { scheduleSessionSave() } }
-    @Published private(set) var metronomeDoubleTime = false { didSet { scheduleSessionSave() } }
-    @Published private(set) var timeSignatureNumerator = 4 { didSet { scheduleSessionSave() } }
-    @Published private(set) var timeSignatureDenominator = 4 { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var engineState: EngineState = .idle
+    @BronzeModelState private(set) var midiDevices: [MidiDevice] = []
+    @BronzeModelState var selectedModule = 0 { didSet { scheduleSessionSave() } }
+    @BronzeModelState var page: Page = .modules
+    @BronzeModelState var tempo = 120.0 { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var metronomeEnabled = false
+    @BronzeModelState private(set) var loopClickEnabled = true { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var metronomeClickSound = 1 { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var metronomeAccent = false { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var metronomeDoubleTime = false { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var timeSignatureNumerator = 4 { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var timeSignatureDenominator = 4 { didSet { scheduleSessionSave() } }
     let moduleLevels = (0..<BronzePlayerLayout.moduleCount).map { _ in BronzeLiveValue(SIMD2<Double>.zero) }
     let outputLevels = (0..<5).map { _ in BronzeLiveValue(0.0) }
-    @Published private(set) var catalogDownloadTotal = 0
-    @Published private(set) var catalogDownloadCompleted = 0
-    @Published private(set) var catalogDownloadName: String?
-    @Published private(set) var catalogDownloadID: String?
-    @Published private(set) var catalogDownloadProgress = BronzeDownloadProgress()
-    @Published private(set) var catalogDownloadInstalling = false
-    @Published private(set) var catalogDownloadError: String?
+    @BronzeModelState private(set) var catalogDownloadTotal = 0
+    @BronzeModelState private(set) var catalogDownloadCompleted = 0
+    @BronzeModelState private(set) var catalogDownloadName: String?
+    @BronzeModelState private(set) var catalogDownloadID: String?
+    /// O progresso do download fica fora do model: atualiza até 10 vezes por segundo e,
+    /// publicado aqui, redesenhava o app inteiro durante o download.
+    let catalogDownloadLive = BronzeLiveValue(BronzeDownloadProgress())
+    /// Só a porcentagem inteira, para a grade da biblioteca e o transporte redesenharem quando ela muda.
+    let catalogDownloadPercent = BronzeLiveValue<Int?>(nil)
+    var catalogDownloadProgress: BronzeDownloadProgress { catalogDownloadLive.value }
+    private func setCatalogDownloadProgress(_ next: BronzeDownloadProgress) {
+        catalogDownloadLive.update(next)
+        catalogDownloadPercent.update(next.fraction.map { Int($0 * 100) })
+    }
+    @BronzeModelState private(set) var catalogDownloadInstalling = false
+    @BronzeModelState private(set) var catalogDownloadError: String?
     var catalogDownloadOverall: Double {
         min(1, (Double(catalogDownloadCompleted) + (catalogDownloadProgress.fraction ?? 0)) / Double(max(1, catalogDownloadTotal)))
     }
     private var catalogDownloadTask: Task<Void, Never>?
-    @Published private(set) var catalogDownloadQueue: [BronzeCatalogSound] = []
+    @BronzeModelState private(set) var catalogDownloadQueue: [BronzeCatalogSound] = []
 
     func catalogDownloadQueued(_ id: String) -> Bool {
         catalogDownloadID == id || catalogDownloadQueue.contains { $0.id == id }
     }
-    @Published private(set) var memoryMB = 0
-    @Published private(set) var memoryPercent: Int?
+    @BronzeModelState private(set) var memoryMB = 0
+    /// CPU e RAM ficam fora do model: publicados aqui, redesenhavam o app inteiro a cada 2 s.
+    let memoryLive = BronzeLiveValue<Int?>(nil)
+    var memoryPercent: Int? { memoryLive.value }
     #if targetEnvironment(macCatalyst)
-    @Published private(set) var cpuPercent: Int?
+    let cpuLive = BronzeLiveValue<Int?>(nil)
+    var cpuPercent: Int? { cpuLive.value }
     private var previousCPUSample: (wall: Double, cpu: Double)?
 
     private func refreshCPUUsage() {
@@ -180,7 +287,7 @@ final class BronzeNativeAppModel: ObservableObject {
         // Same scale as Windows: this process divided by total logical CPU capacity.
         let capacity = Double(max(1, ProcessInfo.processInfo.activeProcessorCount))
         let percent = min(100, max(0, Int((100 * (cpu - previous.cpu) / (now - previous.wall) / capacity).rounded())))
-        if cpuPercent != percent { cpuPercent = percent }
+        cpuLive.update(percent)
     }
     #endif
     private var meterFrame = 0
@@ -195,7 +302,7 @@ final class BronzeNativeAppModel: ObservableObject {
     // Os faders não redesenham a tela inteira: cada fader lê o seu liveFaders.
     // Mover pelo dedo ou pelo MIDI fica leve; trocar de preset ainda avisa a tela.
     var moduleFaders = Array(repeating: 1.0, count: BronzePlayerLayout.moduleCount) {
-        willSet { if !quietUpdate { objectWillChange.send() } }
+        willSet { if !quietUpdate { stateWillChange() } }
         didSet {
             for (live, value) in zip(liveFaders, moduleFaders) { live.update(value) }
             scheduleSessionSave()
@@ -204,10 +311,10 @@ final class BronzeNativeAppModel: ObservableObject {
     let liveFaders = (0..<BronzePlayerLayout.moduleCount).map { _ in BronzeLiveValue(1.0) }
     private var quietUpdate = false
     private let midiInbox = BronzeMIDIInbox()
-    @Published private(set) var moduleEnabled = (0..<BronzePlayerLayout.moduleCount).map { $0 == 6 } { didSet { scheduleSessionSave(); refreshDrummerRealtime() } }
-    @Published private(set) var soloModule: Int? { didSet { scheduleSessionSave(); refreshDrummerRealtime() } }
-    @Published var controlError: String?
-    @Published private(set) var userSoundFonts: [UserSoundFont] = [] { didSet { indexSoundFonts() } }
+    @BronzeModelState private(set) var moduleEnabled = (0..<BronzePlayerLayout.moduleCount).map { $0 == 6 } { didSet { scheduleSessionSave(); refreshDrummerRealtime() } }
+    @BronzeModelState private(set) var soloModule: Int? { didSet { scheduleSessionSave(); refreshDrummerRealtime() } }
+    @BronzeModelState var controlError: String?
+    @BronzeModelState private(set) var userSoundFonts: [UserSoundFont] = [] { didSet { indexSoundFonts() } }
     private var soundFontsByKey: [String: UserSoundFont] = [:]
     private var catalogIDsByFontKey: [String: String] = [:]
     private(set) var userOnlySoundFonts: [UserSoundFont] = []
@@ -215,9 +322,9 @@ final class BronzeNativeAppModel: ObservableObject {
     // quando a fila de downloads termina.
     private var pendingLibraryReplacements: [String: String] = [:]
     private(set) var userOnlySoundFontBytes = 0
-    @Published private(set) var downloadedSoundID: String?
-    @Published private(set) var loadingSoundFontModule: Int?
-    @Published private(set) var moduleSoundFonts: [UserSoundFont?] = Array(repeating: nil, count: BronzePlayerLayout.moduleCount) {
+    @BronzeModelState private(set) var downloadedSoundID: String?
+    @BronzeModelState private(set) var loadingSoundFontModule: Int?
+    @BronzeModelState private(set) var moduleSoundFonts: [UserSoundFont?] = Array(repeating: nil, count: BronzePlayerLayout.moduleCount) {
         didSet {
             scheduleSessionSave()
             // Um SF2 no módulo tira o Bronze Drummer dele.
@@ -227,7 +334,7 @@ final class BronzeNativeAppModel: ObservableObject {
         }
     }
     /// Módulos com o Bronze Drummer (iPad e Mac). Por enquanto só a interface: o som das peças vem depois.
-    @Published var drummerKits: [Int: BronzeDrummerKit] = BronzeDrummerKit.loadSaved() {
+    @BronzeModelState var drummerKits: [Int: BronzeDrummerKit] = BronzeDrummerKit.loadSaved() {
         didSet { scheduleDrummerSave(); syncDrummerEngine() }
     }
     /// O que já foi mandado ao motor de cada Bronze Drummer (peças, mix, envelope e efeitos).
@@ -235,57 +342,63 @@ final class BronzeNativeAppModel: ObservableObject {
     /// Caminho rápido do MIDI do Bronze Drummer (toca na thread do MIDI, sem esperar a tela).
     let drummerRealtime = BronzeDrummerRealtime()
     /// Última batida do Bronze Drummer: a tela Kit acende a peça em amarelo.
-    /// Fica fora dos @Published do modelo: uma batida não redesenha o app inteiro, só o brilho.
+    /// Fica fora dos @BronzeModelState do modelo: uma batida não redesenha o app inteiro, só o brilho.
     let drummerHits = BronzeDrummerHitCenter()
     /// Pacote adicional do Bronze Drummer (SF2 e WAV baixados do R2 quando ele é selecionado pela primeira vez).
     let drummerPack = BronzeDrummerPack()
     let drummerCapture = BronzeDrummerMIDICapture()
     let drummerPedal = BronzeDrummerPedalState()
     /// Última versão salva (Save) de cada kit: o que difere dela aparece com * em amarelo.
-    @Published var drummerSavedKits: [Int: BronzeDrummerKit] = BronzeDrummerKit.loadSaved(saved: true) { didSet { BronzeDrummerKit.save(drummerSavedKits, saved: true) } }
-    @Published private(set) var moduleEnvelopes = (0..<BronzePlayerLayout.moduleCount).map { $0 == 7 ? BronzeSynth().envelope : ModuleEnvelope() } { didSet { scheduleSessionSave() } }
-    @Published private(set) var moduleEqualizers = Array(repeating: BronzeEqualizer(), count: BronzePlayerLayout.moduleCount) { didSet { scheduleSessionSave() } }
-    @Published private(set) var moduleReverbs = Array(repeating: BronzeReverb(), count: BronzePlayerLayout.moduleCount)
-    @Published private(set) var updatingReverb = false
+    @BronzeModelState var drummerSavedKits: [Int: BronzeDrummerKit] = BronzeDrummerKit.loadSaved(saved: true) { didSet { BronzeDrummerKit.save(drummerSavedKits, saved: true) } }
+    @BronzeModelState private(set) var moduleEnvelopes = (0..<BronzePlayerLayout.moduleCount).map { $0 == 7 ? BronzeSynth().envelope : ModuleEnvelope() } { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var moduleEqualizers = Array(repeating: BronzeEqualizer(), count: BronzePlayerLayout.moduleCount) { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var moduleReverbs = Array(repeating: BronzeReverb(), count: BronzePlayerLayout.moduleCount)
+    @BronzeModelState private(set) var updatingReverb = false
     private var committedReverbs = Array(repeating: BronzeReverb(), count: BronzePlayerLayout.moduleCount)
     private var pendingReverbs: [Int: BronzeReverb] = [:]
-    @Published private(set) var moduleDelays = Array(repeating: BronzeDelay(), count: BronzePlayerLayout.moduleCount)
-    @Published private(set) var updatingDelay = false
+    @BronzeModelState private(set) var moduleDelays = Array(repeating: BronzeDelay(), count: BronzePlayerLayout.moduleCount)
+    @BronzeModelState private(set) var updatingDelay = false
     private var committedDelays = Array(repeating: BronzeDelay(), count: BronzePlayerLayout.moduleCount)
     private var pendingDelays: [Int: BronzeDelay] = [:]
-    @Published private(set) var moduleSoundEffects = Array(repeating: BronzeSoundEffects(), count: BronzePlayerLayout.moduleCount)
-    @Published private(set) var synth = BronzeSynth()
-    @Published private(set) var modulePulses = Array(repeating: BronzePulse(), count: BronzePlayerLayout.moduleCount) { didSet { scheduleSessionSave() } }
-    @Published private(set) var moduleArpeggiators = Array(repeating: BronzeArpeggiator(), count: BronzePlayerLayout.moduleCount) { didSet { scheduleSessionSave() } }
-    @Published private(set) var modulePerformance = (0..<BronzePlayerLayout.moduleCount).map({ BronzeModulePerformance.initial($0) }) { didSet { scheduleSessionSave() } }
-    @Published private(set) var moduleTones = Array(repeating: BronzeTone(), count: BronzePlayerLayout.moduleCount) { didSet { scheduleSessionSave() } }
-    @Published private(set) var updatingSoundEffects = false
+    @BronzeModelState private(set) var moduleSoundEffects = Array(repeating: BronzeSoundEffects(), count: BronzePlayerLayout.moduleCount)
+    @BronzeModelState private(set) var synth = BronzeSynth()
+    @BronzeModelState private(set) var modulePulses = Array(repeating: BronzePulse(), count: BronzePlayerLayout.moduleCount) { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var moduleArpeggiators = Array(repeating: BronzeArpeggiator(), count: BronzePlayerLayout.moduleCount) { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var modulePerformance = (0..<BronzePlayerLayout.moduleCount).map({ BronzeModulePerformance.initial($0) }) { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var moduleTones = Array(repeating: BronzeTone(), count: BronzePlayerLayout.moduleCount) { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var updatingSoundEffects = false
     private var committedSoundEffects = Array(repeating: BronzeSoundEffects(), count: BronzePlayerLayout.moduleCount)
     private var pendingSoundEffects: [Int: BronzeSoundEffects] = [:]
     var updatingEffects: Bool { updatingReverb || updatingDelay || updatingSoundEffects }
-    @Published private(set) var padFilterLow = 0.0 { didSet { scheduleSessionSave() } }
-    @Published private(set) var padFilterHigh = 1.0 { didSet { scheduleSessionSave() } }
-    @Published private(set) var selectedPadBank = 0 { didSet { scheduleSessionSave() } }
-    @Published private(set) var liteMode = UserDefaults.standard.bool(forKey: "bronze.liteMode")
+    @BronzeModelState private(set) var padFilterLow = 0.0 { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var padFilterHigh = 1.0 { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var selectedPadBank = 0 { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var liteMode = UserDefaults.standard.bool(forKey: "bronze.liteMode")
     private var activePadBank = 0
     private var pressedEffects = Set<Int>()
-    @Published var activePad: Int?
-    @Published var activeEffect: Int?
-    @Published var organDrawbars = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] { didSet { scheduleSessionSave() } }
-    @Published private(set) var organRotary = BronzeOrganRotary() { didSet { scheduleSessionSave() } }
+    @BronzeModelState var activePad: Int?
+    @BronzeModelState var activeEffect: Int?
+    @BronzeModelState var organDrawbars = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] { didSet { scheduleSessionSave() } }
+    /// Bronze B3 de dois manuais: drawbars do Lower (vêm todos fechados) e o dispositivo de cada manual
+    /// (Map Keyboard): -2 = o do módulo (padrão), -1 = todos os dispositivos ativos, 0..2 = MIDI 1 a 3.
+    @BronzeModelState var organLowerDrawbars = Array(repeating: 0.0, count: 9) { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var organUpperInput = -2 { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var organLowerInput = -2 { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var organRotary = BronzeOrganRotary() { didSet { scheduleSessionSave() } }
     var organRotaryFast: Bool { organRotary.speed == 2 }
-    @Published private(set) var organCabinetEnabled = true { didSet { scheduleSessionSave() } }
-    @Published private(set) var bundledEffectsReady = false
+    @BronzeModelState private(set) var organCabinetEnabled = true { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var bundledEffectsReady = false
     private(set) var workspace = BronzeUserWorkspace() {
-        willSet { if !quietUpdate { objectWillChange.send() } }
+        willSet { if !quietUpdate { stateWillChange() } }
         didSet {
             if oldValue.catalogDownloads != workspace.catalogDownloads { indexSoundFonts() }
             if oldValue.midi != workspace.midi { syncBlockedNotes() }
+            if oldValue.globalVelocity != workspace.globalVelocity { BronzeGlobalVelocity.shared.value = globalVelocity }
             scheduleSessionSave()
         }
     }
-    @Published private(set) var importingMedia = false
-    @Published private(set) var loadingFXBank = false
+    @BronzeModelState private(set) var importingMedia = false
+    @BronzeModelState private(set) var loadingFXBank = false
     let effectLevels = (0..<12).map { _ in BronzeLiveValue(0.0) }
     // Luz do botão do efeito enquanto o dedo/clique está nele (o nível acima
     // mantém a luz acesa enquanto o som toca).
@@ -299,24 +412,24 @@ final class BronzeNativeAppModel: ObservableObject {
     private var keyboardModulationRoute: Int?
     private var midiKeyboard = BronzeMIDIKeyboardState()
     let midiKeyboardNotes = BronzeLiveValue(Set<Int>())
-    @Published private(set) var presets = BronzeNativeSession().presets
-    @Published private(set) var presetBank = 0
-    @Published private(set) var activePreset: Int?
+    @BronzeModelState private(set) var presets = BronzeNativeSession().presets
+    @BronzeModelState private(set) var presetBank = 0
+    @BronzeModelState private(set) var activePreset: Int?
     private let presetWarmQueue = DispatchQueue(label: "bronze.preset.warm", qos: .utility)
-    @Published private(set) var isApplyingSnapshot = false
-    @Published private(set) var persistenceAvailable = false
+    @BronzeModelState private(set) var isApplyingSnapshot = false
+    @BronzeModelState private(set) var persistenceAvailable = false
     struct BackupExport: Identifiable { let url: URL; var id: String { url.path } }
-    @Published var backupExport: BackupExport?
-    @Published private(set) var backupBusy = false
-    @Published var backupMessage = ""
+    @BronzeModelState var backupExport: BackupExport?
+    @BronzeModelState private(set) var backupBusy = false
+    @BronzeModelState var backupMessage = ""
     // Export preset / Exportar banco and their imports.
     enum PresetTransferTarget: Equatable { case preset(Int), bank(Int) }
-    @Published var presetTransferExport: BackupExport?
-    @Published private(set) var presetTransferBusy = false
-    @Published var presetTransferMessage = ""
-    @Published var learningTarget: String? { didSet { if oldValue != learningTarget { syncBlockedNotes() } } }
-    @Published var rangeLearnModule: Int?
-    @Published var rangeLearnLow = true
+    @BronzeModelState var presetTransferExport: BackupExport?
+    @BronzeModelState private(set) var presetTransferBusy = false
+    @BronzeModelState var presetTransferMessage = ""
+    @BronzeModelState var learningTarget: String? { didSet { if oldValue != learningTarget { syncBlockedNotes() } } }
+    @BronzeModelState var rangeLearnModule: Int?
+    @BronzeModelState var rangeLearnLow = true
     private var tempoTaps: [TimeInterval] = []
     var mixer: BronzeMixerSettings { workspace.mixer ?? BronzeMixerSettings() }
 
@@ -634,7 +747,7 @@ final class BronzeNativeAppModel: ObservableObject {
         engine.setSeamlessPresetSwitching(UserDefaults.standard.bool(forKey: "bronze.seamless"))
         applyMetronome(restart: false)
     }
-    @Published var midiLearnMessage = ""
+    @BronzeModelState var midiLearnMessage = ""
     private var mx61Banks: [String: MX61PerformanceBank] = [:]
     private var presetRecallInProgress = false
     private var queuedMIDIPreset: Int?
@@ -1366,7 +1479,7 @@ final class BronzeNativeAppModel: ObservableObject {
         catalogDownloadTotal = remaining.count; catalogDownloadCompleted = 0
         catalogDownloadName = remaining.first?.name
         catalogDownloadID = remaining.first?.id
-        catalogDownloadProgress = BronzeDownloadProgress()
+        setCatalogDownloadProgress(BronzeDownloadProgress())
         catalogDownloadTask = Task {
             defer {
                 catalogDownloadQueue.removeAll(); catalogDownloadName = nil; catalogDownloadID = nil; catalogDownloadInstalling = false; catalogDownloadTask = nil
@@ -1380,17 +1493,19 @@ final class BronzeNativeAppModel: ObservableObject {
                     try Task.checkCancellation()
                     catalogDownloadName = sound.name; catalogDownloadID = sound.id
                     catalogDownloadInstalling = false
-                    catalogDownloadProgress = BronzeDownloadProgress()
+                    setCatalogDownloadProgress(BronzeDownloadProgress())
                     let url = try await account.download(sound) { [weak self] received, expected in
                         guard let self, self.catalogDownloadID == sound.id, !self.catalogDownloadInstalling else { return }
-                        self.catalogDownloadProgress.record(received: received, expected: expected)
+                        var next = self.catalogDownloadProgress
+                        next.record(received: received, expected: expected)
+                        self.setCatalogDownloadProgress(next)
                     }
                     defer { account.discardDownload(url) }
                     try Task.checkCancellation()
                     catalogDownloadInstalling = true
                     try await installCatalogDownload(url, sound: sound)
                     catalogDownloadCompleted += 1
-                    catalogDownloadProgress = BronzeDownloadProgress()
+                    setCatalogDownloadProgress(BronzeDownloadProgress())
                 }
             } catch is CancellationError { }
             catch { if !Task.isCancelled { catalogDownloadError = "\(catalogDownloadName ?? "Timbre"): \(error.localizedDescription)" } }
@@ -1771,7 +1886,7 @@ final class BronzeNativeAppModel: ObservableObject {
 
     func setTimeSignature(numerator: Int, denominator: Int) {
         timeSignatureNumerator = min(16, max(1, numerator))
-        timeSignatureDenominator = [2, 4, 8, 16].contains(denominator) ? denominator : 4
+        timeSignatureDenominator = (1...16).contains(denominator) ? denominator : 4
         refreshPulseClock()
         applyMetronome(restart: metronomeEnabled && !loopPlaying)
     }
@@ -1825,6 +1940,18 @@ final class BronzeNativeAppModel: ObservableObject {
             return
         }
         moduleArpeggiators[moduleIndex] = arp
+    }
+
+    /// Velocity Global: a curva que todos os módulos em Global usam.
+    var globalVelocity: BronzeGlobalVelocityCurve { workspace.globalVelocity ?? BronzeGlobalVelocityCurve() }
+
+    /// Muda a curva Global e leva a mudança a todos os módulos que estão em Global.
+    func setGlobalVelocity(_ value: BronzeGlobalVelocityCurve) {
+        guard engineState == .ready, !isApplyingSnapshot, (try? value.validate()) != nil else { return }
+        workspace.globalVelocity = value
+        for index in modulePerformance.indices where modulePerformance[index].velocityMode == BronzeModulePerformance.globalVelocityMode {
+            setPerformance(modulePerformance[index].resolvingGlobalVelocity(value), moduleIndex: index)
+        }
     }
 
     func setPerformance(_ value: BronzeModulePerformance, moduleIndex: Int) {
@@ -1893,8 +2020,13 @@ final class BronzeNativeAppModel: ObservableObject {
     }
 
     nonisolated private static func sendTone(_ value: BronzeTone, moduleIndex: Int, engine: HookKeysNativeEngine) -> Bool {
-        engine.configureTone(moduleIndex, enabled: moduleIndex != 6 && (value.enabled || value[.cutoff] < 20000 || value.envelopeEnabled || value.velocityEnabled == true), type: value.type,
-            values: value.values.map { NSNumber(value: $0) }, velocity: (value.engineVelocity + (value.velocityInputs ?? BronzeVelocityInputs.grid)).map { NSNumber(value: $0) },
+        // Bronze B3 sem o Gain interno: vai sempre 0 dB, mesmo de sessões antigas.
+        var values = value.values
+        if !BronzeToneParameter.moduleHasGain(moduleIndex), values.indices.contains(BronzeToneParameter.gain.index) {
+            values[BronzeToneParameter.gain.index] = 0
+        }
+        return engine.configureTone(moduleIndex, enabled: moduleIndex != 6 && (value.enabled || value[.cutoff] < 20000 || value.envelopeEnabled || value.velocityEnabled == true), type: value.type,
+            values: values.map { NSNumber(value: $0) }, velocity: (value.engineVelocity + (value.velocityInputs ?? BronzeVelocityInputs.grid)).map { NSNumber(value: $0) },
             envelopeEnabled: value.envelopeEnabled) &&
         engine.configureGainLimiter(moduleIndex, enabled: moduleIndex != 6)
     }
@@ -2116,6 +2248,26 @@ final class BronzeNativeAppModel: ObservableObject {
         }
         heldKeyboardNotes.removeAll()
         keyboardNoteRoutes.removeAll()
+        for (key, slot) in organScreenNotes {
+            _ = engine.sendMidi(fromSlot: slot, status: 0x80, data1: key % 128, data2: 0, timestamp: 0)
+        }
+        organScreenNotes.removeAll()
+    }
+
+    /// Manuais do B3 na tela: cada um toca como o dispositivo dele (Map Keyboard).
+    private var organScreenNotes: [Int: Int] = [:]
+    func setOrganManualNote(lower: Bool, note: Int, pressed: Bool, velocity: Int) {
+        guard (0...127).contains(note) else { return }
+        let key = (lower ? 128 : 0) + note
+        if pressed {
+            acceptRangeNote(note)
+            guard organScreenNotes[key] == nil else { return }
+            let slot = organManualSlot(lower: lower)
+            organScreenNotes[key] = slot
+            _ = engine.sendMidi(fromSlot: slot, status: 0x90, data1: note, data2: min(127, max(1, velocity)), timestamp: 0)
+        } else if let slot = organScreenNotes.removeValue(forKey: key) {
+            _ = engine.sendMidi(fromSlot: slot, status: 0x80, data1: note, data2: 0, timestamp: 0)
+        }
     }
 
     func prepareForBackground() {
@@ -2308,7 +2460,7 @@ final class BronzeNativeAppModel: ObservableObject {
     // MARK: Loops do R2
 
     /// Loops sendo baixados (chave no R2).
-    @Published private(set) var loopDownloads: Set<String> = []
+    @BronzeModelState private(set) var loopDownloads: Set<String> = []
 
     var loopsPlaylist: BronzeUserPlaylist? { workspace.playlist(BronzeUserWorkspace.loopsPlaylistID) }
 
@@ -2369,11 +2521,11 @@ final class BronzeNativeAppModel: ObservableObject {
     // MARK: Rec
 
     struct PendingRecording: Identifiable { let key: String; var id: String { key } }
-    @Published private(set) var recording = false
-    @Published var recordingToName: PendingRecording?
+    @BronzeModelState private(set) var recording = false
+    @BronzeModelState var recordingToName: PendingRecording?
     struct RecordingExport: Identifiable { let url: URL; let origin: UUID; var id: String { url.path } }
-    @Published var recordingExport: RecordingExport?
-    @Published private(set) var recordingExportBusy: UUID?
+    @BronzeModelState var recordingExport: RecordingExport?
+    @BronzeModelState private(set) var recordingExportBusy: UUID?
     private var recordingKey: String?
     private var recordingWatch: Timer?
 
@@ -2397,8 +2549,25 @@ final class BronzeNativeAppModel: ObservableObject {
     /// REC só existe para quem tem a biblioteca desbloqueada.
     var recordingAvailable: Bool { BronzeRecordingSupport.available && account.libraryUnlocked }
 
+    /// Com o CAM aberto, o REC mapeado no MIDI liga e desliga o vídeo.
+    var cameraRecordToggle: (() -> Void)?
+
+    /// CAM: o áudio interno vai junto do vídeo, com as mesmas fontes da Config Rec.
+    func startCameraAudio(at url: URL) -> Bool {
+        guard recordingAvailable, !recording else { return false }
+        return engine.startRecording(path: url.path, sources: recordSources)
+    }
+
+    func stopCameraAudio() { _ = engine.stopRecording() }
+
+    /// Microfone do CAM: a sessão de áudio passa a aceitar a entrada enquanto ele estiver ligado.
+    func setCameraMicrophone(_ enabled: Bool) { engine.setMicrophoneCapture(enabled) }
+
+    var cameraAudioRunning: Bool { engine.isRecording() }
+
     /// REC mapeado no MIDI: arma e para direto, sem a confirmação da tela.
     func toggleRecordingFromMIDI() {
+        if let cameraRecordToggle, !recording { cameraRecordToggle(); return }
         if recording { stopRecording(); return }
         guard recordingAvailable, recordingToName == nil, persistenceAvailable else { return }
         startRecording()
@@ -2726,6 +2895,32 @@ final class BronzeNativeAppModel: ObservableObject {
         _ = engine.configureOrganDrawbars(positions)
     }
 
+    func setOrganLowerDrawbar(_ index: Int, normalized: Double) {
+        guard organLowerDrawbars.indices.contains(index) else { return }
+        organLowerDrawbars[index] = normalized
+        _ = engine.configureOrganLowerDrawbars(organLowerDrawbars.map { NSNumber(value: Int(($0 * 8).rounded())) })
+    }
+
+    /// Map Keyboard: qual dispositivo toca o Upper e qual toca o Lower.
+    func setOrganManualInputs(upper: Int, lower: Int) {
+        organUpperInput = (-2...2).contains(upper) ? upper : -2
+        organLowerInput = (-2...2).contains(lower) ? lower : -2
+        _ = engine.setOrganManualInputs(upper: organUpperInput, lower: organLowerInput)
+    }
+
+    /// Slot de onde sai a nota do manual tocado na tela: o dispositivo dele, ou o do teclado da tela.
+    func organManualSlot(lower: Bool) -> Int {
+        let input = lower ? organLowerInput : organUpperInput
+        return (0...2).contains(input) ? input : keyboardInputSlot
+    }
+
+    private func applyOrganManuals(_ session: BronzeNativeSession) {
+        let lower = session.organLowerDrawbars ?? Array(repeating: 0, count: 9)
+        organLowerDrawbars = lower.map { Double($0) / 8 }
+        _ = engine.configureOrganLowerDrawbars(lower.map { NSNumber(value: $0) })
+        setOrganManualInputs(upper: session.organUpperInput ?? -2, lower: session.organLowerInput ?? -2)
+    }
+
     func setOrganRotary(_ value: BronzeOrganRotary) {
         guard (try? value.validate()) != nil,
               engine.setOrganRotaryParameters(value.speed, slowHz: Float(value.slowHz), fastHz: Float(value.fastHz), rampSeconds: Float(value.rampSeconds), depth: Float(value.depth)) else { return }
@@ -2766,6 +2961,7 @@ final class BronzeNativeAppModel: ObservableObject {
                 let left = index * 2 < values.count ? values[index * 2].doubleValue : 0
                 let right = index * 2 + 1 < values.count ? values[index * 2 + 1].doubleValue : 0
                 let meter = self.moduleLevels[index]
+                if self.mainScreenCovered { meter.update(.zero); continue }
                 meter.update(SIMD2(
                     BronzeMeterDisplay.smooth(peak: left, previous: meter.value.x, elapsed: elapsed),
                     BronzeMeterDisplay.smooth(peak: right, previous: meter.value.y, elapsed: elapsed)
@@ -2780,6 +2976,7 @@ final class BronzeNativeAppModel: ObservableObject {
             let base = BronzePlayerLayout.moduleCount * 2
             let peaks = [peak(base + 2), peak(base + 6), fx, peak(base + 4), peak(base)]
             for (meter, peak) in zip(self.outputLevels, peaks) {
+                if self.mainScreenCovered { meter.update(0); continue }
                 meter.update(BronzeMeterDisplay.smooth(peak: peak, previous: meter.value, elapsed: elapsed))
             }
             var drummerValues: [NSNumber] = []
@@ -2822,7 +3019,7 @@ final class BronzeNativeAppModel: ObservableObject {
                 if result == KERN_SUCCESS {
                     let used = (UInt64(stats.active_count) + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)) * UInt64(vm_kernel_page_size)
                     let percent = min(100, Int((100 * Double(used) / Double(ProcessInfo.processInfo.physicalMemory)).rounded()))
-                    if self.memoryPercent != percent { self.memoryPercent = percent }
+                    self.memoryLive.update(percent)
                 }
             }
             if self.page == .pads || self.effectMetersInSidebar {
@@ -2919,6 +3116,9 @@ final class BronzeNativeAppModel: ObservableObject {
         session.selectedModule = selectedModule
         session.soloModule = soloModule
         session.organDrawbars = organDrawbars.map { Int(($0 * 8).rounded()) }
+        session.organLowerDrawbars = organLowerDrawbars.map { Int(($0 * 8).rounded()) }
+        session.organUpperInput = organUpperInput
+        session.organLowerInput = organLowerInput
         session.organRotaryFast = organRotaryFast
         session.organRotary = organRotary
         session.organCabinetEnabled = organCabinetEnabled
@@ -2982,6 +3182,7 @@ final class BronzeNativeAppModel: ObservableObject {
                     self.presetBank = session.bank
                     self.activePreset = session.activePreset
                 }
+                BronzeGlobalVelocity.shared.value = session.workspace?.globalVelocity ?? BronzeGlobalVelocityCurve()
                 fonts = try Self.applySnapshot(session.modules, previous: [],
                     solo: session.soloModule, tempo: session.tempo, numerator: session.numerator,
                     denominator: session.denominator, engine: engine, store: store)
@@ -2991,6 +3192,7 @@ final class BronzeNativeAppModel: ObservableObject {
                     self.selectedModule = session.selectedModule
                     self.organDrawbars = session.organDrawbars.map { Double($0) / 8 }
                     _ = engine.configureOrganDrawbars(session.organDrawbars.map { NSNumber(value: $0) })
+                    self.applyOrganManuals(session)
                     self.organCabinetEnabled = session.organCabinetEnabled
                     self.setOrganRotary(session.organRotary ?? BronzeOrganRotary(speed: session.organRotaryFast ? 2 : 1))
                     _ = engine.setOrganCabinetEnabled(session.organCabinetEnabled)
@@ -3415,9 +3617,11 @@ final class BronzeNativeAppModel: ObservableObject {
                     persistenceQueue.async {
                         audio.async {
                             do {
+                                BronzeGlobalVelocity.shared.value = session.workspace?.globalVelocity ?? BronzeGlobalVelocityCurve()
                                 let fonts = try Self.applySnapshot(session.modules, previous: previous.modules, solo: session.soloModule,
                                     tempo: session.tempo, numerator: session.numerator, denominator: session.denominator, engine: engine, store: live)
                                 do { try live.save(session) } catch {
+                                    BronzeGlobalVelocity.shared.value = previous.workspace?.globalVelocity ?? BronzeGlobalVelocityCurve()
                                     _ = try? Self.applySnapshot(previous.modules, previous: session.modules, solo: previous.soloModule,
                                         tempo: previous.tempo, numerator: previous.numerator, denominator: previous.denominator, engine: engine, store: live)
                                     throw error
@@ -3438,6 +3642,7 @@ final class BronzeNativeAppModel: ObservableObject {
                 adoptSessionSettings(session)
                 // Botão View da biblioteca.
                 backup.restoreLibraryLayout()
+                backup.restoreCamera()
                 // Bronze Drummer: kits, kits salvos e presets de parâmetros que vieram no backup.
                 if backup.restoreDrummer() {
                     drummerSavedKits = BronzeDrummerKit.loadSaved(saved: true)
@@ -3451,6 +3656,7 @@ final class BronzeNativeAppModel: ObservableObject {
                     + (skippedEffects.isEmpty ? "" : " Efeitos preservados por falta de espaço: \(skippedEffects.count).")
             } catch {
                 for dir in created { try? FileManager.default.removeItem(at: dir) }
+                BronzeGlobalVelocity.shared.value = globalVelocity
                 backupMessage = "Não foi possível importar o backup: \(error.localizedDescription)"
             }
         }
@@ -3480,6 +3686,7 @@ final class BronzeNativeAppModel: ObservableObject {
                         let recovery = live.directory.appendingPathComponent("BeforeRestore-" + UUID().uuidString + ".json")
                         try FileManager.default.copyItem(at: live.sessionURL, to: recovery)
                     }
+                    BronzeGlobalVelocity.shared.value = session.workspace?.globalVelocity ?? BronzeGlobalVelocityCurve()
                     let fonts = try Self.applySnapshot(session.modules, previous: previous, solo: session.soloModule,
                         tempo: session.tempo, numerator: session.numerator, denominator: session.denominator, engine: engine, store: live)
                     var saveError: String?
@@ -3501,6 +3708,7 @@ final class BronzeNativeAppModel: ObservableObject {
                     }
                 } catch {
                     DispatchQueue.main.async {
+                        if let self { BronzeGlobalVelocity.shared.value = self.globalVelocity }
                         self?.backupBusy = false; self?.isApplyingSnapshot = false
                         self?.controlError = "Backup não restaurado: \(error.localizedDescription) A sessão anterior continua ativa."
                     }
@@ -3516,6 +3724,7 @@ final class BronzeNativeAppModel: ObservableObject {
         selectedModule = session.selectedModule
         organDrawbars = session.organDrawbars.map { Double($0) / 8 }
         _ = engine.configureOrganDrawbars(session.organDrawbars.map { NSNumber(value: $0) })
+        applyOrganManuals(session)
         organCabinetEnabled = session.organCabinetEnabled
         setOrganRotary(session.organRotary ?? BronzeOrganRotary(speed: session.organRotaryFast ? 2 : 1)); _ = engine.setOrganCabinetEnabled(session.organCabinetEnabled)
         setTempo(session.tempo); selectMetronomeClick(session.clickSound)
@@ -3556,8 +3765,8 @@ final class BronzeNativeAppModel: ObservableObject {
         engine.setBlockedNotes(keys, learning: learningTarget?.hasPrefix("preset-slot:") == true)
     }
 
-    @Published private(set) var midiLearnCandidate: BronzeCCMapping?
-    @Published private(set) var midiLearnNoteCandidate: Int?
+    @BronzeModelState private(set) var midiLearnCandidate: BronzeCCMapping?
+    @BronzeModelState private(set) var midiLearnNoteCandidate: Int?
     private var midiLearnDraftTarget: String?
 
     private func scopedFaderSlot(_ target: String) -> Int? {
@@ -4105,7 +4314,11 @@ final class BronzeNativeAppModel: ObservableObject {
         moduleEnvelopes[7] = synth.envelope
         modulePulses = modules.map { $0.pulse ?? BronzePulse() }
         moduleArpeggiators = modules.map { $0.arpeggiator ?? BronzeArpeggiator() }
-        modulePerformance = modules.enumerated().map { $0.element.performance ?? BronzeModulePerformance.initial($0.offset) }
+        // Módulos em Global mostram e guardam a curva Global atual (a mesma que o motor recebeu).
+        let global = BronzeGlobalVelocity.shared.value
+        modulePerformance = modules.enumerated().map {
+            ($0.element.performance ?? BronzeModulePerformance.initial($0.offset)).resolvingGlobalVelocity(global)
+        }
         moduleTones = modules.map { $0.tone ?? BronzeTone() }
         let organMod = modulePerformance[6]
         _ = engine.configureModuleModulation(6, mode: organMod.modulationMode,

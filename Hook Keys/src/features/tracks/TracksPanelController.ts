@@ -44,6 +44,24 @@ function isLockedPlaylist(id: string | null | undefined): boolean {
 const LOCK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3"/><rect x="5" y="10" width="14" height="11" rx="2"/></svg>';
 const DOWNLOAD_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v9"/><path d="M8 12l4 4 4-4"/></svg>';
 
+// Visual estúdio (BronzePlaylistLook do Swift): cada set na sua cor e com o seu ícone.
+const SET_ICONS = {
+  all: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11.5L12 4l8.5 7.5"/><path d="M5.5 10v10h13V10"/><path d="M13.5 17.5v-6l3-1"/><circle cx="11.6" cy="17.5" r="1.8"/></svg>',
+  record: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle class="is-fill" cx="12" cy="12" r="4"/></svg>',
+  loops: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 0 1-12.8 5.3"/><path d="M4.5 12a7.5 7.5 0 0 1 12.8-5.3"/><path d="M17.8 3.2v3.6h-3.6"/><path d="M6.2 20.8v-3.6h3.6"/></svg>',
+  loop: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12c-2-2.7-3.6-4-5.5-4a4 4 0 0 0 0 8c1.9 0 3.5-1.3 5.5-4s3.6-4 5.5-4a4 4 0 0 1 0 8c-1.9 0-3.5-1.3-5.5-4z"/></svg>',
+  list: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M4 11h10M4 16h6"/><path d="M18 18.5V6l3-1"/><circle cx="16" cy="18.5" r="2"/></svg>',
+  bundled: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5h6l3.5 17h-13z"/><path d="M12 15l4-9"/></svg>',
+};
+const CHEVRON_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+const PLAY_ICON = '<svg class="track-play__play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6L18.8 12z"/></svg>';
+const STOP_ICON = '<svg class="track-play__stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="1.8"/></svg>';
+const SET_TINT_ALL = '#5ec8ff';
+const SET_TINT_RECORD = '#ff5a5a';
+const SET_TINT_LOOPS = '#ffb02e';
+const SET_TINT_BUNDLED = '#3ee07a';
+const SET_TINT_LISTS = ['#5ee8c0', '#ff8a5c', '#b18cff', '#7fd8ff', '#ff7aa8', '#9be15d', '#ffd25a', '#8f9bff'];
+
 const BUNDLED_LOOP_CARD_CLASSES = new Map(BUNDLED_LOOP_TRACKS.map((track, index) => [
   track.id,
   ['track-card--loop-green', 'track-card--loop-blue', 'track-card--loop-orange'][index] ?? '',
@@ -88,6 +106,8 @@ interface TracksPanelOptions {
   // Devolve true quando o app abre o próprio gerenciador de arquivos.
   onAddMusicRequested?: (trigger: HTMLElement) => boolean;
   onTrackSelected?: (track: LocalTrack) => void;
+  // Play/Stop à esquerda de cada música na tela da playlist: tocar uma para a que estava tocando.
+  onTrackPlayToggled?: (track: LocalTrack) => void;
   onVisibleTracksChanged?: (tracks: LocalTrack[]) => void;
   onTracksDeleting?: (tracks: LocalTrack[]) => void | Promise<void>;
   // Rec: exportar (WAV ou MP3 320) e apagar uma gravação da My Record.
@@ -288,6 +308,8 @@ export class TracksPanelController {
       const selected = this.draft.trackIds.has(trackId);
       trackToggle.classList.toggle('is-selected', selected);
       trackToggle.setAttribute('aria-pressed', String(selected));
+      const count = this.root.querySelector<HTMLElement>('[data-playlist-selected-count]');
+      if (count) count.textContent = `${this.draft.trackIds.size} músicas`;
       return;
     }
 
@@ -295,6 +317,18 @@ export class TracksPanelController {
     if (catalogLoopButton) {
       const loop = CATALOG_LOOPS.find(({ key }) => key === catalogLoopButton.dataset.catalogLoopKey);
       if (loop) void this.downloadCatalogLoop(loop);
+      return;
+    }
+
+    const playButton = target.closest<HTMLButtonElement>('button[data-track-play]');
+    if (playButton) {
+      const track = this.tracks.find(({ id }) => id === playButton.dataset.trackPlay);
+      if (!track) return;
+      if (isCatalogLoopTrackId(track.id) && !this.libraryUnlocked()) {
+        this.setMessage('Desbloqueie a biblioteca para tocar os loops.');
+        return;
+      }
+      this.options.onTrackPlayToggled?.(this.asPlaybackTrack(track));
       return;
     }
 
@@ -355,11 +389,8 @@ export class TracksPanelController {
     } else if (action === 'delete-all') {
       this.renderDeleteAllConfirmation();
     } else if (action === 'create-playlist') {
-      this.openPlaylistTypeSelector();
-    } else if (action === 'playlist-kind-normal') {
+      // Como no Mac: Create playlist vai direto para o nome (sem escolher Normal ou Loop).
       this.openNameEditor(null, 'normal');
-    } else if (action === 'playlist-kind-loop') {
-      this.openNameEditor(null, 'loop');
     } else if (action === 'show-all') {
       this.setActivePlaylist(null);
       this.setSetMenuOpen(false);
@@ -436,6 +467,7 @@ export class TracksPanelController {
     if (!(input instanceof HTMLInputElement) || !isDesktopRuntime()) return;
     if (input.matches('[data-playlist-name-input]') && this.draft) {
       this.draft.name = input.value.slice(0, PLAYLIST_NAME_LIMIT);
+      this.syncNameNextButton();
       return;
     }
     if (input.matches('[data-block-name-input]') && this.managedBlockId) {
@@ -702,7 +734,7 @@ export class TracksPanelController {
       bar.style.setProperty('--import-progress', determinate ? String(Math.min(1, Math.max(0, progress))) : '0');
     }
     for (const button of this.root.querySelectorAll<HTMLButtonElement>('[data-tracks-action="add-music"]')) {
-      button.disabled = loading;
+      button.disabled = loading || this.addMusicLocked();
     }
   }
 
@@ -761,21 +793,93 @@ export class TracksPanelController {
     const allSelected = this.activePlaylistId === null;
     allButton.classList.toggle('is-selected', allSelected);
     allButton.setAttribute('aria-pressed', String(allSelected));
+    allButton.classList.add('tracks-set');
+    allButton.style.setProperty('--set-tint', SET_TINT_ALL);
+    allButton.innerHTML = this.setFaceMarkup('All', null);
+    const active = allSelected ? null : this.playlists.find(({ id }) => id === this.activePlaylistId) ?? null;
+    const activeName = active?.name ?? 'All';
+    const activeTint = this.setTint(active?.id ?? null);
+    // A lista dos sets da lateral abre com a borda na cor do set aberto.
+    this.root.style.setProperty('--active-set-tint', activeTint);
     const activeSetLabel = this.root.querySelector<HTMLElement>('[data-tracks-active-set]');
     if (activeSetLabel) {
-      activeSetLabel.textContent = allSelected
-        ? 'All'
-        : this.playlists.find(({ id }) => id === this.activePlaylistId)?.name ?? 'All';
+      activeSetLabel.classList.add('tracks-set', 'is-selected');
+      activeSetLabel.style.setProperty('--set-tint', activeTint);
+      activeSetLabel.innerHTML = `${this.setFaceMarkup(activeName, active)}<span class="tracks-set__chevron" aria-hidden="true">${CHEVRON_ICON}</span>`;
+      activeSetLabel.setAttribute('aria-label', `${activeName}: escolher a playlist`);
+    }
+    // Cabeçalho da tela da playlist: o set aberto na cor dele e quantas músicas tem.
+    const badge = this.root.querySelector<HTMLElement>('[data-tracks-set-badge]');
+    if (badge) {
+      badge.style.setProperty('--set-tint', activeTint);
+      const count = this.setCount(active?.id ?? null);
+      badge.innerHTML = `<span class="tracks-set__icon" aria-hidden="true">${this.setIcon(active)}</span>`
+        + `<span class="tracks-set-badge__name">${escapeMarkup(activeName)}</span>`
+        + (count ? `<small class="tracks-set__count">${count}</small>` : '');
     }
     list.innerHTML = this.playlists.map((playlist) => {
       const selected = playlist.id === this.activePlaylistId;
       return `
-        <button type="button" data-playlist-id="${playlist.id}" class="${selected ? 'is-selected' : ''}" aria-pressed="${selected}" title="${escapeMarkup(playlist.name)}">
-          <span class="track-name">${escapeMarkup(playlist.name)}</span>
+        <button type="button" data-playlist-id="${playlist.id}" class="tracks-set${selected ? ' is-selected' : ''}" aria-pressed="${selected}"
+          title="${escapeMarkup(playlist.name)}" style="--set-tint: ${this.setTint(playlist.id)}">
+          ${this.setFaceMarkup(playlist.name, playlist)}
         </button>
       `;
     }).join('');
-    this.syncMarqueeLabels(list);
+    this.syncAddMusicButton();
+  }
+
+  /** BronzePlaylistSetFace: ícone e LED na cor do set, o nome, o selo LOOP e quantas músicas tem. */
+  private setFaceMarkup(name: string, playlist: LocalPlaylist | null): string {
+    const count = this.setCount(playlist?.id ?? null);
+    const loop = playlist?.kind === 'loop' && !isFixedLoopsPlaylist(playlist.id);
+    return `<span class="tracks-set__icon" aria-hidden="true">${this.setIcon(playlist)}</span>`
+      + `<span class="tracks-set__name">${escapeMarkup(name)}</span>`
+      + (loop ? '<span class="tracks-set__loop">LOOP</span>' : '')
+      + (count ? `<small class="tracks-set__count">${count}</small>` : '');
+  }
+
+  private setTint(id: string | null): string {
+    if (id === null) return SET_TINT_ALL;
+    if (id === MY_RECORD_PLAYLIST_ID) return SET_TINT_RECORD;
+    if (isLoopsPlaylist(id)) return SET_TINT_LOOPS;
+    if (isFixedLoopsPlaylist(id)) return SET_TINT_BUNDLED;
+    const index = this.playlists.filter(({ id: listId }) => !isLockedPlaylist(listId)).findIndex(({ id: listId }) => listId === id);
+    return SET_TINT_LISTS[Math.max(0, index) % SET_TINT_LISTS.length]!;
+  }
+
+  private setIcon(playlist: LocalPlaylist | null): string {
+    if (!playlist) return SET_ICONS.all;
+    if (playlist.id === MY_RECORD_PLAYLIST_ID) return SET_ICONS.record;
+    if (isLoopsPlaylist(playlist.id)) return SET_ICONS.loops;
+    if (isFixedLoopsPlaylist(playlist.id)) return SET_ICONS.bundled;
+    return playlist.kind === 'loop' ? SET_ICONS.loop : SET_ICONS.list;
+  }
+
+  /** Quantas músicas o set tem (Loops: baixados de quantos existem). */
+  private setCount(id: string | null): string {
+    if (id === null) return String(this.tracks.filter(isLibraryTrack).length);
+    const playlist = this.playlists.find((list) => list.id === id);
+    if (!playlist) return '';
+    const have = playlist.trackIds.filter((trackId) => this.tracks.some((track) => track.id === trackId)).length;
+    if (isLoopsPlaylist(id)) {
+      const downloaded = new Set(this.tracks.map((track) => track.id));
+      const pending = CATALOG_LOOPS.filter((loop) => !downloaded.has(loop.trackId)).length;
+      return `${have}/${have + pending}`;
+    }
+    return String(have);
+  }
+
+  /** Como no Mac: My Record e Loops não recebem músicas importadas. */
+  private addMusicLocked(): boolean {
+    return this.activePlaylistId === MY_RECORD_PLAYLIST_ID || isLoopsPlaylist(this.activePlaylistId);
+  }
+
+  private syncAddMusicButton(): void {
+    const loading = this.root.querySelector<HTMLElement>('[data-tracks-import-loading]')?.hidden === false;
+    for (const button of this.root.querySelectorAll<HTMLButtonElement>('[data-tracks-action="add-music"]')) {
+      button.disabled = loading || this.addMusicLocked();
+    }
   }
 
   private renderLibrary(): void {
@@ -797,23 +901,29 @@ export class TracksPanelController {
     this.options.onVisibleTracksChanged?.(orderedTracks);
     const loops = isLoopsPlaylist(active?.id);
     grid.classList.toggle('is-loops-locked', loops && !this.libraryUnlocked());
+    // As músicas acendem na cor do set aberto (BronzePlaylistMusicStyle).
+    grid.style.setProperty('--set-tint', this.setTint(active?.id ?? null));
     if (visibleItems.length === 0 && !loops) {
-      grid.innerHTML = `<p class="tracks-library-grid__empty">${active?.id === MY_RECORD_PLAYLIST_ID
+      grid.innerHTML = `<p class="tracks-library-grid__empty">${active?.id === MY_RECORD_PLAYLIST_ID ? SET_ICONS.record
+        : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 18V5.5l9-2V16"/><circle cx="7.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>'}${active?.id === MY_RECORD_PLAYLIST_ID
         ? 'Nenhuma gravação ainda. Use o botão REC ao lado do tempo da música.'
         : active ? 'Esta playlist ainda não possui músicas.' : 'Nenhuma música adicionada.'}</p>`;
       return;
     }
     grid.classList.toggle('is-editing', this.editMode && !isFixedLoopsPlaylist(this.activePlaylistId)
       && this.root.matches('.tracks-split-panel'));
-    const showListNumbers = this.root.matches('.tracks-split-panel');
+    // Tela da playlist: Play/Stop à esquerda de cada música (a lateral só lista, como no Mac).
+    const withPlay = !this.root.matches('.tracks-split-panel');
     let musicNumber = 0;
     const fresh: HTMLElement[] = [];
     const liveIds = new Set<string>();
     const elements = visibleItems.map((item) => {
       liveIds.add(item.id);
       let listNumber: string | null = null;
-      if (item.kind === 'track') musicNumber += 1;
-      if (showListNumbers) listNumber = item.kind === 'block' ? '–' : String(musicNumber);
+      if (item.kind === 'track') {
+        musicNumber += 1;
+        listNumber = String(musicNumber).padStart(2, '0');
+      }
       const signature = item.kind === 'block'
         ? `b|${item.block.name}|${listNumber}`
         : `t|${item.track.name}|${listNumber}`;
@@ -825,7 +935,7 @@ export class TracksPanelController {
       const template = document.createElement('template');
       template.innerHTML = (item.kind === 'block'
         ? createTrackBlock(item.block, listNumber)
-        : createTrackButton(item.track, false, false, listNumber)).trim();
+        : createTrackButton(item.track, false, false, listNumber, withPlay)).trim();
       const element = template.content.firstElementChild as HTMLElement;
       this.listItemCache.set(item.id, { signature, element });
       fresh.push(element);
@@ -836,7 +946,7 @@ export class TracksPanelController {
       if (!liveIds.has(id) && !this.tracks.some((track) => track.id === id)) this.listItemCache.delete(id);
     }
     // Loops do R2 ainda não baixados vêm depois dos baixados: tocar baixa (cadeado se a biblioteca está bloqueada).
-    const pending = loops ? this.pendingCatalogLoopElements(visibleTracks) : [];
+    const pending = loops ? this.pendingCatalogLoopElements(visibleTracks, withPlay) : [];
     fresh.push(...pending);
     grid.replaceChildren(...elements, ...pending);
     // Mede só as linhas novas; se a largura da lista mudou, mede todas uma vez.
@@ -1022,6 +1132,13 @@ export class TracksPanelController {
       setStyleIfChanged(button, '--track-play-progress', String(playing ? snapshot.progress : 0));
       setStyleIfChanged(button, '--track-queue-progress', String(queued ? snapshot.queueProgress : 0));
     }
+    // Play de cada música: Stop vermelho só na que está tocando.
+    for (const button of this.root.querySelectorAll<HTMLButtonElement>('button[data-track-play]')) {
+      const playing = button.dataset.trackPlay === snapshot.playingTrackId;
+      if (button.classList.contains('is-playing') === playing) continue;
+      button.classList.toggle('is-playing', playing);
+      button.setAttribute('aria-label', playing ? 'Parar música' : 'Tocar música');
+    }
   }
 
   private async importTracks(input: HTMLInputElement): Promise<void> {
@@ -1063,38 +1180,15 @@ export class TracksPanelController {
     this.renderNameEditor();
   }
 
-  private openPlaylistTypeSelector(): void {
-    if (mobilePlayer) { this.openNameEditor(null, 'normal'); return; }
-    this.draft = null;
-    const editor = this.getEditor();
-    editor.hidden = false;
-    editor.innerHTML = `
-      <div class="tracks-playlist-kind-stage">
-        <header><span>Nova playlist</span><strong>Escolha o tipo</strong></header>
-        <div class="tracks-playlist-kind-options">
-          <button type="button" data-tracks-action="playlist-kind-normal">
-            <strong>Normal Playlist</strong><span>Músicas na velocidade original</span>
-          </button>
-          <button type="button" data-tracks-action="playlist-kind-loop">
-            <strong>Playlist de loop</strong><span>Sincronizada com o BPM do Bronze Keys</span>
-          </button>
-        </div>
-        <p class="tracks-playlist-loop-notice">Importe arquivos em 120 BPM com edição pronta para loop.</p>
-        <div class="tracks-playlist-editor__actions">
-          <button type="button" data-tracks-action="playlist-editor-cancel">Cancelar</button>
-        </div>
-      </div>
-    `;
-  }
-
   private renderNameEditor(): void {
     if (!this.draft) return;
     const editor = this.getEditor();
     editor.hidden = false;
     editor.innerHTML = `
       <div class="tracks-playlist-name-stage">
+        <h3 class="tracks-editor-title">${this.draft.id ? 'Editar playlist' : 'Nova playlist'}</h3>
         <label>
-          <span>${this.draft.id ? 'Nome da playlist' : 'Nova playlist'}</span>
+          <span>Nome da playlist</span>
           ${this.createPlaylistNameFieldMarkup(this.draft.name)}
         </label>
         <p data-playlist-message role="alert"></p>
@@ -1113,6 +1207,13 @@ export class TracksPanelController {
     if (value) value.textContent = this.draft?.name ?? '';
     const input = this.root.querySelector<HTMLInputElement>('[data-playlist-name-input]');
     if (input && input.value !== (this.draft?.name ?? '')) input.value = this.draft?.name ?? '';
+    this.syncNameNextButton();
+  }
+
+  /** Como no Mac: Continuar só acende com um nome digitado. */
+  private syncNameNextButton(): void {
+    const next = this.root.querySelector<HTMLButtonElement>('[data-tracks-action="playlist-name-next"]');
+    if (next) next.disabled = !(this.draft?.name.trim());
   }
 
   private asPlaybackTrack(track: LocalTrack): LocalTrack {
@@ -1134,13 +1235,19 @@ export class TracksPanelController {
     }
     const editor = this.getEditor();
     editor.innerHTML = `
-      <div class="tracks-playlist-selection-stage">
-        <header><span>${this.draft.id ? 'Editar playlist' : 'Criar playlist'} · ${this.draft.kind === 'loop' ? 'Loop' : 'Normal'}</span><strong>${escapeMarkup(this.draft.name)}</strong></header>
+      <div class="tracks-playlist-selection-stage" style="--set-tint: ${this.draft.kind === 'loop' ? SET_TINT_LOOPS : SET_TINT_ALL}">
+        <h3 class="tracks-editor-title">${this.draft.id ? 'Editar playlist' : 'Nova playlist'}</h3>
+        <header class="tracks-editor-summary">
+          <span class="tracks-set__icon" aria-hidden="true">${this.draft.kind === 'loop' ? SET_ICONS.loop : SET_ICONS.list}</span>
+          <strong>${escapeMarkup(this.draft.name)}</strong>
+          <small data-playlist-selected-count>${this.draft.trackIds.size} músicas</small>
+        </header>
         ${this.draft.kind === 'loop' ? '<p class="tracks-playlist-loop-notice">Importe arquivos em 120 BPM com edição pronta para loop.</p>' : ''}
         <div class="tracks-playlist-selection-grid" data-playlist-track-grid>
           ${this.tracks.some((track) => !isBundledLoopTrack(track))
             ? this.tracks.filter(isLibraryTrack)
-              .map((track) => createTrackButton(track, this.draft?.trackIds.has(track.id) ?? false, true)).join('')
+              .map((track, index) => createTrackButton(track, this.draft?.trackIds.has(track.id) ?? false, true,
+                String(index + 1).padStart(2, '0'))).join('')
             : '<p class="tracks-library-grid__empty">Nenhuma música adicionada. Você pode criar a playlist vazia.</p>'}
         </div>
         <p data-playlist-message role="alert"></p>
@@ -1181,6 +1288,7 @@ export class TracksPanelController {
     editor.hidden = false;
     editor.innerHTML = `
       <div class="tracks-playlist-name-stage tracks-playlist-manage-stage">
+        <h3 class="tracks-editor-title">Editar playlist</h3>
         <label>
           <span>Nome da playlist</span>
           ${this.createPlaylistNameFieldMarkup(playlist.name)}
@@ -1244,19 +1352,20 @@ export class TracksPanelController {
     this.renderLibrary();
   }
 
-  private pendingCatalogLoopElements(downloaded: readonly LocalTrack[]): HTMLElement[] {
+  private pendingCatalogLoopElements(downloaded: readonly LocalTrack[], withPlay = false): HTMLElement[] {
     const have = new Set(downloaded.map(({ id }) => id));
     const locked = !this.libraryUnlocked();
     return CATALOG_LOOPS.filter((loop) => !have.has(loop.trackId)).map((loop) => {
       const downloading = this.loopDownloads.has(loop.key);
       const template = document.createElement('template');
-      template.innerHTML = `
+      // O Play fica apagado até o loop estar no aparelho.
+      template.innerHTML = `${withPlay ? `<div class="track-tile track-tile--pending"><button class="track-play" type="button" disabled aria-label="Tocar música">${PLAY_ICON}${STOP_ICON}</button>` : ''}
         <button class="track-card track-card--catalog-loop${locked ? ' is-locked' : ''}${downloading ? ' is-downloading' : ''}" type="button"
           data-catalog-loop-key="${escapeMarkup(loop.key)}" title="${escapeMarkup(loop.name)}"${downloading ? ' disabled' : ''}
           aria-label="${escapeMarkup(locked ? `${loop.name}, bloqueado` : downloading ? `${loop.name}, baixando` : `Baixar ${loop.name}`)}">
           <span class="catalog-loop-icon" aria-hidden="true">${downloading ? '<i class="catalog-loop-spinner"></i>' : locked ? LOCK_ICON : DOWNLOAD_ICON}</span>
           <strong><span class="track-name">${escapeMarkup(loop.name)}</span></strong>
-        </button>`.trim();
+        </button>${withPlay ? '</div>' : ''}`.trim();
       return template.content.firstElementChild as HTMLElement;
     });
   }
@@ -1537,7 +1646,7 @@ export class TracksPanelController {
 
   private createPlaylistNameFieldMarkup(value: string): string {
     if (isDesktopRuntime()) {
-      return `<input type="text" maxlength="${PLAYLIST_NAME_LIMIT}" value="${escapeMarkup(value)}" data-playlist-name-input autofocus>`;
+      return `<input type="text" maxlength="${PLAYLIST_NAME_LIMIT}" value="${escapeMarkup(value)}" data-playlist-name-input placeholder="Nome da playlist" autofocus>`;
     }
     return `<span class="on-screen-text-field" role="textbox" tabindex="0" aria-label="Nome da playlist" aria-readonly="true" data-playlist-name-field>
       <span data-playlist-name-value>${escapeMarkup(value)}</span><i aria-hidden="true"></i>
@@ -1627,19 +1736,27 @@ function createTrackButton(
   selected = false,
   selectable = false,
   listNumber: string | null = null,
+  withPlay = false,
 ): string {
   const bundledLoopClass = BUNDLED_LOOP_CARD_CLASSES.get(track.id) ?? '';
-  return `
+  const button = `
     <button
       class="track-card${bundledLoopClass ? ` ${bundledLoopClass}` : ''}${selected ? ' is-selected' : ''}"
       type="button"
-      ${selectable ? `data-playlist-track-id="${track.id}" aria-pressed="${selected}"` : `data-track-id="${track.id}" data-list-item-id="${track.id}" aria-pressed="${selected}"`}
+      ${selectable ? `data-playlist-track-id="${track.id}" aria-pressed="${selected}"` : `data-track-id="${track.id}"${withPlay ? '' : ` data-list-item-id="${track.id}"`} aria-pressed="${selected}"`}
       title="${escapeMarkup(track.name)}"
     >
       ${listNumber === null ? '' : `<span class="track-list-number" aria-hidden="true">${listNumber}</span>`}
       <strong><span class="track-name">${escapeMarkup(track.name)}</span></strong>
-      ${selectable ? '' : '<span class="track-card__progress" aria-hidden="true"><i></i></span>'}
+      ${selectable ? '<span class="track-card__check" aria-hidden="true"></span>' : '<span class="track-card__bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="track-card__progress" aria-hidden="true"><i></i></span>'}
     </button>
+  `;
+  if (!withPlay) return button;
+  return `
+    <div class="track-tile" data-list-item-id="${track.id}">
+      <button class="track-play" type="button" data-track-play="${track.id}" aria-label="Tocar música">${PLAY_ICON}${STOP_ICON}</button>
+      ${button.trim()}
+    </div>
   `;
 }
 

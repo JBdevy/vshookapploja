@@ -17,11 +17,26 @@ namespace hook_keys {
 // as nove vozes ao mesmo tempo; renderAdd soma as nove com o ganho de cada
 // drawbar aplicado por cima do ganho do módulo.
 //
-// Os nove drawbars compartilham uma única instância entre os presets.
+// Dois manuais, como num órgão de verdade: Upper e Lower têm cada um os seus
+// nove drawbars (o Lower começa todo fechado) e escutam o dispositivo MIDI
+// escolhido no Map Keyboard. As vozes do Lower dividem as amostras com as do
+// Upper (só a reprodução é separada), então o segundo manual não dobra a RAM.
+//
+// Os drawbars compartilham uma única instância entre os presets.
 class OrganModule final : public ModuleSynth {
 public:
   static constexpr std::size_t kDrawbarCount = 9;
   static constexpr std::uint8_t kDrawbarMax = 8;
+  // Cada drawbar é um SF2 no volume normal e os nove somam por cima, sempre com velocity cheia:
+  // no registro de fábrica (888000000) o B3 saía uns 8 dB acima de um timbre e o acorde chegava
+  // a 0 dBFS. -8 dB fixos o deixam no volume de um timbre; puxar mais drawbars continua somando.
+  static constexpr float kDrawbarTrim = 0.39810717f;
+  static constexpr std::size_t kManualCount = 2;
+  static constexpr std::size_t kUpperManual = 0;
+  static constexpr std::size_t kLowerManual = 1;
+  static constexpr std::uint8_t kBothManuals = 0b11;
+  // Entrada do manual igual à do módulo (o "dispositivo padrão").
+  static constexpr std::uint8_t kModuleInput = 0xfe;
 
   OrganModule(double sampleRate, std::size_t maximumBlockFrames);
   ~OrganModule() override = default;
@@ -39,9 +54,18 @@ public:
   bool suspended() const noexcept override { return suspended_.load(std::memory_order_acquire); }
   void collectRetired() noexcept;
   bool sounding() const noexcept { return sounding_.load(std::memory_order_acquire); }
-  // 0 (fechada) a 8 (toda puxada) — o mesmo valor que o drawbar mostra.
-  void setDrawbarPosition(std::size_t drawbarIndex, std::uint8_t position) noexcept;
+  // 0 (fechada) a 8 (toda puxada) — o mesmo valor que o drawbar mostra. Sem o manual, o Upper.
+  void setDrawbarPosition(std::size_t drawbarIndex, std::uint8_t position) noexcept {
+    setManualDrawbarPosition(kUpperManual, drawbarIndex, position);
+  }
+  void setManualDrawbarPosition(std::size_t manual, std::size_t drawbarIndex, std::uint8_t position) noexcept;
+  // Control thread. Entrada MIDI de cada manual: kModuleInput (a do módulo), kAllMidiInputs ou o slot 0..2.
+  // Trocar solta as teclas presas dos dois manuais, para nenhuma nota ficar sem Note Off.
+  void setManualInputs(std::uint8_t upperInput, std::uint8_t lowerInput) noexcept;
   void setModulationMode(std::uint8_t mode, float rateHz, float intensity = 1.0f) noexcept;
+
+  std::uint8_t manualsForInput(std::uint8_t inputSlot, std::uint8_t moduleInputSlot) const noexcept override;
+  void setNextNoteManuals(std::uint8_t manuals) noexcept override { nextManuals_ = manuals & kBothManuals; }
 
   void beginBlock() noexcept override;
   void noteOn(std::uint8_t note, std::uint8_t velocity) noexcept override;
@@ -66,15 +90,29 @@ public:
   void renderAdd(float* left, float* right, std::size_t frames, float gainLinear) noexcept override;
 
 private:
+  using Voices = std::array<std::unique_ptr<TinySoundFontModule>, kDrawbarCount>;
+  template <typename Action> void forEachVoice(Action&& action) noexcept {
+    for (auto& manual : voices_) for (auto& voice : manual) action(*voice);
+  }
+  // Manuais da nota atual (o motor avisa logo antes); volta para os dois depois de usada.
+  std::uint8_t takeNoteManuals() noexcept {
+    const auto manuals = nextManuals_;
+    nextManuals_ = kBothManuals;
+    return manuals;
+  }
   void settleDrawbarsBeforeFirstNote() noexcept;
+  void releaseHeldKeys() noexcept;
 
-  std::array<std::unique_ptr<TinySoundFontModule>, kDrawbarCount> voices_;
+  std::array<Voices, kManualCount> voices_;
   // Only the render thread owns this state, including while a drawbar is loading.
-  std::array<bool, 128> heldKeys_{};
+  std::array<std::array<bool, 128>, kManualCount> heldKeys_{};
+  std::uint8_t nextManuals_ = kBothManuals;
   // Ganho linear por drawbar (0..1), lido no áudio a cada bloco.
-  std::array<std::atomic<float>, kDrawbarCount> drawbarGain_{};
+  std::array<std::array<std::atomic<float>, kDrawbarCount>, kManualCount> drawbarGain_{};
   // Suavização por amostra no callback; os buffers são pré-alocados.
-  std::array<float, kDrawbarCount> currentDrawbarGain_{};
+  std::array<std::array<float, kDrawbarCount>, kManualCount> currentDrawbarGain_{};
+  std::array<std::atomic<std::uint8_t>, kManualCount> manualInput_{};
+  std::atomic<bool> manualInputsChanged_{false};
   float drawbarSmoothing_ = 0.0f;
   std::vector<float> voiceScratchLeft_;
   std::vector<float> voiceScratchRight_;

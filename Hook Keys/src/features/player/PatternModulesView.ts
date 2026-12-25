@@ -1,8 +1,13 @@
+import './StudioWidgets';
+
 export type PatternDivision = '1/4' | '1/8' | '1/16' | '1/32' | '1/4 T' | '1/8 T' | '1/16 T' | '1/32 T';
 export type ArpeggiatorMode = 'up' | 'down' | 'up-down' | 'played' | 'random';
 
 export interface ArpeggiatorSettings {
   enabled: boolean;
+  // Sync desligado ("Rate livre"): cada passo dura rateMs, solto do BPM, como no Swift.
+  sync: boolean;
+  rateMs: number;
   mode: ArpeggiatorMode;
   division: PatternDivision;
   octaves: number;
@@ -21,6 +26,8 @@ export const ARPEGGIATOR_MODES: readonly ArpeggiatorMode[] = ['up', 'down', 'up-
 
 export const DEFAULT_ARPEGGIATOR_SETTINGS: Readonly<ArpeggiatorSettings> = Object.freeze({
   enabled: false,
+  sync: true,
+  rateMs: 125,
   mode: 'up',
   division: '1/16',
   octaves: 1,
@@ -35,6 +42,8 @@ export function readArpeggiatorSettings(value: unknown): ArpeggiatorSettings {
   const source = record(value);
   return {
     enabled: source.enabled === true,
+    sync: source.sync !== false,
+    rateMs: numberInRange(source.rateMs, 20, 2_000, DEFAULT_ARPEGGIATOR_SETTINGS.rateMs),
     mode: isArpeggiatorMode(source.mode) ? source.mode : DEFAULT_ARPEGGIATOR_SETTINGS.mode,
     division: isPatternDivision(source.division) ? source.division : DEFAULT_ARPEGGIATOR_SETTINGS.division,
     octaves: integerInRange(source.octaves, 1, 4, DEFAULT_ARPEGGIATOR_SETTINGS.octaves),
@@ -67,7 +76,7 @@ export function measureQuarterBeats(numerator: number, denominator: number): num
   const safeNumerator = Number.isFinite(roundedNumerator)
     ? Math.min(16, Math.max(1, roundedNumerator)) : 4;
   const roundedDenominator = Math.round(denominator);
-  const safeDenominator = [2, 4, 8, 16].includes(roundedDenominator) ? roundedDenominator : 4;
+  const safeDenominator = roundedDenominator >= 1 && roundedDenominator <= 16 ? roundedDenominator : 4;
   return safeNumerator * 4 / safeDenominator;
 }
 
@@ -99,9 +108,12 @@ export function createArpeggiatorMarkup(value: unknown): string {
       <div class="pattern-option-group" role="group" aria-label="Direção do arpejo">
         ${ARPEGGIATOR_MODES.map((mode) => optionButton('arpeggiator-mode', mode, arpeggiatorModeLabel(mode), settings.mode === mode)).join('')}
       </div>
-      <div class="pattern-option-group pattern-option-group--division" role="group" aria-label="Divisão do arpejo">
+      ${settings.sync ? `<div class="pattern-option-group pattern-option-group--division" role="group" aria-label="Divisão do arpejo" data-arpeggiator-divisions>
         ${ARPEGGIATOR_DIVISIONS.map((division) => optionButton('arpeggiator-division', division, division, settings.division === division)).join('')}
-      </div>
+      </div>` : `<div class="arpeggiator-free-rate">
+        ${patternKnob('arpeggiator', 'rateMs', 'Rate', settings.rateMs, 20, 2_000, 1, `${Math.round(settings.rateMs)} ms`, '#ff375f')}
+        <button type="button" data-arpeggiator-sync>Sync</button>
+      </div>`}
       <div class="arpeggiator-live-strip" aria-hidden="true">${Array.from({ length: 16 }, () => '<i></i>').join('')}</div>
       <div class="pattern-knob-grid">
         <section class="arpeggiator-octaves" aria-label="Oitavas">
@@ -110,9 +122,10 @@ export function createArpeggiatorMarkup(value: unknown): string {
             ${[1, 2, 3, 4].map((octaves) => optionButton('arpeggiator-octaves', String(octaves), String(octaves), settings.octaves === octaves)).join('')}
           </div>
         </section>
-        ${patternKnob('arpeggiator', 'gate', 'Gate', settings.gate, 10, 100, 1, `${Math.round(settings.gate)}%`)}
-        ${patternKnob('arpeggiator', 'swing', 'Swing', settings.swing, 0, 75, 1, `${Math.round(settings.swing)}%`)}
+        ${patternKnob('arpeggiator', 'gate', 'Gate', settings.gate, 10, 100, 1, `${Math.round(settings.gate)}%`, '#31d158')}
+        ${patternKnob('arpeggiator', 'swing', 'Swing', settings.swing, 0, 75, 1, `${Math.round(settings.swing)}%`, '#3cd3fe')}
         <section class="arpeggiator-auto-fader${settings.autoFaderEnabled ? ' is-enabled' : ''}" aria-label="Auto Fader">
+          <div class="arpeggiator-auto-fader__buttons">
           <button type="button" data-arpeggiator-auto-fader="power"
             class="${settings.autoFaderEnabled ? 'is-selected' : ''}"
             aria-pressed="${settings.autoFaderEnabled}">Auto Fader</button>
@@ -123,8 +136,13 @@ export function createArpeggiatorMarkup(value: unknown): string {
                 aria-pressed="${settings.autoFaderDivision === division}">${division}</button>
             `).join('')}
           </div>
-          ${patternKnob('arpeggiator', 'autoFaderDepthDb', 'dB', settings.autoFaderDepthDb, 0, 40, 0.5,
-            `-${settings.autoFaderDepthDb.toFixed(1)} dB`)}
+          </div>
+          <div class="arpeggiator-auto-fader__depth">
+            <bronze-vfader style="--fader-progress:${settings.autoFaderDepthDb / 40}">
+              <input type="range" min="0" max="40" step="0.5" value="${settings.autoFaderDepthDb}" data-pattern-kind="arpeggiator" data-pattern-parameter="autoFaderDepthDb" aria-label="Depth do Auto Fader" aria-valuetext="${formatAutoFaderDepth(settings.autoFaderDepthDb)}">
+            </bronze-vfader>
+            <output data-auto-fader-depth>${formatAutoFaderDepth(settings.autoFaderDepthDb)}</output>
+          </div>
         </section>
 
       </div>
@@ -137,18 +155,38 @@ export function updatePatternRangeOutput(input: HTMLInputElement): number {
   const minimum = Number(input.min);
   const maximum = Number(input.max);
   const progress = maximum > minimum ? Math.min(1, Math.max(0, (value - minimum) / (maximum - minimum))) : 0;
-  const knob = input.closest<HTMLElement>('.pattern-knob');
-  knob?.style.setProperty('--knob-angle', `${-135 + progress * 270}deg`);
-  knob?.style.setProperty('--knob-progress', String(progress));
   const parameter = input.dataset.patternParameter;
   const formatted = parameter === 'gate' || parameter === 'swing'
     ? `${Math.round(value)}%`
-    : parameter === 'autoFaderDepthDb' ? `-${value.toFixed(1)} dB`
+    : parameter === 'rateMs' ? `${Math.round(value)} ms`
+    : parameter === 'autoFaderDepthDb' ? formatAutoFaderDepth(value)
     : String(Math.round(value));
+  input.setAttribute('aria-valuetext', formatted);
+  if (parameter === 'autoFaderDepthDb') {
+    // Fader vertical do Auto Fader (BronzeSkiaControl .fader no Swift).
+    input.closest<HTMLElement>('bronze-vfader')?.style.setProperty('--fader-progress', String(progress));
+    const depth = input.closest('.arpeggiator-auto-fader__depth')?.querySelector<HTMLOutputElement>('[data-auto-fader-depth]');
+    if (depth) depth.value = formatted;
+    return value;
+  }
+  const knob = input.closest<HTMLElement>('.pattern-knob');
+  knob?.style.setProperty('--knob-angle', `${-135 + progress * 270}deg`);
+  knob?.style.setProperty('--knob-progress', String(progress));
   const output = knob?.querySelector<HTMLOutputElement>('output');
   if (output) output.value = formatted;
-  input.setAttribute('aria-valuetext', formatted);
   return value;
+}
+
+/** "−5.0 dB", com o sinal de menos do Swift. */
+export function formatAutoFaderDepth(value: number): string {
+  return `\u2212${value.toFixed(1)} dB`;
+}
+
+/** Duração do passo do arpejo: a divisão do andamento ou, no Rate livre, rateMs (com o mesmo swing). */
+export function arpeggiatorStepMilliseconds(bpm: number, settings: ArpeggiatorSettings, stepIndex: number): number {
+  if (settings.sync) return patternStepMilliseconds(bpm, settings.division, settings.swing, stepIndex);
+  const swingAmount = Math.min(0.75, Math.max(0, settings.swing / 100));
+  return settings.rateMs * (stepIndex % 2 === 0 ? 1 + swingAmount : 1 - swingAmount);
 }
 
 export function patternStepMilliseconds(bpm: number, division: PatternDivision, swing: number, stepIndex: number): number {
@@ -174,12 +212,14 @@ function patternKnob(
   maximum: number,
   step: number,
   formatted: string,
+  tint: string,
 ): string {
   const progress = (value - minimum) / (maximum - minimum);
   return `
-    <label class="pattern-knob module-effect-knob" style="--knob-angle:${-135 + progress * 270}deg;--knob-progress:${progress}">
+    <label class="pattern-knob module-effect-knob" style="--studio-tint:${tint};--knob-angle:${-135 + progress * 270}deg;--knob-progress:${progress}">
       <span>${label}</span>
       <span class="pattern-knob-dial" aria-hidden="true"><span class="module-effect-knob__face"><i></i></span></span>
+      <bronze-encoder aria-hidden="true"></bronze-encoder>
       <input type="range" min="${minimum}" max="${maximum}" step="${step}" value="${value}" data-pattern-kind="${kind}" data-pattern-parameter="${parameter}" aria-label="${label}" aria-valuetext="${formatted}">
       <output>${formatted}</output>
     </label>

@@ -214,10 +214,11 @@ private final class BronzeTileCell: UICollectionViewCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        title.textAlignment = .center
-        title.textColor = .black
+        // Visual dos presets: vidro escuro, LED da cor na lateral esquerda e o nome alinhado à esquerda.
+        title.textAlignment = .left
+        title.textColor = UIColor(white: 1, alpha: 0.9)
         title.numberOfLines = 2
-        status.textAlignment = .center
+        status.textAlignment = .left
         status.font = Self.font(9)
         bar.progressTintColor = .white
         bar.trackTintColor = UIColor(white: 0, alpha: 0.25)
@@ -236,7 +237,10 @@ private final class BronzeTileCell: UICollectionViewCell {
         title.font = Self.font(next.status == nil ? 13 : 12)
         status.text = next.statusBadge ? next.status?.uppercased() : next.status
         status.isHidden = next.status == nil
-        status.backgroundColor = next.statusBadge ? UIColor(red: 10 / 255, green: 8 / 255, blue: 6 / 255, alpha: 0.72) : .clear
+        title.textColor = next.current ? .black : UIColor(white: 1, alpha: 0.9)
+        status.textAlignment = next.statusBadge ? .center : .left
+        status.backgroundColor = next.statusBadge
+            ? (next.current ? UIColor(red: 10 / 255, green: 8 / 255, blue: 6 / 255, alpha: 0.72) : UIColor(white: 1, alpha: 0.09)) : .clear
         status.layer.cornerRadius = next.statusBadge ? 4 : 0
         status.layer.masksToBounds = next.statusBadge
         let rgba = next.statusColor
@@ -265,8 +269,14 @@ private final class BronzeTileCell: UICollectionViewCell {
         super.layoutSubviews()
         guard let tile, bounds.width > 0 else { return }
         background.frame = contentView.bounds
-        background.image = Self.surface(tile.color, size: bounds.size, scale: traitCollection.displayScale)
-        let inner = bounds.insetBy(dx: 5, dy: 0)
+        background.image = Self.surface(tile.color, current: tile.current, size: bounds.size, scale: traitCollection.displayScale)
+        // O timbre em uso brilha na própria cor em volta, como o preset ativo.
+        layer.shadowColor = Self.color(tile.color).cgColor
+        layer.shadowOpacity = tile.current ? 0.5 : 0
+        layer.shadowRadius = 8
+        layer.shadowOffset = .zero
+        layer.shadowPath = tile.current ? UIBezierPath(roundedRect: bounds, cornerRadius: BronzeTheme.buttonCornerRadius).cgPath : nil
+        let inner = CGRect(x: 14, y: 0, width: max(1, bounds.width - 20), height: bounds.height)
         if tile.status == nil { title.frame = inner }
         else {
             let height = min(title.sizeThatFits(CGSize(width: inner.width, height: .greatestFiniteMagnitude)).height, bounds.height - 14)
@@ -276,9 +286,9 @@ private final class BronzeTileCell: UICollectionViewCell {
             status.frame = CGRect(x: inner.minX, y: top + height + gap, width: inner.width, height: 12)
             if tile.statusBadge {
                 let width = min(inner.width, status.sizeThatFits(CGSize(width: inner.width, height: 12)).width + 12)
-                status.frame = CGRect(x: inner.midX - width / 2, y: top + height + gap, width: width, height: 12)
+                status.frame = CGRect(x: inner.minX, y: top + height + gap, width: width, height: 12)
             }
-            bar.frame = CGRect(x: inner.minX + 3, y: top + height + 1, width: inner.width - 6, height: 3)
+            bar.frame = CGRect(x: inner.minX, y: top + height + 1, width: inner.width - 3, height: 3)
         }
         decorate(tile)
     }
@@ -328,24 +338,48 @@ private final class BronzeTileCell: UICollectionViewCell {
         border = holder
     }
 
-    // O fundo é desenhado uma vez por cor e tamanho e reaproveitado por todos os botões.
+    static func color(_ hex: UInt32, alpha: CGFloat = 1) -> UIColor {
+        UIColor(red: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: alpha)
+    }
+
+    // O fundo é desenhado uma vez por cor, estado e tamanho e reaproveitado por todos os botões.
+    // Apagado: vidro escuro com um toque da cor e o LED colorido na lateral. Em uso: a cor cheia com brilho.
     private static let surfaces = NSCache<NSString, UIImage>()
-    private static func surface(_ hex: UInt32, size: CGSize, scale: CGFloat) -> UIImage {
-        let key = "\(hex)-\(Int(size.width * 2))x\(Int(size.height * 2))" as NSString
+    private static func surface(_ hex: UInt32, current: Bool, size: CGSize, scale: CGFloat) -> UIImage {
+        let key = "\(hex)-\(current)-\(Int(size.width * 2))x\(Int(size.height * 2))" as NSString
         if let image = surfaces.object(forKey: key) { return image }
-        let color = UIColor(red: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+        let base = color(hex)
         let format = UIGraphicsImageRendererFormat()
         format.scale = max(1, scale)
         let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let cg = context.cgContext
             let bounds = CGRect(origin: .zero, size: size)
-            let path = UIBezierPath(roundedRect: bounds, cornerRadius: BronzeTheme.buttonCornerRadius)
+            let path = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerRadius: BronzeTheme.buttonCornerRadius)
+            cg.saveGState()
             path.addClip()
-            color.setFill(); context.fill(bounds)
-            let shades = [UIColor(white: 1, alpha: 0.24), UIColor(white: 1, alpha: 0.04), UIColor(white: 0, alpha: 0.62)].map(\.cgColor)
-            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: shades as CFArray, locations: [0, 0.42, 1]) {
-                context.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+            let space = CGColorSpaceCreateDeviceRGB()
+            if current {
+                base.setFill(); context.fill(bounds)
+                if let shade = CGGradient(colorsSpace: space, colors: [UIColor(white: 1, alpha: 0.25), UIColor(white: 1, alpha: 0), UIColor(white: 0, alpha: 0.28)].map(\.cgColor) as CFArray,
+                                          locations: [0, 0.5, 1]) {
+                    cg.drawLinearGradient(shade, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
+                }
+            } else {
+                Self.color(0x10131a).setFill(); context.fill(bounds)
+                if let tint = CGGradient(colorsSpace: space, colors: [base.withAlphaComponent(0.16), UIColor(white: 1, alpha: 0.02)].map(\.cgColor) as CFArray,
+                                         locations: [0, 1]) {
+                    cg.drawLinearGradient(tint, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+                }
             }
-            color.withAlphaComponent(0.8).setStroke()
+            // LED na lateral esquerda: na cor do timbre (branco quando está em uso).
+            let led = UIBezierPath(roundedRect: CGRect(x: 5, y: 8, width: 3, height: max(4, size.height - 16)), cornerRadius: 1.5)
+            cg.saveGState()
+            if !current { cg.setShadow(offset: .zero, blur: 4, color: base.cgColor) }
+            (current ? UIColor(white: 1, alpha: 0.85) : base).setFill()
+            led.fill()
+            cg.restoreGState()
+            cg.restoreGState()
+            (current ? base : base.withAlphaComponent(0.28)).setStroke()
             path.lineWidth = 1; path.stroke()
         }
         surfaces.setObject(image, forKey: key)

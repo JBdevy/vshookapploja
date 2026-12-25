@@ -19241,14 +19241,14 @@ html[data-runtime="desktop"] .player-presets__view-button {
 
 /* Aba Config do desktop (igual ao Mac): MIDI, saída do módulo, Polifonia e Modo
    só aparecem nela; nas outras abas o miolo e o rodapé ocupam a tela. */
-html[data-runtime="desktop"] .module-settings-panel:not(:has([data-module-settings-workspace][data-page="config"])) .module-settings-io-row {
+html[data-runtime] .module-settings-panel:not(:has([data-module-settings-workspace][data-page="config"])) .module-settings-io-row {
   display: none;
 }
 /* Sem a linha de MIDI, sobram abas / miolo / rodapé: o miolo estica e o rodapé fica baixo, como no Mac. */
-html[data-runtime="desktop"] .player-modal--module-settings .module-settings-panel:not(:has([data-module-settings-workspace][data-page="config"])) {
+html[data-runtime] .player-modal--module-settings .module-settings-panel:not(:has([data-module-settings-workspace][data-page="config"])) {
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
-html[data-runtime="desktop"] .player-modal--module-settings .module-settings-panel:not(:has([data-module-settings-workspace][data-page="config"])) .module-settings-bottom-row {
+html[data-runtime] .player-modal--module-settings .module-settings-panel:not(:has([data-module-settings-workspace][data-page="config"])) .module-settings-bottom-row {
   height: clamp(48px, 7vh, 64px);
   min-height: 0;
 }
@@ -19256,15 +19256,15 @@ html[data-runtime="desktop"] .player-modal--module-settings .module-settings-bot
 html[data-runtime="desktop"] .player-modal--module-settings .module-settings-bottom-row .module-noise-button {
   min-height: 0;
 }
-html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) {
+html[data-runtime] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) {
   grid-template-rows: auto auto !important;
   grid-auto-rows: auto;
   align-content: start !important;
 }
-html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-pages {
+html[data-runtime] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-pages {
   order: 1;
 }
-html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row {
+html[data-runtime] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row {
   order: 2;
   --module-io-control-height: 56px;
   align-self: start;
@@ -19273,17 +19273,17 @@ html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-wo
   gap: 10px;
   align-items: end;
 }
-html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) :is(.module-settings-workspace, .module-settings-bottom-row) {
+html[data-runtime] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) :is(.module-settings-workspace, .module-settings-bottom-row) {
   display: none;
 }
-html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row :is(.module-polyphony-button, .module-voice-mode-button) {
+html[data-runtime] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row :is(.module-polyphony-button, .module-voice-mode-button) {
   min-height: var(--module-io-control-height);
   height: var(--module-io-control-height);
 }
-html[data-runtime="desktop"] .module-settings-pages [role="tablist"] button[data-module-settings-page="config"] {
+html[data-runtime] .module-settings-pages [role="tablist"] button[data-module-settings-page="config"] {
   --page-color: #2fbf71;
 }
-html[data-runtime="desktop"] .player-modal--module-settings .player-modal__actions:has([data-reset-processor="config"]) [data-reset-processor="config"] {
+html[data-runtime] .player-modal--module-settings .player-modal__actions:has([data-reset-processor="config"]) [data-reset-processor="config"] {
   display: none;
 }
 
@@ -20054,11 +20054,11 @@ html[data-runtime="desktop"] .player-screen--tablet .player-global-pitch .player
   grid-template-rows: auto minmax(0, 1fr) !important;
   column-gap: 8px;
 }
-.module-velocity-limit-card > h3 { grid-column: 1 / -1; grid-row: 1; }
-.module-velocity-limit-card > .velocity-range { grid-column: 2; grid-row: 2; }
-.module-velocity-limit-card > .velocity-range__value { grid-column: 3; grid-row: 2; justify-self: start; }
-.module-velocity-limit-card > [data-module-velocity-limit-value] { align-self: start; }
-.module-velocity-limit-card > [data-module-velocity-floor-value] { align-self: end; }
+.module-velocity-limit-card h3 { grid-column: 1 / -1; grid-row: 1; }
+.module-velocity-limit-card .velocity-range { grid-column: 2; grid-row: 2; }
+.module-velocity-limit-card .velocity-range__value { grid-column: 3; grid-row: 2; justify-self: start; }
+.module-velocity-limit-card [data-module-velocity-limit-value] { align-self: start; }
+.module-velocity-limit-card [data-module-velocity-floor-value] { align-self: end; }
 /* Pastas (User, Favorites, Pro, Premium, Lite, Especiales) no mesmo estilo da lista de categorias:
    escuras com a faixa da cor, e a escolhida verde com borda branca, igual ao iPad e ao Mac. */
 .sound-browser .sound-category-button,
@@ -20796,8 +20796,8 @@ html[data-runtime="desktop"] .sound-browser__content:has(.has-library-split) { p
   text-shadow: none;
 }
 
-/* Desktop: janela do timbre por cima da biblioteca e barra de download no topo, iguais ao Mac. */
-html[data-runtime="desktop"] .library-sound-sheet {
+/* Desktop e Android: janela do timbre por cima da biblioteca e barra de download no topo, iguais ao Mac. */
+html[data-runtime] .library-sound-sheet {
   position: absolute;
   inset: 0;
   z-index: 40;
@@ -20807,7 +20807,7 @@ html[data-runtime="desktop"] .library-sound-sheet {
   background: rgba(0, 0, 0, 0.75);
   border-radius: inherit;
 }
-html[data-runtime="desktop"] .library-sound-sheet__card {
+html[data-runtime] .library-sound-sheet__card {
   display: grid;
   gap: 18px;
   width: min(640px, 100%);
@@ -20819,8 +20819,8 @@ html[data-runtime="desktop"] .library-sound-sheet__card {
   font-weight: 800;
   color: #fff;
 }
-html[data-runtime="desktop"] .library-sound-sheet__head { display: flex; align-items: center; gap: 12px; }
-html[data-runtime="desktop"] .library-sound-sheet__capsule {
+html[data-runtime] .library-sound-sheet__head { display: flex; align-items: center; gap: 12px; }
+html[data-runtime] .library-sound-sheet__capsule {
   flex: none;
   width: 10px;
   height: 46px;
@@ -20828,12 +20828,12 @@ html[data-runtime="desktop"] .library-sound-sheet__capsule {
   background: var(--sheet-color);
   box-shadow: 0 0 6px var(--sheet-color);
 }
-html[data-runtime="desktop"] .library-sound-sheet .library-sound-sheet__state {
+html[data-runtime] .library-sound-sheet .library-sound-sheet__state {
   margin: 0 0 4px;
   font-size: 11px;
   color: rgba(235, 235, 245, 0.6);
 }
-html[data-runtime="desktop"] .library-sound-sheet .library-sound-sheet__name {
+html[data-runtime] .library-sound-sheet .library-sound-sheet__name {
   margin: 0;
   font-size: 22px;
   line-height: 1.15;
@@ -20842,9 +20842,9 @@ html[data-runtime="desktop"] .library-sound-sheet .library-sound-sheet__name {
   text-transform: none;
   letter-spacing: 0;
 }
-html[data-runtime="desktop"] .library-sound-sheet .library-sound-sheet__size { margin: 0; font-size: 14px; color: rgb(240, 173, 102); }
-html[data-runtime="desktop"] .library-sound-sheet__actions { display: flex; gap: 12px; }
-html[data-runtime="desktop"] .library-sound-sheet__button {
+html[data-runtime] .library-sound-sheet .library-sound-sheet__size { margin: 0; font-size: 14px; color: rgb(240, 173, 102); }
+html[data-runtime] .library-sound-sheet__actions { display: flex; gap: 12px; }
+html[data-runtime] .library-sound-sheet__button {
   flex: 1;
   height: 52px;
   border: 0;
@@ -20856,11 +20856,11 @@ html[data-runtime="desktop"] .library-sound-sheet__button {
   background: linear-gradient(#23b26d, #0d6b3f) padding-box, #151924;
   box-shadow: inset 0 0 0 1px rgba(111, 224, 166, 0.45), inset 0 0 0 2px rgba(255, 255, 255, 0.10);
 }
-html[data-runtime="desktop"] .library-sound-sheet__button--danger {
+html[data-runtime] .library-sound-sheet__button--danger {
   background: linear-gradient(#f0544c, #9a1e1a);
   box-shadow: inset 0 0 0 1px rgba(255, 154, 146, 0.45), inset 0 0 0 2px rgba(255, 255, 255, 0.10);
 }
-html[data-runtime="desktop"] .library-sound-sheet .library-sound-sheet__button:disabled {
+html[data-runtime] .library-sound-sheet .library-sound-sheet__button:disabled {
   background-image: linear-gradient(#23b26d, #0d6b3f) !important;
   color: #fff !important;
   box-shadow: inset 0 0 0 1px rgba(111, 224, 166, 0.45), inset 0 0 0 2px rgba(255, 255, 255, 0.10) !important;
@@ -20869,16 +20869,16 @@ html[data-runtime="desktop"] .library-sound-sheet .library-sound-sheet__button:d
   opacity: 0.5;
   cursor: default;
 }
-html[data-runtime="desktop"] .library-sound-sheet button { text-shadow: none; }
+html[data-runtime] .library-sound-sheet button { text-shadow: none; }
 /* A barra de download entra abaixo do título; Total e botões ficam na linha do título. */
-html[data-runtime="desktop"] .player-modal--sound-selection .sound-library-total {
+html[data-runtime] .player-modal--sound-selection .sound-library-total {
   bottom: calc(clamp(1px, 0.2vw, 4px) + var(--library-status-h, 0px));
 }
-html[data-runtime="desktop"] .player-modal--sound-selection .sound-library-actions {
+html[data-runtime] .player-modal--sound-selection .sound-library-actions {
   bottom: calc(clamp(0px, 0.15vw, 3px) + var(--library-status-h, 0px));
 }
-html[data-runtime="desktop"] .library-sound-sheet__error { margin: 0; font-size: 11px; color: #ff9f0a; }
-html[data-runtime="desktop"] .library-sound-sheet__back {
+html[data-runtime] .library-sound-sheet__error { margin: 0; font-size: 11px; color: #ff9f0a; }
+html[data-runtime] .library-sound-sheet__back {
   height: 36px;
   border: 1px solid rgba(255, 255, 255, 0.3);
   border-radius: 9px;
@@ -20888,7 +20888,7 @@ html[data-runtime="desktop"] .library-sound-sheet__back {
   font-size: 15px;
   cursor: pointer;
 }
-html[data-runtime="desktop"] .library-download-status {
+html[data-runtime] .library-download-status {
   display: grid;
   gap: 5px;
   padding-top: 8px;
@@ -20896,23 +20896,23 @@ html[data-runtime="desktop"] .library-download-status {
   font-weight: 800;
   color: #fff;
 }
-html[data-runtime="desktop"] .library-download-status[hidden] { display: none; }
-html[data-runtime="desktop"] .library-download-status__row {
+html[data-runtime] .library-download-status[hidden] { display: none; }
+html[data-runtime] .library-download-status__row {
   display: flex;
   align-items: center;
   gap: 10px;
   font-size: 11px;
   min-width: 0;
 }
-html[data-runtime="desktop"] .library-download-status__row > span:first-child {
+html[data-runtime] .library-download-status__row > span:first-child {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-html[data-runtime="desktop"] .library-download-status__row--small { font-size: 9px; color: rgba(235, 235, 245, 0.6); }
-html[data-runtime="desktop"] .library-download-status .library-download-status__row button {
+html[data-runtime] .library-download-status__row--small { font-size: 9px; color: rgba(235, 235, 245, 0.6); }
+html[data-runtime] .library-download-status .library-download-status__row button {
   border: 0;
   box-shadow: none;
   text-shadow: none;
@@ -20923,14 +20923,14 @@ html[data-runtime="desktop"] .library-download-status .library-download-status__
   font: inherit;
   cursor: pointer;
 }
-html[data-runtime="desktop"] .library-download-status__bar {
+html[data-runtime] .library-download-status__bar {
   height: 4px;
   border-radius: 2px;
   background: rgba(120, 120, 128, 0.32);
   overflow: hidden;
 }
-html[data-runtime="desktop"] .library-download-status__bar[hidden] { display: none; }
-html[data-runtime="desktop"] .library-download-status__bar > i {
+html[data-runtime] .library-download-status__bar[hidden] { display: none; }
+html[data-runtime] .library-download-status__bar > i {
   display: block;
   width: 0;
   height: 100%;
@@ -20938,29 +20938,29 @@ html[data-runtime="desktop"] .library-download-status__bar > i {
   background: #30d158;
   transition: width 0.2s linear;
 }
-html[data-runtime="desktop"] .library-download-status__bar--bronze > i { background: rgb(240, 173, 102); }
-html[data-runtime="desktop"] .library-sound-sheet .library-download-status { padding-top: 0; }
+html[data-runtime] .library-download-status__bar--bronze > i { background: rgb(240, 173, 102); }
+html[data-runtime] .library-sound-sheet .library-download-status { padding-top: 0; }
 
 /* Config do módulo no desktop: janela central igual ao Mac (BronzeModuleConfigDialog),
    com título, MIDI, Saída, Polifonia/Modo e um Voltar que devolve à aba anterior. */
 .module-config-dialog__title,
 .module-config-dialog__back { display: none; }
-html[data-runtime="desktop"] .player-modal--module-settings:has([data-module-settings-workspace][data-page="config"]) :is(.player-modal__header, .player-modal__actions) {
+html[data-runtime] .player-modal--module-settings:has([data-module-settings-workspace][data-page="config"]) :is(.player-modal__header, .player-modal__actions) {
   display: none !important;
 }
-html[data-runtime="desktop"] .player-modal--module-settings:has([data-module-settings-workspace][data-page="config"]) .player-modal__surface {
+html[data-runtime] .player-modal--module-settings:has([data-module-settings-workspace][data-page="config"]) .player-modal__surface {
   grid-template-rows: minmax(0, 1fr) !important;
 }
-html[data-runtime="desktop"] .player-modal--module-settings .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) {
+html[data-runtime] .player-modal--module-settings .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) {
   display: grid !important;
   grid-template-rows: minmax(0, 1fr) !important;
   place-items: center;
   height: 100%;
 }
-html[data-runtime="desktop"] .player-modal--module-settings .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-pages {
+html[data-runtime] .player-modal--module-settings .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-pages {
   display: none !important;
 }
-html[data-runtime="desktop"] .player-modal--module-settings .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row {
+html[data-runtime] .player-modal--module-settings .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row {
   display: grid !important;
   grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   grid-template-rows: auto auto auto auto minmax(0, 1fr);
@@ -20979,7 +20979,7 @@ html[data-runtime="desktop"] .player-modal--module-settings .module-settings-pan
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-weight: 800;
 }
-html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-config-dialog__title {
+html[data-runtime] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-config-dialog__title {
   display: block;
   grid-column: 1 / -1;
   margin: 0 0 4px;
@@ -20987,7 +20987,7 @@ html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-wo
   font-size: 20px;
   color: rgb(240, 173, 102);
 }
-html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) :is(.module-settings-device, .module-settings-audio-route) {
+html[data-runtime] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) :is(.module-settings-device, .module-settings-audio-route) {
   grid-column: 1 / -1;
   display: grid;
   gap: 4px;
@@ -20997,11 +20997,11 @@ html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-wo
   border-radius: 9px;
   background: rgba(43, 49, 66, 0.76);
 }
-html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) :is(.module-settings-device, .module-settings-audio-route) > span {
+html[data-runtime] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) :is(.module-settings-device, .module-settings-audio-route) > span {
   font-size: 12px;
   color: rgba(235, 235, 245, 0.6);
 }
-html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) :is(.module-settings-device, .module-settings-audio-route) select {
+html[data-runtime] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) :is(.module-settings-device, .module-settings-audio-route) select {
   height: 44px;
   min-height: 44px;
   border: 0;
@@ -21013,18 +21013,18 @@ html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-wo
   text-align: center;
   text-align-last: center;
 }
-html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-control-stack {
+html[data-runtime] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-control-stack {
   margin: 0;
 }
-html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row :is(.module-polyphony-button, .module-voice-mode-button) {
+html[data-runtime] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row :is(.module-polyphony-button, .module-voice-mode-button) {
   width: 100%;
   height: 60px !important;
   min-height: 60px !important;
   gap: 2px;
 }
-html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row :is(.module-polyphony-button, .module-voice-mode-button) span { font-size: 12px; }
-html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row :is(.module-polyphony-button, .module-voice-mode-button) strong { font-size: 20px; }
-html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-config-dialog__back {
+html[data-runtime] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row :is(.module-polyphony-button, .module-voice-mode-button) span { font-size: 12px; }
+html[data-runtime] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row :is(.module-polyphony-button, .module-voice-mode-button) strong { font-size: 20px; }
+html[data-runtime] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-config-dialog__back {
   display: block;
   grid-column: 1 / -1;
   align-self: end;
@@ -21039,16 +21039,16 @@ html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-wo
   font-size: 15px;
   cursor: pointer;
 }
-html[data-runtime="desktop"] .player-modal--module-settings:has([data-module-settings-workspace][data-page="config"]) .player-modal__surface {
+html[data-runtime] .player-modal--module-settings:has([data-module-settings-workspace][data-page="config"]) .player-modal__surface {
   background: #000 !important;
 }
-html[data-runtime="desktop"] .player-modal--module-settings .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row {
+html[data-runtime] .player-modal--module-settings .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) .module-settings-io-row {
   position: fixed;
   inset: 0;
   margin: auto !important;
   z-index: 5;
 }
-html[data-runtime="desktop"] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) :is(.module-settings-device, .module-settings-audio-route) select {
+html[data-runtime] .module-settings-panel:has([data-module-settings-workspace][data-page="config"]) :is(.module-settings-device, .module-settings-audio-route) select {
   background: rgba(0, 0, 0, 0.16) !important;
   box-shadow: none !important;
 }

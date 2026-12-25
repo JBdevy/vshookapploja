@@ -132,14 +132,14 @@ console.log('FIXED_LOOPS_OK: sem Loops Gospel e com My Record desde o começo, c
   const reopened = new window.Tracks.TracksPanelController(reopenedHost, library, { initialPlaylistId: 'set-a' });
   reopened.mount();
   await settle();
-  assert.equal(reopenedHost.querySelector('[data-tracks-active-set]').textContent, 'Set A',
+  assert.equal(reopenedHost.querySelector('[data-tracks-active-set] .tracks-set__name').textContent, 'Set A',
     'reabrir os 30% preserva a playlist atual em vez de voltar para All');
   reopened.destroy();
   reopenedHost.remove();
 }
 console.log('PLAYLIST_SELECTION_OK: painel de 30% preserva a playlist atual');
 
-// Ao criar playlist, o usuário escolhe Normal ou Loop antes do nome.
+// Ao criar playlist, o app vai direto para o nome (como no Mac).
 {
   const host = window.document.createElement('div');
   host.innerHTML = window.Tracks.createTracksPanelMarkup()
@@ -152,16 +152,13 @@ console.log('PLAYLIST_SELECTION_OK: painel de 30% preserva a playlist atual');
   controller.mount();
   await settle();
   host.querySelector('[data-tracks-action="create-playlist"]').click();
-  assert(host.querySelector('[data-tracks-action="playlist-kind-normal"]'), 'oferece Normal Playlist');
-  const loopChoice = host.querySelector('[data-tracks-action="playlist-kind-loop"]');
-  assert(loopChoice, 'oferece Playlist de loop');
-  assert.match(host.querySelector('[data-playlist-editor]').textContent, /120 BPM.*pronta para loop/i);
-  loopChoice.click();
-  assert.equal(controller.draft.kind, 'loop', 'a escolha fica salva no rascunho da playlist');
+  // Como no Mac: Create playlist vai direto para o nome, sem escolher Normal ou Loop.
+  assert(!host.querySelector('[data-tracks-action="playlist-kind-loop"]'), 'não pergunta Normal ou Loop');
+  assert.equal(controller.draft.kind, 'normal', 'a playlist nova é normal');
   controller.destroy();
   host.remove();
 }
-console.log('LOOP_PLAYLIST_TYPE_OK: criação escolhe Normal ou Loop e orienta arquivos em 120 BPM');
+console.log('PLAYLIST_CREATE_OK: criação vai direto para o nome, como no Mac');
 
 // Uma playlist de loop marca só suas próprias faixas para sincronizar em 120 BPM.
 {

@@ -1,6 +1,7 @@
 import { LongPressGesture } from '../../shared/gestures/LongPressGesture';
 import { DoubleTapTracker } from '../../shared/gestures/DoubleTapTracker';
 import { isDesktopRuntime } from '../../platform/runtime';
+import { FireMeter } from './FireMeter';
 
 // Below -60 dB the fader keeps a short tail down to -90 dB, so the last step
 // into silence (-inf) is inaudible.
@@ -85,7 +86,8 @@ export function visualPositionToFaderDb(position: number): number {
   return roundTo(positionToDb(normalized), POINTER_STEP_DB);
 }
 
-export function createModuleFaderMarkup(moduleNumber: number): string {
+/** `numberLabel`: número do módulo pequeno à esquerda do fader, acima do dB (só aparece no celular). */
+export function createModuleFaderMarkup(moduleNumber: number, numberLabel?: string): string {
   const labelId = `module-volume-label-${moduleNumber}`;
   const outputId = `module-volume-output-${moduleNumber}`;
 
@@ -115,6 +117,7 @@ export function createModuleFaderMarkup(moduleNumber: number): string {
         <span class="player-module__zero-line" aria-hidden="true"></span>
         <span class="player-module__fader-handle" aria-hidden="true"></span>
       </div>
+      ${numberLabel ? `<span class="player-module__fader-number" aria-hidden="true">${numberLabel}</span>` : ''}
       <output id="${outputId}" class="player-module__fader-output">${formatFaderDb(DEFAULT_DB)}</output>
     </div>
   `;
@@ -135,6 +138,9 @@ export class ModuleFader {
   private readonly rightMeterGradient: HTMLElement;
   private lastLeftMeterScale = -1;
   private lastRightMeterScale = -1;
+  // Medidor em fogo na cor do timbre do módulo (desenhado num canvas por cima da faixa).
+  private fire: FireMeter | null = null;
+  private fireTint: string | null = null;
   private clipping = false;
   private activePointerId: number | null = null;
   private pointerStartX = 0;
@@ -181,8 +187,20 @@ export class ModuleFader {
     this.rail.addEventListener('pointercancel', this.handlePointerEnd);
     this.rail.addEventListener('keydown', this.handleKeyDown);
     this.rail.addEventListener('contextmenu', this.handleContextMenu);
+    const meter = this.root.querySelector<HTMLElement>('.player-module__meter');
+    if (meter && !this.fire) {
+      // Um medidor só: soma L+R na largura dos dois (como o Swift).
+      this.fire = new FireMeter(meter, true);
+      this.fire.setTint(this.fireTint);
+    }
     this.renderValue();
     this.setMeterLevels(MIN_DB, MIN_DB);
+  }
+
+  /** Cor da chama do medidor: a cor do timbre (Organ, Synth e vazio: verde). */
+  setMeterTint(color: string | null): void {
+    this.fireTint = color;
+    this.fire?.setTint(color);
   }
 
   destroy(): void {
@@ -195,6 +213,8 @@ export class ModuleFader {
     this.learnGesture.cancel();
     this.doubleTap.reset();
     this.activePointerId = null;
+    this.fire?.destroy();
+    this.fire = null;
   }
 
   setMeterLevel(db: number): void {
@@ -217,6 +237,9 @@ export class ModuleFader {
       setMeterWindow(this.rightMeter, this.rightMeterGradient, right);
       this.lastRightMeterScale = right;
     }
+    // Soma em mono (L+R)/2: um sinal no centro mede o mesmo que antes.
+    const mono = dbToPosition(20 * Math.log10(Math.max(1e-9, (10 ** (leftDb / 20) + 10 ** (rightDb / 20)) / 2)));
+    this.fire?.setLevels(mono, mono, leftDb > 0, rightDb > 0);
     const clipping = leftDb > 0 || rightDb > 0;
     if (clipping !== this.clipping) {
       this.root.classList.toggle('is-clipping', clipping);
@@ -281,7 +304,11 @@ export class ModuleFader {
     const bounds = this.rail.getBoundingClientRect();
     const axisSize = bounds.height;
     if (axisSize <= 0) return;
-    const safeArea = axisSize * (HANDLE_SAFE_AREA_PERCENT / 100);
+    // Desktop: a alça anda como no Mac (o centro vai de meia alça embaixo a meia alça no topo).
+    const handle = document.documentElement.dataset.runtime === 'desktop'
+      ? this.rail.querySelector<HTMLElement>('.player-module__fader-handle') : null;
+    const handleHalf = handle ? handle.getBoundingClientRect().height / 2 : 0;
+    const safeArea = handleHalf > 0 ? handleHalf : axisSize * (HANDLE_SAFE_AREA_PERCENT / 100);
     const usableSize = axisSize - safeArea * 2;
     const position = clamp((bounds.bottom - safeArea - event.clientY) / usableSize, 0, 1);
     this.setValueDb(roundTo(positionToDb(position), POINTER_STEP_DB), true);
@@ -317,6 +344,7 @@ export class ModuleFader {
       '--module-fader-position',
       `${faderDbToVisualPosition(this.valueDb).toFixed(2)}%`,
     );
+    this.root.style.setProperty('--module-fader-norm', dbToPosition(this.valueDb).toFixed(4));
     this.rail.setAttribute('aria-valuenow', this.valueDb.toFixed(1));
     this.rail.setAttribute('aria-valuetext', label);
     this.output.value = label;

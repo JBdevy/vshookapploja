@@ -1,5 +1,4 @@
 import { createModuleNoiseButtonsMarkup } from './ModuleNoiseAmp';
-import { isDesktopRuntime } from '../../platform/runtime';
 import type { MidiInputDevice } from '../midi/MidiInputService';
 import {
   createModuleChorusMarkup,
@@ -172,14 +171,14 @@ export function readModuleSustainDb(settings: Readonly<Record<string, unknown>>)
 }
 
 export function formatModuleSustainDb(value: number): string {
-  return value <= MODULE_SUSTAIN_MIN_DB ? '-inf' : `${value.toFixed(1)} dB`;
+  return value <= MODULE_SUSTAIN_MIN_DB ? '−∞ dB' : `${value.toFixed(1)} dB`;
 }
 
 function createSustainControl(settings: Readonly<Record<string, unknown>>): string {
   const sustain = readModuleSustainDb(settings);
   const progress = (sustain - MODULE_SUSTAIN_MIN_DB) / -MODULE_SUSTAIN_MIN_DB;
   return `
-    <article class="module-envelope-control">
+    <article class="module-envelope-control" style="--studio-tint:#3cd3fe">
       <h3>Sustain</h3>
       ${createParameterKnobMarkup(progress, `
         <input type="range" min="${MODULE_SUSTAIN_MIN_DB}" max="0" step="0.5" value="${sustain}"
@@ -204,14 +203,14 @@ export function readModuleGainDb(settings: Readonly<Record<string, unknown>>): n
 }
 
 export function formatModuleGainDb(value: number): string {
-  return `${value > 0 ? '+' : ''}${value.toFixed(1)} dB`;
+  return `${value.toFixed(1)} dB`;
 }
 
 export function createModuleGainCardMarkup(settings: Readonly<Record<string, unknown>>): string {
   const gain = readModuleGainDb(settings);
   const progress = (gain - MODULE_GAIN_MIN_DB) / (MODULE_GAIN_MAX_DB - MODULE_GAIN_MIN_DB);
   return `
-    <article class="module-envelope-control module-gain-card" data-module-gain-card>
+    <article class="module-envelope-control module-gain-card" data-module-gain-card style="--studio-tint:#ff9230">
       <strong>Gain</strong>
       ${createParameterKnobMarkup(progress, `
         <input type="range" min="${MODULE_GAIN_MIN_DB}" max="${MODULE_GAIN_MAX_DB}" step="0.5" value="${gain}"
@@ -234,13 +233,13 @@ export function readModuleTuning(settings: Readonly<Record<string, unknown>>): n
 }
 
 export function formatModuleTuning(value: number): string {
-  return `${value > 0 ? '+' : value < 0 ? '-' : ''}${Math.abs(value).toFixed(2)} st`;
+  return Math.abs(value) < 0.005 ? '0 st' : `${value > 0 ? '+' : '-'}${Math.abs(value).toFixed(2)} st`;
 }
 
 export function createModuleTuningCardMarkup(settings: Readonly<Record<string, unknown>>): string {
   const tuning = readModuleTuning(settings);
   return `
-    <article class="module-envelope-control module-tuning-card" data-module-tuning-card>
+    <article class="module-envelope-control module-tuning-card" data-module-tuning-card style="--studio-tint:#ffd702">
       <h3>Tuner</h3>
       ${createParameterKnobMarkup((tuning + MODULE_TUNING_RANGE) / (2 * MODULE_TUNING_RANGE), `
         <input type="range" min="${-MODULE_TUNING_RANGE}" max="${MODULE_TUNING_RANGE}" step="0.01" value="${tuning}"
@@ -272,14 +271,14 @@ export function moduleLowCutFromPosition(position: number): number {
 }
 
 export function formatModuleLowCut(hz: number): string {
-  return hz <= MODULE_LOW_CUT_OFF_HZ + 0.5 ? 'Off' : `${Math.round(hz)} Hz`;
+  return hz <= MODULE_LOW_CUT_OFF_HZ + 0.5 ? 'Off' : formatCutoffFrequency(hz);
 }
 
 export function createModuleLowCutCardMarkup(settings: Readonly<Record<string, unknown>>): string {
   const hz = readModuleLowCutHz(settings);
   const position = moduleLowCutPosition(hz);
   return `
-    <article class="module-envelope-control module-low-cut-card" data-module-low-cut-card>
+    <article class="module-envelope-control module-low-cut-card" data-module-low-cut-card style="--studio-tint:#3cd3fe">
       <h3>Low Cut</h3>
       ${createParameterKnobMarkup(position, `
         <input type="range" min="0" max="1000" step="1" value="${Math.round(position * 1000)}"
@@ -296,19 +295,30 @@ export function createVelocityLimitCardMarkup(settings: Readonly<Record<string, 
   const floor = readVelocityFloor(settings);
   return `
     <article class="module-envelope-control module-velocity-limit-card" data-module-velocity-limit-card>
-      <h3>Limite Velocity</h3>
-      <output class="velocity-range__value" data-module-velocity-limit-value>${limit}</output>
-      <div class="velocity-range" data-velocity-range style="--range-low:${floor / 127};--range-high:${limit / 127}">
-        <span class="velocity-range__track"></span>
-        <span class="velocity-range__fill"></span>
-        <span class="velocity-range__thumb velocity-range__thumb--high"></span>
-        <span class="velocity-range__thumb velocity-range__thumb--low"></span>
-        <input class="velocity-range__input" type="range" min="0" max="127" step="1" value="${limit}"
-          data-module-velocity-limit aria-label="Limite Velocity · topo" aria-valuetext="${limit}">
-        <input class="velocity-range__input" type="range" min="0" max="127" step="1" value="${floor}"
-          data-module-velocity-floor aria-label="Limite Velocity · piso" aria-valuetext="${floor}">
+      <!-- Celular: o cartão é um botão e o fader abre num cartão flutuante (igual ao iPhone).
+           Nas outras telas o botão some e o .velocity-limit-pop não muda o layout (display: contents). -->
+      <button type="button" class="velocity-limit-card__open" data-velocity-limit-open aria-haspopup="dialog">
+        <span>Limite Velocity</span>
+        <strong data-velocity-limit-summary>${floor}–${limit}</strong>
+      </button>
+      <div class="velocity-limit-pop" data-velocity-limit-pop>
+        <span class="velocity-limit-pop__backdrop" data-velocity-limit-close aria-hidden="true"></span>
+        <div class="velocity-limit-pop__card" role="group" aria-label="Limite Velocity">
+          <h3>Limite Velocity</h3>
+          <output class="velocity-range__value" data-module-velocity-limit-value>${limit}</output>
+          <div class="velocity-range" data-velocity-range style="--range-low:${floor / 127};--range-high:${limit / 127}">
+            <span class="velocity-range__track"></span>
+            <span class="velocity-range__fill"></span>
+            <span class="velocity-range__thumb velocity-range__thumb--high"></span>
+            <span class="velocity-range__thumb velocity-range__thumb--low"></span>
+            <input class="velocity-range__input" type="range" min="0" max="127" step="1" value="${limit}"
+              data-module-velocity-limit aria-label="Limite Velocity · topo" aria-valuetext="${limit}">
+            <input class="velocity-range__input" type="range" min="0" max="127" step="1" value="${floor}"
+              data-module-velocity-floor aria-label="Limite Velocity · piso" aria-valuetext="${floor}">
+          </div>
+          <output class="velocity-range__value" data-module-velocity-floor-value>${floor}</output>
+        </div>
       </div>
-      <output class="velocity-range__value" data-module-velocity-floor-value>${floor}</output>
     </article>
   `;
 }
@@ -328,6 +338,8 @@ export function renderVelocityRangeCard(card: HTMLElement, settings: Readonly<Re
   const bottom = card.querySelector<HTMLOutputElement>('[data-module-velocity-floor-value]');
   if (top) top.value = String(limit);
   if (bottom) bottom.value = String(floor);
+  const summary = card.querySelector<HTMLElement>('[data-velocity-limit-summary]');
+  if (summary) summary.textContent = `${floor}–${limit}`;
 }
 
 export type ModuleEqBandType = 'band' | 'low-cut' | 'low-shelf' | 'high-cut' | 'high-shelf';
@@ -342,14 +354,17 @@ export interface ModuleEqBand {
 
 export const MODULE_EQ_WIDTH = 1_000;
 export const MODULE_EQ_HEIGHT = 400;
-const MODULE_EQ_MIN_FREQUENCY = 10;
+// Mesma faixa do Swift (BronzeEQBand): 20 Hz a 20 kHz.
+const MODULE_EQ_MIN_FREQUENCY = 20;
 const MODULE_EQ_MAX_FREQUENCY = 20_000;
 const MODULE_EQ_MAX_GAIN = 24;
 const MODULE_EQ_MIN_CUT_SLOPE = 1;
 const MODULE_EQ_MAX_CUT_SLOPE = 8;
 const MODULE_CUTOFF_MIN_FREQUENCY = 20;
 const MODULE_CUTOFF_MAX_FREQUENCY = 20_000;
-const EQ_BAND_COLORS = ['#62dc6f', '#4da7f4', '#d95cef', '#ff5757', '#8d63f6'] as const;
+// Cores das bandas do Swift: green, cyan, pink, red, purple.
+const EQ_BAND_COLORS = ['#31d158', '#3cd3fe', '#ff375f', '#ff4246', '#db33f2'] as const;
+const EQ_GRID_FREQUENCIES = [20, 50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000] as const;
 const DEFAULT_EQ_BANDS: readonly ModuleEqBand[] = [
   // Shelf com Q 1 = inclinação padrão (S = 1), a mais firme sem ressonância.
   { frequency: 80, gain: 0, q: 1, cutSlope: 1, type: 'low-shelf' },
@@ -364,9 +379,9 @@ const ENVELOPE_CONTROLS: readonly {
   label: string;
 }[] = [
   { parameter: 'attackMs', label: 'Attack' },
-  { parameter: 'releaseMs', label: 'Release' },
   { parameter: 'holdMs', label: 'Hold' },
   { parameter: 'decayMs', label: 'Decay' },
+  { parameter: 'releaseMs', label: 'Release' },
 ];
 
 // Páginas do Config. O topo (MIDI, saída, Polifonia, Modo) e o rodapé (Gain,
@@ -404,8 +419,9 @@ export function moduleSettingsPages(
   // O Bronze B3 não usa Arpeggiator; Pulse continua disponível.
   if (processorReplacement !== 'organ') pages.push('arpeggiator');
   pages.push('trance-gate');
-  // No desktop (igual ao Mac) MIDI, saída, Polifonia e Modo ficam na aba Config.
-  if (isDesktopRuntime()) pages.unshift('config');
+  // Igual ao Swift (iPad, iPhone e Mac): MIDI, saída, Polifonia e Modo ficam na aba Config.
+  // O Organ (Bronze B3) não tem Config: o dispositivo de cada manual fica no Map Keyboard.
+  if (processorReplacement !== 'organ') pages.unshift('config');
   return pages;
 }
 
@@ -447,7 +463,7 @@ export function createModuleSettingsPageMarkup(
 ): string {
   if (page === 'config') return '';
   if (page === 'general') {
-    return '<div class="module-envelope-grid module-general-grid">' +
+    return '<div class="module-envelope-grid module-general-grid module-envelope-grid--studio module-envelope-grid--synth">' +
       createCutoffControl(readModuleCutoffFrequency(settings.cutoffHz), readFilterVelocityEnabled(settings), settings, false) +
       createVelocityLimitCardMarkup(settings) + createModuleGainCardMarkup(settings) + '</div>';
   }
@@ -466,19 +482,20 @@ export function createModuleSettingsPageMarkup(
   const organ = processorReplacement === 'organ';
   // Módulos 1-4: 5 em cima (Attack, Release, Hold, Decay, Sustain) e 5 em
   // baixo (Tuner, Low Cut + Cutoff num cartão largo, Limite Velocity, Gain).
+  // Como no Mac: o visor da curva AHDSR em cima, Attack, Hold, Decay, (Sustain) e Release embaixo dele.
+  const envelope = (parameter: ModuleEnvelopeParameter) => {
+    const control = ENVELOPE_CONTROLS.find((item) => item.parameter === parameter)!;
+    return createEnvelopeControl(parameter, control.label, readEnvelopeTime(
+      settings[parameter], MODULE_ENVELOPE_LIMITS[parameter], MODULE_ENVELOPE_DEFAULTS[parameter]));
+  };
+  const display = '<bronze-envelope-display class="module-envelope-display" aria-label="Curva do envelope" role="img"></bronze-envelope-display>';
   if (pitchControls && !organ) {
     return `
-    <div class="module-envelope-grid module-envelope-grid--pitch" aria-label="Envelope do timbre">
-      ${ENVELOPE_CONTROLS.map(({ parameter, label }) => createEnvelopeControl(
-        parameter,
-        label,
-        readEnvelopeTime(
-          settings[parameter],
-          MODULE_ENVELOPE_LIMITS[parameter],
-          MODULE_ENVELOPE_DEFAULTS[parameter],
-        ),
-      )).join('')}
+    <div class="module-envelope-grid module-envelope-grid--pitch module-envelope-grid--studio" aria-label="Envelope do timbre">
+      ${display}
+      ${envelope('attackMs')}${envelope('holdMs')}${envelope('decayMs')}
       ${createSustainControl(settings)}
+      ${envelope('releaseMs')}
       ${createModuleTuningCardMarkup(settings)}
       <div class="module-envelope-pair" data-module-cutoff-pair>
         ${createModuleLowCutCardMarkup(settings)}
@@ -490,20 +507,13 @@ export function createModuleSettingsPageMarkup(
   `;
   }
   return `
-    <div class="module-envelope-grid" aria-label="Envelope do timbre">
-      ${ENVELOPE_CONTROLS.map(({ parameter, label }) => createEnvelopeControl(
-        parameter,
-        label,
-        readEnvelopeTime(
-          settings[parameter],
-          MODULE_ENVELOPE_LIMITS[parameter],
-          MODULE_ENVELOPE_DEFAULTS[parameter],
-        ),
-      )).join('')}
+    <div class="module-envelope-grid module-envelope-grid--studio${organ ? ' module-envelope-grid--organ' : ''}" aria-label="Envelope do timbre">
+      ${display}
+      ${envelope('attackMs')}${envelope('holdMs')}${envelope('decayMs')}${envelope('releaseMs')}
       ${createSustainControl(settings)}
       ${organ ? createModuleModulationCardMarkup(settings, 'organ') : createCutoffControl(readModuleCutoffFrequency(settings.cutoffHz), readFilterVelocityEnabled(settings), settings)}
       ${organ ? '' : createVelocityLimitCardMarkup(settings)}
-      ${createModuleGainCardMarkup(settings)}
+      ${organ ? '' : createModuleGainCardMarkup(settings)}
     </div>
   `;
 }
@@ -546,7 +556,7 @@ export function createModuleSettingsMarkup(
   const hasVoiceSwitch = processorReplacement !== 'synth';
 
   return `
-    <section class="module-settings-panel${processorReplacement === 'synth' ? ' module-settings-panel--synth' : ''}${hasVoiceSwitch ? ' module-settings-panel--voice-switch' : ''}" aria-label="Configurações do timbre">
+    <section class="module-settings-panel${processorReplacement === 'synth' ? ' module-settings-panel--synth' : ''}${processorReplacement === 'organ' ? ' module-settings-panel--no-bottom' : ''}${hasVoiceSwitch ? ' module-settings-panel--voice-switch' : ''}" data-settings-page="${page}" aria-label="Configurações do timbre">
       <div class="module-settings-io-row">
         <p class="module-config-dialog__title" aria-hidden="true">Config</p>
         <label class="app-settings-field module-settings-device">
@@ -611,49 +621,45 @@ export function createModuleSettingsMarkup(
 
 export function createModuleEqMarkup(settings: Readonly<Record<string, unknown>>): string {
   const bands = readModuleEqBands(settings.eqBands);
+  // Grade igual à do Swift: as dez frequências da escala e uma linha a cada 6 dB.
+  const grid = [
+    ...EQ_GRID_FREQUENCIES.map((frequency) => `M${eqXFromFrequency(frequency)} 0V${MODULE_EQ_HEIGHT}`),
+    ...Array.from({ length: 9 }, (_, index) => `M0 ${eqYFromGain(24 - index * 6)}H${MODULE_EQ_WIDTH}`),
+  ].join('');
   return `
     <section class="module-eq-editor" aria-label="Equalizador de cinco bandas">
-      <div class="module-eq-editor__plot" data-module-eq-plot>
-        <svg viewBox="0 0 ${MODULE_EQ_WIDTH} ${MODULE_EQ_HEIGHT}" preserveAspectRatio="none" aria-label="Cinco bandas ajustáveis de 10 Hz a 20 kHz">
-          <g class="module-eq-editor__grid">
-            <path d="M0 50H1000M0 100H1000M0 150H1000M0 200H1000M0 250H1000M0 300H1000M0 350H1000" />
-            <path d="M91 0V400M182 0V400M273 0V400M364 0V400M455 0V400M546 0V400M637 0V400M728 0V400M819 0V400M910 0V400" />
-          </g>
-          <g class="module-eq-editor__spectrum" aria-hidden="true">
-            <path class="rta-fill" data-module-eq-rta-fill />
-            <path class="rta-output" data-module-eq-rta />
-            <path class="rta-input" data-module-eq-rta-input />
-          </g>
-          ${bands.map((band, index) => {
-            const line = createEqCurve([band]);
-            return `<g class="module-eq-editor__band-response" style="color:${EQ_BAND_COLORS[index]}">
-              <path data-eq-band-fill="${index}" d="${line} L${MODULE_EQ_WIDTH} ${MODULE_EQ_HEIGHT / 2} L0 ${MODULE_EQ_HEIGHT / 2} Z" />
-              <path data-eq-band-line="${index}" d="${line}" />
-            </g>`;
-          }).join('')}
-          <path class="module-eq-editor__curve" data-module-eq-curve d="${createEqCurve(bands, MODULE_EQ_WIDTH, MODULE_EQ_HEIGHT)}" />
-          <g class="module-eq-editor__bands">
-            ${bands.map((band, index) => `
-              <g class="module-eq-editor__handle" style="--eq-band-color:${EQ_BAND_COLORS[index]}" transform="translate(${eqXFromFrequency(band.frequency)} ${eqYFromGain(band.gain)})" data-module-eq-band="${index}" aria-label="Banda ${index + 1}">
-                <circle class="module-eq-editor__handle-hit" r="24" />
-                <circle class="module-eq-editor__handle-halo" r="10" />
-                <circle class="module-eq-editor__handle-core" r="6" />
-              </g>
-            `).join('')}
-          </g>
-        </svg>
-        <span class="module-eq-editor__frequency module-eq-editor__frequency--low">10 Hz</span>
-        <span class="module-eq-editor__frequency module-eq-editor__frequency--high">20 kHz</span>
-        <span class="module-eq-editor__gain module-eq-editor__gain--high">+24 dB</span>
-        <span class="module-eq-editor__gain module-eq-editor__gain--zero">0 dB</span>
-        <span class="module-eq-editor__gain module-eq-editor__gain--low">−24 dB</span>
+      <div class="module-eq-editor__pad">
+        <div class="module-eq-editor__plot" data-module-eq-plot>
+          <svg viewBox="0 0 ${MODULE_EQ_WIDTH} ${MODULE_EQ_HEIGHT}" preserveAspectRatio="none" aria-label="Cinco bandas ajustáveis de 20 Hz a 20 kHz">
+            <g class="module-eq-editor__grid"><path d="${grid}" /></g>
+            <g class="module-eq-editor__spectrum" aria-hidden="true">
+              <path class="rta-fill" data-module-eq-rta-fill />
+              <path class="rta-output" data-module-eq-rta />
+              <path class="rta-input" data-module-eq-rta-input />
+            </g>
+            ${bands.map((band, index) => {
+              const line = createEqCurve([band]);
+              return `<g class="module-eq-editor__band-response" style="color:${EQ_BAND_COLORS[index]}">
+                <path data-eq-band-fill="${index}" d="${line} L${MODULE_EQ_WIDTH} ${MODULE_EQ_HEIGHT / 2} L0 ${MODULE_EQ_HEIGHT / 2} Z" />
+                <path data-eq-band-line="${index}" d="${line}" />
+              </g>`;
+            }).join('')}
+            <path class="module-eq-editor__curve" data-module-eq-curve d="${createEqCurve(bands, MODULE_EQ_WIDTH, MODULE_EQ_HEIGHT)}" />
+          </svg>
+          ${bands.map((band, index) => `
+            <span class="module-eq-editor__handle${index === 0 ? ' is-selected' : ''}" style="--eq-band-color:${EQ_BAND_COLORS[index]};${eqHandlePosition(band)}" data-module-eq-band="${index}" aria-label="Banda ${index + 1}"></span>
+          `).join('')}
+        </div>
+        ${EQ_GRID_FREQUENCIES.map((frequency) => `<span class="module-eq-editor__frequency" style="--eq-x:${eqXFromFrequency(frequency) / MODULE_EQ_WIDTH}">${frequency >= 1_000 ? `${frequency / 1_000}k` : frequency}</span>`).join('')}
+        ${[-24, -12, 0, 12, 24].map((gain) => `<span class="module-eq-editor__gain" style="--eq-y:${eqYFromGain(gain) / MODULE_EQ_HEIGHT}">${gain > 0 ? `+${gain}` : gain}</span>`).join('')}
       </div>
       <div class="module-eq-editor__readouts">
         ${bands.map((band, index) => `
-          <div class="${index === 0 || index === 4 ? 'has-type' : ''}" data-module-eq-readout="${index}">
-            <strong>${index + 1}</strong>
-            <span data-eq-frequency>${formatEqFrequency(band.frequency)}</span>
-            <span data-eq-gain>${formatEqGain(band.gain)}</span>
+          <div class="module-eq-readout${index === 0 || index === 4 ? ' has-type' : ''}${index === 0 ? ' is-selected' : ''}" style="--eq-band-color:${EQ_BAND_COLORS[index]}" data-module-eq-readout="${index}">
+            <div class="module-eq-readout__head">
+              <strong>${index + 1}</strong>
+              <span><span data-eq-frequency>${formatEqFrequency(band.frequency)}</span><span data-eq-gain>${isEqCutType(band.type) ? '—' : formatEqGain(band.gain)}</span></span>
+            </div>
             ${createEqShapeControl(band, index)}
             ${index === 0 ? `
               <div class="module-eq-type-picker" role="group" aria-label="Formato da primeira banda">
@@ -673,6 +679,21 @@ export function createModuleEqMarkup(settings: Readonly<Record<string, unknown>>
       </div>
     </section>
   `;
+}
+
+/** Posição da alça da banda dentro do gráfico (cortes ficam na linha do 0 dB, como no Swift). */
+export function eqHandlePosition(band: ModuleEqBand): string {
+  const gain = isEqCutType(band.type) ? 0 : band.gain;
+  return `left:${eqXFromFrequency(band.frequency) / MODULE_EQ_WIDTH * 100}%;top:${eqYFromGain(gain) / MODULE_EQ_HEIGHT * 100}%`;
+}
+
+/** Q em posição 0–1 do fader, em escala log de 0.1 a 12 como o Swift. */
+export function eqQualityToRatio(q: number): number {
+  return Math.min(1, Math.max(0, Math.log(Math.min(12, Math.max(0.1, q)) / 0.1) / Math.log(120)));
+}
+
+export function eqQualityFromRatio(ratio: number): number {
+  return Math.min(12, Math.max(0.1, 0.1 * 120 ** Math.min(1, Math.max(0, ratio))));
 }
 
 function createEqTypeButton(index: number, value: ModuleEqBandType, label: string, selected: ModuleEqBandType): string {
@@ -764,7 +785,7 @@ export function formatEqFrequency(frequency: number): string {
 }
 
 export function formatEqGain(gain: number): string {
-  return `${gain > 0 ? '+' : ''}${gain.toFixed(1)} dB`;
+  return `${gain.toFixed(1)} dB`;
 }
 
 export function readModuleCutoffFrequency(value: unknown): number {
@@ -866,9 +887,7 @@ export function updateFilterVelocityPowerMarkup(container: HTMLElement, enabled:
 }
 
 export function formatCutoffFrequency(frequency: number): string {
-  return frequency >= 1_000
-    ? `${(frequency / 1_000).toFixed(frequency >= 10_000 ? 0 : 1)} kHz`
-    : `${Math.round(frequency)} Hz`;
+  return frequency >= 1_000 ? `${(frequency / 1_000).toFixed(1)} kHz` : `${Math.round(frequency)} Hz`;
 }
 
 export function createEqCurve(
@@ -974,23 +993,26 @@ export function formatEqCutSlope(stages: number): string {
   return stages >= MODULE_EQ_MAX_CUT_SLOPE ? 'Brickwall' : `${Math.round(stages) * 12} dB/oct`;
 }
 
+// Como no Swift: Low Cut/High Cut mostram só a inclinação; as outras, o fader de Q (log).
 export function createEqShapeControl(band: ModuleEqBand, index: number): string {
-  const slope = isEqCutType(band.type) ? `<select data-module-eq-slope="${index}" aria-label="Inclinação do corte da banda ${index + 1}">
-    ${Array.from({ length: 8 }, (_, i) => `<option value="${i + 1}" ${i + 1 === band.cutSlope ? 'selected' : ''}>${formatEqCutSlope(i + 1)}</option>`).join('')}
-  </select>` : '';
+  if (isEqCutType(band.type)) {
+    return `<div class="module-eq-shape is-cut">
+      <select data-module-eq-slope="${index}" aria-label="Inclinação do corte da banda ${index + 1}">
+        ${Array.from({ length: 8 }, (_, i) => `<option value="${i + 1}" ${i + 1 === band.cutSlope ? 'selected' : ''}>${formatEqCutSlope(i + 1)}</option>`).join('')}
+      </select>
+    </div>`;
+  }
+  const ratio = eqQualityToRatio(band.q);
   return `<div class="module-eq-shape">
-    <label class="module-eq-q-control"><span>Q</span>
-      <input type="range" min="0.1" max="12" step="0.01" value="${band.q}" data-module-eq-q="${index}" aria-label="Fator Q da banda ${index + 1}">
+    <label class="module-eq-q-control" style="--eq-q:${ratio}"><span>Q</span>
+      <input type="range" min="0" max="1" step="0.001" value="${ratio}" data-module-eq-q="${index}" aria-label="Fator Q da banda ${index + 1}" aria-valuetext="${band.q.toFixed(2)}">
       <output data-eq-q-value>${band.q.toFixed(2)}</output>
-    </label>${slope}
+    </label>
   </div>`;
 }
 
 export function formatEnvelopeTime(milliseconds: number): string {
-  if (milliseconds < 1_000) {
-    return `${milliseconds < 10 ? milliseconds.toFixed(2) : milliseconds.toFixed(1)} ms`;
-  }
-  return `${(milliseconds / 1_000).toFixed(1)}k ms`;
+  return milliseconds >= 1_000 ? `${(milliseconds / 1_000).toFixed(1)} s` : `${Math.round(milliseconds)} ms`;
 }
 
 function createEnvelopeControl(
@@ -999,8 +1021,9 @@ function createEnvelopeControl(
   value: number,
 ): string {
   const maximum = MODULE_ENVELOPE_LIMITS[parameter];
+  const tint = { attackMs: '#ff375f', holdMs: '#31d158', decayMs: '#db33f2', releaseMs: '#ff9230' }[parameter];
   return `
-    <article class="module-envelope-control">
+    <article class="module-envelope-control" style="--studio-tint:${tint}">
       <h3>${label}</h3>
       ${createParameterKnobMarkup(value / maximum, `
         <input
@@ -1028,7 +1051,7 @@ export function createCutoffControl(
   const filterType = readCutoffFilterType(settings.cutoffFilterType);
   const customized = velocityEnabled || envelopeEnabled || filterType !== 'lowpass2';
   return `
-    <article class="module-envelope-control module-cutoff-control">
+    <article class="module-envelope-control module-cutoff-control" style="--studio-tint:#3cd3fe">
       ${showConfigButton ? `<button type="button" class="${customized ? 'is-active' : ''}" data-module-setting-action="open-filter-velocity" aria-label="Envelope do Cutoff${customized ? ', personalizado' : ''}">Envelope</button>` : ''}
       <h3>Cutoff</h3>
       ${createParameterKnobMarkup(ratio, `

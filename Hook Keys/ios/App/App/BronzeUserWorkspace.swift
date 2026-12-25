@@ -176,6 +176,8 @@ struct BronzePresetFavorite: Codable, Equatable, Identifiable, Sendable {
 
 struct BronzeUserWorkspace: Codable, Equatable, Sendable {
     var bankFaders: [Int: BronzeBankFaders]?
+    // Velocity Global: a curva dos módulos em Global (nil = Middle até alguém escolher Global).
+    var globalVelocity: BronzeGlobalVelocityCurve?
     // Optional: sessions saved before Favorites open with none.
     var moduleFavorites: [BronzeModuleFavorite]?
     var presetFavorites: [BronzePresetFavorite]?
@@ -299,6 +301,7 @@ struct BronzeUserWorkspace: Codable, Equatable, Sendable {
         }
         try playlistSidebar?.validate()
         try mixer?.validate()
+        try globalVelocity?.validate()
         if let moduleFavorites {
             guard moduleFavorites.count <= 512, Set(moduleFavorites.map(\.id)).count == moduleFavorites.count else { throw BronzeSessionError.invalid }
             for favorite in moduleFavorites {
@@ -345,7 +348,7 @@ struct BronzeUserWorkspace: Codable, Equatable, Sendable {
         var trackIDs = Set<UUID>()
         for list in playlists {
             try Self.validateName(list.name)
-            guard list.tracks.count <= 2000, (1...16).contains(list.numerator), [2, 4, 8, 16].contains(list.denominator),
+            guard list.tracks.count <= 2000, (1...16).contains(list.numerator), (1...16).contains(list.denominator),
                   !list.isLoop || (!list.repeatEnabled && !list.autoAdvance) else { throw BronzeSessionError.invalid }
             for track in list.tracks {
                 try Self.validateName(track.name); try BronzeUserMediaStore.validateKey(track.key)
@@ -579,7 +582,8 @@ struct BronzeMIDITarget: Identifiable, Equatable {
                     result.append(Self(id: "fx:\(module):\(kind.rawValue):\(parameter)", name: prefix + kind.rawValue + " · " + spec.name, continuous: true))
                 }
             }
-            for parameter in BronzeToneParameter.allCases where BronzePlayerLayout.isSampleModule(module) || parameter == .gain {
+            for parameter in BronzeToneParameter.allCases where parameter == .gain
+                ? BronzeToneParameter.moduleHasGain(module) : BronzePlayerLayout.isSampleModule(module) {
                 result.append(Self(id: "tone:\(module):\(parameter.index)", name: prefix + "Filter · " + parameter.rawValue, continuous: true))
             }
             for effect in ["eqOn", "reverbOn", "delayOn", "chorusOn", "wahOn", "phaserOn", "ampOn", "pulseOn"] + (module == 6 ? [] : ["compressorOn", "vibesOn", "arpOn"]) {

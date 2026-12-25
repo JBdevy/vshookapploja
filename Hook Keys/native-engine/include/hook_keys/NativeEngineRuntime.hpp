@@ -83,6 +83,10 @@ public:
   [[nodiscard]] bool loadReleaseNoiseSoundFont(const char* utf8Path) noexcept;
   // Amp: % do amplificador que segue o velocity (0..1) e a curva dele (5 alturas na grade).
   [[nodiscard]] bool setModuleAmp(std::size_t moduleIndex, float velocityAmpDepth, const std::array<std::uint8_t, 5>& curve) noexcept;
+  // Pontos livres (posição de entrada dos cinco pontos) da curva de velocity e da curva do Amp.
+  // Na grade (0, 32, 64, 96, 127) a conta é a de sempre; o web manda isto depois do setModuleAmp.
+  [[nodiscard]] bool setModuleVelocityInputs(std::size_t moduleIndex, const std::array<std::uint8_t, 5>& velocityInputs,
+      const std::array<std::uint8_t, 5>& ampInputs) noexcept;
   [[nodiscard]] bool setModuleReverb(std::size_t moduleIndex, bool enabled,
       std::uint8_t impulse, float mix, float tail = 1.0f, float lowCutHz = -1.0f,
       float mod = -1.0f) noexcept;
@@ -136,6 +140,10 @@ public:
   // drawbarIndex vai de 0 (16') a 8 (1'), a mesma ordem do app.
   [[nodiscard]] bool loadOrganVoice(std::size_t drawbarIndex, const char* utf8Path) noexcept;
   void setOrganDrawbarPosition(std::size_t drawbarIndex, std::uint8_t position) noexcept;
+  // Bronze B3 de dois manuais: drawbars de cada manual (0 Upper, 1 Lower) e a entrada MIDI de cada um
+  // (OrganModule::kModuleInput = a do módulo, kAllMidiInputs = todos, 0..2 = MIDI 1 a 3).
+  void setOrganManualDrawbarPosition(std::size_t manual, std::size_t drawbarIndex, std::uint8_t position) noexcept;
+  void setOrganManualInputs(std::uint8_t upperInput, std::uint8_t lowerInput) noexcept;
   // Bancos fixos dos Pads. O Pad 1 usa as doze notas C3-B3 (MIDI 60-71)
   // e vive em um barramento próprio, sem consumir nenhum dos oito módulos.
   [[nodiscard]] bool loadPadBank(std::size_t bankIndex, const char* utf8Path) noexcept;

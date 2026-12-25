@@ -1,10 +1,24 @@
-export type VelocityCurveMode = 'soft' | 'middle' | 'hard' | 'fixed' | 'user';
+export type VelocityCurveMode = 'soft' | 'middle' | 'hard' | 'fixed' | 'user' | 'global';
+export type VelocityPoints = [number, number, number, number, number];
 
 export interface VelocityCurveSettings {
   mode: VelocityCurveMode;
-  points: [number, number, number, number, number];
-  userPoints: [number, number, number, number, number];
+  points: VelocityPoints;
+  userPoints: VelocityPoints;
   fixedValue: number;
+  /** Pontos livres: a posição de entrada (0..127) de cada ponto. Só no User; ausente = grade. */
+  inputs?: VelocityPoints | null;
+  /** Memória dos pontos livres do User. */
+  userInputs?: VelocityPoints | null;
+}
+
+/** Posição de entrada dos cinco pontos na grade (a conta de sempre do motor). */
+export const VELOCITY_INPUT_GRID: Readonly<VelocityPoints> = [0, 32, 64, 96, 127];
+
+/** Velocity Global: uma curva só (alturas e posições) para todos os módulos em Global; fica fora dos presets. */
+export interface GlobalVelocityCurve {
+  curve: VelocityPoints;
+  inputs: VelocityPoints | null;
 }
 
 export const DEFAULT_VELOCITY_CURVE: VelocityCurveSettings = {
@@ -14,7 +28,7 @@ export const DEFAULT_VELOCITY_CURVE: VelocityCurveSettings = {
   fixedValue: 100,
 };
 
-export const VELOCITY_CURVES: Record<Exclude<VelocityCurveMode, 'user'>, VelocityCurveSettings['points']> = {
+export const VELOCITY_CURVES: Record<Exclude<VelocityCurveMode, 'user' | 'global'>, VelocityCurveSettings['points']> = {
   soft: [0, 16, 44, 84, 127],
   middle: [0, 32, 64, 96, 127],
   hard: [0, 52, 84, 108, 127],
@@ -27,7 +41,35 @@ const MODE_LABELS: Record<VelocityCurveMode, string> = {
   hard: 'Hard',
   fixed: 'Fixed',
   user: 'User',
+  global: 'Global',
 };
+
+export function velocityModeLabel(mode: VelocityCurveMode): string {
+  return MODE_LABELS[mode];
+}
+
+/** Pontos livres válidos: cinco posições 0..127 em ordem crescente. */
+export function readVelocityInputs(value: unknown): VelocityPoints | null {
+  const points = readVelocityPoints(value);
+  if (!points || points.some((point, index) => index > 0 && point < points[index - 1]!)) return null;
+  return points.every((point, index) => point === VELOCITY_INPUT_GRID[index]) ? null : points;
+}
+
+/** Arrasto de um ponto: fica entre os vizinhos, sem cruzar (BronzeVelocityInputs.moving). */
+export function moveVelocityInput(inputs: VelocityPoints | null | undefined, point: number, value: number): VelocityPoints {
+  const next = [...(inputs ?? VELOCITY_INPUT_GRID)] as VelocityPoints;
+  const low = point === 0 ? 0 : next[point - 1]!;
+  const high = point === 4 ? 127 : next[point + 1]!;
+  next[point] = Math.min(high, Math.max(low, clampVelocity(value)));
+  return next;
+}
+
+export function readGlobalVelocityCurve(value: unknown): GlobalVelocityCurve | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const curve = readVelocityPoints(record.points ?? record.curve);
+  return curve ? { curve, inputs: readVelocityInputs(record.inputs) } : null;
+}
 
 export function readVelocityCurveSettings(value: unknown): VelocityCurveSettings {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -50,14 +92,18 @@ export function readVelocityCurveSettings(value: unknown): VelocityCurveSettings
   // Soft, Middle e Hard são curvas de fábrica: ajustar a tabela precisa
   // valer também para módulos salvos, então os pontos gravados não mandam.
   // No Fixed a linha é sempre plana no valor fixo, mesmo que os pontos salvos não estejam.
-  const activePoints = mode === 'user'
+  // Global: os pontos guardados são a cópia da curva Global (quem manda é a curva Global).
+  const activePoints = mode === 'user' || mode === 'global'
     ? points ?? velocityCurvePointsForMode(mode, userPoints, fixedValue)
     : velocityCurvePointsForMode(mode, userPoints, fixedValue);
+  const userInputs = readVelocityInputs(record.userInputs) ?? (mode === 'user' ? readVelocityInputs(record.inputs) : null);
   return {
     mode,
     points: activePoints,
     userPoints,
     fixedValue,
+    inputs: mode === 'user' ? readVelocityInputs(record.inputs) ?? userInputs : mode === 'global' ? readVelocityInputs(record.inputs) : null,
+    userInputs,
   };
 }
 
@@ -65,12 +111,14 @@ export function velocityCurvePreset(
   mode: VelocityCurveMode,
   current?: VelocityCurveSettings,
 ): VelocityCurveSettings {
-  if (mode === 'user') {
+  if (mode === 'user' || mode === 'global') {
     return {
-      mode,
+      mode: 'user',
       points: [...(current?.userPoints ?? DEFAULT_VELOCITY_CURVE.userPoints)],
       userPoints: [...(current?.userPoints ?? DEFAULT_VELOCITY_CURVE.userPoints)],
       fixedValue: current?.fixedValue ?? DEFAULT_VELOCITY_CURVE.fixedValue,
+      inputs: current?.userInputs ?? null,
+      userInputs: current?.userInputs ?? null,
     };
   }
   if (mode === 'fixed') {
@@ -80,6 +128,8 @@ export function velocityCurvePreset(
       points: [value, value, value, value, value],
       userPoints: [...(current?.userPoints ?? DEFAULT_VELOCITY_CURVE.userPoints)],
       fixedValue: value,
+      inputs: null,
+      userInputs: current?.userInputs ?? null,
     };
   }
   return {
@@ -87,6 +137,8 @@ export function velocityCurvePreset(
     points: [...VELOCITY_CURVES[mode]],
     userPoints: [...(current?.userPoints ?? DEFAULT_VELOCITY_CURVE.userPoints)],
     fixedValue: current?.fixedValue ?? DEFAULT_VELOCITY_CURVE.fixedValue,
+    inputs: null,
+    userInputs: current?.userInputs ?? null,
   };
 }
 
@@ -96,7 +148,7 @@ export function createVelocityCardMarkup(settings: Readonly<Record<string, unkno
     <button class="module-velocity-card" type="button" data-module-setting-action="open-velocity">
       <span>Velocity</span>
       <strong>${MODE_LABELS[velocity.mode]}</strong>
-      <svg viewBox="0 0 240 52" aria-hidden="true">
+      <svg viewBox="0 0 240 52" preserveAspectRatio="none" aria-hidden="true">
         <path d="${velocityCurvePath(velocity.points, 240, 52, 3)}" />
       </svg>
     </button>
@@ -143,7 +195,7 @@ export function createVelocityCurveMarkup(
   return `
     <section class="velocity-curve-editor${options.variant ? ` velocity-curve-editor--${options.variant}` : ''}${options.dimmed ? ' is-off' : ''}" data-velocity-mode="${velocity.mode}">
       <div class="velocity-curve-modes" role="radiogroup" aria-label="Curva de velocity">
-        ${(Object.keys(MODE_LABELS) as VelocityCurveMode[]).map((mode) => `
+        ${(Object.keys(MODE_LABELS) as VelocityCurveMode[]).filter((mode) => mode !== 'global').map((mode) => `
           <button
             class="${velocity.mode === mode ? 'is-selected' : ''}"
             type="button"
@@ -214,7 +266,8 @@ export function velocityFromClientY(plot: HTMLElement, clientY: number): number 
 }
 
 export function isVelocityCurveMode(value: unknown): value is VelocityCurveMode {
-  return value === 'soft' || value === 'middle' || value === 'hard' || value === 'fixed' || value === 'user';
+  return value === 'soft' || value === 'middle' || value === 'hard' || value === 'fixed' || value === 'user'
+    || value === 'global';
 }
 
 function velocityCeilingMarkup(ceiling: number): string {
@@ -276,7 +329,7 @@ function velocityCurvePointsForMode(
   userPoints: VelocityCurveSettings['points'],
   fixedValue: number,
 ): VelocityCurveSettings['points'] {
-  if (mode === 'user') return [...userPoints];
+  if (mode === 'user' || mode === 'global') return [...userPoints];
   if (mode === 'fixed') return [fixedValue, fixedValue, fixedValue, fixedValue, fixedValue];
   return [...VELOCITY_CURVES[mode]];
 }

@@ -144,16 +144,24 @@ extension Color {
 
 struct BronzePerformanceKeyboard: UIViewRepresentable {
     var midiNotes: Set<Int> = []
+    /// Notas do teclado: as 88 (A-1 a C7) ou só C1 a C6 com a tela dividida.
+    var range: ClosedRange<Int> = BronzePerformanceKeyboardView.fullRange
+    /// Bronze B3: teclas de órgão (marfim e pretas) no lugar do neon.
+    var organ = false
     let onNote: (_ note: Int, _ pressed: Bool, _ velocity: Int) -> Void
 
     func makeUIView(context: Context) -> BronzePerformanceKeyboardView {
         let view = BronzePerformanceKeyboardView(frame: .zero)
+        view.organStyle = organ
         view.onNote = onNote
+        view.noteRange = range
         return view
     }
 
     func updateUIView(_ view: BronzePerformanceKeyboardView, context: Context) {
+        view.organStyle = organ
         view.onNote = onNote
+        view.noteRange = range
         view.midiNotes = midiNotes
     }
 
@@ -162,27 +170,78 @@ struct BronzePerformanceKeyboard: UIViewRepresentable {
     }
 }
 
+/// Teclado da tela em roxo neon. As brancas mostram um degradê que passa devagar por violeta,
+/// magenta e azul (camada animada pelo Core Animation, sem redesenhar nada); por cima, num canvas
+/// transparente, ficam as divisões, as pretas, os nomes e as teclas tocadas.
 final class BronzePerformanceKeyboardView: UIView {
-    var midiNotes: Set<Int> = [] { didSet { if oldValue != midiNotes { setNeedsDisplay() } } }
+    static let fullRange = 21...108
+    /// Tela dividida (playlist ou Pads + FX ao lado): cinco oitavas, C1 a C6.
+    static let splitRange = 36...96
+    var midiNotes: Set<Int> = [] { didSet { if oldValue != midiNotes { canvas.setNeedsDisplay() } } }
+    var noteRange: ClosedRange<Int> = BronzePerformanceKeyboardView.fullRange {
+        didSet {
+            guard oldValue != noteRange else { return }
+            releaseAllNotes()
+            accessibilityLabel = "Teclado de \(noteRange.count) teclas"
+            rebuildKeyRects()
+        }
+    }
     var onNote: ((_ note: Int, _ pressed: Bool, _ velocity: Int) -> Void)?
+    /// Manuais do Bronze B3: marfim e pretas de órgão, frente reta, sem o degradê neon.
+    var organStyle = false {
+        didSet {
+            guard oldValue != organStyle else { return }
+            neon.isHidden = organStyle
+            backgroundColor = Self.color(organStyle ? 0x120a06 : 0x0b0614)
+            layer.cornerRadius = organStyle ? 2 : 6
+            restartNeon()
+            canvas.setNeedsDisplay()
+        }
+    }
 
-    private let firstNote = 21
-    private let lastNote = 108
+    private var firstNote: Int { noteRange.lowerBound }
+    private var lastNote: Int { noteRange.upperBound }
     private let blackOffsets: Set<Int> = [1, 3, 6, 8, 10]
     private var whiteRects: [Int: CGRect] = [:]
     private var blackRects: [Int: CGRect] = [:]
     private var touchNotes: [ObjectIdentifier: Int] = [:]
     private var noteTouchCounts: [Int: Int] = [:]
+    private let neon = CAGradientLayer()
+    private let canvas = BronzeKeyboardCanvas()
+    private var neonSize: CGSize = .zero
+    private static let neonCycle: [UInt32] = [0x7c3aff, 0xc04dff, 0xff4fd8, 0xa855ff, 0x5b6cff, 0x8b3dff]
+
+    private static func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> UIColor {
+        UIColor(red: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
+                blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
         isExclusiveTouch = false
-        backgroundColor = .clear
-        contentMode = .redraw
-        accessibilityLabel = "Teclado de 88 teclas"
+        backgroundColor = Self.color(0x0b0614)
+        layer.cornerRadius = 6
+        layer.masksToBounds = true
+        // Duas voltas do ciclo de cores: a camada anda uma largura e recomeça sem emenda.
+        let cycle = Self.neonCycle + Self.neonCycle + [Self.neonCycle[0]]
+        neon.colors = cycle.map { Self.color($0).cgColor }
+        neon.startPoint = CGPoint(x: 0, y: 0.5)
+        neon.endPoint = CGPoint(x: 1, y: 0.5)
+        layer.addSublayer(neon)
+        canvas.isUserInteractionEnabled = false
+        canvas.isOpaque = false
+        canvas.backgroundColor = .clear
+        canvas.contentMode = .redraw
+        canvas.painter = { [weak self] context in self?.paint(context) }
+        addSubview(canvas)
+        accessibilityLabel = "Teclado de \(noteRange.count) teclas"
         isAccessibilityElement = true
         accessibilityIdentifier = "bronze.performance.keyboard"
+        NotificationCenter.default.addObserver(self, selector: #selector(restartNeon),
+                                               name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(restartNeon),
+                                               name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     }
 
     required init?(coder: NSCoder) {
@@ -191,52 +250,154 @@ final class BronzePerformanceKeyboardView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        canvas.frame = bounds
+        if neonSize != bounds.size {
+            neonSize = bounds.size
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            neon.frame = CGRect(x: 0, y: 0, width: bounds.width * 2, height: bounds.height)
+            CATransaction.commit()
+            restartNeon()
+        }
         rebuildKeyRects()
     }
 
-    override func draw(_ rect: CGRect) {
-        guard let context = UIGraphicsGetCurrentContext() else { return }
+    @objc private func restartNeon() {
+        neon.removeAnimation(forKey: "drift")
+        guard !organStyle, window != nil, bounds.width > 0, !UIAccessibility.isReduceMotionEnabled else { return }
+        let drift = CABasicAnimation(keyPath: "transform.translation.x")
+        drift.fromValue = 0
+        drift.toValue = -bounds.width
+        drift.duration = 16
+        drift.repeatCount = .infinity
+        drift.isRemovedOnCompletion = false
+        neon.add(drift, forKey: "drift")
+    }
+
+    private func isHeld(_ note: Int) -> Bool { (noteTouchCounts[note] ?? 0) > 0 || midiNotes.contains(note) }
+
+    private func paint(_ context: CGContext) {
         context.setAllowsAntialiasing(true)
-        for note in whiteRects.keys.sorted() {
-            guard let keyRect = whiteRects[note] else { continue }
-            let held = (noteTouchCounts[note] ?? 0) > 0 || midiNotes.contains(note)
-            let colors: [UIColor] = held ? [.init(red: 0.41, green: 0.97, blue: 0.59, alpha: 1), .init(red: 0.08, green: 0.65, blue: 0.29, alpha: 1)]
-                : [.init(white: 0.02, alpha: 1), .init(white: 0.16, alpha: 1), .init(white: 0.025, alpha: 1)]
+        let space = CGColorSpaceCreateDeviceRGB()
+        func vertical(_ colors: [UIColor], _ locations: [CGFloat], in rect: CGRect) {
+            guard let gradient = CGGradient(colorsSpace: space, colors: colors.map(\.cgColor) as CFArray, locations: locations) else { return }
             context.saveGState()
-            context.clip(to: keyRect.insetBy(dx: 0.6, dy: 0.5))
-            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors.map(\.cgColor) as CFArray, locations: nil) {
-                context.drawLinearGradient(gradient, start: CGPoint(x: keyRect.minX, y: 0), end: CGPoint(x: keyRect.maxX, y: 0), options: [])
-            }
+            context.clip(to: rect)
+            context.drawLinearGradient(gradient, start: CGPoint(x: rect.midX, y: rect.minY), end: CGPoint(x: rect.midX, y: rect.maxY), options: [])
             context.restoreGState()
-            context.setStrokeColor(UIColor.darkGray.cgColor)
-            context.stroke(keyRect.insetBy(dx: 0.6, dy: 0.5), width: 1)
+        }
+        if organStyle { paintOrgan(context, vertical: vertical); return }
+        let separator = Self.color(0x0b0614, 0.92)
+        for note in whiteRects.keys.sorted() {
+            guard let key = whiteRects[note] else { continue }
+            let held = isHeld(note)
+            // Profundidade: mais escura no fundo, um brilho perto da ponta e a borda da frente.
+            vertical([UIColor(white: 0, alpha: 0.42), UIColor(white: 0, alpha: 0.04), UIColor(white: 1, alpha: 0.10), UIColor(white: 0, alpha: 0.38)],
+                     [0, 0.5, 0.9, 1], in: key)
+            // Pressionada: laranja fogo (as cores da chama do medidor).
+            if held { vertical([Self.color(0xffd54a, 0.92), Self.color(0xff6a00, 0.95), Self.color(0xff4300)], [0, 0.55, 1], in: key) }
+            context.setFillColor(separator.cgColor)
+            context.fill(CGRect(x: key.maxX - 0.75, y: key.minY, width: 1.5, height: key.height))
             if note % 12 == 0 || note == firstNote || note == lastNote {
                 let pitch = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][note % 12]
-                let name = "\(pitch)\(note / 12 - 2)" as NSString
-                name.draw(
-                    at: CGPoint(x: keyRect.minX + 3, y: keyRect.maxY - 17),
-                    withAttributes: [
-                        .font: UIFont.monospacedSystemFont(ofSize: 9, weight: .bold),
-                        .foregroundColor: UIColor.lightGray
-                    ]
-                )
+                let name = NSMutableAttributedString(string: "\(pitch)\(note / 12 - 2)", attributes: [
+                    .font: UIFont.monospacedSystemFont(ofSize: 9, weight: .bold),
+                    .foregroundColor: held ? Self.color(0x3a1000) : UIColor(white: 1, alpha: 0.85)
+                ])
+                // "A-1": o "-" da fonte mono é tão largo quanto uma letra e jogava o 1 para fora da
+                // tecla; com o espaço apertado antes e depois dele o nome cabe.
+                let minus = (name.string as NSString).range(of: "-")
+                if minus.location != NSNotFound {
+                    name.addAttribute(.kern, value: -1.6, range: NSRange(location: minus.location - 1, length: 2))
+                }
+                name.draw(at: CGPoint(x: key.minX + 3, y: key.maxY - 17))
             }
         }
+        // Sombra do tampo sobre as teclas.
+        vertical([UIColor(white: 0, alpha: 0.55), UIColor(white: 0, alpha: 0)], [0, 1],
+                 in: CGRect(x: 0, y: 0, width: bounds.width, height: min(10, bounds.height * 0.08)))
         for note in blackRects.keys.sorted() {
-            guard let keyRect = blackRects[note] else { continue }
-            let held = (noteTouchCounts[note] ?? 0) > 0 || midiNotes.contains(note)
-            let path = UIBezierPath(
-                roundedRect: keyRect.insetBy(dx: 0.5, dy: 0),
-                byRoundingCorners: [.bottomLeft, .bottomRight],
-                cornerRadii: CGSize(width: 2, height: 2)
-            )
-            (held
-                ? UIColor(red: 0.34, green: 0.84, blue: 0.47, alpha: 1)
-                : UIColor(white: 0.9, alpha: 1)).setFill()
+            guard let key = blackRects[note] else { continue }
+            let held = isHeld(note)
+            let body = key.insetBy(dx: 0.5, dy: 0)
+            let path = UIBezierPath(roundedRect: body, byRoundingCorners: [.bottomLeft, .bottomRight], cornerRadii: CGSize(width: 3, height: 3))
+            context.saveGState()
+            context.setShadow(offset: CGSize(width: 0, height: held ? 0 : 2), blur: held ? 12 : 4,
+                              color: held ? Self.color(0xff5a00, 0.95).cgColor : UIColor(white: 0, alpha: 0.6).cgColor)
+            Self.color(held ? 0xff6a00 : 0x120a20).setFill()
             path.fill()
-            UIColor.darkGray.setStroke()
+            context.restoreGState()
+            context.saveGState()
+            path.addClip()
+            if held {
+                vertical([Self.color(0xffd54a), Self.color(0xff6a00), Self.color(0xd61f0a)], [0, 0.55, 1], in: body)
+            } else {
+                vertical([Self.color(0x2c1d48), Self.color(0x140b24), Self.color(0x07040d)], [0, 0.7, 1], in: body)
+                // Frente da tecla (a rampa de baixo) um pouco mais clara.
+                let front = CGRect(x: body.minX, y: body.maxY - body.height * 0.13, width: body.width, height: body.height * 0.13)
+                vertical([UIColor(white: 1, alpha: 0.10), UIColor(white: 1, alpha: 0.03)], [0, 1], in: front)
+            }
+            // Reflexo vertical do lado esquerdo.
+            context.setFillColor(UIColor(white: 1, alpha: held ? 0.35 : 0.10).cgColor)
+            context.fill(CGRect(x: body.minX + body.width * 0.18, y: body.minY + 3, width: max(1, body.width * 0.1), height: body.height * 0.68))
+            context.restoreGState()
+            (held ? Self.color(0xffb36b, 0.95) : Self.color(0xc58cff, 0.35)).setStroke()
             path.lineWidth = 0.8
             path.stroke()
+        }
+    }
+
+    /// Teclas de órgão: marfim com a frente reta ("waterfall") e pretas brilhantes; tocada fica laranja fogo como no teclado principal.
+    private func paintOrgan(_ context: CGContext, vertical: ([UIColor], [CGFloat], CGRect) -> Void) {
+        let separator = Self.color(0x2a1a10, 0.85)
+        for note in whiteRects.keys.sorted() {
+            guard let key = whiteRects[note] else { continue }
+            let held = isHeld(note)
+            let body = key.insetBy(dx: 0.6, dy: 0)
+            if held {
+                vertical([Self.color(0xffd54a), Self.color(0xff6a00), Self.color(0xff4300)], [0, 0.6, 1], body)
+            } else {
+                vertical([Self.color(0xcfc4ad), Self.color(0xf3ecdc), Self.color(0xfbf6ea), Self.color(0xe2d7bf)], [0, 0.12, 0.8, 1], body)
+            }
+            // Frente reta da tecla, um pouco mais escura.
+            let front = CGRect(x: body.minX, y: body.maxY - max(4, body.height * 0.07), width: body.width, height: max(4, body.height * 0.07))
+            vertical(held ? [Self.color(0xd84a00), Self.color(0xa83200)] : [Self.color(0xd8ccb2), Self.color(0xb5a888)], [0, 1], front)
+            context.setFillColor(separator.cgColor)
+            context.fill(CGRect(x: key.maxX - 0.6, y: key.minY, width: 1.2, height: key.height))
+            if note % 12 == 0 {
+                let pitch = NSAttributedString(string: "C\(note / 12 - 2)", attributes: [
+                    .font: UIFont.monospacedSystemFont(ofSize: 8, weight: .bold),
+                    .foregroundColor: held ? Self.color(0x3a1000) : Self.color(0x6b5a44, 0.8)
+                ])
+                pitch.draw(at: CGPoint(x: key.minX + 2.5, y: key.maxY - max(4, key.height * 0.07) - 12))
+            }
+        }
+        // Sombra do frontal de madeira sobre as teclas.
+        vertical([UIColor(white: 0, alpha: 0.6), UIColor(white: 0, alpha: 0)], [0, 1],
+                 CGRect(x: 0, y: 0, width: bounds.width, height: min(9, bounds.height * 0.1)))
+        for note in blackRects.keys.sorted() {
+            guard let key = blackRects[note] else { continue }
+            let held = isHeld(note)
+            let body = key.insetBy(dx: 0.4, dy: 0)
+            let path = UIBezierPath(roundedRect: body, byRoundingCorners: [.bottomLeft, .bottomRight], cornerRadii: CGSize(width: 1.5, height: 1.5))
+            context.saveGState()
+            context.setShadow(offset: CGSize(width: 0, height: held ? 0 : 2), blur: held ? 10 : 3,
+                              color: held ? Self.color(0xff5a00, 0.9).cgColor : UIColor(white: 0, alpha: 0.7).cgColor)
+            Self.color(held ? 0xff6a00 : 0x0c0c0e).setFill()
+            path.fill()
+            context.restoreGState()
+            context.saveGState()
+            path.addClip()
+            if held {
+                vertical([Self.color(0xffd54a), Self.color(0xff6a00), Self.color(0xd61f0a)], [0, 0.55, 1], body)
+            } else {
+                vertical([Self.color(0x2a2a2f), Self.color(0x101013), Self.color(0x050506)], [0, 0.75, 1], body)
+                let front = CGRect(x: body.minX, y: body.maxY - body.height * 0.12, width: body.width, height: body.height * 0.12)
+                vertical([UIColor(white: 1, alpha: 0.14), UIColor(white: 1, alpha: 0.04)], [0, 1], front)
+            }
+            context.setFillColor(UIColor(white: 1, alpha: held ? 0.35 : 0.16).cgColor)
+            context.fill(CGRect(x: body.minX + body.width * 0.2, y: body.minY + 3, width: max(1, body.width * 0.12), height: body.height * 0.7))
+            context.restoreGState()
         }
     }
 
@@ -247,7 +408,7 @@ final class BronzePerformanceKeyboardView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { releaseAllNotes() }
+        if window == nil { releaseAllNotes() } else { restartNeon() }
     }
 
     func releaseAllNotes() {
@@ -255,7 +416,7 @@ final class BronzePerformanceKeyboardView: UIView {
         touchNotes.removeAll()
         noteTouchCounts.removeAll()
         for note in sounding { onNote?(note, false, 0) }
-        setNeedsDisplay()
+        canvas.setNeedsDisplay()
     }
 
     private func update(_ touches: Set<UITouch>) {
@@ -273,7 +434,7 @@ final class BronzePerformanceKeyboardView: UIView {
                 touchNotes.removeValue(forKey: identifier)
             }
         }
-        setNeedsDisplay()
+        canvas.setNeedsDisplay()
     }
 
     private func end(_ touches: Set<UITouch>) {
@@ -281,7 +442,7 @@ final class BronzePerformanceKeyboardView: UIView {
             let identifier = ObjectIdentifier(touch)
             if let note = touchNotes.removeValue(forKey: identifier) { release(note) }
         }
-        setNeedsDisplay()
+        canvas.setNeedsDisplay()
     }
 
     private func press(_ note: Int, velocity: Int) {
@@ -334,42 +495,79 @@ final class BronzePerformanceKeyboardView: UIView {
                 whiteIndex += 1
             }
         }
-        setNeedsDisplay()
+        canvas.setNeedsDisplay()
     }
 }
 
+/// Camada de desenho do teclado: fica por cima do degradê neon e não recebe toques.
+private final class BronzeKeyboardCanvas: UIView {
+    var painter: ((CGContext) -> Void)?
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        painter?(context)
+    }
+}
+
+/// Rodas Pitch e Mod do teclado, no mesmo roxo neon. Pitch acende do centro para onde a roda foi;
+/// Mod enche de baixo para cima.
 struct BronzeKeyboardExpressionWheel: View {
     let title: String
     let mark: String
     @Binding var value: Double
     let spring: Bool
+    private static let violet = Color(bronzeHex: 0x7c3aff)
+    private static let purple = Color(bronzeHex: 0xc04dff)
+    private static let pink = Color(bronzeHex: 0xff4fd8)
+
     var body: some View {
         VStack(spacing: 3) {
-            Text(title).font(.bronzeUI(10)).foregroundStyle(.white)
+            Text(title.uppercased()).font(.bronzeUI(9)).tracking(1.2).foregroundStyle(Color(bronzeHex: 0xd9b8ff))
             GeometryReader { geometry in
-                let thumb = min(34.0, geometry.size.height * 0.3)
-                let travel = max(1, geometry.size.height - thumb)
+                let height = geometry.size.height
+                let thumb = min(34.0, height * 0.3)
+                let travel = max(1, height - thumb)
+                let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
                 ZStack(alignment: .top) {
-                    RoundedRectangle(cornerRadius: 5).fill(LinearGradient(colors: [.black, Color(white: 0.22), .black], startPoint: .leading, endPoint: .trailing))
-                    if !spring {
-                        LinearGradient(colors: [Color(bronzeHex: 0xe95b08), Color(bronzeHex: 0xffad45)], startPoint: .bottom, endPoint: .top)
-                            .frame(height: geometry.size.height * min(1, max(0, value)))
+                    shape.fill(LinearGradient(colors: [Color(bronzeHex: 0x06030c), Color(bronzeHex: 0x1a1030), Color(bronzeHex: 0x06030c)],
+                                              startPoint: .leading, endPoint: .trailing))
+                    if spring {
+                        let delta = (value - 0.5) * height
+                        LinearGradient(colors: [Self.pink, Self.purple, Self.violet], startPoint: .top, endPoint: .bottom)
+                            .frame(height: abs(delta))
+                            .offset(y: delta > 0 ? height / 2 - delta : height / 2)
+                            .shadow(color: Self.purple.opacity(0.7), radius: 6)
+                            .allowsHitTesting(false)
+                        Rectangle().fill(Self.purple.opacity(0.85)).frame(height: 1.5)
+                            .offset(y: height / 2 - 0.75).allowsHitTesting(false)
+                    } else {
+                        LinearGradient(colors: [Self.violet, Self.purple, Self.pink], startPoint: .bottom, endPoint: .top)
+                            .frame(height: height * min(1, max(0, value)))
                             .frame(maxHeight: .infinity, alignment: .bottom)
-                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                            .shadow(color: Self.purple.opacity(0.7), radius: 6)
                             .allowsHitTesting(false)
                     }
                     VStack(spacing: 0) {
-                        ForEach(0..<12) { _ in Rectangle().fill(.white.opacity(0.12)).frame(height: 1).frame(maxHeight: .infinity) }
-                    }.padding(.horizontal, 5)
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(LinearGradient(colors: [Color(white: 0.7), Color(white: 0.2), Color(white: 0.5)], startPoint: .top, endPoint: .bottom))
-                        .overlay(Text(mark).font(.bronzeUI(13)).foregroundStyle(Color.bronzeLight))
+                        ForEach(0..<12) { _ in Rectangle().fill(.white.opacity(0.07)).frame(height: 1).frame(maxHeight: .infinity) }
+                    }.padding(.horizontal, 6).allowsHitTesting(false)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(LinearGradient(colors: [Color(bronzeHex: 0x3b2a63), Color(bronzeHex: 0x160d29)], startPoint: .top, endPoint: .bottom))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color(bronzeHex: 0xd9a6ff).opacity(0.55), lineWidth: 1))
+                        .overlay(alignment: .top) {
+                            Capsule().fill(Self.purple).frame(height: 2).padding(.horizontal, 7).padding(.top, 3)
+                                .shadow(color: Self.purple, radius: 4)
+                        }
+                        .overlay(Text(mark).font(.bronzeUI(13)).foregroundStyle(Color(bronzeHex: 0xf0d6ff)).shadow(color: Self.purple, radius: 4))
+                        .shadow(color: .black.opacity(0.6), radius: 3, y: 2)
+                        .padding(.horizontal, 2)
                         .frame(maxWidth: .infinity).frame(height: thumb)
                         .offset(y: (1 - value) * travel)
-                }.contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { gesture in
-                        value = min(1, max(0, 1 - (gesture.location.y - thumb / 2) / travel))
-                    }.onEnded { _ in if spring { value = 0.5 } })
+                }
+                .clipShape(shape)
+                .overlay(shape.stroke(Self.purple.opacity(0.45), lineWidth: 1).allowsHitTesting(false))
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { gesture in
+                    value = min(1, max(0, 1 - (gesture.location.y - thumb / 2) / travel))
+                }.onEnded { _ in if spring { value = 0.5 } })
             }
         }.frame(width: 44)
             .accessibilityElement(children: .ignore)
@@ -837,15 +1035,21 @@ final class BronzeKnobFocusState: ObservableObject {
 struct BronzeKnobFocusPanel: View {
     @ObservedObject var state: BronzeKnobFocusState
     @State private var idle: Task<Void, Never>?
+    /// Fader/± em uso: a tela por trás é avisada só algumas vezes por segundo (o cartão tem valor próprio).
+    @State private var interacting = false
     var body: some View {
         ZStack {
             Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { state.close() }
             BronzeKnobFocusCard(state: state, editing: editing).padding(12)
         }.preferredColorScheme(.dark)
             .onAppear { editing(false) }
-            .onDisappear { idle?.cancel() }
+            .onDisappear { idle?.cancel(); if interacting { interacting = false; BronzeInteraction.end() } }
     }
     private func editing(_ active: Bool) {
+        if active != interacting {
+            interacting = active
+            if active { BronzeInteraction.begin() } else { BronzeInteraction.end() }
+        }
         idle?.cancel(); idle = nil
         guard !active else { return }
         idle = Task { @MainActor in
@@ -972,44 +1176,6 @@ struct BronzeTransparentModalBackground: UIViewRepresentable {
     }
 }
 
-#if targetEnvironment(macCatalyst)
-/// Listen on the window so SwiftUI labels/overlays cannot swallow the secondary
-/// button. The marker restricts recognition to this transport's visible bounds.
-struct BronzeTransportSecondaryClick: UIViewRepresentable {
-    let action: () -> Void
-    final class Marker: UIView, UIGestureRecognizerDelegate {
-        var action: () -> Void = {}
-        private weak var installedWindow: UIWindow?
-        private lazy var click: UITapGestureRecognizer = {
-            let value = UITapGestureRecognizer(target: self, action: #selector(secondaryClick))
-            value.buttonMaskRequired = .secondary
-            value.cancelsTouchesInView = false
-            value.delegate = self
-            return value
-        }()
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            installedWindow?.removeGestureRecognizer(click)
-            installedWindow = window
-            window?.addGestureRecognizer(click)
-        }
-        func detach() { installedWindow?.removeGestureRecognizer(click); installedWindow = nil }
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard window != nil, !isHidden, alpha > 0,
-                  window?.rootViewController?.presentedViewController == nil else { return false }
-            return bounds.contains(touch.location(in: self))
-        }
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
-        @objc private func secondaryClick() { action() }
-    }
-    func makeUIView(context: Context) -> Marker {
-        let view = Marker(); view.isUserInteractionEnabled = false; view.action = action; return view
-    }
-    func updateUIView(_ view: Marker, context: Context) { view.action = action }
-    static func dismantleUIView(_ view: Marker, coordinator: ()) { view.detach() }
-}
-#endif
 
 
 // The held note and the second finger have separate identities. Capturing both at
@@ -1123,9 +1289,10 @@ struct BronzeEQGraphInput: UIViewRepresentable {
 final class BronzeAppearance: ObservableObject {
     static let shared = BronzeAppearance()
     // iPhone e celular: sem a opção Background; o fundo segue Background Módulos.
-    static let defaultBackground: UInt32 = BronzePlayerLayout.tenModules ? 0x1B2233 : 0x000000
-    static let defaultFader: UInt32 = 0x111111
-    static let defaultModules: UInt32 = 0x131722
+    static let defaultBackground: UInt32 = 0x000000
+    // Padrões escolhidos pelo usuário em 2026-12-24 (as cores que ele usava no iPad).
+    static let defaultFader: UInt32 = 0x61187C
+    static let defaultModules: UInt32 = 0x0A0C11
     static let moduleChoices: [UInt32] = [0x131722, 0x000000, 0x0A0C11, 0x1B2233, 0x2C0977,
                                           0x1E3328, 0x2B3142, 0x3A3F4A, 0x5A606B, 0x8E939C]
     static let backgroundChoices: [UInt32] = [0x1B2233, 0x2C0977, 0x0A0C11, 0x000000, 0x1E3328,

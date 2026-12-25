@@ -217,11 +217,13 @@ export function createAudioSettingsMarkup(
           <option value=""${selectedAudioDeviceId === '' ? ' selected' : ''}>Padrão</option>
           ${audioDeviceOptions}
         </select>
+        <small class="app-settings-field__caption">Em uso: ${selectedAudioDevice ? escapeHtml(selectedAudioDevice.name) : 'saída padrão do sistema'}</small>
       </label>
 
       <label class="app-settings-field app-settings-field--buffer">
         <span>Buffer Size</span>
         <select data-setting="buffer-size">${bufferOptions}</select>
+        <small class="app-settings-field__caption">Em uso: ${bufferSize} amostras · ${(bufferSize / (sampleRate || 48_000) * 1000).toFixed(2)} ms</small>
       </label>
 
       ${routeField('timbres', 'Saídas - Módulos')}

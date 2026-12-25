@@ -117,6 +117,26 @@ void hk_runtime_set_organ_drawbar(
   }
 }
 
+// Bronze B3: drawbars de cada manual (0 Upper, 1 Lower) e o dispositivo de cada um (Map Keyboard):
+// -2 = a entrada do módulo, -1 = todos os dispositivos, 0..2 = MIDI 1 a 3.
+void hk_runtime_set_organ_manual_drawbar(
+    void* handle, std::size_t manual, std::size_t drawbarIndex, int position) noexcept {
+  if (handle) {
+    runtime(handle)->setOrganManualDrawbarPosition(
+        manual, drawbarIndex, static_cast<std::uint8_t>(std::clamp(position, 0, 8)));
+  }
+}
+
+static std::uint8_t organManualInputSlot(int value) noexcept {
+  if (value == -1) return hook_keys::kAllMidiInputs;
+  if (value >= 0 && value <= 2) return static_cast<std::uint8_t>(value);
+  return hook_keys::OrganModule::kModuleInput;
+}
+
+void hk_runtime_set_organ_manual_inputs(void* handle, int upper, int lower) noexcept {
+  if (handle) runtime(handle)->setOrganManualInputs(organManualInputSlot(upper), organManualInputSlot(lower));
+}
+
 int hk_runtime_clone_soundfont(
     void* handle, std::size_t sourceModuleIndex, std::size_t targetModuleIndex) noexcept {
   return handle && runtime(handle)->cloneSoundFont(sourceModuleIndex, targetModuleIndex) ? 1 : 0;
@@ -138,7 +158,7 @@ int hk_runtime_configure_module(
     int drumZeroReleaseMask2, int drumZeroReleaseMask3,
     int polyphony, int velocityCurve0, int velocityCurve1, int velocityCurve2,
     int velocityCurve3, int velocityCurve4, int noVelocitySensitivity, int mono, int legato,
-    int outputChannelStart, int outputChannelCount, int outputDualMono) noexcept {
+    int outputChannelStart, int outputChannelCount, int outputDualMono, int pitchBend) noexcept {
   if (!handle || moduleIndex >= hook_keys::kModuleCount) return 0;
   hook_keys::ModuleConfig config;
   config.enabled = enabled != 0;
@@ -150,6 +170,8 @@ int hk_runtime_configure_module(
   config.octaveShift = static_cast<std::int8_t>(std::clamp(octave, -3, 3));
   config.sustainInputEnabled = sustain != 0;
   config.modulationInputEnabled = modulation != 0;
+  // BEND do módulo (segurar o MOD): desligado, o módulo ignora a roda de pitch.
+  config.pitchBendInputEnabled = pitchBend != 0;
   config.gmDrumHiHatChoke = gmDrumHiHatChoke != 0;
   config.drumZeroReleaseNoteMasks = {
       static_cast<std::uint32_t>(drumZeroReleaseMask0),
@@ -218,7 +240,7 @@ int hk_runtime_configure_effects(
     float compressorAttackMs, float compressorReleaseMs, float compressorGainDb,
     float compressorMix, int delaySync, float delayMs, float delayBeatMultiplier,
     float delayFeedback, float delayMix, float reverbDecay, float reverbDampen,
-    float reverbMod, float reverbSize, float reverbMix, int reverbImpulse,
+    float reverbMod, float reverbLowCut, float reverbSize, float reverbMix, int reverbImpulse,
     int rotaryEnabled, int rotarySpeed,
     float rotarySlowHz, float rotaryFastHz, float rotaryRampSeconds,
     float rotaryDepth, float rotaryMix, int rotaryModulationEnabled,
@@ -259,9 +281,12 @@ int hk_runtime_configure_effects(
   effects.compressor = {compressorMix > 0.0001f, compressorThresholdDb, compressorRatio, compressorAttackMs,
                         compressorReleaseMs, compressorGainDb, compressorMix};
   effects.delay = {delayMix > 0.0001f, delaySync != 0, delayMs, delayBeatMultiplier, delayFeedback, delayMix};
+  // 0 Room 1 … 4 Shimmer: o Shimmer também chega ao motor.
   effects.reverb = {reverbMix > 0.0001f,
-                    static_cast<std::uint8_t>(std::clamp(reverbImpulse, 0, 3)),
+                    static_cast<std::uint8_t>(std::clamp(reverbImpulse, 0,
+                        hook_keys::ReverbConfig::kImpulseCount - 1)),
                     reverbDecay, reverbDampen, reverbSize, reverbMix, reverbMod};
+  effects.reverb.lowCutHz = std::isfinite(reverbLowCut) ? std::max(20.0f, reverbLowCut) : 20.0f;
   // Web Decay is the retained fraction of the selected convolution impulse.
   effects.reverb.tail = std::isfinite(reverbDecay) ? std::clamp(reverbDecay, 0.1f, 1.0f) : 1.0f;
   effects.rotary = {rotaryEnabled != 0, static_cast<std::uint8_t>(std::clamp(rotarySpeed, 0, 2)),
@@ -312,6 +337,18 @@ int hk_runtime_configure_module_amp(void* handle, std::size_t moduleIndex, float
     points[index] = static_cast<std::uint8_t>(std::clamp(curve[index], 0, 127));
   }
   return runtime(handle)->setModuleAmp(moduleIndex, std::clamp(depthPercent, 0.0f, 100.0f) / 100.0f, points) ? 1 : 0;
+}
+
+// Pontos livres: as 5 posições de entrada da curva de velocity e as 5 da curva do Amp (0..127).
+int hk_runtime_configure_module_velocity_inputs(void* handle, std::size_t moduleIndex, const int* velocity,
+                                                const int* amp) noexcept {
+  if (!handle || velocity == nullptr || amp == nullptr) return 0;
+  std::array<std::uint8_t, 5> velocityInputs{}, ampInputs{};
+  for (std::size_t index = 0; index < 5; ++index) {
+    velocityInputs[index] = static_cast<std::uint8_t>(std::clamp(velocity[index], 0, 127));
+    ampInputs[index] = static_cast<std::uint8_t>(std::clamp(amp[index], 0, 127));
+  }
+  return runtime(handle)->setModuleVelocityInputs(moduleIndex, velocityInputs, ampInputs) ? 1 : 0;
 }
 
 // Pedal Noise, Release Noise, Felt, mesma tecla (0 empilha, 1 Organ, 2 mono sobre ela) e Re-Pedaling.

@@ -36,8 +36,12 @@
 	<string>O Bronze Keys usa Bluetooth para receber notas e controles de dispositivos MIDI conectados.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>O Bronze Keys usa Bluetooth para receber notas e controles de dispositivos MIDI conectados.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>O CAM do Bronze Keys usa a câmera para mostrar e gravar você tocando, com o teclado e o display de acordes por cima.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>O Bronze Keys salva na galeria os vídeos gravados no CAM.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>O Bronze Keys não grava áudio. O iOS usa este modo de áudio apenas para tocar no alto-falante do aparelho quando uma interface externa está conectada.</string>
+	<string>O Bronze Keys usa o microfone só quando você liga o microfone no CAM, para gravar a sua voz junto com o vídeo.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Fonts/JetBrainsMono-ExtraBold.ttf</string>

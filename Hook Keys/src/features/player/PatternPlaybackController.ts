@@ -1,6 +1,6 @@
 import { moduleCount } from './PlayerLayout';
 import {
-  patternStepMilliseconds,
+  arpeggiatorStepMilliseconds,
   patternStepsPerMeasure,
   readArpeggiatorSettings,
   type ArpeggiatorSettings,
@@ -210,11 +210,11 @@ export class PatternPlaybackController {
       const note = notes[state.step % notes.length];
       if (note !== undefined) {
         const velocity = velocityForNote(state.held, note);
-        this.noteOn(moduleNumber, note, velocity, settings.gate, patternStepMilliseconds(snapshot.bpm, settings.division, settings.swing, state.step));
+        this.noteOn(moduleNumber, note, velocity, settings.gate, arpeggiatorStepMilliseconds(snapshot.bpm, settings, state.step));
       }
     }
     this.pulse(moduleNumber, state.step % Math.max(1, notes.length));
-    const duration = patternStepMilliseconds(snapshot.bpm, settings.division, settings.swing, state.step);
+    const duration = arpeggiatorStepMilliseconds(snapshot.bpm, settings, state.step);
     // Não faça módulo pelo tamanho momentâneo do acorde. Eventos MIDI do mesmo
     // acorde chegam em sequência; reduzir 1 % 1 a zero repetia a primeira nota
     // e atrasava a entrada das demais por um passo inteiro.

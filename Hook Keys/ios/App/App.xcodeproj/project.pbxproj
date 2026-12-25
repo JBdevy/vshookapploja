@@ -48,6 +48,7 @@
 		E10000000000000000000004 /* BronzeNativeAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000004 /* BronzeNativeAccount.swift */; };
 		E10000000000000000000005 /* BronzeNativeAccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000005 /* BronzeNativeAccountViews.swift */; };
 		E10000000000000000000B7C /* BronzeTileGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000B7C /* BronzeTileGrid.swift */; };
+		CA0000000000000000000C01 /* BronzeCameraStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0000000000000000000C02 /* BronzeCameraStage.swift */; };
 		E10000000000000000000D41 /* BronzeDrummer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000D41 /* BronzeDrummer.swift */; };
 		E10000000000000000000D42 /* BronzeDrummer in Resources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000D42 /* BronzeDrummer */; };
 		E10000000000000000000D43 /* BronzeLoops in Resources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000D43 /* BronzeLoops */; };
@@ -204,6 +205,7 @@
 		E20000000000000000000004 /* BronzeNativeAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeNativeAccount.swift; sourceTree = "<group>"; };
 		E20000000000000000000005 /* BronzeNativeAccountViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeNativeAccountViews.swift; sourceTree = "<group>"; };
 		E20000000000000000000B7C /* BronzeTileGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeTileGrid.swift; sourceTree = "<group>"; };
+		CA0000000000000000000C02 /* BronzeCameraStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeCameraStage.swift; sourceTree = "<group>"; };
 		E20000000000000000000D41 /* BronzeDrummer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BronzeDrummer.swift; sourceTree = "<group>"; };
 		E20000000000000000000D42 /* BronzeDrummer */ = {isa = PBXFileReference; lastKnownFileType = folder; path = BronzeDrummer; sourceTree = "<group>"; };
 		E20000000000000000000D43 /* BronzeLoops */ = {isa = PBXFileReference; lastKnownFileType = folder; path = BronzeLoops; sourceTree = "<group>"; };
@@ -330,6 +332,7 @@
 				E20000000000000000000004 /* BronzeNativeAccount.swift */,
 				E20000000000000000000005 /* BronzeNativeAccountViews.swift */,
 				E20000000000000000000B7C /* BronzeTileGrid.swift */,
+				CA0000000000000000000C02 /* BronzeCameraStage.swift */,
 				E20000000000000000000D41 /* BronzeDrummer.swift */,
 				E20000000000000000000D42 /* BronzeDrummer */,
 				E20000000000000000000D43 /* BronzeLoops */,
@@ -630,6 +633,7 @@
 				E10000000000000000000004 /* BronzeNativeAccount.swift in Sources */,
 				E10000000000000000000005 /* BronzeNativeAccountViews.swift in Sources */,
 				E10000000000000000000B7C /* BronzeTileGrid.swift in Sources */,
+				CA0000000000000000000C01 /* BronzeCameraStage.swift in Sources */,
 				E10000000000000000000D41 /* BronzeDrummer.swift in Sources */,
 				E10000000000000000000C9B /* BronzeKeyboard.swift in Sources */,
 				E10000000000000000000008 /* BronzeNativeWelcomeView.swift in Sources */,
@@ -894,7 +898,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 174;
+				CURRENT_PROJECT_VERSION = 181;
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/../../native-engine/include",
@@ -906,7 +910,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.10;
+				MARKETING_VERSION = 1.0.12;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -943,7 +947,7 @@
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "$(BRONZE_IOS_CODE_SIGN_IDENTITY)";
 				CODE_SIGN_STYLE = Automatic;
 				"CODE_SIGN_STYLE[sdk=iphoneos*]" = "$(BRONZE_IOS_CODE_SIGN_STYLE)";
-				CURRENT_PROJECT_VERSION = 174;
+				CURRENT_PROJECT_VERSION = 181;
 				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = "$(BRONZE_IOS_DEVELOPMENT_TEAM)";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
@@ -956,7 +960,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.10;
+				MARKETING_VERSION = 1.0.12;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -1000,7 +1004,7 @@
 				"BRONZE_APP_GROUP[sdk=macosx*]" = 573QZX9H7Y.com.hookdeveloper.hookkeys;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "BronzeKeysAU/BronzeKeysAU-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 174;
+				CURRENT_PROJECT_VERSION = 181;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -1021,7 +1025,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				MARKETING_VERSION = 1.0.10;
+				MARKETING_VERSION = 1.0.12;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -1059,7 +1063,7 @@
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "$(BRONZE_AU_IOS_PROVISIONING_PROFILE)";
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "BronzeKeysAU/BronzeKeysAU-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 174;
+				CURRENT_PROJECT_VERSION = 181;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -1080,7 +1084,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				MARKETING_VERSION = 1.0.10;
+				MARKETING_VERSION = 1.0.12;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -1107,7 +1111,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "BronzeKeysAUHost/BronzeKeysAUHost-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 174;
+				CURRENT_PROJECT_VERSION = 181;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1121,7 +1125,7 @@
 					"@executable_path/Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				MARKETING_VERSION = 1.0.10;
+				MARKETING_VERSION = 1.0.12;
 				PRODUCT_BUNDLE_IDENTIFIER = com.hookdeveloper.hookkeys.au;
 				PRODUCT_MODULE_NAME = BronzeKeysAUHost;
 				PRODUCT_NAME = "Bronze Keys AU";
@@ -1141,7 +1145,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "BronzeKeysAUHost/BronzeKeysAUHost-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 174;
+				CURRENT_PROJECT_VERSION = 181;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1155,7 +1159,7 @@
 					"@executable_path/Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				MARKETING_VERSION = 1.0.10;
+				MARKETING_VERSION = 1.0.12;
 				PRODUCT_BUNDLE_IDENTIFIER = com.hookdeveloper.hookkeys.au;
 				PRODUCT_MODULE_NAME = BronzeKeysAUHost;
 				PRODUCT_NAME = "Bronze Keys AU";

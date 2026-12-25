@@ -122,6 +122,15 @@ void NativeEngineRuntime::setOrganDrawbarPosition(std::size_t drawbarIndex, std:
   organModule_->setDrawbarPosition(drawbarIndex, position);
 }
 
+void NativeEngineRuntime::setOrganManualDrawbarPosition(
+    std::size_t manual, std::size_t drawbarIndex, std::uint8_t position) noexcept {
+  organModule_->setManualDrawbarPosition(manual, drawbarIndex, position);
+}
+
+void NativeEngineRuntime::setOrganManualInputs(std::uint8_t upperInput, std::uint8_t lowerInput) noexcept {
+  organModule_->setManualInputs(upperInput, lowerInput);
+}
+
 bool NativeEngineRuntime::loadPadBank(std::size_t bankIndex, const char* utf8Path) noexcept {
   std::scoped_lock lock(soundFontMutex_);
   if (bankIndex >= padModules_.size() || utf8Path == nullptr || *utf8Path == '\0') return false;
@@ -743,8 +752,23 @@ bool NativeEngineRuntime::setModuleAmp(std::size_t moduleIndex, float velocityAm
   for (std::size_t index = 0; index < curve.size(); ++index) {
     next.ampVelocityCurve[index] = std::min<std::uint8_t>(127, curve[index]);
   }
-  next.ampVelocityInputs = {0, 32, 64, 96, 127};
+  // Os pontos livres do Amp chegam por setModuleVelocityInputs (ou pela performance).
   next.normalize();
+  if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, next)) return false;
+  controlLayer_->configs[moduleIndex] = next;
+  return true;
+}
+
+bool NativeEngineRuntime::setModuleVelocityInputs(std::size_t moduleIndex,
+    const std::array<std::uint8_t, 5>& velocityInputs, const std::array<std::uint8_t, 5>& ampInputs) noexcept {
+  if (moduleIndex >= kModuleCount) return false;
+  std::scoped_lock lock(configMutex_);
+  auto next = controlLayer_->configs[moduleIndex];
+  next.velocityCurveInputs = velocityInputs;
+  next.ampVelocityInputs = ampInputs;
+  next.normalize();
+  if (next.velocityCurveInputs == controlLayer_->configs[moduleIndex].velocityCurveInputs
+      && next.ampVelocityInputs == controlLayer_->configs[moduleIndex].ampVelocityInputs) return true;
   if (!controlLayer_->engine->setPreparedModuleConfig(moduleIndex, next)) return false;
   controlLayer_->configs[moduleIndex] = next;
   return true;
@@ -1127,8 +1151,9 @@ void NativeEngineRuntime::setMetronome(
   metronomeNumerator_.store(
       static_cast<std::uint8_t>(std::clamp<int>(timeSignatureNumerator, 1, 16)),
       std::memory_order_release);
-  const auto denominator = timeSignatureDenominator == 2 || timeSignatureDenominator == 8 ||
-      timeSignatureDenominator == 16 ? timeSignatureDenominator : 4;
+  // Denominador de 1 a 16, como na lista do compasso; fora disso volta para 4.
+  const auto denominator = timeSignatureDenominator >= 1 && timeSignatureDenominator <= 16
+      ? timeSignatureDenominator : 4;
   metronomeDenominator_.store(static_cast<std::uint8_t>(denominator), std::memory_order_release);
   if (restart) metronomeResetRequested_.store(true, std::memory_order_release);
   metronomeEnabled_.store(enabled, std::memory_order_release);

@@ -10,7 +10,7 @@ use std::{
     collections::HashMap,
     ffi::{c_char, c_void, CString},
     fs::{self, File},
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -51,6 +51,7 @@ pub struct DesktopIo {
     tracks: Mutex<HashMap<String, PendingTrack>>,
     recording: Mutex<Option<String>>,
     backups: Mutex<HashMap<String, File>>,
+    video: Mutex<Option<(PathBuf, File)>>,
 }
 
 impl Default for DesktopIo {
@@ -60,6 +61,7 @@ impl Default for DesktopIo {
             tracks: Mutex::new(HashMap::new()),
             recording: Mutex::new(None),
             backups: Mutex::new(HashMap::new()),
+            video: Mutex::new(None),
         }
     }
 }
@@ -709,6 +711,79 @@ pub async fn export_recording(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+// ---- CAM: o TS monta o MP4 (vídeo da câmera + WAV do motor) e o host grava -----
+
+#[derive(Serialize)]
+pub struct RecordingChunk {
+    base64: String,
+    size: u64,
+}
+
+/// Lê um pedaço do WAV gravado para o CAM juntar ao vídeo.
+#[tauri::command]
+pub fn read_recording_chunk(id: String, offset: u64, length: u64, app: AppHandle) -> Result<RecordingChunk, String> {
+    let mut file = File::open(recording_file(&app, &id)?).map_err(|error| error.to_string())?;
+    let size = file.metadata().map_err(|error| error.to_string())?.len();
+    let start = offset.min(size);
+    let mut buffer = vec![0u8; length.min(8 * 1024 * 1024).min(size - start) as usize];
+    file.seek(SeekFrom::Start(start)).map_err(|error| error.to_string())?;
+    file.read_exact(&mut buffer).map_err(|error| error.to_string())?;
+    Ok(RecordingChunk { base64: BASE64.encode(buffer), size })
+}
+
+fn video_temp_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let directory = app.path().app_cache_dir().map_err(|error| error.to_string())?;
+    fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    Ok(directory.join("bronze-cam.mp4"))
+}
+
+#[tauri::command]
+pub fn begin_video_save(app: AppHandle, io: State<'_, DesktopIo>) -> Result<(), String> {
+    let path = video_temp_file(&app)?;
+    let file = File::create(&path).map_err(|error| error.to_string())?;
+    *io.video.lock().map_err(lock_failed)? = Some((path, file));
+    Ok(())
+}
+
+/// O MP4 chega em pedaços com a posição de cada um (o cabeçalho é corrigido no fim).
+#[tauri::command]
+pub fn write_video_chunk(base64: String, position: u64, io: State<'_, DesktopIo>) -> Result<(), String> {
+    let bytes = BASE64.decode(base64).map_err(|error| error.to_string())?;
+    let mut video = io.video.lock().map_err(lock_failed)?;
+    let (_, file) = video.as_mut().ok_or("Nenhum vídeo sendo gravado.")?;
+    file.seek(SeekFrom::Start(position)).map_err(|error| error.to_string())?;
+    file.write_all(&bytes).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn finish_video_save(file_name: String, io: State<'_, DesktopIo>) -> Result<Saved, String> {
+    let (path, file) = io.video.lock().map_err(lock_failed)?.take().ok_or("Nenhum vídeo sendo gravado.")?;
+    file.sync_all().map_err(|error| error.to_string())?;
+    drop(file);
+    let stem = file_name.trim().strip_suffix(".mp4").unwrap_or(file_name.trim());
+    let name = format!("{}.mp4", safe_export_name(stem, "Bronze Keys"));
+    tauri::async_runtime::spawn_blocking(move || {
+        let destination = rfd::FileDialog::new().add_filter("MP4", &["mp4"]).set_file_name(&name).save_file();
+        let result = match destination {
+            None => Ok(Saved { saved: false }),
+            Some(destination) => fs::copy(&path, &destination).map(|_| Saved { saved: true }).map_err(|error| error.to_string()),
+        };
+        let _ = fs::remove_file(&path);
+        result
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn discard_video_save(io: State<'_, DesktopIo>) -> Result<(), String> {
+    if let Some((path, file)) = io.video.lock().map_err(lock_failed)?.take() {
+        drop(file);
+        let _ = fs::remove_file(path);
+    }
+    Ok(())
 }
 
 // ---- Backup em ZIP: o TS monta o ZIP e o host só grava onde o usuário escolher -

@@ -8,6 +8,13 @@ let initialized = false;
 export type AppOrientationMode = 'login' | 'tablet';
 let currentMode: AppOrientationMode = Capacitor.isNativePlatform() ? 'tablet' : 'login';
 let notchRefreshTimers: number[] = [];
+let orientationOverride: 'free' | 'locked' | 'portrait' | null = null;
+
+/** Câmera aberta: a tela gira livre ('free'), fica travada gravando ('locked') ou em pé no celular
+ * ('portrait'); null volta ao normal. */
+export function setOrientationOverride(mode: 'free' | 'locked' | 'portrait' | null): void {
+  orientationOverride = mode;
+}
 
 type TauriRuntimeWindow = Window & {
   __TAURI_INTERNALS__?: unknown;
@@ -68,6 +75,8 @@ async function reinforceNativeRuntime(): Promise<void> {
   // No player, paisagem dos dois lados: o plugin de orientação só trava uma
   // paisagem, então a trava própria do app vem primeiro.
   const lockOrientation = async () => {
+    // Câmera aberta: a volta do segundo plano mantém a rotação dela.
+    if (orientationOverride && await hookKeysNative.lockOrientation(orientationOverride)) return;
     const mode = currentMode === 'tablet' ? 'landscape' : 'portrait';
     if (await hookKeysNative.lockOrientation(mode)) return;
     await ScreenOrientation.lock({ orientation: mode });

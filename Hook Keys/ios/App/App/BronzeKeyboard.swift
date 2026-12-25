@@ -28,7 +28,9 @@ enum BronzeKeyboard {
     }
 
     /// E-mail e senha (login) precisam de @ e ponto: ficam com o teclado do sistema.
-    static func wants(_ traits: UITextInputTraits) -> Bool {
+    /// No iPhone, a tela de desbloquear a biblioteca (a que gira para a vertical) também usa o do sistema (pedido).
+    @MainActor static func wants(_ traits: UITextInputTraits) -> Bool {
+        if BronzePortraitRequest.active { return false }
         if traits.isSecureTextEntry == true { return false }
         if let type = traits.keyboardType, type == .emailAddress || type == .URL { return false }
         if let content = traits.textContentType ?? nil,
@@ -55,9 +57,13 @@ enum BronzeKeyboard {
 
 extension UITextField {
     @objc func bronzeKeyboard_becomeFirstResponder() -> Bool {
-        if inputView == nil || inputView is BronzeKeyboardView, BronzeKeyboard.wants(self) {
-            BronzeKeyboard.prepare(self)
-            inputView = BronzeKeyboardView(target: self)
+        if inputView == nil || inputView is BronzeKeyboardView {
+            if BronzeKeyboard.wants(self) {
+                BronzeKeyboard.prepare(self)
+                inputView = BronzeKeyboardView(target: self)
+            } else {
+                inputView = nil
+            }
         }
         return bronzeKeyboard_becomeFirstResponder()
     }
@@ -65,9 +71,13 @@ extension UITextField {
 
 extension UITextView {
     @objc func bronzeKeyboard_becomeFirstResponder() -> Bool {
-        if isEditable, inputView == nil || inputView is BronzeKeyboardView, BronzeKeyboard.wants(self) {
-            BronzeKeyboard.prepare(self)
-            inputView = BronzeKeyboardView(target: self)
+        if isEditable, inputView == nil || inputView is BronzeKeyboardView {
+            if BronzeKeyboard.wants(self) {
+                BronzeKeyboard.prepare(self)
+                inputView = BronzeKeyboardView(target: self)
+            } else {
+                inputView = nil
+            }
         }
         return bronzeKeyboard_becomeFirstResponder()
     }

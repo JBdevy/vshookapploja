@@ -1,6 +1,6 @@
 [package]
 name = "hook-keys-desktop"
-version = "1.0.10"
+version = "1.0.12"
 edition = "2021"
 
 [build-dependencies]

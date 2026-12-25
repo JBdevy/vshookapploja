@@ -7,7 +7,7 @@ export const PAD_BANK_IDS = ['A', 'B'] as const;
 export type PadBankId = (typeof PAD_BANK_IDS)[number];
 const ALL_EFFECT_BANK_IDS = ['1', '2', '3', '4', '5', '6', '7', '8'] as const;
 export type EffectBankId = (typeof ALL_EFFECT_BANK_IDS)[number];
-export const EFFECT_BANK_IDS = mobilePlayer ? ALL_EFFECT_BANK_IDS.slice(0, 6) : ALL_EFFECT_BANK_IDS;
+export const EFFECT_BANK_IDS = ALL_EFFECT_BANK_IDS;
 
 const CHROMATIC_NOTES = [
   'C',
@@ -39,28 +39,25 @@ const RELATIVE_MINOR_BY_NOTE: Readonly<Record<(typeof CHROMATIC_NOTES)[number], 
   B: 'G#m',
 };
 
+/** Nomes na tela, como no Swift: sustenido/bemol com ♯ e ♭ (o valor do pad continua C#, D#...). */
+const NOTE_DISPLAY: Readonly<Record<(typeof CHROMATIC_NOTES)[number], readonly [string, string]>> = {
+  C: ['C', 'Am'], 'C#': ['C♯', 'B♭m'], D: ['D', 'Bm'], 'D#': ['E♭', 'Cm'], E: ['E', 'C♯m'], F: ['F', 'Dm'],
+  'F#': ['F♯', 'E♭m'], G: ['G', 'Em'], 'G#': ['A♭', 'Fm'], A: ['A', 'F♯m'], 'A#': ['B♭', 'Gm'], B: ['B', 'A♭m'],
+};
+
 export const EFFECT_COUNT = 12;
 
-// Pad colors are stored by index in the portable bank format used by iOS.
-const mobileEffectColors = ['#ff453a', '#ff850a', '#ffd60a', '#b9ed21',
-  '#30e66b', '#18e0c1', '#24d4ff', '#4b8dff', '#7478ff', '#a866ff',
-  '#d14dff', '#ff45ce', '#ff4f8f', '#ff6347', '#ffb51b', '#55e268'];
-
-export const EFFECT_PAD_COLORS = mobilePlayer
-  ? mobileEffectColors.map(color => [color, `${color}59`] as const)
-  : [
-  ['#ff3b30', '#a40e08'],
-  ['#ff7a00', '#a83d00'],
-  ['#ffd000', '#9b6a00'],
-  ['#ff9f0a', '#9e4d00'],
-  ['#ff2dc6', '#8c0d68'],
-  ['#00d7ff', '#006c85'],
-  ['#00a9f4', '#005b8d'],
-  ['#2979ff', '#103b9d'],
-  ['#655cff', '#2f2a9e'],
-  ['#af52de', '#62218b'],
-  ['#e52cae', '#8f0c61'],
-  ['#ff2d67', '#9b123d'],
+// Cores dos pads de FX: as 8 primeiras da paleta do Swift (BronzePresetPalette), como no Mac,
+// no Windows e no celular. O índice salvo é o mesmo do backup do iOS (0 a 7).
+export const EFFECT_PAD_COLORS = [
+  ['#ff453a', '#ff453a59'],
+  ['#ff850a', '#ff850a59'],
+  ['#ffd60a', '#ffd60a59'],
+  ['#b9ed21', '#b9ed2159'],
+  ['#30e66b', '#30e66b59'],
+  ['#18e0c1', '#18e0c159'],
+  ['#24d4ff', '#24d4ff59'],
+  ['#4b8dff', '#4b8dff59'],
 ] as const;
 
 function createPadBankButton(bank: PadBankId): string {
@@ -73,7 +70,7 @@ function createPadBankButton(bank: PadBankId): string {
       data-action="select-pad-bank"
       data-pad-bank="${bank}"
       aria-pressed="${isSelected}"
-    >Pad<span class="pad-bank-button__plural">s</span> ${number}</button>
+    ><span class="pad-bank-button__label">Pad<span class="pad-bank-button__plural">s</span> ${number}</span></button>
   `;
 }
 
@@ -94,6 +91,7 @@ function createNoteButton(note: string): string {
   const isSharp = note.endsWith('#');
   const relative = RELATIVE_MINOR_BY_NOTE[note as keyof typeof RELATIVE_MINOR_BY_NOTE] ?? '';
   const label = `${note} - ${relative}`;
+  const [shown, shownRelative] = NOTE_DISPLAY[note as keyof typeof NOTE_DISPLAY] ?? [note, relative];
   return `
     <button
       class="performance-pad performance-pad--note${isSharp ? ' is-sharp' : ''}"
@@ -103,8 +101,8 @@ function createNoteButton(note: string): string {
       aria-label="${label}"
       aria-pressed="false"
     >
-      <span class="performance-pad__note">${note}</span>
-      <small class="performance-pad__relative">${relative}</small>
+      <span class="performance-pad__note">${shown}</span>
+      <small class="performance-pad__relative">${shownRelative}</small>
     </button>
   `;
 }
@@ -123,7 +121,7 @@ function createEffectButton(effectNumber: number): string {
     >
       <span>Efeito ${effectNumber}</span>
     </button>
-    <label class="performance-effect-volume">
+    <label class="performance-effect-volume" data-effect-led-fader>
       <input type="range" min="-36" max="0" step="0.1" value="0"
         data-effect-inline-volume="${effectNumber}" aria-label="Volume do efeito ${effectNumber}">
       <output>${mobilePlayer ? '0' : '0 dB'}</output>
@@ -155,9 +153,10 @@ export function createPadsEffectsMarkup(): string {
     <section class="pads-effects-view" data-player-view="pads-effects" hidden>
       <section class="performance-section performance-section--notes" aria-label="Pads de notas musicais">
         <nav class="pad-bank-selector" aria-label="Bancos dos pads">
+          <span class="studio-section-title studio-section-title--pads" aria-hidden="true">Pads</span>
           ${PAD_BANK_IDS.map(createPadBankButton).join('')}
           <button class="pad-bank-button pad-filter-button" type="button" data-action="open-pad-filter"
-            data-pad-filter-button aria-haspopup="dialog" aria-pressed="false">Filter</button>
+            data-pad-filter-button aria-haspopup="dialog" aria-pressed="false"><span class="pad-filter-button__title">Filter</span><small class="pad-filter-button__range" data-pad-filter-summary>20 Hz · 20.0 kHz</small></button>
         </nav>
         <div class="performance-grid performance-grid--notes">${notes}</div>
         ${createPadsSplitFilterMarkup()}
@@ -165,16 +164,20 @@ export function createPadsEffectsMarkup(): string {
 
       <section class="performance-section performance-section--effects" aria-label="Efeitos">
         <nav class="pad-bank-selector pad-bank-selector--effects" aria-label="Bancos dos efeitos">
+          <span class="studio-section-title studio-section-title--fx" aria-hidden="true">FX</span>
           ${EFFECT_BANK_IDS.map(createEffectBankButton).join('')}
-          ${mobilePlayer ? `<button class="pad-bank-button performance-effects-edit" type="button"
+          <button class="pad-bank-button performance-effects-edit" type="button"
             data-action="toggle-effect-edit" aria-label="Editar efeitos" aria-pressed="false">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="m4 16-1 5 5-1L21 7a1.4 1.4 0 0 0 0-2l-2-2a1.4 1.4 0 0 0-2 0L4 16Zm11-11 4 4"/>
-            </svg></button>` : ''}
+            </svg></button>
         </nav>
         <div class="pads-split-fx-bar">
           <button class="pad-bank-button" type="button" data-action="step-effect-bank" data-direction="-1" aria-label="Banco de efeitos anterior">‹</button>
-          <output data-effect-bank-name>Church</output>
+          <span class="pads-split-fx-name">
+            <output data-effect-bank-name>Church</output>
+            <span class="pads-split-fx-dots" aria-hidden="true">${EFFECT_BANK_IDS.map((bank, index) => `<i data-effect-bank-dot="${bank}"${index === 0 ? ' class="is-selected"' : ''}></i>`).join('')}</span>
+          </span>
           <button class="pad-bank-button" type="button" data-action="step-effect-bank" data-direction="1" aria-label="Próximo banco de efeitos">›</button>
           <button class="pad-bank-button pads-split-fx-edit" type="button" data-action="toggle-effect-edit" aria-label="Editar efeitos" aria-pressed="false">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

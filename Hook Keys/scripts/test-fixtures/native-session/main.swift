@@ -62,11 +62,18 @@ expect(!factorySynth.reverb.enabled && factorySynth.pulse?.enabled != true
 expect(BronzeModulePerformance.initial(0).pedalNoiseDb == nil && BronzeModulePerformance.pedalNoiseDefaultDb == -21
        && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[13] == -21 + 60,
        "Pedal Noise starts at -21 dB")
-expect(BronzeModulePerformance.initial(0).noSensDepth == nil && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true).count == 32
+expect(BronzeModulePerformance.initial(0).noSensDepth == nil && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true).count == 33
        && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[14] == 50
        && BronzeModulePerformance.initial(6).velocityDepth == 0
        && Array(BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[15..<25]) == BronzeVelocityInputs.grid + BronzeVelocityInputs.grid,
        "Amp starts at 50% with the Middle curve; the Organ (old No Sens) at 0%")
+var noBend = BronzeModulePerformance.initial(0)
+noBend.pitchBend = false
+expect(BronzeModulePerformance.initial(0).pitchBendOn && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[32] == 1
+       && !noBend.pitchBendOn && noBend.engineVelocityValues(pedalNoise: true)[32] == 0,
+       "BEND starts on; turned off, the module ignores the pitch wheel")
+expect((try? JSONDecoder().decode(BronzeModulePerformance.self, from: JSONEncoder().encode(noBend)))?.pitchBend == false,
+       "BEND off survives the session, presets and backup")
 var releaseNoiseModule = BronzeModulePerformance.initial(0)
 expect(Array(releaseNoiseModule.engineVelocityValues(pedalNoise: true, releaseNoise: true)[25..<27]) == [1, -33 + 60]
        && releaseNoiseModule.engineVelocityValues(pedalNoise: true)[12] == 1 && releaseNoiseModule.releaseNoise == nil,
@@ -996,8 +1003,28 @@ expect(try JSONDecoder().decode(BronzeModulePerformance.self, from: JSONEncoder(
 curveSettings.velocityUserCurve = [0, 1]
 rejects { try curveSettings.validate() }
 curveSettings.velocityUserCurve = nil
+// Modo 5 = Velocity Global; depois dele não há modo.
 curveSettings.velocityMode = 5
+try curveSettings.validate()
+curveSettings.velocityMode = 6
 rejects { try curveSettings.validate() }
+// Velocity Global: o motor usa a curva Global (não a cópia guardada no módulo) em quem está em Global.
+var globalModule = BronzeModulePerformance.initial(0)
+globalModule.velocityMode = BronzeModulePerformance.globalVelocityMode
+globalModule.velocityCurve = [0, 1, 2, 3, 4]
+BronzeGlobalVelocity.shared.value = BronzeGlobalVelocityCurve(curve: [0, 10, 40, 90, 127], inputs: [0, 20, 64, 100, 127])
+let globalValues = globalModule.engineVelocityValues(pedalNoise: false)
+expect(Array(globalValues[0..<5]) == [0, 10, 40, 90, 127] && Array(globalValues[7..<12]) == [0, 20, 64, 100, 127], "global velocity feeds the engine")
+expect(globalModule.resolvingGlobalVelocity(BronzeGlobalVelocity.shared.value).velocityCurve == [0, 10, 40, 90, 127], "global modules show the global curve")
+var userModule = BronzeModulePerformance.initial(0)
+userModule.velocityMode = 4
+userModule.velocityCurve = [0, 5, 50, 100, 127]
+expect(Array(userModule.engineVelocityValues(pedalNoise: false)[0..<5]) == [0, 5, 50, 100, 127], "other modes keep their own curve")
+rejects { try BronzeGlobalVelocityCurve(curve: [0, 1], inputs: nil).validate() }
+var globalWorkspace = BronzeUserWorkspace()
+globalWorkspace.globalVelocity = BronzeGlobalVelocityCurve(curve: [0, 10, 40, 90, 127], inputs: nil)
+expect(try JSONDecoder().decode(BronzeUserWorkspace.self, from: JSONEncoder().encode(globalWorkspace)).globalVelocity == globalWorkspace.globalVelocity, "global velocity is saved with the workspace")
+BronzeGlobalVelocity.shared.value = BronzeGlobalVelocityCurve()
 for channels in [1, 2, 3, 8, 32] {
     let routes = BronzeAudioRouteOption.available(channels: channels)
     expect(routes.filter { $0.count == 1 }.count == channels, "every connected mono channel is selectable")

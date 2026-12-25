@@ -302,6 +302,13 @@ extension BronzeModuleSnapshot {
         if soundFontKey == nil || previousSound?.categoryID != sound?.categoryID || ownDefaults {
             let defaults = (sound == nil ? userDefaults : sound?.moduleDefaults(moduleIndex: moduleIndex)) ?? .factory(moduleIndex)
             result = defaults.applying(to: self)
+            // Velocity Global continua Global ao trocar de timbre: é a curva do teclado de quem toca.
+            if let previous = performance, previous.velocityMode == BronzeModulePerformance.globalVelocityMode, var next = result.performance {
+                next.velocityMode = BronzeModulePerformance.globalVelocityMode
+                next.velocityCurve = previous.velocityCurve
+                next.velocityInputs = previous.velocityInputs
+                result.performance = next
+            }
         }
         result.soundFontKey = key
         result.enabled = true
@@ -361,7 +368,7 @@ extension BronzeModuleSettings {
             if let points = curve["points"] as? [Double], points.count == 5, points.allSatisfy({ $0.isFinite }) {
                 performance.velocityCurve = points.map { Int(min(127, max(0, $0)).rounded()) }
             }
-            performance.velocityMode = ["soft", "middle", "hard", "fixed", "user"].firstIndex(of: curve["mode"] as? String ?? "")
+            performance.velocityMode = ["soft", "middle", "hard", "fixed", "user", "global"].firstIndex(of: curve["mode"] as? String ?? "")
             if let points = curve["userPoints"] as? [Double], points.count == 5, points.allSatisfy({ $0.isFinite }) {
                 performance.velocityUserCurve = points.map { Int(min(127, max(0, $0)).rounded()) }
             } else if performance.velocityMode == 4 { performance.velocityUserCurve = performance.velocityCurve }

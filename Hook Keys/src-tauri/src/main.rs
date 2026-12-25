@@ -37,6 +37,7 @@ unsafe extern "C" {
         cache_budget_bytes: usize,
     );
     fn hk_runtime_set_midi_input_enabled(handle: *mut c_void, enabled: i32);
+    fn hk_runtime_set_lite_mode(handle: *mut c_void, enabled: i32);
     fn hk_runtime_set_trance_gate(handle: *mut c_void, module_index: usize, enabled: i32, steps: i32,
         length: i32, beat_multiplier: f32, measure_beats: f32, gate: f32, depth: f32, attack_ms: f32, release_ms: f32, swing: f32) -> i32;
     fn hk_runtime_create(sample_rate: f64, maximum_block_frames: usize) -> *mut c_void;
@@ -58,6 +59,9 @@ unsafe extern "C" {
     fn hk_runtime_configure_module_amp(
         handle: *mut c_void, module_index: usize, depth_percent: f32, curve: *const i32,
     ) -> i32;
+    fn hk_runtime_configure_module_velocity_inputs(
+        handle: *mut c_void, module_index: usize, velocity: *const i32, amp: *const i32,
+    ) -> i32;
     fn hk_runtime_configure_module_noise(
         handle: *mut c_void, module_index: usize, pedal: i32, pedal_db: f32, release: i32, release_db: f32,
         felt: i32, felt_db: f32, same_key_mode: i32, re_pedaling: i32,
@@ -70,6 +74,8 @@ unsafe extern "C" {
         handle: *mut c_void, db: f32, enabled: i32, channel_start: i32,
         channel_count: i32, low_cut_hz: f32, high_cut_hz: f32);
     fn hk_runtime_set_organ_drawbar(handle: *mut c_void, drawbar_index: usize, position: i32);
+    fn hk_runtime_set_organ_manual_drawbar(handle: *mut c_void, manual: usize, drawbar_index: usize, position: i32);
+    fn hk_runtime_set_organ_manual_inputs(handle: *mut c_void, upper: i32, lower: i32);
     fn hk_runtime_clone_soundfont(
         handle: *mut c_void,
         source_module_index: usize,
@@ -111,6 +117,7 @@ unsafe extern "C" {
         output_channel_start: i32,
         output_channel_count: i32,
         output_dual_mono: i32,
+        pitch_bend: i32,
     ) -> i32;
     fn hk_runtime_set_module_gain(
         handle: *mut c_void,
@@ -173,6 +180,7 @@ unsafe extern "C" {
         reverb_decay: f32,
         reverb_dampen: f32,
         reverb_mod: f32,
+        reverb_low_cut: f32,
         reverb_size: f32,
         reverb_mix: f32,
         reverb_impulse: i32,
@@ -578,6 +586,9 @@ struct ModuleConfig {
     output_channel_count: i32,
     #[serde(default)]
     output_dual_mono: bool,
+    // BEND do módulo: vem ligado quando a interface não manda.
+    #[serde(default = "default_true")]
+    pitch_bend: bool,
 }
 
 #[derive(Deserialize)]
@@ -602,6 +613,11 @@ fn default_lo_fi_sample_rate() -> f32 { 1.0 }
 fn default_lo_fi_mix() -> f32 { 1.0 }
 fn default_vibes_vinyl_enabled() -> bool { true }
 fn default_vibes_noise() -> f32 { -24.0 }
+
+// Low Cut do reverb desligado (20 Hz) para quem manda a config sem o campo.
+fn default_reverb_low_cut() -> f32 {
+    20.0
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -647,6 +663,8 @@ struct EffectsConfig {
     reverb_dampen: f32,
     #[serde(default)]
     reverb_mod: f32,
+    #[serde(default = "default_reverb_low_cut")]
+    reverb_low_cut: f32,
     reverb_size: f32,
     reverb_mix: f32,
     #[serde(default)]
@@ -1125,7 +1143,13 @@ fn set_audio_output_device(
 }
 
 #[tauri::command]
-fn configure_organ(drawbars: Vec<i32>, state: State<'_, AppState>) -> Result<(), String> {
+fn configure_organ(
+    drawbars: Vec<i32>,
+    lower_drawbars: Option<Vec<i32>>,
+    upper_input: Option<i32>,
+    lower_input: Option<i32>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     if drawbars.len() != 9 {
         return Err("A configuração do Organ precisa ter nove drawbars.".into());
     }
@@ -1133,6 +1157,12 @@ fn configure_organ(drawbars: Vec<i32>, state: State<'_, AppState>) -> Result<(),
     for (index, position) in drawbars.into_iter().enumerate() {
         unsafe { hk_runtime_set_organ_drawbar(engine.pointer(), index, position.clamp(0, 8)) };
     }
+    // Bronze B3 de dois manuais: o Lower vem todo fechado e os dois seguem o dispositivo do módulo.
+    let lower = lower_drawbars.filter(|values| values.len() == 9).unwrap_or_else(|| vec![0; 9]);
+    for (index, position) in lower.into_iter().enumerate() {
+        unsafe { hk_runtime_set_organ_manual_drawbar(engine.pointer(), 1, index, position.clamp(0, 8)) };
+    }
+    unsafe { hk_runtime_set_organ_manual_inputs(engine.pointer(), upper_input.unwrap_or(-2), lower_input.unwrap_or(-2)) };
     Ok(())
 }
 
@@ -1264,6 +1294,32 @@ struct NativeModuleAmpConfig {
     curve: Vec<i32>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeModuleVelocityInputsConfig {
+    module_index: usize,
+    velocity: Vec<i32>,
+    amp: Vec<i32>,
+}
+
+// Pontos livres das curvas de velocity e do Amp (posições de entrada dos cinco pontos).
+#[tauri::command]
+fn configure_module_velocity_inputs(
+    config: NativeModuleVelocityInputsConfig,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if config.velocity.len() != 5 || config.amp.len() != 5 {
+        return Err("Os pontos livres precisam de cinco posições.".into());
+    }
+    let engine = state.engine.current()?;
+    let applied = unsafe {
+        hk_runtime_configure_module_velocity_inputs(
+            engine.pointer(), config.module_index, config.velocity.as_ptr(), config.amp.as_ptr(),
+        )
+    };
+    if applied != 0 { Ok(()) } else { Err("Não foi possível configurar os pontos da curva.".into()) }
+}
+
 #[tauri::command]
 fn configure_module_amp(config: NativeModuleAmpConfig, state: State<'_, AppState>) -> Result<(), String> {
     if config.curve.len() != 5 {
@@ -1367,6 +1423,7 @@ fn configure_module(config: ModuleConfig, state: State<'_, AppState>) -> Result<
             config.output_channel_start,
             config.output_channel_count,
             config.output_dual_mono as i32,
+            config.pitch_bend as i32,
         )
     };
     if ok != 0 {
@@ -1440,6 +1497,7 @@ fn configure_module_effects(
             config.reverb_decay,
             config.reverb_dampen,
             config.reverb_mod,
+            config.reverb_low_cut,
             config.reverb_size,
             config.reverb_mix,
             config.reverb_impulse,
@@ -1591,7 +1649,7 @@ fn configure_metronome(
             accent_enabled as i32,
             double_time_enabled as i32,
             time_signature_numerator.clamp(1, 16),
-            if [2, 4, 8, 16].contains(&time_signature_denominator) {
+            if (1..=16).contains(&time_signature_denominator) {
                 time_signature_denominator
             } else { 4 },
             restart as i32,
@@ -1632,6 +1690,14 @@ fn set_compatibility_mode(enabled: bool, state: State<'_, AppState>) {
     if let Ok(engine) = state.engine.current() {
         unsafe { hk_runtime_set_compatibility_mode(engine.pointer(), enabled as i32) };
     }
+}
+
+/// Modo Lite (Settings), como no Mac: o motor desliga o Organ e libera a memória das amostras.
+#[tauri::command]
+fn set_lite_mode(enabled: bool, state: State<'_, AppState>) -> Result<(), String> {
+    let engine = state.engine.current()?;
+    unsafe { hk_runtime_set_lite_mode(engine.pointer(), enabled as i32) };
+    Ok(())
 }
 
 #[tauri::command]
@@ -2249,7 +2315,56 @@ mod memory {
     }
 }
 
-#[cfg(not(windows))]
+// macOS: a RAM do topo como no app do Mac (ativa + presa + comprimida sobre a RAM
+// instalada). physical_bytes continua 0 para o cache de SF2 seguir o padrão do motor.
+#[cfg(target_os = "macos")]
+mod memory {
+    pub fn physical_bytes() -> u64 {
+        0
+    }
+    fn installed_bytes() -> u64 {
+        let mut size: u64 = 0;
+        let mut length = std::mem::size_of::<u64>();
+        let name = b"hw.memsize\0";
+        let status = unsafe {
+            libc::sysctlbyname(
+                name.as_ptr() as *const libc::c_char,
+                &mut size as *mut u64 as *mut libc::c_void,
+                &mut length,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if status == 0 { size } else { 0 }
+    }
+    #[allow(deprecated)]
+    pub fn status_bytes() -> (u64, u64) {
+        let total = installed_bytes();
+        if total == 0 {
+            return (0, 0);
+        }
+        unsafe {
+            let mut stats: libc::vm_statistics64 = std::mem::zeroed();
+            let mut count = (std::mem::size_of::<libc::vm_statistics64>()
+                / std::mem::size_of::<libc::integer_t>()) as libc::mach_msg_type_number_t;
+            let result = libc::host_statistics64(
+                libc::mach_host_self(),
+                libc::HOST_VM_INFO64,
+                &mut stats as *mut libc::vm_statistics64 as libc::host_info64_t,
+                &mut count,
+            );
+            if result != libc::KERN_SUCCESS {
+                return (0, 0);
+            }
+            let page = libc::vm_page_size as u64;
+            let used = (stats.active_count as u64 + stats.wire_count as u64 + stats.compressor_page_count as u64) * page;
+            (total, total.saturating_sub(used.min(total)))
+        }
+    }
+    pub fn pin_working_set() {}
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 mod memory {
     pub fn physical_bytes() -> u64 {
         0
@@ -2321,6 +2436,7 @@ fn main() {
             module_analysis,
             configure_module_pitch,
             configure_module_amp,
+            configure_module_velocity_inputs,
             configure_module_noise,
             eq_spectrum,
             audio_load,
@@ -2348,6 +2464,7 @@ fn main() {
             set_compatibility_mode,
             set_blocked_notes,
             set_seamless_preset_switching,
+            set_lite_mode,
             stop_all_notes,
             begin_sound_font_upload,
             cancel_bank_upload,
@@ -2377,6 +2494,11 @@ fn main() {
             desktop_io::recording_status,
             desktop_io::delete_recording,
             desktop_io::export_recording,
+            desktop_io::read_recording_chunk,
+            desktop_io::begin_video_save,
+            desktop_io::write_video_chunk,
+            desktop_io::finish_video_save,
+            desktop_io::discard_video_save,
             desktop_io::begin_backup_zip,
             desktop_io::append_backup_zip,
             desktop_io::finish_backup_zip,
@@ -2429,7 +2551,7 @@ mod tests {
         assert_ne!(unsafe {
             hk_runtime_configure_module(
                 engine.pointer(), 0, 1, 0, 0, 127, 0, 1, 1, 0.0, 0, 0, 0, 0, 0, 64,
-                127, 127, 127, 127, 127, 0, 0, 0, 0, 2, 0,
+                127, 127, 127, 127, 127, 0, 0, 0, 0, 2, 0, 1,
             )
         }, 0);
         for note in [48, 52, 55, 60, 64, 67] {
@@ -2492,6 +2614,7 @@ mod tests {
                     2,
                     2,
                     0,
+                    1,
                 )
             },
             0

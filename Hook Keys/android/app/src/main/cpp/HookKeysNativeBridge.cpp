@@ -276,6 +276,17 @@ public:
     }
   }
 
+  // Bronze B3: drawbars do Lower e o dispositivo de cada manual (Map Keyboard).
+  void setOrganLowerDrawbarPosition(std::size_t drawbarIndex, std::uint8_t position) noexcept {
+    if (auto* runtime = activeRuntime_.load(std::memory_order_acquire)) {
+      runtime->setOrganManualDrawbarPosition(hook_keys::OrganModule::kLowerManual, drawbarIndex, position);
+    }
+  }
+
+  void setOrganManualInputs(std::uint8_t upper, std::uint8_t lower) noexcept {
+    if (auto* runtime = activeRuntime_.load(std::memory_order_acquire)) runtime->setOrganManualInputs(upper, lower);
+  }
+
   bool setOrganRotary(int speed, float slowHz, float fastHz, float rampSeconds, float depth) noexcept {
     auto* runtime = activeRuntime_.load(std::memory_order_acquire);
     return runtime != nullptr && runtime->setOrganRotaryParameters(
@@ -494,7 +505,8 @@ public:
       bool legato,
       int outputChannelStart,
       int outputChannelCount,
-      bool outputDualMono) noexcept {
+      bool outputDualMono,
+      bool pitchBend = true) noexcept {
     auto* runtime = activeRuntime_.load(std::memory_order_acquire);
     if (runtime == nullptr) return false;
     hook_keys::ModuleConfig config;
@@ -506,6 +518,7 @@ public:
     config.octaveShift = octave;
     config.sustainInputEnabled = sustain;
     config.modulationInputEnabled = modulation;
+    config.pitchBendInputEnabled = pitchBend;
     config.gmDrumHiHatChoke = gmDrumHiHatChoke;
     config.drumZeroReleaseNoteMasks = {drumZeroReleaseMask0, drumZeroReleaseMask1,
                                       drumZeroReleaseMask2, drumZeroReleaseMask3};
@@ -572,6 +585,7 @@ public:
       float reverbDecay,
       float reverbDampen,
       float reverbMod,
+      float reverbLowCut,
       float reverbSize,
       float reverbMix, int reverbImpulse, bool rotaryEnabled, int rotarySpeed,
       float rotarySlowHz, float rotaryFastHz, float rotaryRampSeconds,
@@ -617,6 +631,7 @@ public:
     effects.reverb = {reverbMix > 0.0001f,
                       static_cast<std::uint8_t>(std::clamp<int>(reverbImpulse, 0, hook_keys::ReverbConfig::kImpulseCount - 1)),
                       reverbDecay, reverbDampen, reverbSize, reverbMix, reverbMod};
+    effects.reverb.lowCutHz = std::isfinite(reverbLowCut) ? std::max(20.0f, reverbLowCut) : 20.0f;
   // Web Decay is the retained fraction of the selected convolution impulse.
   effects.reverb.tail = std::isfinite(reverbDecay) ? std::clamp(reverbDecay, 0.1f, 1.0f) : 1.0f;
     effects.rotary = {rotaryEnabled, static_cast<std::uint8_t>(std::clamp(rotarySpeed, 0, 2)),
@@ -650,6 +665,12 @@ public:
   bool configureModuleAmp(std::size_t moduleIndex, float depth, const std::array<std::uint8_t, 5>& curve) noexcept {
     auto* runtime = activeRuntime_.load(std::memory_order_acquire);
     return runtime != nullptr && runtime->setModuleAmp(moduleIndex, depth, curve);
+  }
+
+  bool configureModuleVelocityInputs(std::size_t moduleIndex, const std::array<std::uint8_t, 5>& velocity,
+                                     const std::array<std::uint8_t, 5>& amp) noexcept {
+    auto* runtime = activeRuntime_.load(std::memory_order_acquire);
+    return runtime != nullptr && runtime->setModuleVelocityInputs(moduleIndex, velocity, amp);
   }
 
   bool configureModuleNoise(std::size_t moduleIndex, bool pedal, float pedalDb, bool release, float releaseDb,
@@ -1170,6 +1191,27 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetOrganDrawbarPosition(
       static_cast<std::uint8_t>(std::clamp(position, 0, 8)));
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetOrganLowerDrawbarPosition(
+    JNIEnv*, jclass, jint drawbarIndex, jint position) {
+  gEngine.setOrganLowerDrawbarPosition(
+      static_cast<std::size_t>(drawbarIndex),
+      static_cast<std::uint8_t>(std::clamp(position, 0, 8)));
+}
+
+// -2 = a entrada do módulo, -1 = todos os dispositivos, 0..2 = MIDI 1 a 3.
+static std::uint8_t organManualInputSlot(jint value) {
+  if (value == -1) return hook_keys::kAllMidiInputs;
+  if (value >= 0 && value <= 2) return static_cast<std::uint8_t>(value);
+  return hook_keys::OrganModule::kModuleInput;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetOrganManualInputs(
+    JNIEnv*, jclass, jint upper, jint lower) {
+  gEngine.setOrganManualInputs(organManualInputSlot(upper), organManualInputSlot(lower));
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetOrganRotary(
     JNIEnv*, jclass, jint speed, jfloat slowHz, jfloat fastHz, jfloat rampSeconds, jfloat depth) {
@@ -1237,7 +1279,8 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModule(
     jboolean legato,
     jint outputChannelStart,
     jint outputChannelCount,
-    jboolean outputDualMono) {
+    jboolean outputDualMono,
+    jboolean pitchBend) {
   return gEngine.configureModule(
              static_cast<std::size_t>(moduleIndex),
              enabled == JNI_TRUE,
@@ -1264,7 +1307,8 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModule(
              legato == JNI_TRUE,
              static_cast<int>(outputChannelStart),
              static_cast<int>(outputChannelCount),
-             outputDualMono == JNI_TRUE)
+             outputDualMono == JNI_TRUE,
+             pitchBend == JNI_TRUE)
              ? JNI_TRUE
              : JNI_FALSE;
 }
@@ -1404,6 +1448,7 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModuleEffects(
     jfloat reverbDecay,
     jfloat reverbDampen,
     jfloat reverbMod,
+    jfloat reverbLowCut,
     jfloat reverbSize,
     jfloat reverbMix, jint reverbImpulse, jboolean rotaryEnabled, jint rotarySpeed,
     jfloat rotarySlowHz, jfloat rotaryFastHz, jfloat rotaryRampSeconds,
@@ -1436,7 +1481,7 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModuleEffects(
              cutStages, compressorThresholdDb, compressorRatio, compressorAttackMs,
              compressorReleaseMs, compressorGainDb, compressorMix, delaySync == JNI_TRUE,
              delayMs, delayBeatMultiplier, delayFeedback, delayMix, reverbDecay, reverbDampen,
-             reverbMod, reverbSize, reverbMix, reverbImpulse,
+             reverbMod, reverbLowCut, reverbSize, reverbMix, reverbImpulse,
              rotaryEnabled == JNI_TRUE, rotarySpeed,
              rotarySlowHz, rotaryFastHz, rotaryRampSeconds, rotaryDepth, rotaryMix,
              rotaryModulationEnabled == JNI_TRUE, rotaryCabinetEnabled == JNI_TRUE,
@@ -1480,6 +1525,24 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModuleAmp(
   }
   return gEngine.configureModuleAmp(static_cast<std::size_t>(moduleIndex),
              std::clamp(depthPercent, 0.0f, 100.0f) / 100.0f, points) ? JNI_TRUE : JNI_FALSE;
+}
+
+// Pontos livres: as 5 posições de entrada da curva de velocity e as 5 da curva do Amp (0..127).
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModuleVelocityInputs(
+    JNIEnv* env, jclass, jint moduleIndex, jintArray velocity, jintArray amp) {
+  if (moduleIndex < 0 || velocity == nullptr || amp == nullptr
+      || env->GetArrayLength(velocity) != 5 || env->GetArrayLength(amp) != 5) return JNI_FALSE;
+  jint velocityValues[5] = {}, ampValues[5] = {};
+  env->GetIntArrayRegion(velocity, 0, 5, velocityValues);
+  env->GetIntArrayRegion(amp, 0, 5, ampValues);
+  std::array<std::uint8_t, 5> velocityInputs{}, ampInputs{};
+  for (std::size_t index = 0; index < 5; ++index) {
+    velocityInputs[index] = static_cast<std::uint8_t>(std::clamp<jint>(velocityValues[index], 0, 127));
+    ampInputs[index] = static_cast<std::uint8_t>(std::clamp<jint>(ampValues[index], 0, 127));
+  }
+  return gEngine.configureModuleVelocityInputs(static_cast<std::size_t>(moduleIndex), velocityInputs, ampInputs)
+      ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

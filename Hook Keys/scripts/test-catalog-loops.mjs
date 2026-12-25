@@ -50,7 +50,8 @@ await settle();
 const click = (element) => element.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 const loopsButton = panel.querySelector('[data-playlist-id="playlist-loops"]');
 assert(loopsButton, 'a playlist Loops aparece na lista');
-assert.equal(loopsButton.textContent.trim(), 'Loops');
+// Rosto do set como o BronzePlaylistSetFace: nome e, ao lado, quantas músicas tem.
+assert.equal(loopsButton.querySelector('.tracks-set__name').textContent.trim(), 'Loops');
 click(loopsButton);
 await settle();
 
@@ -77,7 +78,8 @@ await settle();
 assert.deepEqual(downloads, [`https://${catalog.host}/23-Loops/${encodeURIComponent(first.key.split('/')[1])}`]);
 assert.equal(pending().length, catalog.files.length - 1, 'o baixado sai da lista de download');
 const downloaded = panel.querySelector('[data-track-id^="loop-r2-"]');
-assert.equal(downloaded?.textContent.trim().replace(/\s+/g, ' '), `1 ${first.name}`);
+// Número da faixa com dois dígitos, como a lista do Swift.
+assert.equal(downloaded?.textContent.trim().replace(/\s+/g, ' '), `01 ${first.name}`);
 
 click(downloaded);
 assert.equal(selected.at(-1).repeatLocked, true, 'o loop toca com o repeat travado');

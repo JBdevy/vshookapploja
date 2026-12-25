@@ -591,7 +591,7 @@ final class BronzeDeck {
         BronzeEngine.nativeConfigureModule(index, receivesNotes(index), ALL_INPUTS,
             lowNote[index], highNote[index], octave[index], sustain[index], modulation[index],
             false, 0, 0, 0, 0, (float) gainDb(faders[index]), polyphony[index],
-            curve[0], curve[1], curve[2], curve[3], curve[4], noSens[index], false, false, 0, 2, mono);
+            curve[0], curve[1], curve[2], curve[3], curve[4], noSens[index], false, false, 0, 2, mono, true);
         // Mode, MIDI input, output and velocity limits come from the editor page.
         if (!BronzeModuleSettings.sendPerformance(index, performance(index))) Log.w(TAG, "Performance refused: module " + (index + 1));
     }

@@ -1,10 +1,24 @@
 import { formatMidiNote } from '../midi/MidiInputService';
 
+// "A-1": o "-" da fonte mono é tão largo quanto uma letra e jogava o 1 para fora da tecla.
+// Apertando o espaço depois do A e do "-" (o kern do Swift) o nome cabe.
+function keyLabelMarkup(noteNumber: number): string {
+  const name = formatMidiNote(noteNumber);
+  const minus = name.indexOf('-');
+  return minus > 0
+    ? `<b class="performance-keyboard__tight">${name.slice(0, minus + 1)}</b>${name.slice(minus + 1)}`
+    : name;
+}
+
 export type PlayerBottomView = 'presets' | 'keyboard';
 export type PerformanceKeyboardStyle = 'standard' | 'black' | 'hook';
 
 const FIRST_NOTE = 21;
 const NOTE_COUNT = 88;
+const LAST_NOTE = FIRST_NOTE + NOTE_COUNT - 1;
+/** Tela dividida (playlist ou Pads + FX ao lado): cinco oitavas, C1 a C6, como no Mac e no iPad. */
+export const SPLIT_KEYBOARD_RANGE = [36, 96] as const;
+export const FULL_KEYBOARD_RANGE = [FIRST_NOTE, LAST_NOTE] as const;
 const BLACK_NOTE_OFFSETS = new Set([1, 3, 6, 8, 10]);
 // A tecla preta tem 62% da largura da branca, como no teclado inteiro.
 const BLACK_KEY_RATIO = 0.62;
@@ -17,20 +31,20 @@ export interface PerformanceNoteDetail {
   velocity: number;
 }
 
-export function createPerformanceKeysMarkup(): string {
+export function createPerformanceKeysMarkup(first = FIRST_NOTE, last = LAST_NOTE): string {
   let whiteKeyCount = 0;
-  for (let noteNumber = FIRST_NOTE; noteNumber < FIRST_NOTE + NOTE_COUNT; noteNumber += 1) {
+  for (let noteNumber = first; noteNumber <= last; noteNumber += 1) {
     if (!BLACK_NOTE_OFFSETS.has(noteNumber % 12)) whiteKeyCount += 1;
   }
   const whiteKeyWidth = 100 / whiteKeyCount;
   const whiteKeys: string[] = [];
   const blackKeys: string[] = [];
   let whiteIndex = 0;
-  for (let noteNumber = FIRST_NOTE; noteNumber < FIRST_NOTE + NOTE_COUNT; noteNumber += 1) {
+  for (let noteNumber = first; noteNumber <= last; noteNumber += 1) {
     const black = BLACK_NOTE_OFFSETS.has(noteNumber % 12);
-    // Cada dó leva o nome escrito na tecla, e o lá mais grave do teclado
-    // inteiro também: é por eles que a pessoa se localiza.
-    const named = !black && (noteNumber % 12 === 0 || noteNumber === FIRST_NOTE);
+    // Cada dó leva o nome escrito na tecla, e as duas pontas do teclado
+    // também: é por eles que a pessoa se localiza.
+    const named = !black && (noteNumber % 12 === 0 || noteNumber === first || noteNumber === last);
     const key = `
       <button
         class="performance-keyboard__key performance-keyboard__key--${black ? 'black' : 'white'}"
@@ -38,7 +52,7 @@ export function createPerformanceKeysMarkup(): string {
         data-keyboard-note="${noteNumber}"
         aria-label="${formatMidiNote(noteNumber)}"
         ${black ? `style="--black-key-left:${((whiteIndex / whiteKeyCount) * 100).toFixed(5)}%"` : ''}
-      >${named ? `<span>${formatMidiNote(noteNumber)}</span>` : ''}</button>
+      >${named ? `<span>${keyLabelMarkup(noteNumber)}</span>` : ''}</button>
     `;
     if (black) blackKeys.push(key);
     else {
@@ -66,7 +80,7 @@ export function createPerformanceKeyboardMarkup(
         ${(['pitch', 'mod'] as const).map((kind) => `
           <label class="keyboard-expression keyboard-expression--${kind}" style="--wheel-position:${kind === 'pitch' ? 50 : 0}%;--wheel-value:${kind === 'pitch' ? 0.5 : 0}">
             <span>${kind === 'pitch' ? 'Pitch' : 'Mod'}</span>
-            <span class="keyboard-expression__track" aria-hidden="true"><i><b>${kind === 'pitch' ? 'H' : 'K'}</b></i></span>
+            <span class="keyboard-expression__track" aria-hidden="true"><i><b>${kind === 'pitch' ? 'B' : 'K'}</b></i></span>
             <input type="range" min="0" max="${kind === 'pitch' ? 16383 : 127}" step="1" value="${kind === 'pitch' ? 8192 : 0}" data-keyboard-expression="${kind}" aria-label="${kind === 'pitch' ? 'Pitch bend' : 'Modulação'}" aria-valuetext="${kind === 'pitch' ? '0%' : '0'}">
           </label>
         `).join('')}
@@ -112,6 +126,9 @@ export class PerformanceKeyboardController {
   private twoFingerGestureTriggered = false;
   private keyLighting = true;
   private spreadCommitTimer: number | null = null;
+  private range: readonly [number, number] = FULL_KEYBOARD_RANGE;
+  // Notas presas pelo MIDI: continuam acesas quando o teclado troca de extensão.
+  private readonly midiHeld = new Set<number>();
 
   private readonly handlePointerDown = (event: PointerEvent) => this.onPointerDown(event);
   private readonly handlePointerMove = (event: PointerEvent) => this.onPointerMove(event);
@@ -166,7 +183,25 @@ export class PerformanceKeyboardController {
   }
 
   setMidiNote(noteNumber: number, pressed: boolean): void {
+    if (pressed) this.midiHeld.add(noteNumber);
+    else this.midiHeld.delete(noteNumber);
     this.setPressed(noteNumber, pressed);
+  }
+
+  /** Troca a extensão do teclado (88 teclas ou C1 a C6 com a tela dividida). Solta o que os dedos seguravam. */
+  setRange(first: number, last: number): void {
+    if (this.range[0] === first && this.range[1] === last) return;
+    this.releaseTouches();
+    this.range = [first, last];
+    const keys = this.root.querySelector('.performance-keyboard__keys');
+    if (!keys) return;
+    keys.outerHTML = createPerformanceKeysMarkup(first, last);
+    this.noteKeys.clear();
+    for (const key of this.root.querySelectorAll<HTMLButtonElement>('[data-keyboard-note]')) {
+      const noteNumber = Number(key.dataset.keyboardNote);
+      if (Number.isInteger(noteNumber)) this.noteKeys.set(noteNumber, key);
+    }
+    for (const noteNumber of this.midiHeld) this.setPressed(noteNumber, true);
   }
 
   private onPointerDown(event: PointerEvent): void {

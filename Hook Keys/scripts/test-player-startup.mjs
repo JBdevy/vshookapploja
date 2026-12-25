@@ -102,7 +102,7 @@ try {
   const globalOctaveUp = root.querySelector('[data-action="global-octave-up"]');
   assert(globalOctaveUp, 'o topo mostra o controle de oitava geral');
   assert.deepEqual([...root.querySelectorAll('.player-header-knobs .player-output-knob > span:first-child')]
-    .map(label => label.textContent.trim()), ['Playlist', 'Pads', 'Effects', 'Click', 'Módulos']);
+    .map(label => label.textContent.trim()), ['Playlist', 'Pads', 'Efects', 'Click', 'Módulos']); // mesmos nomes do BronzeNativePlayerView
   assert.equal(root.querySelectorAll('.player-header-knobs__divider').length, 0,
     'os cinco knobs principais ficam sem barras entre eles');
   assert(!root.querySelector('[data-action="open-tracks"]'), 'a Playlist saiu do topo');
@@ -119,13 +119,14 @@ try {
   assert.deepEqual(
     [...root.querySelectorAll('.performance-pad--note > .performance-pad__note')]
       .map(label => label.textContent.trim()),
-    ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'],
+    // Nomes como no Swift (♯ e ♭); o valor do pad continua C#, D#...
+    ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'],
     'cada Pad mostra a tonalidade principal em destaque',
   );
   assert.deepEqual(
     [...root.querySelectorAll('.performance-pad--note > .performance-pad__relative')]
       .map(label => label.textContent.trim()),
-    ['Am', 'Bbm', 'Bm', 'Cm', 'C#m', 'Dm', 'Ebm', 'Em', 'Fm', 'F#m', 'Gm', 'G#m'],
+    ['Am', 'B♭m', 'Bm', 'Cm', 'C♯m', 'Dm', 'E♭m', 'Em', 'Fm', 'F♯m', 'Gm', 'A♭m'],
     'cada Pad mostra sua relativa menor abaixo da tonalidade principal',
   );
   root.querySelector('[data-action="show-pads-effects"]').click();
@@ -232,8 +233,8 @@ try {
   }
   assert.deepEqual(
     [...root.querySelectorAll('.keyboard-expression__track i b')].map((label) => label.textContent),
-    ['H', 'K'],
-    'H e K ficam dentro dos botões móveis de Pitch e Modulation',
+    ['B', 'K'],
+    'B (Bend) e K ficam dentro dos botões móveis de Pitch e Modulation',
   );
   assert.doesNotMatch(playerCss, /\.keyboard-expression--mod \.keyboard-expression__track i\s*\{[^}]*opacity:\s*0/,
     'o botão móvel do Modulation continua visível sobre a barra laranja');
@@ -456,8 +457,9 @@ try {
 
     // O perfil leve só entra quando o usuário ativa o Modo Lite no App.
     assert(!root.classList.contains('hook-keys-lite'), 'desktop não recebe o perfil Lite automaticamente');
-    assert(!window.document.querySelector('[data-setting="lite-mode"]'),
-      'o Modo Lite é só do App, não do desktop');
+    // Igual ao Mac (BronzeNativeSettingsView): o Modo Lite aparece no Settings.
+    assert(window.document.querySelector('[data-setting="lite-mode"]'),
+      'o Modo Lite fica no Settings como no Mac');
 
     const compatibility = window.document.querySelector('[data-setting="compatibility-mode"]');
     const callsBeforeCompatibility = calls.length;
@@ -613,29 +615,21 @@ try {
     assert.equal(moduleState(3).enabled, enabled);
 
     const moduleThreePower = root.querySelector('[data-action="toggle-module"][data-module="3"]');
+    // Igual ao Mac: o clique direito no ON/OFF abre direto o Learn dele (o SOLO fica no Pads - Efects).
     player.onRootContextMenu({ target: moduleThreePower, preventDefault() {} });
-    assert.equal(player.currentModalKind, 'module-power-learn-choice');
-    assert.deepEqual([...window.document.querySelectorAll('[data-module-learn-choice]')]
-      .map(button => button.textContent.trim().split(/\s+/)[0]), ['ON/OFF', 'SOLO']);
-    window.document.querySelector('[data-module-learn-choice="solo"]').click();
-    cc(43, 127);
-    window.document.querySelector('[data-modal-action="confirm-cc-learn"]').click();
-    assert.equal(player.ccMappings.get('solo:3'), 43);
-    press(43);
-    assert.equal(player.soloedModuleNumber, 3, 'CC ativa o Solo escolhido no modal');
-    press(43);
-    assert.equal(player.soloedModuleNumber, null, 'o mesmo CC desativa o Solo');
+    assert.equal(player.currentModalKind, 'cc-learn');
+    assert.equal(player.pendingCcLearn.kind, 'module-power');
+    player.closeModal();
 
     learn('[data-action="toggle-sustain-input"][data-module="4"]', 41);
-    learn('[data-action="toggle-modulation-input"][data-module="4"]', 42);
     const hold = moduleState(4).sustainInputEnabled;
-    const mod = moduleState(4).modulationInputEnabled;
     press(41);
-    press(42);
     assert.equal(moduleState(4).sustainInputEnabled, !hold, 'CC alterna o HLD');
-    assert.equal(moduleState(4).modulationInputEnabled, !mod, 'CC alterna o MOD');
     press(41);
-    press(42);
+    // Como no Mac, o clique direito no MOD vira a página MOD ⇄ BEND em vez de abrir o Learn.
+    player.onRootContextMenu({ target: root.querySelector('[data-action="toggle-modulation-input"][data-module="4"]'), preventDefault() {} });
+    assert.notEqual(player.currentModalKind, 'cc-learn', 'MOD não abre o Learn');
+    player.onRootContextMenu({ target: root.querySelector('[data-action="toggle-modulation-input"][data-module="4"]'), preventDefault() {} });
 
     // Aprender o mesmo CC em outro controle tira o CC do anterior.
     learn('[data-action="octave-up"][data-module="2"]', 40);
@@ -668,7 +662,7 @@ try {
     saved.ccMappings = { ...saved.ccMappings, 'power:1': 50, 'power:2': 50 };
     player.applySavedPlayerState(saved);
     assert(!player.ccMappings.has('power:1') && player.ccMappings.get('power:2') === 50, 'duplicatas salvas são limpas');
-    for (const key of ['octave:2:up', 'input:4:sustain', 'input:4:modulation', 'power:2']) player.ccMappings.delete(key);
+    for (const key of ['octave:2:up', 'input:4:sustain', 'power:2']) player.ccMappings.delete(key);
 
     // Knobs e faders podem inverter e limitar o destino sem reduzir o curso
     // físico do controlador. Botões continuam binários e não exibem a curva.
@@ -727,8 +721,9 @@ try {
     player.ccMappingOptions.delete('module:1');
 
     player.openCcLearn({ kind: 'module-control', moduleNumber: 1, control: 'attackMs', label: 'Attack' }, moduleFader);
-    assert.match(window.document.querySelector('[data-cc-limit-output]').textContent, /ms$/,
-      'limite do Attack é mostrado em milissegundos');
+    // Como o Swift: ms até 1 s e, daí para cima, segundos ("15.0 s").
+    assert.match(window.document.querySelector('[data-cc-limit-output]').textContent, /\d (?:ms|s)$/,
+      'limite do Attack é mostrado em tempo');
     player.closeModal();
     player.openCcLearn({ kind: 'module-control', moduleNumber: 1, control: 'cutoff', label: 'Cutoff' }, moduleFader);
     assert.match(window.document.querySelector('[data-cc-limit-output]').textContent, /kHz$/,
@@ -745,12 +740,12 @@ try {
   );
   player.openEffectPadEditor(firstEffect);
   const effectPreviewName = window.document.querySelector('.effect-pad-editor__preview-button span');
-  assert.equal(effectPreviewName.textContent.trim(), 'Efeito 1');
+  assert.equal(effectPreviewName.textContent.trim(), 'FX 1', 'nome padrão como no Swift');
   const effectVolume = firstEffect.parentElement.querySelector('[data-effect-inline-volume]');
   effectVolume.value = '-8';
   effectVolume.dispatchEvent(new window.Event('input', { bubbles: true }));
   player.renderActiveEffectBank();
-  assert.equal(effectPreviewName.textContent.trim(), 'Efeito 1', 'volume não renomeia a prévia para Efeito NaN');
+  assert.equal(effectPreviewName.textContent.trim(), 'FX 1', 'volume não renomeia a prévia para Efeito NaN');
   player.closeModal();
 
   assert.equal(synthShortcut.textContent.trim(), 'Bronze Synth', 'alternar modo não muda o atalho frontal');
@@ -786,19 +781,8 @@ try {
   }
   player.closeModal();
   {
-    // Posição da música: agulha sobre a waveform; tocando, tentar mover avisa.
+    // Barra da posição no transporte: com a música parada, tocar ou arrastar leva a bolinha.
     player.closeModal();
-    player.openModal('track-position', null, master);
-    const waveform = window.document.querySelector('.waveform-position');
-    assert(waveform.querySelector('.waveform-position__needle'), 'o modal tem a agulha');
-    assert.equal(waveform.querySelectorAll('[data-waveform-bars] i').length, 96, 'a waveform tem uma barra por faixa da música');
-    waveform.classList.add('is-locked');
-    waveform.querySelector('.waveform-position__played').dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 31 }));
-    const notice = waveform.querySelector('[data-waveform-notice]');
-    assert(notice && !notice.hidden, 'tocar na waveform travada mostra o aviso');
-    assert.equal(notice.textContent, 'Não é possível mover a posição com a música reproduzindo.');
-    player.closeModal();
-    // A agulha é arrastada pela waveform inteira (música parada de 200 s).
     const transport = player.trackTransport;
     const previousTrack = transport.selectedTrack;
     const previousState = transport.state;
@@ -807,29 +791,34 @@ try {
     Object.defineProperty(transport.audio, 'currentTime', { configurable: true, get: () => seconds, set: (value) => { seconds = value; } });
     transport.selectedTrack = { id: 'drag-test', name: 'Drag test' };
     transport.state = 'stopped';
-    player.openModal('track-position', null, master);
-    const dragWave = window.document.querySelector('.waveform-position');
-    dragWave.getBoundingClientRect = () => ({ left: 100, top: 0, width: 224, height: 100, right: 324, bottom: 100 });
-    dragWave.setPointerCapture = () => {};
-    dragWave.hasPointerCapture = () => true;
-    dragWave.releasePointerCapture = () => {};
-    const pointer = (type, clientX) => dragWave.dispatchEvent(new window.PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 41, clientX }));
+    transport.refreshView();
+    const seekBar = window.document.querySelector('[data-transport-seek]');
+    assert(seekBar && !seekBar.hidden, 'com música escolhida a barra aparece');
+    assert(!seekBar.classList.contains('is-locked'), 'parada, a barra arrasta');
+    seekBar.getBoundingClientRect = () => ({ left: 100, top: 0, width: 224, height: 16, right: 324, bottom: 16 });
+    seekBar.querySelector('b').getBoundingClientRect = () => ({ left: 0, top: 0, width: 24, height: 24, right: 24, bottom: 24 });
+    seekBar.setPointerCapture = () => {};
+    seekBar.hasPointerCapture = () => true;
+    seekBar.releasePointerCapture = () => {};
+    const pointer = (type, clientX) => seekBar.dispatchEvent(new window.PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 41, clientX }));
     pointer('pointerdown', 162);
-    assert.equal(seconds, 50, 'tocar na waveform leva a agulha até o ponto (25%)');
+    assert.equal(seconds, 50, 'tocar na barra leva a bolinha até o ponto (25%)');
     pointer('pointermove', 262);
-    assert.equal(seconds, 150, 'arrastar move a agulha junto com o dedo (75%)');
-    assert.equal(dragWave.style.getPropertyValue('--track-ratio'), '0.75', 'a agulha acompanha o arraste');
+    assert.equal(seconds, 150, 'arrastar move a bolinha junto com o dedo (75%)');
+    assert.equal(seekBar.style.getPropertyValue('--seek-ratio'), '0.75', 'a bolinha acompanha o arraste');
     pointer('pointerup', 262);
     pointer('pointermove', 112);
     assert.equal(seconds, 150, 'depois de soltar, mover não altera a posição');
     transport.state = 'playing';
+    transport.refreshView();
+    assert(seekBar.classList.contains('is-locked'), 'tocando, a barra fica travada');
     pointer('pointerdown', 162);
-    assert.equal(seconds, 150, 'tocando, a agulha não se move');
-    player.closeModal();
+    assert.equal(seconds, 150, 'tocando, a bolinha não se move');
     delete transport.audio.duration;
     delete transport.audio.currentTime;
     transport.selectedTrack = previousTrack;
     transport.state = previousState;
+    transport.refreshView();
     player.openModal('module-delay', 1, master);
     // O card Limite e a curva de velocity dos timbres controlam o motor.
     const lastLimits = (moduleIndex) => calls.filter(({ command, args }) => command === 'configure_velocity_limits' && args.config.moduleIndex === moduleIndex).at(-1)?.args.config;
@@ -1073,9 +1062,11 @@ try {
       assert.equal(curve(), '0,32,64,96,127');
       assert.equal(moduleConfig().noVelocitySensitivity, false, 'o Amp dos timbres começa em 50%');
       window.document.querySelector('[data-module-setting-action="open-amp"]').click();
-      assert.equal(player.currentModalKind, 'module-amp-curve', 'Amp abre a curva do amplificador');
+      // Desktop igual ao Mac: o Amp abre dentro do Config, no lugar da página.
+      assert.equal(player.currentModalKind, 'module-settings', 'Amp abre dentro do Config');
+      assert(window.document.querySelector('[data-studio-performance="amp"]'), 'Amp mostra a curva do amplificador');
       const ampDepth = (value) => {
-        const input = window.document.querySelector('[data-amp-depth]');
+        const input = window.document.querySelector('[data-performance-depth]');
         input.value = String(value);
         input.dispatchEvent(new window.Event('input', { bubbles: true }));
       };
@@ -1096,28 +1087,29 @@ try {
       assert.equal(settings().glideMode, 'portamento');
 
       window.document.querySelector('[data-glide-config]').click();
-      assert.equal(player.currentModalKind, 'glide-config', 'Config abre o velocity do Glide');
-      assert(!window.document.querySelector('[data-velocity-mode-option]'), 'o velocity do Glide não tem modos');
-      const power = () => window.document.querySelector('[data-glide-velocity-power]');
+      // Desktop igual ao Mac: o Config do Glide abre dentro do Config, no lugar da página.
+      assert.equal(player.currentModalKind, kind, 'Config do Glide abre dentro do Config');
+      assert(window.document.querySelector('[data-studio-performance="glide"]'), 'Config abre o velocity do Glide');
+      assert(!window.document.querySelector('[data-performance-mode]'), 'o velocity do Glide não tem modos');
+      const power = () => window.document.querySelector('[data-performance-glide-power]');
       assert.equal(power().textContent, 'OFF', 'o limite de velocity vem desligado');
       power().click();
-      const threshold = window.document.querySelector('[data-glide-velocity-threshold]');
+      const threshold = window.document.querySelector('[data-performance-glide-threshold]');
       assert.equal(threshold.min, '0');
       assert.equal(threshold.max, '127');
       threshold.value = '70';
       threshold.dispatchEvent(new window.Event('input', { bubbles: true }));
-      assert.match(window.document.querySelector('[data-glide-velocity-help]').textContent, /70 ou mais tocam sem Glide/);
-      window.document.querySelector('[data-glide-velocity-invert]').click();
-      assert.match(window.document.querySelector('[data-glide-velocity-help]').textContent, /abaixo de 70 tocam sem Glide/);
+      assert.match(window.document.querySelector('[data-performance-glide-help]').textContent, /70 ou mais tocam sem Glide/);
+      window.document.querySelector('[data-performance-glide-invert]').click();
+      assert.match(window.document.querySelector('[data-performance-glide-help]').textContent, /abaixo de 70 tocam sem Glide/);
       assert.equal(settings().glideVelocityEnabled, true);
       assert.equal(settings().glideVelocityThreshold, 70);
       assert.equal(settings().glideVelocityInverted, true);
-      window.document.querySelector('[data-modal-action="confirm"]').click();
-      assert.equal(player.currentModalKind, kind, 'OK volta para o card de Glide');
-      assert(window.document.querySelector('[data-glide-config]').classList.contains('is-active'), 'Config indica o limite ativo');
       await player.syncNativeEngine();
       assert.equal(JSON.stringify(lastGlide(module - 1)), JSON.stringify({ moduleIndex: module - 1, portamento: true, velocityGateEnabled: true, velocityGateInverted: true, velocityThreshold: 70 }),
         'o motor recebe Portamento e o limite de velocity');
+      player.openModal(kind, module, master);
+      assert(window.document.querySelector('[data-glide-config]').classList.contains('is-active'), 'Config indica o limite ativo');
       // Restaura o padrão para os próximos testes.
       window.document.querySelector('[data-glide-mode]').click();
       Object.assign(settings(), { glideVelocityEnabled: false, glideVelocityInverted: false, glideVelocityThreshold: 64 });
@@ -1147,7 +1139,7 @@ try {
   const attack = window.document.querySelector('[data-module-envelope="attackMs"]');
   fineDrag(attack, 80, 3);
   assert.equal(attack.value, '81', 'app envelope permits exact 1ms steps');
-  assert.equal(window.document.querySelector('[data-module-envelope-value="attackMs"]').value, '81.0 ms');
+  assert.equal(window.document.querySelector('[data-module-envelope-value="attackMs"]').value, '81 ms', 'como o Swift: "%.0f ms"');
   const cutoff = window.document.querySelector('[data-module-cutoff]');
   fineDrag(cutoff, 0, 3);
   assert.equal(window.document.querySelector('[data-module-cutoff-value]').value, '20 Hz', 'module Cutoff remains at its lower bound');
@@ -1627,8 +1619,9 @@ try {
   assert.equal(ramMeter.querySelector('[data-ram-meter-value]').textContent, '62%');
   assert.equal(ramMeter.title, 'Memória usada no aparelho: 3.2 GB de 5.9 GB');
   assert(!ramMeter.classList.contains('is-warning') && !ramMeter.classList.contains('is-critical'),
-    'a RAM do aparelho vive alta: 62% não acende alerta');
-  player.renderRamMeter({ percent: 88, usedBytes: 5.2 * 1024 ** 3, limitBytes: 5.9 * 1024 ** 3 });
+    '62% não acende alerta');
+  // Mesmas faixas do Mac: âmbar acima de 65%, vermelho acima de 85%.
+  player.renderRamMeter({ percent: 78, usedBytes: 4.6 * 1024 ** 3, limitBytes: 5.9 * 1024 ** 3 });
   assert(ramMeter.classList.contains('is-warning'));
   player.renderRamMeter({ percent: 96, usedBytes: 5.7 * 1024 ** 3, limitBytes: 5.9 * 1024 ** 3 });
   assert(ramMeter.classList.contains('is-critical'));
@@ -1964,7 +1957,8 @@ try {
   await switchReady;
   await player.nativeEngineSyncQueue;
   transitionBarrier = null;
-  const switchCalls = calls.slice(beforePresetSwitch);
+  // O Modo Lite (como no Mac) é reafirmado no começo de cada sincronização; não faz parte da troca.
+  const switchCalls = calls.slice(beforePresetSwitch).filter(c => c.command !== 'set_lite_mode');
   assert.equal(switchCalls[0].command, 'begin_preset_transition');
   assert.equal(new Set(switchCalls.filter(c => c.command === 'configure_module').map(c => c.args.config.moduleIndex)).size, 10,
     'fresh preset layer receives every module config even if equal to the previous preset');
@@ -1999,7 +1993,7 @@ try {
   assert.equal(blockedPresetActions.querySelector('[data-modal-action="learn-preset-cc"]').getAttribute('aria-disabled'), 'true');
   blockedPresetActions.querySelector('[data-modal-action="learn-preset-cc"]').click();
   assert.equal(player.currentModalKind, 'compatibility-preset-learn-blocked');
-  assert.match(window.document.querySelector('.compatibility-confirmation').textContent, /Desative o modo compatibilidade/);
+  assert.match(window.document.querySelector('.compatibility-confirmation').textContent, /Desative o modo\scompatibilidade/);
   window.document.querySelector('[data-modal-action="dismiss-compatibility-preset-block"]').click();
   assert.equal(player.currentModalKind, 'preset-name');
   window.document.querySelector('[data-modal-action="clean-preset-cc"]').click();
@@ -2086,7 +2080,8 @@ try {
     assert.notEqual(mxLearn.getAttribute('aria-disabled'), 'true');
     assert.match(mxLearn.textContent, /Learn PC/);
     mxLearn.click();
-    assert.match(window.document.querySelector('.player-modal--cc-learn').textContent, /Learn PC/);
+    // Textos do BronzeMIDILearnDialog do Swift: a dica do Modo PC Sy fica no Learn.
+    assert.match(window.document.querySelector('.player-modal--cc-learn').textContent, /banco \+ Program\sChange/);
     raw([0xb0, 74, 90]);
     assert.notEqual(player.pendingCcController, 74, 'o Learn MX61 ignora CC');
     raw([0xb0, 0, 63]); raw([0xb0, 32, 80]); raw([0xc0, 20]);

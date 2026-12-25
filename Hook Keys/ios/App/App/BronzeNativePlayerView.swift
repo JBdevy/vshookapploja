@@ -23,6 +23,21 @@ extension BronzePlayerLayout {
     static func performanceButtonFontSize(_ size: CGFloat) -> CGFloat {
         runsOnMac ? size + 6 : size
     }
+
+    /// Painel de baixo do player (presets ou teclado).
+    static func presetPanelHeight(compact: Bool, height: CGFloat) -> CGFloat {
+        if runsOnMac { return min(210, max(96, height * 0.23)) }
+        return compact ? 106 : min(172, height * 0.21)
+    }
+
+    /// Altura do teclado do player: o painel menos a fileira dos bancos, o espaço entre eles e as margens.
+    @MainActor static func keyboardHeight(compact: Bool, height: CGFloat) -> CGFloat {
+        let phone = compactPhone(compact)
+        let bankRow: CGFloat = compact ? 26 : 35
+        let spacing: CGFloat = phone ? 3 : (compact ? 4 : 7)
+        let padding: CGFloat = phone ? 2 : (compact ? 5 : 8)
+        return presetPanelHeight(compact: compact, height: height) - bankRow - spacing - padding * 2
+    }
 }
 
 enum BronzeDeckPalette {
@@ -118,6 +133,62 @@ struct BronzeDeckButtonStyle: ButtonStyle {
     }
 }
 
+/// Cores dos botões dos módulos no visual estúdio.
+enum BronzeModuleLook {
+    static let on = Color(bronzeHex: 0x3ee07a)        // ON, HLD e MOD ligados
+    static let off = Color(bronzeHex: 0xff5a5a)       // LED de desligado (OFF, HLD, MOD/BEND)
+    static let octave = Color(bronzeHex: 0xffb02e)    // OCT deslocada
+    static let transpose = Color(bronzeHex: 0xb18cff) // página TRS
+    static let bend = Color(bronzeHex: 0x5ec8ff)      // página BEND
+    static let learn = Color(bronzeHex: 0xffd60a)     // faixa esperando a nota
+    static let settings = Color(bronzeHex: 0xffa040)  // o mesmo laranja da engrenagem do topo
+    /// Organ, Synth e módulo vazio: o verde de antes.
+    static let noSound: UInt32 = 0x3ee07a
+}
+
+/// Botões pequenos dos módulos (faixa, OCT/TRS, HLD, MOD/BEND, ON/OFF) no visual estúdio: vidro escuro
+/// que acende na própria cor quando ligado. Só o ON/OFF tem o LED na lateral (`led`), que fica na cor
+/// de "desligado" (`offTint`, vermelho) quando o módulo está OFF.
+struct BronzeModuleKeyStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.bronzeButtonRadius) private var cornerRadius
+    var tint: Color
+    var active = false
+    var offTint: Color? = nil
+    var filled = false
+    var led = false
+    var size: CGFloat = 9
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: max(5, cornerRadius), style: .continuous)
+        let ledColor = active ? (filled ? Color.white.opacity(0.9) : tint) : (offTint ?? Color.white.opacity(0.16))
+        return configuration.label
+            .font(.bronzeUI(size)).lineLimit(1).minimumScaleFactor(0.6)
+            .foregroundStyle(active ? (filled ? Color.black.opacity(0.85) : Color.white) : Color.white.opacity(0.72))
+            .padding(.leading, led ? 7 : 3).padding(.trailing, 3)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                ZStack(alignment: .leading) {
+                    Color(bronzeHex: 0x0f1218)
+                    if active {
+                        LinearGradient(colors: filled ? [tint, tint.opacity(0.72)] : [tint.opacity(0.42), tint.opacity(0.1)], startPoint: .top, endPoint: .bottom)
+                    } else {
+                        LinearGradient(colors: [Color.white.opacity(0.08), Color.white.opacity(0.02)], startPoint: .top, endPoint: .bottom)
+                    }
+                    if led {
+                        Capsule().fill(ledColor).frame(width: 2.5).padding(.vertical, 5).padding(.leading, 3)
+                            .shadow(color: active || offTint != nil ? ledColor : .clear, radius: 3)
+                    }
+                }
+            }
+            .clipShape(shape)
+            .overlay(shape.stroke(active ? tint.opacity(0.85) : Color.white.opacity(0.1), lineWidth: 1).allowsHitTesting(false))
+            .shadow(color: active ? tint.opacity(0.4) : .clear, radius: 5)
+            .contentShape(shape)
+            .brightness(configuration.isPressed ? 0.15 : 0)
+            .saturation(enabled ? 1 : 0).opacity(enabled ? 1 : 0.5)
+    }
+}
+
 struct BronzeDeckSurface: ViewModifier {
     var radius: CGFloat = 5
     func body(content: Content) -> some View {
@@ -137,18 +208,28 @@ private struct BronzeHeaderPanel: ViewModifier {
     static let controlHeight: CGFloat = 48
 
     func body(content: Content) -> some View {
+        // Mesmo fundo dos painéis do player, com o brilho e a borda fina do visual de estúdio.
         if BronzePlayerLayout.runsOnMac {
             content
                 .environment(\.bronzeButtonRadius, 12)
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(BronzeTheme.playerPanel))
+                .background(Self.sheen(radius: 16))
                 .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity)
         } else {
             content
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(BronzeTheme.playerPanel))
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(BronzeTheme.playerPanel))
+                .background(Self.sheen(radius: 10))
         }
+    }
+
+    private static func sheen(radius: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .stroke(Color.white.opacity(0.07), lineWidth: 1)
+            .shadow(color: .black.opacity(0.45), radius: 6, y: 2)
+            .allowsHitTesting(false)
     }
 }
 
@@ -161,7 +242,9 @@ extension View {
 }
 
 struct BronzeNativePlayerView<Pads: View>: View {
-    @ObservedObject var model: BronzeNativeAppModel
+    let model: BronzeNativeAppModel
+    /// As mudanças do model chegam por aqui; com um modal de tela cheia por cima, ficam seguradas.
+    @ObservedObject var gate: BronzeCoverGate
     @ObservedObject private var appearance = BronzeAppearance.shared
     @ObservedObject var phoneLandscapeLayout: BronzePhoneLandscapeLayout
     @Environment(\.layoutDirection) private var layoutDirection
@@ -182,11 +265,11 @@ struct BronzeNativePlayerView<Pads: View>: View {
     // display de acordes do MIDI 1; o toque normal continua igual.
     @AppStorage("bronze.chordDisplay") private var showChords = false
     @State private var showClick = false
+    @State private var showPitchMenu = false
     @State private var showMetronomeWarning = false
     @State private var showTempo = false
     @State private var learnTapTempo = false
     @State private var clearTapTempo = false
-    @State private var showTrackPosition = false
     @State private var showConfigurationProgress = false
     @State private var tempoText = ""
     @State private var renameBank = false
@@ -205,6 +288,8 @@ struct BronzeNativePlayerView<Pads: View>: View {
     @State private var choosingPasteTarget = false
     // Módulos com os botões Oct virados para Trs (segurar Oct+/Oct- vira a página).
     @State private var transposePages: Set<Int> = []
+    // Módulos com o MOD virado para BEND (segurar o MOD vira a página e segurar de novo volta).
+    @State private var bendPages: Set<Int> = []
     // Com a playlist lateral aberta, Mac e iPad escondem os botões internos
     // dos módulos (faixa, Oct/Trs, HLD/MOD) e compactam o cabeçalho.
     private var compressForPlaylist: Bool { splitPlaylist || splitPads }
@@ -225,15 +310,12 @@ struct BronzeNativePlayerView<Pads: View>: View {
         GeometryReader { viewport in
             let safeArea = viewport.safeAreaInsets
             let transportPadding = transportInsets(for: safeArea)
-            if let margins = phoneLandscapeMargins(for: safeArea) {
-                deck(transportInsets: transportPadding)
-                    .padding(.leading, margins.leading)
-                    .padding(.trailing, margins.trailing)
-                    .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
-            } else {
-                deck(transportInsets: transportPadding)
-                    .ignoresSafeArea(.container, edges: .bottom)
-            }
+            // Um caminho só, para o player não ser recriado quando o iPhone gira.
+            let margins = phoneLandscapeMargins(for: safeArea)
+            deck(transportInsets: transportPadding)
+                .padding(.leading, margins?.leading ?? 0)
+                .padding(.trailing, margins?.trailing ?? 0)
+                .ignoresSafeArea(.container, edges: margins == nil ? .bottom : [.horizontal, .bottom])
         }
         // O teclado na tela (campos de nome nos modais) não pode redimensionar
         // a interface que fica por trás.
@@ -267,8 +349,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
         }.bronzePhoneMargins() }
         .sheet(isPresented: $renameBank) { bankEditor }
         .onChange(of: model.presetBank) { _ in selectedSlot = nil; pasteTarget = nil }
-        .fullScreenCover(isPresented: $showTrackPosition) { Group { BronzeNativeTrackPosition(model: model) }.bronzePhoneMargins() }
-        .fullScreenCover(item: $model.recordingToName) { pending in
+        .fullScreenCover(item: Binding(get: { model.recordingToName }, set: { model.recordingToName = $0 })) { pending in
             BronzeRecordingNameDialog(model: model, pending: pending, name: model.nextRecordingName)
         }
         .sheet(isPresented: $showTempo) {
@@ -328,10 +409,10 @@ struct BronzeNativePlayerView<Pads: View>: View {
             HStack(spacing: gap) {
                 if splitPlaylist {
                     BronzeNativePlaylistSidebar(model: model)
-                        .frame(width: geometry.size.width * 0.30).modifier(BronzeDeckSurface())
+                        .frame(width: geometry.size.width * 0.30).modifier(BronzeStudioPanel(radius: 12))
                 } else if splitPads {
                     BronzePadsFXSidebar(model: model)
-                        .frame(width: geometry.size.width * 0.30).modifier(BronzeDeckSurface())
+                        .frame(width: geometry.size.width * 0.30).modifier(BronzeStudioPanel(radius: 12))
                 }
                 VStack(spacing: gap) {
                     transport(compact: compact || compressForPlaylist, width: panelWidth)
@@ -343,6 +424,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
             }
             .padding(.bottom, 1)
             .font(.bronzeUI(compact ? 10 : 12))
+            .overlayPreferenceValue(BronzePitchMenuAnchor.self) { pitchMenu(anchor: $0) }
             .background(BronzeAppearanceBackground())
             .disabled(model.backupBusy)
             .overlay(alignment: .bottom) {
@@ -423,10 +505,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
     }
 
     private func presetPanelHeight(compact: Bool, height: CGFloat) -> CGFloat {
-        if BronzePlayerLayout.runsOnMac {
-            return min(210, max(96, height * 0.23))
-        }
-        return compact ? 106 : min(172, height * 0.21)
+        BronzePlayerLayout.presetPanelHeight(compact: compact, height: height)
     }
 
     private func transportHeight(compact: Bool, height: CGFloat) -> CGFloat {
@@ -482,18 +561,25 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 .frame(maxWidth: .infinity)
             if !compressForPlaylist {
                 HStack(spacing: onMac ? 5 : 3) {
-                    pitchControls(compact: compact, buttonWidth: compact && !onMac && !onIPad ? 60 : buttonWidth)
+                    if !onMac && !onIPad {
+                        // Celular: um botão só, OCT/TRS, abre o menu flutuante do Oct e do Trs global;
+                        // o transporte ganha a largura dos quatro botões (e o CAM cabe).
+                        pitchMenuButton(compact: compact).frame(width: compact ? 70 : 84)
+                    } else {
+                        pitchControls(compact: compact, buttonWidth: buttonWidth)
+                    }
                     Button("PANIC") { model.panic() }
-                        .buttonStyle(BronzeDeckButtonStyle(palette: .red, size: transportControlFont(compact: compact), backgroundOpacity: 0.55))
+                        .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0xff4d5e), size: transportControlFont(compact: compact),
+                                                            radius: onMac ? 12 : 8, idleTint: true))
                         .frame(width: buttonWidth)
                 // No celular os botões usam quase toda a altura do transporte.
                 }.padding(onMac ? 0 : (BronzePlayerLayout.compactPhone(compact) ? 1 : 5))
             }
             HStack(spacing: onMac ? 6 : 2) {
                 #if targetEnvironment(macCatalyst)
-                transportUsage("CPU", percent: model.cpuPercent, compact: compact)
+                BronzeLiveContent(source: model.cpuLive) { transportUsage("CPU", percent: $0, compact: compact) }
                 #endif
-                transportUsage("RAM", percent: model.memoryPercent, compact: compact)
+                BronzeLiveContent(source: model.memoryLive) { transportUsage("RAM", percent: $0, compact: compact) }
             }.padding(onMac ? 0 : 3)
         }
         .frame(height: onMac ? BronzeHeaderPanel.controlHeight : nil)
@@ -514,57 +600,64 @@ struct BronzeNativePlayerView<Pads: View>: View {
                     Text(name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     Text("\(min(model.catalogDownloadTotal, model.catalogDownloadCompleted + 1))/\(model.catalogDownloadTotal)")
                         .fixedSize()
-                    Text(model.catalogDownloadInstalling ? "Salvando…" : model.catalogDownloadProgress.fraction.map { "\(Int($0 * 100))%" } ?? "…")
-                        .fixedSize()
+                    BronzeLiveContent(source: model.catalogDownloadPercent) { percent in
+                        Text(model.catalogDownloadInstalling ? "Salvando…" : percent.map { "\($0)%" } ?? "…")
+                    }.fixedSize()
                 }.font(.bronzeUI(compact ? 8 : 10))
-                ProgressView(value: model.catalogDownloadProgress.fraction).progressViewStyle(.linear).tint(.green)
+                BronzeLiveContent(source: model.catalogDownloadPercent) { percent in
+                    ProgressView(value: percent.map { Double($0) / 100 }).progressViewStyle(.linear).tint(.green)
+                }
             }.padding(.horizontal, 7).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(bronzeHex: 0x153323)).clipShape(shape)
                 .accessibilityElement(children: .combine).accessibilityIdentifier("bronze.transport.download")
         } else {
             HStack(spacing: onMac ? 8 : 4) {
                 // Clique direito (Mac) ou toque longo (iPad) abre o Learn do Play / Stop, mesmo sem música.
-                Button(model.loopPlaying ? "Stop" : "Play") { model.toggleLoopPlayback() }
-                    .buttonStyle(BronzeDeckButtonStyle(palette: model.loopPlaying ? .red : .green, size: onMac ? 14 : (compact ? 9 : 11)))
+                Button { model.toggleLoopPlayback() } label: { Image(systemName: model.loopPlaying ? "stop.fill" : "play.fill") }
+                    .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: model.loopPlaying ? 0xff4d5e : 0x3ee07a), active: true,
+                                                        size: onMac ? 17 : (compact ? 10 : 14), radius: onMac ? 10 : 7))
+                    .accessibilityLabel(model.loopPlaying ? "Stop" : "Play")
                     .disabled(model.selectedLoop == nil || model.loadingLoop)
                     .modifier(BronzeLearnOnHold(model: model, target: "transport", tapAction: {
                         if model.selectedLoop != nil && !model.loadingLoop { model.toggleLoopPlayback() }
                     }))
                     .frame(width: deckWidth)
-                HStack(spacing: 4) {
-                    if let name = model.selectedLoop?.name {
-                        Text(name).font(.bronzeUI(musicFont)).lineLimit(1).frame(maxWidth: .infinity, alignment: onMac ? .leading : .center)
-                    } else {
-                        Text(onMac ? "Selecionar música" : "Nenhuma música selecionada").font(.bronzeUI(musicFont)).lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: onMac ? .leading : .center)
+                // Com música escolhida, a barra com a bolinha fica embaixo do nome (como a do Spotify).
+                VStack(spacing: 0) {
+                    HStack(spacing: 4) {
+                        if let name = model.selectedLoop?.name {
+                            Text(name).font(.bronzeUI(musicFont)).lineLimit(1).frame(maxWidth: .infinity, alignment: onMac ? .leading : .center)
+                        } else {
+                            Text(onMac ? "Selecionar música" : "Nenhuma música selecionada").font(.bronzeUI(musicFont)).lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: onMac ? .leading : .center)
+                        }
+                        BronzeLiveContent(source: model.trackClock) { Text(remainingTime(at: $0)) }
+                            .font(.bronzeUI(musicFont)).monospacedDigit().foregroundStyle(Color(bronzeHex: 0xff8fd8))
+                            .shadow(color: Color(bronzeHex: 0xff4fd8).opacity(0.6), radius: 3).fixedSize()
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Abrir playlist")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { openTracks() }
+                    if model.selectedLoop != nil {
+                        BronzeTransportSeekBar(clock: model.trackClock, duration: model.loopDuration,
+                                               canSeek: !model.loopPlaying && !model.loadingLoop && model.loopDuration > 0,
+                                               compact: compact || onPhone, seek: { model.seekLoop(to: $0) })
                     }
-                    BronzeLiveContent(source: model.trackClock) { Text(remainingTime(at: $0)) }
-                        .font(.bronzeUI(musicFont)).monospacedDigit().foregroundStyle(.white).fixedSize()
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
-                #if targetEnvironment(macCatalyst)
                     .onTapGesture { openTracks() }
-                #else
-                    .bronzeTapHold(tap: { openTracks() }, hold: { showTrackPosition = true })
-                #endif
-                    .accessibilityLabel("Abrir playlist")
-                    .accessibilityAction(named: "Abrir posição da música") { showTrackPosition = true }
                 // REC na direita, depois do tempo da música.
                 BronzeRecSlot(model: model, account: model.account, size: onMac ? 14 : (compact ? 9 : 11),
                               width: deckWidth)
             }.padding(onPhone ? 1 : 5).padding(.trailing, onMac ? 5 : 0)
                 // Rec armado: o transporte sai do roxo para o vermelho.
-                .background(model.recording ? BronzeTheme.recordingBackground : BronzeTheme.musicBackground)
+                .background(LinearGradient(colors: model.recording
+                    ? [Color(bronzeHex: 0x8a1a1a), Color(bronzeHex: 0x3a0909)]
+                    : [Color(bronzeHex: 0x2c1538), Color(bronzeHex: 0x120a1a)], startPoint: .top, endPoint: .bottom))
                 .animation(.easeInOut(duration: 0.2), value: model.recording)
-                #if targetEnvironment(macCatalyst)
-                .background(BronzeTransportSecondaryClick { showTrackPosition = true })
-                #endif
-                .overlay(alignment: .bottomLeading) { GeometryReader { proxy in
-                    BronzeLiveContent(source: model.trackClock) { position in
-                        Color.pink.frame(width: proxy.size.width * min(1, position / max(1, model.loopDuration)), height: 2).frame(maxHeight: .infinity, alignment: .bottom)
-                    }
-                }.allowsHitTesting(false) }
                 .clipShape(shape)
-                .overlay(shape.strokeBorder(Color(bronzeHex: 0xff3b5c).opacity(onMac ? 0.42 : 0.7)).allowsHitTesting(false))
+                .overlay(shape.strokeBorder(Color(bronzeHex: model.recording ? 0xff4d5e : 0xc04dff).opacity(onMac ? 0.5 : 0.65)).allowsHitTesting(false))
+                .shadow(color: Color(bronzeHex: model.recording ? 0xff4d5e : 0xc04dff).opacity(0.25), radius: 6)
         }
     }
 
@@ -575,7 +668,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
             }
             Text("/").font(.bronzeUI(14)).foregroundStyle(.secondary).padding(.top, 14)
                 .accessibilityHidden(true)
-            signatureMenu("Denominador", value: model.timeSignatureDenominator, choices: [2, 4, 8, 16]) {
+            signatureMenu("Denominador", value: model.timeSignatureDenominator, choices: 1...16) {
                 model.setTimeSignature(numerator: model.timeSignatureNumerator, denominator: $0)
             }
         }
@@ -583,7 +676,9 @@ struct BronzeNativePlayerView<Pads: View>: View {
             Text("Compasso").font(.bronzeUI(12)).foregroundStyle(Color.bronzeLight)
                 .padding(.top, 3).allowsHitTesting(false).accessibilityHidden(true)
         }
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.black.opacity(0.3)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(LinearGradient(colors: [Color.white.opacity(0.075), Color.white.opacity(0.02)], startPoint: .top, endPoint: .bottom)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.09), lineWidth: 1).allowsHitTesting(false))
     }
 
     private func signatureMenu<Choices: RandomAccessCollection>(_ name: String, value: Int, choices: Choices,
@@ -605,9 +700,18 @@ struct BronzeNativePlayerView<Pads: View>: View {
     }
 
     private func transportUsage(_ title: String, percent: Int?, compact: Bool) -> some View {
-        VStack(spacing: 3) {
-            Text(title).foregroundStyle(Color.bronzeLight)
-            Text(percent.map { "\($0)%" } ?? "--").foregroundStyle(.white)
+        let fraction = min(1, max(0, Double(percent ?? 0) / 100))
+        let color = Color(bronzeHex: fraction > 0.85 ? 0xff4d5e : fraction > 0.65 ? 0xffb02e : 0x3ee07a)
+        return VStack(spacing: 2) {
+            Text(title).tracking(1).foregroundStyle(.white.opacity(0.55))
+            Text(percent.map { "\($0)%" } ?? "--").monospacedDigit().foregroundStyle(.white)
+            Capsule().fill(Color.white.opacity(0.1)).frame(height: 3)
+                .overlay(alignment: .leading) {
+                    GeometryReader { bar in
+                        Capsule().fill(color).frame(width: bar.size.width * fraction).shadow(color: color, radius: 3)
+                    }
+                }
+                .padding(.horizontal, 5)
         }
         .font(.bronzeUI(BronzePlayerLayout.runsOnMac ? 11 : (compact ? 7 : 9)))
         .frame(width: BronzePlayerLayout.runsOnMac ? 37 : (compact ? 34 : 49))
@@ -624,7 +728,56 @@ struct BronzeNativePlayerView<Pads: View>: View {
         let value = octave ? model.mixer.octave : model.mixer.transpose
         return Button("\(octave ? "OCT" : "TRS") \(direction < 0 ? "−" : "+")\(value * direction > 0 ? "\(abs(value))" : "")") {
             model.shiftGlobalPitch(octave: octave ? direction : 0, transpose: octave ? 0 : direction)
-        }.buttonStyle(BronzeDeckButtonStyle(palette: value * direction > 0 ? .green : .grey, selected: value * direction > 0, size: transportControlFont(compact: compact), backgroundOpacity: 0.55))
+        }.buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0x3ee07a), active: value * direction > 0, size: transportControlFont(compact: compact),
+                                             radius: BronzePlayerLayout.runsOnMac ? 12 : 8))
+    }
+
+    private func pitchMenuButton(compact: Bool) -> some View {
+        let shifted = model.mixer.octave != 0 || model.mixer.transpose != 0
+        return Button("OCT/TRS") { showPitchMenu.toggle() }
+            .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0x3ee07a), active: shifted || showPitchMenu,
+                                                size: transportControlFont(compact: compact), radius: 8))
+            .anchorPreference(key: BronzePitchMenuAnchor.self, value: .bounds) { $0 }
+            .accessibilityIdentifier("bronze.transport.pitchMenu")
+            .accessibilityValue("Oct \(model.mixer.octave), Trs \(model.mixer.transpose)")
+    }
+
+    /// Menu flutuante do OCT/TRS do celular: Oct e Trs global com − e +; toque fora fecha.
+    @ViewBuilder private func pitchMenu(anchor: Anchor<CGRect>?) -> some View {
+        if showPitchMenu, let anchor {
+            GeometryReader { proxy in
+                let button = proxy[anchor]
+                let size = CGSize(width: 220, height: 118)
+                ZStack(alignment: .topLeading) {
+                    Color.black.opacity(0.001).onTapGesture { showPitchMenu = false }
+                    VStack(spacing: 8) {
+                        pitchMenuRow("OCT", value: model.mixer.octave, octave: true)
+                        pitchMenuRow("TRS", value: model.mixer.transpose, octave: false)
+                    }
+                    .padding(10)
+                    .frame(width: size.width, height: size.height)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(bronzeHex: 0x10131a).opacity(0.97)))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color(bronzeHex: 0x3ee07a).opacity(0.55), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.6), radius: 10, y: 4)
+                    .position(x: min(max(button.midX, size.width / 2 + 4), proxy.size.width - size.width / 2 - 4),
+                              y: button.maxY + 6 + size.height / 2)
+                }
+            }
+        }
+    }
+
+    private func pitchMenuRow(_ title: String, value: Int, octave: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(title).font(.bronzeUI(13)).foregroundStyle(Color.bronzeLight).frame(width: 40, alignment: .leading)
+            Button("−") { model.shiftGlobalPitch(octave: octave ? -1 : 0, transpose: octave ? 0 : -1) }
+                .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0x3ee07a), active: value < 0, size: 18, radius: 8))
+                .accessibilityLabel("\(title) menos")
+            Text(value > 0 ? "+\(value)" : "\(value)").font(.bronzeUI(16)).monospacedDigit().foregroundStyle(.white)
+                .frame(width: 40)
+            Button("+") { model.shiftGlobalPitch(octave: octave ? 1 : 0, transpose: octave ? 0 : 1) }
+                .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0x3ee07a), active: value > 0, size: 18, radius: 8))
+                .accessibilityLabel("\(title) mais")
+        }.frame(maxHeight: .infinity)
     }
 
     private func pitchControls(compact: Bool, buttonWidth: CGFloat) -> some View {
@@ -636,14 +789,15 @@ struct BronzeNativePlayerView<Pads: View>: View {
 
     private func stereoButton(compact: Bool, buttonWidth: CGFloat) -> some View {
         Button(model.mixer.mono ? "MONO" : "STEREO") { model.toggleGlobalMono() }
-            .buttonStyle(BronzeDeckButtonStyle(palette: model.mixer.mono ? .green : .grey, selected: model.mixer.mono, size: transportControlFont(compact: compact), backgroundOpacity: 0.55))
+            .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0x3ee07a), active: model.mixer.mono, size: transportControlFont(compact: compact),
+                                                radius: BronzePlayerLayout.runsOnMac ? 12 : 8))
             .frame(width: buttonWidth)
     }
 
     private var settingsButton: some View {
         Button(action: openSettings) { Image(systemName: "gearshape") }
             .accessibilityLabel("Settings do aplicativo")
-            .buttonStyle(BronzeDeckButtonStyle(palette: .modOrange, size: 17))
+            .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0xffa040), size: 17, radius: BronzePlayerLayout.runsOnMac ? 12 : 8, idleTint: true))
     }
 
     private func keyboardTap() { showingKeyboard.toggle() }
@@ -668,7 +822,9 @@ struct BronzeNativePlayerView<Pads: View>: View {
         #endif
         return HStack(spacing: onMac ? 0 : controlSpacing) {
             Button(compressForPlaylist ? "FX" : showingPads ? "Módulos" : "Pads - Efects") { togglePadsPage() }
-                .buttonStyle(BronzeDeckButtonStyle(palette: .modOrange, selected: showingPads, size: onMac ? 17 : (compressForPlaylist ? (compact ? 15 : 20) : BronzePlayerLayout.performanceButtonFontSize(compact ? 10 : 13))))
+                .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0xffa040), active: showingPads,
+                                                    size: onMac ? 17 : (compressForPlaylist ? (compact ? 15 : 20) : BronzePlayerLayout.performanceButtonFontSize(compact ? 10 : 13)),
+                                                    radius: onMac ? 12 : 8, idleTint: true))
                 // Toque longo (clique direito no Mac) abre o mapeamento MIDI do SOLO dos módulos.
                 .bronzeTapHold(tap: { togglePadsPage() }, hold: { showSoloLearn = true })
                 .frame(width: compressForPlaylist ? (compact ? 36 : 52) : onMac ? 150 : (compact ? 90 : 132), height: controlHeight)
@@ -700,19 +856,26 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 .frame(width: signatureWidth, height: controlHeight)
             if onMac { Spacer(minLength: controlSpacing) }
             Button { requestMetronome() } label: { Image(systemName: "metronome") }
-                .buttonStyle(BronzeDeckButtonStyle(palette: model.metronomeEnabled ? .green : .cyan, selected: model.metronomeEnabled, size: 24))
+                .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: model.metronomeEnabled ? 0x3ee07a : 0x24b8ff), active: model.metronomeEnabled,
+                                                    size: 22, radius: onMac ? 12 : 8, idleTint: true))
                 .frame(width: onMac ? controlHeight : (compact ? 36 : 52), height: controlHeight)
                 .bronzeTapHold(tap: { requestMetronome() }, hold: { showClick = true })
                 .saturation(model.loopPlaylistSelected || (model.loopPlaying && model.selectedLoop?.isLoop == true) ? 0 : 1)
                 .accessibilityIdentifier("bronze.metronome").accessibilityValue(model.metronomeEnabled ? "Ligado" : "Desligado")
             if onMac { Spacer(minLength: controlSpacing) }
             HStack(spacing: 4) {
-                Button("−") { model.setTempo(model.tempo - 0.5) }.buttonStyle(BronzeDeckButtonStyle(palette: .grey, size: 18)).frame(width: onMac ? controlHeight : (compact ? 25 : 34))
+                Button("−") { model.setTempo(model.tempo - 0.5) }.buttonStyle(BronzeGlassButtonStyle(size: 18, radius: onMac ? 12 : 8)).frame(width: onMac ? controlHeight : (compact ? 25 : 34))
                 Button { model.tapTempo() } label: {
-                    VStack(spacing: 0) { Text(String(format: model.tempo.truncatingRemainder(dividingBy: 1) == 0 ? "%.0f" : "%.1f", model.tempo)).font(.bronzeUI(onMac ? 25 : (compact ? 19 : 26))); Text("BPM").font(.bronzeUI(9)) }
-                }.buttonStyle(BronzeDeckButtonStyle(palette: .modOrange)).frame(width: compact ? 57 : 78).accessibilityLabel("Tap tempo")
+                    VStack(spacing: 0) {
+                        Text(String(format: model.tempo.truncatingRemainder(dividingBy: 1) == 0 ? "%.0f" : "%.1f", model.tempo))
+                            .font(.bronzeUI(onMac ? 25 : (compact ? 19 : 26))).monospacedDigit()
+                            .foregroundStyle(Color(bronzeHex: 0xffb45c)).shadow(color: Color(bronzeHex: 0xff8a1f).opacity(0.7), radius: 4)
+                        Text("BPM").font(.bronzeUI(9)).tracking(1.2).foregroundStyle(.white.opacity(0.55))
+                    }
+                }.buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0xffa040), size: 12, radius: onMac ? 12 : 8, idleTint: true))
+                    .frame(width: compact ? 57 : 78).accessibilityLabel("Tap tempo")
                     .bronzeTapHold(tap: { model.tapTempo() }, hold: { tempoText = String(format: "%.1f", model.tempo); showTempo = true })
-                Button("+") { model.setTempo(model.tempo + 0.5) }.buttonStyle(BronzeDeckButtonStyle(palette: .grey, size: 18)).frame(width: onMac ? controlHeight : (compact ? 25 : 34))
+                Button("+") { model.setTempo(model.tempo + 0.5) }.buttonStyle(BronzeGlassButtonStyle(size: 18, radius: onMac ? 12 : 8)).frame(width: onMac ? controlHeight : (compact ? 25 : 34))
                 settingsButton.frame(width: onMac ? controlHeight : (compact ? 30 : 40))
             }.frame(height: controlHeight)
         }.padding(.horizontal, onMac ? 0 : 8).modifier(BronzeHeaderPanel())
@@ -730,9 +893,9 @@ struct BronzeNativePlayerView<Pads: View>: View {
         let value = Text(model.mixer.levels[bus] <= 0 ? "−∞ dB" : String(format: "%.1f dB", -90 + model.mixer.levels[bus] * 90))
             .font(.bronzeUI(BronzePlayerLayout.runsOnMac ? 10 : (compact ? 5 : 8))).foregroundStyle(Color(bronzeHex: busColors[bus])).lineLimit(1)
         let controls = HStack(spacing: compact ? 2 : 4) {
-            BronzeDial(value: Binding(get: { model.mixer.levels[bus] }, set: { model.setMixerLevel(bus, value: $0) }),
+            BronzeEncoder(value: Binding(get: { model.mixer.levels[bus] }, set: { model.setMixerLevel(bus, value: $0) }),
                 tint: Color(bronzeHex: busColors[bus]), label: "Volume \(busNames[bus])",
-                displayValue: model.mixer.levels[bus] <= 0 ? "−∞ dB" : String(format: "%.1f dB", -90 + model.mixer.levels[bus] * 90), step: 1.0 / 90)
+                text: model.mixer.levels[bus] <= 0 ? "−∞ dB" : String(format: "%.1f dB", -90 + model.mixer.levels[bus] * 90), step: 1.0 / 90, showsText: false)
                 .frame(width: dialSide, height: dialSide)
                 .modifier(BronzeConfigLearn(model: model, target: "output:\(bus)"))
                 .opacity(model.mixer.enabled[bus] ? 1 : 0.35)
@@ -745,47 +908,66 @@ struct BronzeNativePlayerView<Pads: View>: View {
         let available = model.moduleIsAvailable(index)
         let config = model.modulePerformance[index]
         let drummer = model.isDrummer(index)
-        let sound = index == 6 ? "Organ" : index == 7 ? BronzeSynth.displayName : drummer ? BronzeNativeAppModel.drummerName : model.moduleSoundFonts[index]?.name ?? "+"
-        let soundColors = BronzeDeckPalette.green.classicColors
+        let sound = index == 6 ? "Bronze B3" : index == 7 ? BronzeSynth.displayName : drummer ? BronzeNativeAppModel.drummerName : model.moduleSoundFonts[index]?.name ?? "+"
         // Com timbre, o botão fica na mesma cor do timbre dentro da biblioteca (User: roxo).
         let soundTint: UInt32? = drummer ? BronzeNativeAppModel.drummerColor : index == 6 || index == 7 || model.moduleSoundFonts[index] == nil ? nil
             : model.catalogSound(forModule: index)?.color ?? 0x7254bb
+        let soundAccent = Color(bronzeHex: soundTint ?? BronzeModuleLook.noSound)
+        let empty = sound == "+"
         let soundShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         let headerFont = BronzePlayerLayout.performanceButtonFontSize(compact ? 9 : 12)
         let basePairSpacing: CGFloat = compact ? 4 : 9
         let pairSpacing = BronzePlayerLayout.runsOnMac || BronzePlayerLayout.runsOnIPad ? 2 * basePairSpacing + 1 : basePairSpacing
+        // iPhone: sem o número do módulo; o espaço dele (texto + espaçamento) vai metade para o Settings
+        // e metade para o botão da biblioteca, que ficam mais altos.
+        let phone = !BronzePlayerLayout.runsOnMac && !BronzePlayerLayout.runsOnIPad
+        let numberRoom: CGFloat = phone ? (compact ? 8 : 12) : 0
         return VStack(spacing: compact ? 3 : 6) {
-            Text("\(BronzePlayerLayout.moduleNumber(index))").font(.bronzeUI(compact ? 10 : 14)).foregroundStyle(Color(bronzeHex: 0xd7dce5))
-            Button("Settings") { openModule(index) }
-                .buttonStyle(BronzeDeckButtonStyle(palette: .modOrange, size: headerFont, classic: true))
-                .environment(\.bronzeButtonRadius, 7)
+            if !phone {
+                Text("\(BronzePlayerLayout.moduleNumber(index))").font(.bronzeUI(compact ? 10 : 14)).foregroundStyle(Color(bronzeHex: 0xd7dce5))
+            }
+            // Settings em vidro com o laranja da engrenagem do topo e o ícone dos ajustes.
+            Button { openModule(index) } label: {
+                HStack(spacing: compact ? 3 : 5) {
+                    Image(systemName: "slider.horizontal.3").font(.system(size: max(8, headerFont - 1), weight: .bold))
+                    Text("Settings")
+                }
+            }
+                .buttonStyle(BronzeGlassButtonStyle(tint: BronzeModuleLook.settings, size: headerFont, radius: 8, idleTint: true))
+                .accessibilityLabel("Settings")
                 // Toque longo (clique direito no Mac) salva o módulo em Favorites.
                 .bronzeTapHold(tap: { openModule(index) }, hold: {
                     if BronzePlayerLayout.isNormal(index) { favoriteModule = index }
                 })
-                .frame(height: compact ? 25 : 37)
+                .frame(height: (compact ? 25 : 37) + numberRoom)
                 .fullScreenCover(isPresented: Binding(get: { favoriteModule == index }, set: { if !$0 { favoriteModule = nil } })) {
                     Group { BronzeModuleFavoriteDialog(model: model, moduleIndex: index) }.bronzePhoneMargins()
                 }
-            Text(sound).font(.bronzeUI(sound == "+" ? 24 : BronzePlayerLayout.performanceButtonFontSize(compact ? 10 : 12)))
+            Text(sound).font(.bronzeUI(empty ? 24 : BronzePlayerLayout.performanceButtonFontSize(compact ? 10 : 12)))
                 .lineLimit(BronzePlayerLayout.runsOnMac ? 2 : 1).multilineTextAlignment(.center)
                 .minimumScaleFactor(BronzePlayerLayout.runsOnMac ? 0.8 : 0.6)
-                .foregroundStyle(Color.black)
-                .padding(.horizontal, BronzePlayerLayout.runsOnMac ? 4 : 0)
-                .frame(maxWidth: .infinity).frame(height: compact ? 26 : 37)
-                .background(Group {
-                    // Degradê sutil: o nome do timbre continua legível.
-                    if let soundTint {
-                        ZStack {
-                            Color(bronzeHex: soundTint)
-                            LinearGradient(colors: [.white.opacity(0.12), .black.opacity(0.14)], startPoint: .top, endPoint: .bottom)
+                .foregroundStyle(empty ? soundAccent : Color.white)
+                .padding(.leading, empty ? 0 : (compact ? 7 : 9)).padding(.trailing, BronzePlayerLayout.runsOnMac ? 4 : 2)
+                .frame(maxWidth: .infinity).frame(height: (compact ? 26 : 37) + numberRoom)
+                .background {
+                    // Visual estúdio: vidro escuro tingido na cor do timbre, com o LED dele na lateral
+                    // (como os timbres da biblioteca). Módulo vazio ("+") fica tracejado.
+                    ZStack(alignment: .leading) {
+                        Color(bronzeHex: 0x10131a)
+                        LinearGradient(colors: [soundAccent.opacity(empty ? 0.06 : 0.36), soundAccent.opacity(0.07)], startPoint: .top, endPoint: .bottom)
+                        LinearGradient(colors: [Color.white.opacity(0.1), .clear], startPoint: .top, endPoint: .center)
+                        if !empty {
+                            Capsule().fill(soundAccent).frame(width: 3).padding(.vertical, compact ? 5 : 8).padding(.leading, 4)
+                                .shadow(color: soundAccent, radius: 4)
                         }
-                    } else {
-                        LinearGradient(colors: Array(soundColors.prefix(2)), startPoint: .top, endPoint: .bottom)
                     }
-                })
+                }
                 .clipShape(soundShape)
-                .overlay(soundShape.stroke(soundTint.map { Color(bronzeHex: $0) } ?? soundColors[2]))
+                .overlay {
+                    if empty { soundShape.stroke(soundAccent.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [4, 3])) }
+                    else { soundShape.stroke(soundAccent.opacity(0.75), lineWidth: 1) }
+                }
+                .shadow(color: empty ? .clear : soundAccent.opacity(0.35), radius: 6)
                 .bronzeTapHold(tap: { openSound(index) }, hold: { model.toggleModuleSolo(index) })
                 .accessibilityIdentifier("bronze.sound.\(index)")
                 .accessibilityAddTraits(.isButton).accessibilityLabel("Timbre do módulo \(BronzePlayerLayout.moduleNumber(index)): \(sound)")
@@ -794,11 +976,14 @@ struct BronzeNativePlayerView<Pads: View>: View {
             HStack(spacing: 4) {
                 VStack(spacing: compact ? 3 : 6) {
                     BronzeLiveContent(source: model.liveFaders[index]) { fader in
-                        BronzeModuleFader(value: Binding(get: { fader }, set: { model.setModuleFader(index, value: $0) }), level: model.moduleLevels[index], label: "Volume do módulo \(BronzePlayerLayout.moduleNumber(index))")
+                        // Medidor na cor do timbre (Organ e Synth: o verde do botão deles).
+                        BronzeModuleFader(value: Binding(get: { fader }, set: { model.setModuleFader(index, value: $0) }), level: model.moduleLevels[index], label: "Volume do módulo \(BronzePlayerLayout.moduleNumber(index))",
+                                          tint: soundTint ?? BronzeModuleLook.noSound, number: phone ? "\(BronzePlayerLayout.moduleNumber(index))" : nil)
                     }
                         .modifier(BronzeLearnOnHold(model: model, target: "fader:\(index)"))
                     Button(model.moduleReceivesNotes(index) ? "ON" : "OFF") { model.toggleModuleEnabled(index) }
-                        .buttonStyle(BronzeDeckButtonStyle(palette: model.moduleReceivesNotes(index) ? .green : .music, size: BronzePlayerLayout.performanceButtonFontSize(compact ? 8 : 11)))
+                        .buttonStyle(BronzeModuleKeyStyle(tint: BronzeModuleLook.on, active: model.moduleReceivesNotes(index), offTint: BronzeModuleLook.off,
+                                                          led: true, size: BronzePlayerLayout.performanceButtonFontSize(compact ? 8 : 11)))
                         .frame(height: compact ? 23 : 31)
                         .modifier(BronzeLearnOnHold(model: model, target: "on:\(index)", tapAction: { model.toggleModuleEnabled(index) }))
                 }.frame(maxWidth: .infinity)
@@ -816,7 +1001,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
                         modulePair {
                             moduleAction("HLD", active: config.sustain, compact: compact) { edit(index) { $0.sustain.toggle() } }
                                 .bronzeViewHidden(!appearance.moduleView.hold)
-                            moduleAction("MOD", active: config.modulation, compact: compact) { edit(index) { $0.modulation.toggle() } }
+                            modBendAction(index, config: config, compact: compact)
                                 .bronzeViewHidden(!appearance.moduleView.modulation)
                         }
                     }.frame(maxWidth: .infinity)
@@ -842,8 +1027,36 @@ struct BronzeNativePlayerView<Pads: View>: View {
         VStack(spacing: 4, content: content)
     }
 
-    private func moduleAction(_ name: String, active: Bool, compact: Bool, action: @escaping () -> Void) -> some View {
-        Button(name, action: action).buttonStyle(BronzeDeckButtonStyle(palette: active ? .green : (name == "HLD" || name == "MOD" ? .red : .dark), size: BronzePlayerLayout.performanceButtonFontSize(compact ? 7 : 9)))
+    /// `detail` aparece embaixo do nome, dentro do botão (quantas oitavas ou semitons andou).
+    private func moduleAction(_ name: String, detail: String? = nil, active: Bool, compact: Bool, tint: Color = BronzeModuleLook.on,
+                              filled: Bool = false, action: @escaping () -> Void) -> some View {
+        let size = BronzePlayerLayout.performanceButtonFontSize(compact ? 7 : 9)
+        return Button(action: action) {
+            VStack(spacing: -1) {
+                Text(name)
+                if let detail { Text(detail).font(.bronzeUI(max(6, size - 1))).monospacedDigit() }
+            }
+        }.buttonStyle(BronzeModuleKeyStyle(tint: tint, active: active, filled: filled, size: size))
+    }
+
+    // MOD: tocar liga/desliga a modulação; segurar vira BEND (e segurar de novo volta), que liga
+    // e desliga a roda de pitch só neste módulo. O BEND desligado fica salvo no módulo e nos presets.
+    private func modBendAction(_ index: Int, config: BronzeModulePerformance, compact: Bool) -> some View {
+        let bend = bendPages.contains(index)
+        let active = bend ? config.pitchBendOn : config.modulation
+        let toggle = {
+            edit(index) {
+                if bend { $0.pitchBend = $0.pitchBendOn ? false : nil } else { $0.modulation.toggle() }
+            }
+        }
+        return Button(bend ? "BEND" : "MOD", action: toggle)
+            .buttonStyle(BronzeModuleKeyStyle(tint: bend ? BronzeModuleLook.bend : BronzeModuleLook.on, active: active,
+                                              size: BronzePlayerLayout.performanceButtonFontSize(compact ? 7 : 9)))
+            .bronzeTapHold(tap: toggle, hold: {
+                if bendPages.contains(index) { bendPages.remove(index) } else { bendPages.insert(index) }
+            })
+            .accessibilityLabel("\(bend ? "Bend" : "Modulação") do módulo \(BronzePlayerLayout.moduleNumber(index)) \(active ? "ligado" : "desligado"). Segure para \(bend ? "voltar para MOD" : "trocar para BEND").")
+            .accessibilityIdentifier("bronze.module.\(index).\(bend ? "bend" : "mod")")
     }
 
     // Oct+/Oct-: tocar muda a oitava; segurar qualquer um dos dois vira a página
@@ -852,18 +1065,23 @@ struct BronzeNativePlayerView<Pads: View>: View {
         let transpose = transposePages.contains(index)
         let value = transpose ? config.transposeValue : config.octave
         let active = up ? value > 0 : value < 0
-        let name = "\(transpose ? "TRS" : "OCT") \(up ? "+" : "−")\(transpose && active ? "\(abs(value))" : "")"
+        let name = "\(transpose ? "TRS" : "OCT") \(up ? "+" : "−")"
+        // Quantas oitavas (ou semitons, no TRS) o módulo andou, embaixo do nome do botão aceso.
+        let amount = value > 0 ? "+\(value)" : value < 0 ? "−\(abs(value))" : "0"
         let step = {
             edit(index) {
                 if transpose { $0.setTranspose($0.transposeValue + (up ? 1 : -1)) }
                 else { $0.octave = up ? min(3, $0.octave + 1) : max(-3, $0.octave - 1) }
             }
         }
-        return moduleAction(name, active: active, compact: compact, action: step)
+        // OCT acende em âmbar e TRS em roxo.
+        return moduleAction(name, detail: active ? amount : nil, active: active, compact: compact,
+                            tint: transpose ? BronzeModuleLook.transpose : BronzeModuleLook.octave, action: step)
             .bronzeTapHold(tap: step, hold: {
                 if transposePages.contains(index) { transposePages.remove(index) } else { transposePages.insert(index) }
             })
             .accessibilityLabel("\(transpose ? "Transpose" : "Oitava") \(up ? "acima" : "abaixo") do módulo \(BronzePlayerLayout.moduleNumber(index)). Segure para \(transpose ? "voltar para Oct" : "trocar para Trs").")
+            .accessibilityValue(amount)
             .accessibilityIdentifier("bronze.module.\(index).\(transpose ? "trs" : "oct").\(up ? "up" : "down")")
     }
 
@@ -871,7 +1089,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
         let learning = model.rangeLearnModule == index && model.rangeLearnLow == low
         let name = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][note % 12] + "\(note / 12 - 2)"
         // Clique direito (Mac) ou toque longo (iPad): a faixa volta para A-1..C7.
-        return moduleAction(learning ? "…" : name, active: learning, compact: compact) { model.learnRange(module: index, low: low) }
+        return moduleAction(learning ? "…" : name, active: learning, compact: compact, tint: BronzeModuleLook.learn, filled: true) { model.learnRange(module: index, low: low) }
             .bronzeTapHold(tap: { model.learnRange(module: index, low: low) }, hold: { model.resetRange(module: index) })
             .accessibilityLabel("\(low ? "Nota inicial" : "Nota final") do módulo \(BronzePlayerLayout.moduleNumber(index)): \(name). Toque uma nota para definir.")
             .accessibilityAction(named: "Voltar para A-1 a C7") { model.resetRange(module: index) }
@@ -898,19 +1116,21 @@ struct BronzeNativePlayerView<Pads: View>: View {
                     } else {
                         choosingPasteTarget = true
                     }
-                }.buttonStyle(BronzeDeckButtonStyle(palette: copiedPreset == nil ? .red : .yellow, size: compact ? 9 : 12))
+                }.buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: copiedPreset == nil ? 0xff4d5e : 0xffd60a), active: copiedPreset != nil,
+                                                     size: compact ? 9 : 12, radius: phone ? 7 : 9, filled: true, idleTint: true))
                     .disabled(model.isApplyingSnapshot || showingKeyboard)
                     .contextMenu { Button("Cancelar cópia") { cancelPresetCopy() } }
                 ForEach(0..<BronzePlayerLayout.bankCount, id: \.self) { bank in
                     Button(model.presetBankName(bank)) { model.selectPresetBank(bank) }
-                        .buttonStyle(BronzeDeckButtonStyle(palette: model.presetBank == bank ? [.blue, .purple, .green, .bronze, .pink, .cyan][bank] : .presetGrey, selected: model.presetBank == bank, size: compact ? 11 : 15,
-                            textColor: model.presetBank == bank ? nil : Color(bronzeHex: [0x27b9ff, 0xbd63ff, 0x35d273, 0xe8ad70, 0xff5f9e, 0x19c9d8][bank]),
-                            subtleTint: model.presetBank == bank ? nil : Color(bronzeHex: [0x27b9ff, 0xbd63ff, 0x35d273, 0xe8ad70, 0xff5f9e, 0x19c9d8][bank])))
+                        .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: [0x27b9ff, 0xbd63ff, 0x35d273, 0xe8ad70, 0xff5f9e, 0x19c9d8][bank]),
+                                                            active: model.presetBank == bank, size: compact ? 11 : 15, radius: phone ? 7 : 9,
+                                                            led: !phone && !compact, idleTint: true))
                         .bronzeTapHold(tap: { model.selectPresetBank(bank) }, hold: { bankToRename = bank; bankName = model.presetBankName(bank); bankAdvanced = false; renameBank = true })
                         .accessibilityIdentifier("bronze.bank.\(bank)").accessibilityValue(model.presetBank == bank ? "Selecionado" : "")
                 }
                 Button(showingKeyboard ? "Presets" : "Keyboard") { keyboardTap() }
-                    .buttonStyle(BronzeDeckButtonStyle(palette: splitPads ? .green : .grey, selected: showingKeyboard || splitPads, size: compact ? 9 : 12))
+                    .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: splitPads ? 0x3ee07a : 0xc04dff), active: showingKeyboard || splitPads,
+                                                        size: compact ? 9 : 12, radius: phone ? 7 : 9, idleTint: true))
                     .modifier(BronzeKeyboardHold(enabled: padsSidebarAvailable, tap: keyboardTap, hold: togglePadsSidebar))
                     .accessibilityIdentifier("bronze.keyboardToggle")
                     .accessibilityAction(named: splitPads ? "Fechar Pads e Efeitos ao lado" : "Abrir Pads e Efeitos ao lado") { togglePadsSidebar() }
@@ -920,19 +1140,22 @@ struct BronzeNativePlayerView<Pads: View>: View {
             } else {
                 presetGrid(compact: compact)
             }
-        }.padding(.horizontal, compact ? 5 : 8).padding(.vertical, phone ? 2 : (compact ? 5 : 8)).modifier(BronzeDeckSurface())
+        }.padding(.horizontal, compact ? 5 : 8).padding(.vertical, phone ? 2 : (compact ? 5 : 8)).modifier(BronzeStudioPanel(radius: phone ? 10 : 14))
     }
 
     private var performanceKeyboard: some View {
                 HStack(spacing: 5) {
                     BronzeLiveContent(source: model.livePitch) { pitch in
-                        BronzeKeyboardExpressionWheel(title: "Pitch", mark: "H", value: Binding(get: { pitch }, set: { model.setKeyboardPitch($0) }), spring: true)
+                        BronzeKeyboardExpressionWheel(title: "Pitch", mark: "B", value: Binding(get: { pitch }, set: { model.setKeyboardPitch($0) }), spring: true)
                     }
                     BronzeLiveContent(source: model.liveModulation) { modulation in
                         BronzeKeyboardExpressionWheel(title: "Mod", mark: "K", value: Binding(get: { modulation }, set: { model.setKeyboardModulation($0) }), spring: false)
                     }
                     BronzeLiveContent(source: model.midiKeyboardNotes) { notes in
-                        BronzePerformanceKeyboard(midiNotes: notes) { note, pressed, velocity in model.setKeyboardNote(note, pressed: pressed, velocity: velocity) }
+                        // Com a tela dividida (playlist ou Pads + FX ao lado) o teclado fica com cinco oitavas, C1 a C6.
+                        BronzePerformanceKeyboard(midiNotes: notes, range: sidebarOpen ? BronzePerformanceKeyboardView.splitRange : BronzePerformanceKeyboardView.fullRange) { note, pressed, velocity in
+                            model.setKeyboardNote(note, pressed: pressed, velocity: velocity)
+                        }
                     }
                 }
     }
@@ -953,16 +1176,33 @@ struct BronzeNativePlayerView<Pads: View>: View {
     private func preset(_ index: Int, compact: Bool) -> some View {
         let slot = model.presets[index]
         let presetColor = BronzePresetPalette.colors[slot.modules == nil && slot.name == "Empty" ? BronzePresetPalette.order[index % 16] : slot.color]
-        let color = model.activePreset == index
-            ? presetColor
-            : presetColor.opacity(0.20)
-        return HStack(spacing: 8) {
-            Text(String(format: "%02d", index % 16 + 1)).font(.bronzeUI(compact ? 9 : 12))
+        let active = model.activePreset == index
+        let shape = BronzeTheme.buttonShape
+        // Preset em vidro escuro com o LED da cor na lateral; o ativo acende com a cor cheia.
+        return HStack(spacing: compact ? 6 : 8) {
+            Text(String(format: "%02d", index % 16 + 1)).font(.bronzeUI(compact ? 9 : 11)).monospacedDigit()
+                .foregroundStyle(active ? Color.black.opacity(0.65) : presetColor.opacity(0.9))
             Text(slot.modules == nil && slot.name == "Empty" ? "Preset" : slot.name).font(.bronzeUI(compact ? 10 : 13)).lineLimit(1).minimumScaleFactor(0.6)
-                .foregroundStyle(model.activePreset == index ? Color.black : presetColor)
-        }.foregroundStyle(model.activePreset == index ? Color.black : Color.white).padding(.horizontal, 10).frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(LinearGradient(colors: [color, model.activePreset == index ? color.opacity(0.68) : presetColor.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing).background(Color(bronzeHex: 0x202020)))
-            .clipShape(BronzeTheme.buttonShape)
+                .foregroundStyle(active ? Color.black : Color.white.opacity(0.88))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.leading, compact ? 9 : 13).padding(.trailing, 6).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                ZStack(alignment: .leading) {
+                    if active {
+                        LinearGradient(colors: [presetColor, presetColor.opacity(0.72)], startPoint: .top, endPoint: .bottom)
+                        LinearGradient(colors: [Color.white.opacity(0.25), .clear], startPoint: .top, endPoint: .center)
+                    } else {
+                        Color(bronzeHex: 0x10131a)
+                        LinearGradient(colors: [presetColor.opacity(0.16), Color.white.opacity(0.02)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    }
+                    Capsule().fill(active ? Color.white.opacity(0.85) : presetColor)
+                        .frame(width: 3).padding(.vertical, compact ? 5 : 8).padding(.leading, compact ? 3 : 5)
+                        .shadow(color: presetColor, radius: active ? 0 : 4)
+                }
+            }
+            .clipShape(shape)
+            .overlay(shape.stroke(active ? presetColor : presetColor.opacity(0.28), lineWidth: 1).allowsHitTesting(false))
+            .shadow(color: active ? presetColor.opacity(0.5) : .clear, radius: 8)
             .overlay { if (copiedPreset == nil ? model.activePreset : selectedSlot) == index { BronzePresetHighlight() } }
             .bronzeTapHold(tap: { selectSlot(index) },
                            hold: { selectedSlot = index; openPreset(index) })
@@ -1057,6 +1297,59 @@ struct BronzeDialFace: View {
     }
 }
 
+/// Barra da posição da música no transporte (como a do Spotify): trilho fino, a parte tocada no
+/// neon e a bolinha. Com o transporte parado dá para arrastar e escolher de onde a música começa;
+/// tocando, ela só acompanha a música e o toque passa para o nome, que abre a playlist.
+struct BronzeTransportSeekBar: View {
+    /// Só o relógio da música redesenha a barra; o resto chega pronto de quem a desenha,
+    /// para o modelo inteiro (CPU, RAM…) não redesenhar a barra a cada mudança.
+    @ObservedObject var clock: BronzeLiveValue<Double>
+    let duration: Double
+    let canSeek: Bool
+    let compact: Bool
+    let seek: (Double) -> Void
+    @State private var dragRatio: Double?
+
+    var body: some View {
+        let onMac = BronzePlayerLayout.runsOnMac
+        let knob: CGFloat = onMac ? 12 : (compact ? 8 : 10)
+        let track: CGFloat = onMac ? 4 : (compact ? 2 : 3)
+        let pink = Color(bronzeHex: 0xff4fd8)
+        let played = min(1, max(0, clock.value / max(0.001, duration)))
+        GeometryReader { g in
+            let usable = max(1, g.size.width - knob)
+            let ratio = dragRatio ?? played
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.16)).frame(height: track)
+                Capsule().fill(LinearGradient(colors: [Color(bronzeHex: 0xc04dff), pink], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: knob / 2 + usable * ratio, height: track)
+                    .shadow(color: pink, radius: 3)
+                Circle().fill(Color.white).frame(width: knob, height: knob)
+                    .shadow(color: pink.opacity(0.8), radius: 4)
+                    .offset(x: usable * ratio)
+            }
+            .frame(width: g.size.width, height: g.size.height)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    let next = min(1, max(0, (value.location.x - knob / 2) / usable))
+                    dragRatio = next
+                    seek(next * duration)
+                }
+                .onEnded { _ in dragRatio = nil })
+            .allowsHitTesting(canSeek)
+        }
+        .frame(height: knob + 4)
+        .accessibilityElement()
+        .accessibilityLabel("Posição da música")
+        .accessibilityValue("\(Int(clock.value)) de \(Int(duration)) segundos")
+        .accessibilityAdjustableAction { direction in
+            guard canSeek else { return }
+            seek(clock.value + (direction == .increment ? 5.0 : -5.0))
+        }
+    }
+}
+
 struct BronzeLiveContent<Value: Equatable, Content: View>: View {
     @ObservedObject var source: BronzeLiveValue<Value>
     @ViewBuilder var content: (Value) -> Content
@@ -1103,6 +1396,10 @@ struct BronzeModuleFader: View {
     let label: String
     /// Bronze Drummer: um toque não pula o fader; ele só anda arrastando, a partir de onde está.
     var dragOnly = false
+    /// Cor do timbre do módulo: a chama do medidor fica nessa cor (sem ela, fogo laranja).
+    var tint: UInt32? = nil
+    /// Celular: número do módulo pequeno à esquerda do fader, um pouco acima do dB.
+    var number: String? = nil
     @State private var dragStart: Double?
     private var displayValue: String {
         guard value > 0 else { return "−∞ dB" }
@@ -1135,7 +1432,8 @@ struct BronzeModuleFader: View {
                                 .offset(y: (1 - value / BronzeModuleGain.maximumValue) * travel)
                         }.frame(width: laneWidth).frame(maxHeight: .infinity)
                         BronzeLiveContent(source: level) {
-                            BronzeMiniMeter(level: $0.x, rightLevel: $0.y, roundedEnds: true)
+                            // Um medidor só: soma L+R na largura dos dois.
+                            BronzeFireMeter(level: $0.x, rightLevel: $0.y, tint: tint, mono: true)
                         }.frame(width: meterWidth)
                     }
                 }.frame(width: width).frame(maxWidth: .infinity).contentShape(Rectangle())
@@ -1150,6 +1448,14 @@ struct BronzeModuleFader: View {
                             value = position * BronzeModuleGain.maximumValue
                         }
                     }.onEnded { _ in dragStart = nil })
+                    .overlay(alignment: .bottomLeading) {
+                        if let number {
+                            // Centro do espaço livre à esquerda da alça.
+                            let free = max(8, (proxy.size.width - width) / 2 + (laneWidth - handleWidth) / 2)
+                            Text(number).font(.bronzeUI(10)).foregroundStyle(Color(bronzeHex: 0xd7dce5))
+                                .fixedSize().frame(width: free).allowsHitTesting(false)
+                        }
+                    }
             }
             Text(displayValue)
                 .font(.bronzeUI(8)).foregroundStyle(Color(bronzeHex: 0xd7dce5))
@@ -1198,6 +1504,11 @@ struct BronzeNativeFieldStyle: TextFieldStyle {
 
 
 /// O REC só aparece com a biblioteca desbloqueada (some ao bloquear, volta ao desbloquear).
+private struct BronzePitchMenuAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+}
+
 private struct BronzeRecSlot: View {
     @ObservedObject var model: BronzeNativeAppModel
     @ObservedObject var account: BronzeNativeAccount
@@ -1207,6 +1518,16 @@ private struct BronzeRecSlot: View {
         if model.recordingAvailable || model.recording {
             BronzeRecButton(model: model, size: size).frame(width: width)
         }
+        #if !BRONZE_AUDIO_UNIT
+        // CAM à direita do REC, sempre visível: a tela toda vira a câmera, com o teclado e o display de acordes por cima.
+        // Sem biblioteca desbloqueada a câmera abre sem o REC. Abre pelo UIKit para poder girar sem refazer o player.
+        Button("CAM") { BronzeCameraPresenter.open(model: model) }
+            .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0x27b9ff), active: false, size: size,
+                                                radius: BronzePlayerLayout.runsOnMac ? 10 : 7, filled: true, idleTint: true))
+            .disabled(model.recording)
+            .frame(width: width)
+            .accessibilityIdentifier("bronze.transport.cam")
+        #endif
     }
 }
 
@@ -1224,7 +1545,8 @@ private struct BronzeRecButton: View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !model.recording)) { context in
             let phase = context.date.timeIntervalSinceReferenceDate * 2 * Double.pi / 0.7
             Button("REC") { tap() }
-                .buttonStyle(BronzeDeckButtonStyle(palette: .red, selected: model.recording, size: size))
+                .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0xff4d5e), active: model.recording, size: size,
+                                                    radius: BronzePlayerLayout.runsOnMac ? 10 : 7, filled: true, idleTint: true))
                 .opacity(model.recording ? 0.6 + 0.4 * cos(phase) : 1)
                 .disabled(!canTap)
         }
@@ -1257,46 +1579,6 @@ private struct BronzeRecordingNameDialog: View {
             Button("Salvar") { model.saveRecording(pending, name: name) }
                 .buttonStyle(BronzeDeckButtonStyle(palette: .green))
                 .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-    }
-}
-
-private struct BronzeNativeTrackPosition: View {
-    @ObservedObject var model: BronzeNativeAppModel
-    @ObservedObject private var clock: BronzeLiveValue<Double>
-    init(model: BronzeNativeAppModel) {
-        self.model = model
-        self.clock = model.trackClock
-    }
-    @Environment(\.dismiss) private var dismiss
-    var body: some View {
-        BronzeEditDialog(title: "Posição da música", height: 320) {
-            VStack(spacing: 12) {
-                Text(model.selectedLoop?.name ?? "Selecione uma música na playlist").font(.bronzeUI(16)).lineLimit(1)
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Color(white: 0.1)
-                        Path { path in
-                            for tick in 0...20 {
-                                let x = g.size.width * Double(tick) / 20
-                                path.move(to: CGPoint(x: x, y: tick % 5 == 0 ? 15 : 35))
-                                path.addLine(to: CGPoint(x: x, y: g.size.height - 15))
-                            }
-                        }.stroke(Color.white.opacity(0.25), lineWidth: 1)
-                        let x = g.size.width * min(1, clock.value / max(1, model.loopDuration))
-                        Rectangle().fill(Color.bronzeLight).frame(width: 2).offset(x: x)
-                        Image(systemName: "arrowtriangle.down.fill").foregroundStyle(Color.bronzeLight)
-                            .frame(width: 14).offset(x: min(g.size.width - 14, max(0, x - 7)), y: -g.size.height / 2 + 10)
-                    }.contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                            model.seekLoop(to: min(1, max(0, value.location.x / max(1, g.size.width))) * model.loopDuration)
-                        })
-                }.frame(height: 100).clipShape(RoundedRectangle(cornerRadius: 6))
-                Text(String(format: "%.1f / %.1f s", clock.value, model.loopDuration)).font(.bronzeUI(12))
-                if model.loopPlaying { Text("Pare a música para mover a agulha.").font(.bronzeUI(11)).foregroundStyle(.secondary) }
-            }
-        } actions: {
-            Button("Fechar") { dismiss() }.buttonStyle(BronzeDeckButtonStyle(palette: .grey))
         }
     }
 }

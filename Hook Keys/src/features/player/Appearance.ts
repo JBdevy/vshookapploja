@@ -15,10 +15,11 @@ const STORAGE_KEYS: Record<AppearanceTarget, string> = {
   modules: 'bronze.appearance.modules',
 };
 
+// Padrões iguais ao iPad/Mac (escolhidos pelo usuário em 2026-12-24).
 export const APPEARANCE_DEFAULTS: Record<AppearanceTarget, string> = {
-  background: '#1b2233',
-  fader: '#111111',
-  modules: '#131722',
+  background: '#000000',
+  fader: '#61187c',
+  modules: '#0a0c11',
 };
 
 export const APPEARANCE_CHOICES: Record<AppearanceTarget, readonly string[]> = {

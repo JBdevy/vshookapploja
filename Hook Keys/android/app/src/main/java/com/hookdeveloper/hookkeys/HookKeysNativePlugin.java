@@ -62,7 +62,8 @@ import java.util.concurrent.Executors;
             alias = "bluetoothMidi",
             strings = { Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN }
         ),
-        @Permission(alias = "legacyMidiDiscovery", strings = { Manifest.permission.ACCESS_FINE_LOCATION })
+        @Permission(alias = "legacyMidiDiscovery", strings = { Manifest.permission.ACCESS_FINE_LOCATION }),
+        @Permission(alias = "microphone", strings = { Manifest.permission.RECORD_AUDIO })
     }
 )
 public class HookKeysNativePlugin extends Plugin {
@@ -114,6 +115,7 @@ public class HookKeysNativePlugin extends Plugin {
     // Últimos eventos de dispositivos de áudio, exibidos no app para diagnóstico.
     private final List<String> audioRouteEvents = new ArrayList<>();
     private AudioManager audioManager;
+    private BronzeMicCapture micCapture;
     // Ler a memória percorre os mapas do processo: fica fora da thread principal.
     private final ExecutorService memoryExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService organExecutor = Executors.newSingleThreadExecutor();
@@ -124,16 +126,22 @@ public class HookKeysNativePlugin extends Plugin {
     private final AudioDeviceCallback audioDeviceCallback = new AudioDeviceCallback() {
         @Override
         public void onAudioDevicesAdded(AudioDeviceInfo[] devices) {
+            boolean inputs = false;
             for (AudioDeviceInfo device : devices) {
                 if (device.isSink()) recordAudioRouteEvent("conectou: " + describeAudioDevice(device));
+                if (device.isSource()) inputs = true;
             }
+            if (inputs) notifyListeners("micInputsChanged", new JSObject());
         }
 
         @Override
         public void onAudioDevicesRemoved(AudioDeviceInfo[] devices) {
+            boolean inputs = false;
             for (AudioDeviceInfo device : devices) {
                 if (device.isSink()) recordAudioRouteEvent("saiu: " + describeAudioDevice(device));
+                if (device.isSource()) inputs = true;
             }
+            if (inputs) notifyListeners("micInputsChanged", new JSObject());
         }
     };
 
@@ -164,6 +172,7 @@ public class HookKeysNativePlugin extends Plugin {
         if (midiManager != null) midiManager.registerDeviceCallback(deviceCallback, mainHandler);
         audioManager = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
         if (audioManager != null) audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler);
+        micCapture = new BronzeMicCapture(audioManager);
     }
 
     @Override
@@ -171,6 +180,7 @@ public class HookKeysNativePlugin extends Plugin {
         if (midiManager != null) midiManager.unregisterDeviceCallback(deviceCallback);
         if (audioManager != null) audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
         if (bluetoothPicker != null) bluetoothPicker.destroy();
+        if (micCapture != null) micCapture.stopQuietly();
         closeMidiConnections();
         closeUploads();
         try { closeBackupOutput(); } catch (IOException ignored) {}
@@ -183,6 +193,57 @@ public class HookKeysNativePlugin extends Plugin {
         organVoicesLoaded = false;
         padBankLoaded = false;
         super.handleOnDestroy();
+    }
+
+    // ---- Microfone do CAM ------------------------------------------------------
+
+    /** Pede a permissão do microfone (só na primeira vez) e lista as entradas: aparelho e placa. */
+    @PluginMethod
+    public void prepareMicCapture(PluginCall call) {
+        if (getPermissionState("microphone") != PermissionState.GRANTED) {
+            requestPermissionForAlias("microphone", call, "micCapturePermission");
+            return;
+        }
+        resolveMicInputs(call);
+    }
+
+    @PermissionCallback
+    private void micCapturePermission(PluginCall call) {
+        if (getPermissionState("microphone") != PermissionState.GRANTED) {
+            JSObject result = new JSObject();
+            result.put("granted", false);
+            result.put("inputs", new JSArray());
+            call.resolve(result);
+            return;
+        }
+        resolveMicInputs(call);
+    }
+
+    private void resolveMicInputs(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("granted", true);
+        result.put("inputs", micCapture.inputs());
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void startMicCapture(PluginCall call) {
+        if (getPermissionState("microphone") != PermissionState.GRANTED) {
+            call.reject("Sem acesso ao microfone.");
+            return;
+        }
+        File target = new File(getContext().getCacheDir(), "bronze-cam-mic.wav");
+        if (!micCapture.start(target, Boolean.TRUE.equals(call.getBoolean("external", false)))) {
+            call.reject("Não foi possível abrir o microfone.");
+            return;
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void stopMicCapture(PluginCall call) {
+        JSObject result = micCapture.stop();
+        call.resolve(result != null ? result : new JSObject());
     }
 
     @PluginMethod
@@ -505,6 +566,94 @@ public class HookKeysNativePlugin extends Plugin {
         });
     }
 
+    // ---- CAM: o WebView monta o MP4 (vídeo da câmera + WAV do motor) e aqui só se grava.
+    // Os pedaços chegam com a posição (o cabeçalho é corrigido no fim); pronto, vai para a galeria.
+    private java.io.RandomAccessFile videoFile;
+    private File videoTemp() { return new File(getContext().getCacheDir(), "bronze-cam.mp4"); }
+
+    @PluginMethod
+    public void readRecordingChunk(PluginCall call) {
+        onPlaylistIO(call, () -> {
+            File file = recordingFile(call.getString("id"));
+            long size = file.length();
+            long offset = Math.max(0, Math.min(size, call.getData().optLong("offset", 0)));
+            int length = (int) Math.min(Math.min(call.getData().optLong("length", 0), 8L << 20), size - offset);
+            byte[] buffer = new byte[Math.max(0, length)];
+            try (java.io.RandomAccessFile input = new java.io.RandomAccessFile(file, "r")) {
+                input.seek(offset);
+                input.readFully(buffer);
+            }
+            call.resolve(new JSObject().put("base64", Base64.encodeToString(buffer, Base64.NO_WRAP)).put("size", size));
+        });
+    }
+
+    @PluginMethod
+    public void beginVideoSave(PluginCall call) {
+        onPlaylistIO(call, () -> {
+            if (videoFile != null) videoFile.close();
+            File temp = videoTemp();
+            temp.delete();
+            videoFile = new java.io.RandomAccessFile(temp, "rw");
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void writeVideoChunk(PluginCall call) {
+        onPlaylistIO(call, () -> {
+            if (videoFile == null) throw new IOException("Nenhum vídeo sendo gravado.");
+            byte[] bytes = Base64.decode(call.getString("base64", ""), Base64.DEFAULT);
+            videoFile.seek(call.getData().optLong("position", 0));
+            videoFile.write(bytes);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void finishVideoSave(PluginCall call) {
+        onPlaylistIO(call, () -> {
+            if (videoFile == null) throw new IOException("Nenhum vídeo sendo gravado.");
+            videoFile.close();
+            videoFile = null;
+            File temp = videoTemp();
+            String name = call.getString("fileName", "Bronze Keys");
+            name = name.replaceAll("\\.mp4$", "").replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", " ").replaceAll("\\s+", " ").trim();
+            if (name.isEmpty()) name = "Bronze Keys";
+            android.content.ContentResolver resolver = getContext().getContentResolver();
+            android.content.ContentValues values = new android.content.ContentValues();
+            values.put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, name + ".mp4");
+            values.put(android.provider.MediaStore.Video.Media.MIME_TYPE, "video/mp4");
+            values.put(android.provider.MediaStore.Video.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_MOVIES + "/Bronze Keys");
+            values.put(android.provider.MediaStore.Video.Media.IS_PENDING, 1);
+            Uri uri = resolver.insert(android.provider.MediaStore.Video.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
+            if (uri == null) throw new IOException("Galeria indisponível.");
+            try (InputStream input = new java.io.FileInputStream(temp); OutputStream output = resolver.openOutputStream(uri, "w")) {
+                if (output == null) throw new IOException("Galeria indisponível.");
+                byte[] buffer = new byte[1 << 16];
+                for (int read; (read = input.read(buffer)) > 0;) output.write(buffer, 0, read);
+            } catch (IOException error) {
+                resolver.delete(uri, null, null);
+                throw error;
+            } finally {
+                temp.delete();
+            }
+            values.clear();
+            values.put(android.provider.MediaStore.Video.Media.IS_PENDING, 0);
+            resolver.update(uri, values, null, null);
+            call.resolve(new JSObject().put("saved", true));
+        });
+    }
+
+    @PluginMethod
+    public void discardVideoSave(PluginCall call) {
+        onPlaylistIO(call, () -> {
+            if (videoFile != null) videoFile.close();
+            videoFile = null;
+            videoTemp().delete();
+            call.resolve();
+        });
+    }
+
     @PluginMethod
     public void loadTrack(PluginCall call) {
         onPlaylistIO(call, () -> {
@@ -686,13 +835,17 @@ public class HookKeysNativePlugin extends Plugin {
 
     // Paisagem dos dois lados, seguindo o sensor: dá para usar com a USB de
     // qualquer lado. O plugin de orientação só trava uma paisagem.
+    // "free": câmera aberta, gira também para a vertical. "locked": gravando, fica como está.
     @PluginMethod
     public void lockOrientation(PluginCall call) {
-        final boolean landscape = "landscape".equals(call.getString("mode", "portrait"));
+        final String mode = call.getString("mode", "portrait");
+        final int orientation;
+        if ("landscape".equals(mode)) orientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+        else if ("free".equals(mode)) orientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR;
+        else if ("locked".equals(mode)) orientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED;
+        else orientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
         getActivity().runOnUiThread(() -> {
-            getActivity().setRequestedOrientation(landscape
-                ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            getActivity().setRequestedOrientation(orientation);
             call.resolve();
         });
     }
@@ -1001,7 +1154,9 @@ public class HookKeysNativePlugin extends Plugin {
             call.getBoolean("legato", false),
             Math.max(0, Math.min(31, call.getInt("outputChannelStart", 0))),
             call.getInt("outputChannelCount", 2) == 1 ? 1 : 2,
-            call.getBoolean("outputDualMono", false)
+            call.getBoolean("outputDualMono", false),
+            // BEND do módulo (segurar o MOD): ligado por padrão.
+            call.getBoolean("pitchBend", true)
         );
         if (ok) call.resolve();
         else call.reject("O motor ainda não foi inicializado.");
@@ -1017,6 +1172,13 @@ public class HookKeysNativePlugin extends Plugin {
         for (int index = 0; index < 9; index += 1) {
             BronzeEngine.nativeSetOrganDrawbarPosition(index, Math.max(0, Math.min(8, drawbars.optInt(index, 0))));
         }
+        // Bronze B3 de dois manuais: o Lower vem todo fechado e os dois seguem o dispositivo do módulo.
+        JSArray lower = call.getArray("lowerDrawbars", new JSArray());
+        for (int index = 0; index < 9; index += 1) {
+            int position = lower.length() == 9 ? lower.optInt(index, 0) : 0;
+            BronzeEngine.nativeSetOrganLowerDrawbarPosition(index, Math.max(0, Math.min(8, position)));
+        }
+        BronzeEngine.nativeSetOrganManualInputs(call.getInt("upperInput", -2), call.getInt("lowerInput", -2));
         call.resolve();
     }
 
@@ -1072,6 +1234,7 @@ public class HookKeysNativePlugin extends Plugin {
             call.getFloat("reverbDecay", 0.5f),
             call.getFloat("reverbDampen", 0.5f),
             call.getFloat("reverbMod", 0.0f),
+            call.getFloat("reverbLowCut", 20.0f),
             call.getFloat("reverbSize", 0.6f),
             call.getFloat("reverbMix", 0.0f),
             call.getInt("reverbImpulse", 0),
@@ -1164,6 +1327,27 @@ public class HookKeysNativePlugin extends Plugin {
         else call.reject("O motor ainda não foi inicializado.");
     }
 
+    // Pontos livres das curvas de velocity e do Amp: as cinco posições de entrada de cada uma.
+    @PluginMethod
+    public void configureModuleVelocityInputs(PluginCall call) {
+        int moduleIndex = call.getInt("moduleIndex", -1);
+        JSArray velocity = call.getArray("velocity", new JSArray());
+        JSArray amp = call.getArray("amp", new JSArray());
+        if (moduleIndex < 0 || moduleIndex >= 8 || velocity.length() != 5 || amp.length() != 5) {
+            call.reject("Pontos da curva inválidos.");
+            return;
+        }
+        int[] velocityInputs = new int[5];
+        int[] ampInputs = new int[5];
+        for (int index = 0; index < 5; index += 1) {
+            int grid = index == 4 ? 127 : index * 32;
+            velocityInputs[index] = Math.max(0, Math.min(127, velocity.optInt(index, grid)));
+            ampInputs[index] = Math.max(0, Math.min(127, amp.optInt(index, grid)));
+        }
+        if (BronzeEngine.nativeConfigureModuleVelocityInputs(moduleIndex, velocityInputs, ampInputs)) call.resolve();
+        else call.reject("O motor ainda não foi inicializado.");
+    }
+
     @PluginMethod
     public void configureModuleNoise(PluginCall call) {
         int moduleIndex = call.getInt("moduleIndex", -1);
@@ -1234,7 +1418,10 @@ public class HookKeysNativePlugin extends Plugin {
             call.reject("Patch Bronze Synth inválido.");
             return;
         }
-        if (BronzeEngine.nativeConfigureSynth(floatArray(patch, 34, Float.NaN), call.getFloat("holdMs", 0f))) call.resolve();
+        // options: bits 0-2 desligam OSC 1-3, bit 3 liga o Glide Auto (igual ao Swift).
+        Integer options = call.getInt("options", 0);
+        if (BronzeEngine.nativeConfigureSynthOptions(floatArray(patch, 34, Float.NaN), call.getFloat("holdMs", 0f),
+                options == null ? 0 : options)) call.resolve();
         else call.reject("O motor não pôde aplicar o patch do Bronze Synth.");
     }
 
@@ -1303,7 +1490,7 @@ public class HookKeysNativePlugin extends Plugin {
     @PluginMethod
     public void configureMetronome(PluginCall call) {
         int denominator = call.getInt("timeSignatureDenominator", 4);
-        if (denominator != 2 && denominator != 4 && denominator != 8 && denominator != 16) denominator = 4;
+        if (denominator < 1 || denominator > 16) denominator = 4;
         boolean ok = BronzeEngine.nativeConfigureMetronome(
             call.getBoolean("enabled", false),
             call.getFloat("bpm", 120.0f),

@@ -40,14 +40,13 @@ private struct BronzePhoneMargins: ViewModifier {
 
     func body(content: Content) -> some View {
         GeometryReader { viewport in
-            if let margins = layout.margins(for: viewport.safeAreaInsets, layoutDirection: layoutDirection) {
-                content
-                    .padding(.leading, margins.leading)
-                    .padding(.trailing, margins.trailing)
-                    .ignoresSafeArea(.container, edges: .horizontal)
-            } else {
-                content
-            }
+            // Um caminho só: trocar de ramo ao girar (o desbloqueio põe o iPhone na vertical)
+            // recriava a janela por baixo e fechava o que estava aberto em cima dela.
+            let margins = layout.margins(for: viewport.safeAreaInsets, layoutDirection: layoutDirection)
+            content
+                .padding(.leading, margins?.leading ?? 0)
+                .padding(.trailing, margins?.trailing ?? 0)
+                .ignoresSafeArea(.container, edges: margins == nil ? [] : .horizontal)
         }
         .background(BronzeScreenBackground())
     }
@@ -73,6 +72,19 @@ extension BronzeHost {
 @MainActor enum BronzePortraitRequest {
     static var count = 0 { didSet { BronzeNativeHostingController.current?.refreshOrientation() } }
     static var active: Bool { count > 0 && UIDevice.current.userInterfaceIdiom == .phone }
+}
+
+/// CAM aberto (iPhone e iPad): a tela gira também para a vertical. Gravando, fica travada na posição em que começou,
+/// porque o vídeo tem o formato da tela. Ao fechar, volta para a paisagem.
+@MainActor enum BronzeCameraRotation {
+    static var open = false { didSet { if open != oldValue { BronzeNativeHostingController.current?.refreshOrientation() } } }
+    static var locked: UIInterfaceOrientationMask? { didSet { if locked != oldValue { BronzeNativeHostingController.current?.refreshOrientation() } } }
+    /// Celular: a câmera fica em pé (deitado, só o teclado e o display giram). iPad: gira inteira.
+    static var mask: UIInterfaceOrientationMask {
+        guard open else { return .landscape }
+        if UIDevice.current.userInterfaceIdiom == .phone { return .portrait }
+        return locked ?? .allButUpsideDown
+    }
 }
 
 private struct BronzePortraitWhileShown: ViewModifier {
@@ -113,7 +125,7 @@ final class BronzeNativeHostingController: UIHostingController<BronzeNativeRootV
         [.bottom]
     }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        BronzePortraitRequest.active ? .portrait : .landscape
+        BronzePortraitRequest.active ? .portrait : BronzeCameraRotation.mask
     }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
         BronzePortraitRequest.active ? .portrait : .landscapeRight
@@ -141,13 +153,23 @@ final class BronzeNativeHostingController: UIHostingController<BronzeNativeRootV
 
     private func updateOrientation() {
         #if !targetEnvironment(macCatalyst)
-        guard isViewLoaded, let window = view.window else { return }
+        // Com a câmera em tela cheia por cima, a janela é a dela.
+        var top: UIViewController = self
+        while let presented = top.presentedViewController { top = presented }
+        guard isViewLoaded, let window = view.window ?? top.viewIfLoaded?.window else { return }
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         if #available(iOS 16.0, *), let scene = window.windowScene {
-            setNeedsUpdateOfSupportedInterfaceOrientations()
+            // A câmera é apresentada por cima: ela também relê as orientações.
+            var controller: UIViewController? = self
+            while let current = controller {
+                current.setNeedsUpdateOfSupportedInterfaceOrientations()
+                controller = current.presentedViewController
+            }
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: supportedInterfaceOrientations)) { error in
                 NSLog("[BronzeOrientation] %@", error.localizedDescription)
             }
+        } else if BronzeCameraRotation.open {
+            UIViewController.attemptRotationToDeviceOrientation()
         } else {
             // iOS 15 and the legacy UIApplication window lifecycle.
             UIDevice.current.setValue(preferredInterfaceOrientationForPresentation.rawValue, forKey: "orientation")

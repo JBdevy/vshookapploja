@@ -51,7 +51,7 @@ class Context {
   createMediaElementSource() { return new Node('source'); }
 }
 window.AudioContext = Context;
-const transport = new TrackTransportController(root, {}, () => {}, () => {}, () => {});
+const transport = new TrackTransportController(root, {}, () => {}, () => {});
 const loop = { loopSourceBpm: 120 };
 transport.applyPlaybackRate(transport.audio, loop);
 await transport.prepareAudioOutput(transport.audio);

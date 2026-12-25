@@ -1,5 +1,5 @@
 {
-  "revision": 181,
+  "revision": 182,
   "defaultSettings": {
     "modules1To6": {}
   },
@@ -1442,6 +1442,15 @@
           "assetVersion": 1,
           "byteSize": 374242294,
           "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/02-Upright/Black%20Upright.sf2"
+        },
+        {
+          "id": "ym-upright",
+          "name": "YM Upright",
+          "order": 9,
+          "color": "#d60a3d",
+          "assetVersion": 1,
+          "byteSize": 283056412,
+          "sf2Url": "https://pub-1b271ca25cc347ce82f835a8125d6d93.r2.dev/02-Upright/YM%20Upright.sf2"
         }
       ]
     },

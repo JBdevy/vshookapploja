@@ -54,6 +54,8 @@ export interface NativeModuleConfig {
   outputChannelCount: 1 | 2;
   // Soma L+R e envia a mesma soma a cada canal da rota do módulo.
   outputDualMono: boolean;
+  // BEND do módulo (segurar o MOD): desligado, o módulo ignora a roda de pitch.
+  pitchBend?: boolean;
 }
 
 export interface NativeModuleEffectsConfig {
@@ -91,6 +93,8 @@ export interface NativeModuleEffectsConfig {
   reverbDecay: number;
   reverbDampen: number;
   reverbMod: number;
+  // Low Cut do sinal do reverb em Hz (20 = desligado).
+  reverbLowCut: number;
   reverbSize: number;
   reverbMix: number;
   // 0 Room 1, 1 Room 2, 2 Hall 1, 3 Hall 2, 4 Shimmer.
@@ -172,6 +176,13 @@ export interface NativeModuleAmpConfig {
   curve: number[];
 }
 
+/** Pontos livres: as cinco posições de entrada (0..127) da curva de velocity e da curva do Amp. */
+export interface NativeModuleVelocityInputsConfig {
+  moduleIndex: number;
+  velocity: number[];
+  amp: number[];
+}
+
 export interface NativeModuleEnvelopeConfig {
   moduleIndex: number;
   attackMs: number;
@@ -234,10 +245,17 @@ export interface NativeTranceGateConfig {
 export interface NativeSynthConfig {
   catPatch: number[];
   holdMs: number;
+  /** Bits 0–2 desligam OSC 1–3; bit 3 liga o Glide Auto (CatSynthSettings::options). */
+  options?: number;
 }
 
 export interface NativeOrganConfig {
   drawbars: number[];
+  /** Bronze B3: os nove drawbars do Lower (o segundo manual); sem eles, todos fechados. */
+  lowerDrawbars?: number[];
+  /** Dispositivo de cada manual (Map Keyboard): -2 = o do módulo, -1 = todos, 0..2 = MIDI 1 a 3. */
+  upperInput?: number;
+  lowerInput?: number;
 }
 
 export interface NativeMetronomeConfig {
@@ -327,6 +345,13 @@ function queueMidi(event: QueuedMidiEvent): void {
   });
 }
 
+/** Entrada do microfone do CAM no Android: o microfone do aparelho ou a entrada da placa de áudio. */
+export interface NativeMicInput {
+  id: 'device' | 'external';
+  name: string;
+  builtIn: boolean;
+}
+
 interface HookKeysNativePlugin {
   setMidiInputEnabled(options: { enabled: boolean }): Promise<void>;
   initialize(options: { bufferSize: number; sampleRate: number }): Promise<{ ready: boolean }>;
@@ -342,7 +367,10 @@ interface HookKeysNativePlugin {
   }): Promise<void>;
   audioOutputStatus(): Promise<NativeAudioOutputStatus>;
   memoryUsage(): Promise<{ percent: number; usedBytes: number; limitBytes: number }>;
-  lockOrientation(options: { mode: 'landscape' | 'portrait' }): Promise<void>;
+  lockOrientation(options: { mode: 'landscape' | 'portrait' | 'free' | 'locked' }): Promise<void>;
+  prepareMicCapture(): Promise<{ granted: boolean; inputs: NativeMicInput[] }>;
+  startMicCapture(options: { external: boolean }): Promise<void>;
+  stopMicCapture(): Promise<{ path?: string; startedAt?: number }>;
   displayCutoutSide(): Promise<{ side: 'left' | 'right' | 'top' | 'none' }>;
   moduleMeterLevels(): Promise<{ levels: number[] }>;
   eqSpectrum(options: { moduleIndex: number }): Promise<{ packed: string }>;
@@ -358,6 +386,7 @@ interface HookKeysNativePlugin {
   configureModulePitch(options: NativeModulePitchConfig): Promise<void>;
   configureModuleNoise(options: NativeModuleNoiseConfig): Promise<void>;
   configureModuleAmp(options: NativeModuleAmpConfig): Promise<void>;
+  configureModuleVelocityInputs(options: NativeModuleVelocityInputsConfig): Promise<void>;
   configureModuleModulation(options: NativeModuleModulationConfig): Promise<void>;
   configureGlide(options: NativeGlideConfig): Promise<void>;
   configureVelocityLimits(options: NativeVelocityLimitsConfig): Promise<void>;
@@ -417,6 +446,11 @@ interface HookKeysNativePlugin {
   recordingStatus(): Promise<{ recording: boolean }>;
   deleteRecording(options: { id: string }): Promise<void>;
   exportRecording(options: { id: string; format: 'wav' | 'mp3'; fileName: string }): Promise<{ saved: boolean }>;
+  readRecordingChunk(options: { id: string; offset: number; length: number }): Promise<{ base64: string; size: number }>;
+  beginVideoSave(): Promise<void>;
+  writeVideoChunk(options: { base64: string; position: number }): Promise<void>;
+  finishVideoSave(options: { fileName: string }): Promise<{ saved: boolean }>;
+  discardVideoSave(): Promise<void>;
   controlTrack(options: {
     sourceId: number;
     action: NativeTrackAction;
@@ -433,6 +467,7 @@ interface HookKeysNativePlugin {
     listener: (event: NativeMidiControlChangeEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(eventName: 'midiDevicesChanged', listener: () => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'micInputsChanged', listener: () => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'midiProgramChange', listener: (event: NativeMidiProgramChangeEvent) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'midiPitchBend', listener: (event: NativeMidiPitchBendEvent) => void): Promise<PluginListenerHandle>;
 }
@@ -454,6 +489,7 @@ class HookKeysNativeBridge {
   private readonly modulePitchKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
   private readonly moduleNoiseKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
   private readonly moduleAmpKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
+  private readonly moduleVelocityInputKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
   private readonly moduleModulationKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
   private readonly glideKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
   private readonly velocityLimitKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
@@ -609,7 +645,7 @@ class HookKeysNativeBridge {
 
   // Paisagem dos dois lados (iOS e Android). Devolve false quando o binário
   // nativo ainda não tem o método, para o chamador usar o plugin de orientação.
-  async lockOrientation(mode: 'landscape' | 'portrait'): Promise<boolean> {
+  async lockOrientation(mode: 'landscape' | 'portrait' | 'free' | 'locked'): Promise<boolean> {
     if (!Capacitor.isNativePlatform() || this.tauriInvoke()) return false;
     try {
       await plugin.lockOrientation({ mode });
@@ -617,6 +653,49 @@ class HookKeysNativeBridge {
     } catch {
       return false;
     }
+  }
+
+  /** Microfone do CAM pelo Android (escolhe a entrada; o navegador interno não escolhe). null fora do Android. */
+  get nativeMicCapture(): boolean {
+    return Capacitor.getPlatform() === 'android' && !this.tauriInvoke();
+  }
+
+  async prepareMicCapture(): Promise<{ granted: boolean; inputs: NativeMicInput[] } | null> {
+    if (!this.nativeMicCapture) return null;
+    try {
+      const result = await plugin.prepareMicCapture();
+      return { granted: result.granted === true, inputs: Array.isArray(result.inputs) ? result.inputs : [] };
+    } catch {
+      return null;
+    }
+  }
+
+  async startMicCapture(external: boolean): Promise<boolean> {
+    if (!this.nativeMicCapture) return false;
+    try {
+      await plugin.startMicCapture({ external });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Arquivo WAV do microfone (para ler pelo WebView) e a hora do primeiro quadro (relógio de parede, ms). */
+  async stopMicCapture(): Promise<{ url: string; startedAt: number } | null> {
+    if (!this.nativeMicCapture) return null;
+    try {
+      const result = await plugin.stopMicCapture();
+      if (!result.path || typeof result.startedAt !== 'number') return null;
+      return { url: Capacitor.convertFileSrc(`file://${result.path}`), startedAt: result.startedAt };
+    } catch {
+      return null;
+    }
+  }
+
+  onMicInputsChanged(listener: () => void): () => void {
+    if (!this.nativeMicCapture) return () => {};
+    const handle = plugin.addListener('micInputsChanged', listener);
+    return () => { void handle.then((value) => value.remove()).catch(() => {}); };
   }
 
   async displayCutoutSide(): Promise<'left' | 'right' | 'top' | null> {
@@ -861,6 +940,14 @@ class HookKeysNativeBridge {
     this.moduleAmpKeys[config.moduleIndex] = key;
   }
 
+  async configureModuleVelocityInputs(config: NativeModuleVelocityInputsConfig): Promise<void> {
+    if (!await this.initialize()) return;
+    const key = JSON.stringify(config);
+    if (this.moduleVelocityInputKeys[config.moduleIndex] === key) return;
+    await this.call('configure_module_velocity_inputs', { config }, () => plugin.configureModuleVelocityInputs(config));
+    this.moduleVelocityInputKeys[config.moduleIndex] = key;
+  }
+
   async configureVelocityLimits(config: NativeVelocityLimitsConfig): Promise<void> {
     if (!await this.initialize()) return;
     if (!Number.isInteger(config.moduleIndex) || config.moduleIndex < 0 || config.moduleIndex >= 10) return;
@@ -924,10 +1011,17 @@ class HookKeysNativeBridge {
 
   async configureOrgan(config: NativeOrganConfig): Promise<void> {
     if (!await this.initialize()) return;
+    const bars = (values: readonly number[] | undefined) => Array.from({ length: 9 }, (_, index) => (
+      Math.min(8, Math.max(0, Math.round(Number(values?.[index]) || 0)))
+    ));
+    const input = (value: number | undefined) => (
+      Number.isInteger(value) && value! >= -1 && value! <= 2 ? value! : -2
+    );
     const normalized = {
-      drawbars: Array.from({ length: 9 }, (_, index) => (
-        Math.min(8, Math.max(0, Math.round(Number(config.drawbars[index]) || 0)))
-      )),
+      drawbars: bars(config.drawbars),
+      lowerDrawbars: bars(config.lowerDrawbars),
+      upperInput: input(config.upperInput),
+      lowerInput: input(config.lowerInput),
     };
     const key = JSON.stringify(normalized);
     if (key === this.lastOrganKey) return;
@@ -959,7 +1053,7 @@ class HookKeysNativeBridge {
       accentEnabled: Boolean(config.accentEnabled),
       doubleTimeEnabled: Boolean(config.doubleTimeEnabled),
       timeSignatureNumerator: Math.min(16, Math.max(1, Math.round(config.timeSignatureNumerator))),
-      timeSignatureDenominator: [2, 4, 8, 16].includes(Math.round(config.timeSignatureDenominator))
+      timeSignatureDenominator: Math.round(config.timeSignatureDenominator) >= 1 && Math.round(config.timeSignatureDenominator) <= 16
         ? Math.round(config.timeSignatureDenominator) : 4,
       restart: Boolean(config.restart),
     };
@@ -1006,7 +1100,10 @@ class HookKeysNativeBridge {
   }
 
   async setLiteMode(enabled: boolean): Promise<void> {
-    if (Capacitor.getPlatform() === 'android' && this.isAvailable()) await plugin.setLiteMode({ enabled });
+    if (Capacitor.getPlatform() === 'android' && this.isAvailable()) { await plugin.setLiteMode({ enabled }); return; }
+    // Desktop (Windows/Mac antigo): o mesmo motor, pelo comando do Tauri.
+    const invoke = this.tauriInvoke();
+    if (invoke && await this.initialize()) await invoke('set_lite_mode', { enabled });
   }
 
   async setSeamlessPresetSwitching(enabled: boolean): Promise<void> {
@@ -1179,6 +1276,21 @@ class HookKeysNativeBridge {
       ))).saved,
   };
 
+  // CAM: lê o WAV do motor (a mesma Config Rec do REC) e salva o vídeo pronto.
+  // O vídeo é escrito em pedaços durante a gravação; no fim o Windows pergunta onde
+  // salvar e o Android põe na galeria (Filmes/Bronze Keys).
+  readonly cameraVideo = {
+    readRecording: (id: string, offset: number, length: number) =>
+      this.call<{ base64: string; size: number }>('read_recording_chunk', { id, offset, length },
+        () => plugin.readRecordingChunk({ id, offset, length })),
+    begin: () => this.call<void>('begin_video_save', {}, () => plugin.beginVideoSave()),
+    write: (base64: string, position: number) =>
+      this.call<void>('write_video_chunk', { base64, position }, () => plugin.writeVideoChunk({ base64, position })),
+    finish: async (fileName: string) =>
+      (await this.call<{ saved: boolean }>('finish_video_save', { fileName }, () => plugin.finishVideoSave({ fileName }))).saved,
+    discard: () => this.call<void>('discard_video_save', {}, () => plugin.discardVideoSave()),
+  };
+
   private readonly trackUploads = new Map<string, Promise<void>>();
 
   private async storeTrackFile(key: string, extension: string, file: Blob): Promise<void> {
@@ -1328,6 +1440,7 @@ class HookKeysNativeBridge {
     this.modulePitchKeys.fill(null);
     this.moduleNoiseKeys.fill(null);
     this.moduleAmpKeys.fill(null);
+    this.moduleVelocityInputKeys.fill(null);
     this.moduleModulationKeys.fill(null);
     this.glideKeys.fill(null);
     this.velocityLimitKeys.fill(null);

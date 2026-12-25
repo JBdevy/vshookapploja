@@ -57,6 +57,15 @@ public:
   // O pedal de sustain foi pisado: as notas ainda caindo no release ficam presas de onde estão, no volume
   // em que estão, sem tocar de novo. O padrão não faz nada (Organ, Synth e synths de teste).
   virtual void catchReleasingNotes() noexcept {}
+  // Órgão de dois manuais (Bronze B3): quais manuais escutam esta entrada MIDI (bit 0 = Upper,
+  // bit 1 = Lower; 0 = nenhum). Os outros módulos não têm manuais e devolvem kNoManuals: aí vale
+  // a entrada do próprio módulo.
+  static constexpr std::uint8_t kNoManuals = 0xff;
+  virtual std::uint8_t manualsForInput(std::uint8_t /*inputSlot*/, std::uint8_t /*moduleInputSlot*/) const noexcept {
+    return kNoManuals;
+  }
+  // Os manuais da próxima Note On, Note Off, roubo ou retomada (o motor avisa logo antes, no áudio).
+  virtual void setNextNoteManuals(std::uint8_t /*manuals*/) noexcept {}
   virtual void controlChange(std::uint8_t controller, std::uint8_t value) noexcept = 0;
   virtual void pitchBend(std::uint16_t value) noexcept = 0;
   virtual void allNotesOff() noexcept = 0;

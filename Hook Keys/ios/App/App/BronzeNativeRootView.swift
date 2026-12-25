@@ -137,8 +137,14 @@ struct BronzeNativeRootView: View {
         .padding(30)
     }
 
+    /// Modais opacos de tela cheia: com um deles aberto, a tela principal fica congelada.
+    private var mainScreenCovered: Bool {
+        showModuleEditor || showDrummer || showOrgan || showTracks || showSettings || libraryTarget != nil
+    }
+
     private var playerView: some View {
-        BronzeNativePlayerView(model: model, phoneLandscapeLayout: phoneLandscapeLayout, openModule: { index in
+        BronzeCoverFreeze(covered: mainScreenCovered) {
+        BronzeNativePlayerView(model: model, gate: model.coverGate, phoneLandscapeLayout: phoneLandscapeLayout, openModule: { index in
             guard model.moduleIsAvailable(index) else { return }
             model.selectModule(index)
             if model.isDrummer(index) { showDrummer = true; return }
@@ -151,6 +157,9 @@ struct BronzeNativeRootView: View {
             else { libraryTarget = LibraryTarget(id: index) }
         }, openPreset: { presetTarget = LibraryTarget(id: $0) },
         openTracks: { showTracks = true }, openSettings: { showSettings = true }) { performancePads }
+        }
+        .equatable()
+        .onChange(of: mainScreenCovered) { model.setMainScreenCovered($0) }
         .fullScreenCover(isPresented: $showModuleEditor) { Group {
             if modulePage == .synth {
                 BronzeNativeModal(title: BronzeSynth.displayName, scrollable: false) { BronzeNativeSynthEditor(model: model) }
@@ -178,15 +187,18 @@ struct BronzeNativeRootView: View {
         GeometryReader { bounds in
         let compact = bounds.size.height < 480
         VStack(spacing: compact ? 4 : 10) {
-            Text(model.selectedModule == 6 ? "Organ" : model.selectedModule == 7 ? BronzeSynth.displayName : model.moduleSoundFonts[model.selectedModule]?.name ?? "Módulo \(model.selectedModule + 1)")
+            Text(model.selectedModule == 6 ? "Bronze B3" : model.selectedModule == 7 ? BronzeSynth.displayName : model.moduleSoundFonts[model.selectedModule]?.name ?? "Módulo \(model.selectedModule + 1)")
                 .font(.bronzeUI(compact ? 12 : 17)).lineLimit(1).frame(height: compact ? 16 : 24)
             // 12 páginas não cabem lado a lado: a barra rola na horizontal e os botões só
             // esticam quando sobra largura. Ela é uma view própria: rolar não redesenha a tela toda.
             BronzeScrollingTabBar(selectedID: String(describing: modulePage)) {
-                Button("Config") { showModuleIO = true }
-                    .buttonStyle(BronzeConfigTabStyle(palette: .green, selected: false))
-                    .frame(minWidth: compact ? 74 : 96, maxWidth: .infinity, maxHeight: .infinity)
-                    .id("module-config")
+                // Organ (Bronze B3) sem Config: o dispositivo de cada manual fica no Map Keyboard.
+                if model.selectedModule != 6 {
+                    Button("Config") { showModuleIO = true }
+                        .buttonStyle(BronzeConfigTabStyle(palette: .green, selected: false))
+                        .frame(minWidth: compact ? 74 : 96, maxWidth: .infinity, maxHeight: .infinity)
+                        .id("module-config")
+                }
                 if model.selectedModule == 7 { moduleTab("Geral", page: .general, color: .bronze, compact: compact) }
                 else { moduleTab("Envelope", page: .envelope, color: .bronze, compact: compact) }
                 moduleTab("EQ", page: .equalizer, color: .cyan, compact: compact)
@@ -404,95 +416,123 @@ struct BronzeNativeRootView: View {
     private var performancePads: some View {
         GeometryReader { geometry in
             let compact = geometry.size.height < 360
-            // No Mac a tela de Pads/Efeitos ocupa a janela inteira, como a dos módulos.
-            let contentWidth: CGFloat = .infinity
-            VStack(spacing: 10) {
-                HStack(spacing: 10) {
-                    VStack(spacing: 5) {
-                        VStack(spacing: 3) {
-                            ForEach(0..<2, id: \.self) { bank in
-                                Button("Pads \(bank + 1)") { model.selectPadBank(bank) }
-                                    .buttonStyle(BronzeDeckButtonStyle(palette: bank == 0 ? .bronze : .purple, selected: model.selectedPadBank == bank, size: BronzePlayerLayout.performanceButtonFontSize(compact ? 8 : 10)))
-                                    .frame(maxWidth: BronzePlayerLayout.runsOnMac ? 116 : .infinity)
-                                    .frame(height: compact ? 32 : 38)
-                            }
-                        }
-                        // Low Cut e High Cut dos pads contínuos ficam no modal flutuante do Filter.
-                        Button("Filter") { showPadFilter = true }
-                            .buttonStyle(BronzeDeckButtonStyle(palette: padFilterActive ? .green : .grey, selected: padFilterActive, size: BronzePlayerLayout.performanceButtonFontSize(compact ? 8 : 10)))
-                            .frame(maxWidth: BronzePlayerLayout.runsOnMac ? 116 : .infinity)
-                            .frame(height: compact ? 32 : 38)
-                            .accessibilityIdentifier("bronze.pad.filter")
-                    }.frame(width: compact ? 110 : 140)
-                    VStack(spacing: 7) {
-                        ForEach(0..<2, id: \.self) { row in
-                            HStack(spacing: 7) {
-                                ForEach(0..<6, id: \.self) { column in
-                                    let index = row * 6 + column
-                                    Button { model.togglePad(index) } label: {
-                                        VStack(spacing: 5) {
-                                            Text(noteName(index, relative: false)).font(.bronzeUI(BronzePlayerLayout.performanceButtonFontSize(compact ? 20 : 30)))
-                                            Text(noteName(index, relative: true)).font(.bronzeUI(BronzePlayerLayout.performanceButtonFontSize(compact ? 10 : 14)))
-                                        }
-                                    }.modifier(BronzeLearnOnHold(model: model, target: "note:1:\(model.selectedPadBank):\(index)", tapAction: { model.togglePad(index) }))
-                                        .buttonStyle(BronzeDeckButtonStyle(palette: model.isPadActive(index) ? .green : model.selectedPadBank == 0 ? .bronze : .purple, selected: model.isPadActive(index)))
-                                        .accessibilityIdentifier("bronze.pad.\(index)").accessibilityValue(model.isPadActive(index) ? "Tocando" : "Parado")
-                                }
-                            }
-                        }
-                    }
-                }.frame(maxWidth: contentWidth).frame(maxWidth: .infinity)
-                    .padding(compact ? 5 : 8).modifier(BronzeDeckSurface()).frame(height: max(compact ? 136 : 160, geometry.size.height * 0.32))
-                VStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        ForEach(0..<BronzePlayerLayout.fxBankCount, id: \.self) { bank in
-                            Button(model.workspace.fxBanks[bank].name) { model.selectFXBank(bank) }
-                                .buttonStyle(BronzeDeckButtonStyle(palette: bank == model.workspace.fxBank ? .green : .purple, selected: bank == model.workspace.fxBank, size: BronzePlayerLayout.performanceButtonFontSize(compact ? 9 : 12)))
-                                .overlay(alignment: .top) { if effectEditMode && bank == model.workspace.fxBank { editBadge } }
-                                .bronzeTapHold(tap: { model.selectFXBank(bank) }, hold: {
-                                    model.endEffectTouches(); model.selectFXBank(bank); effectEditMode.toggle()
-                                })
-                                .accessibilityAction(named: "Alternar edição de efeitos") { model.selectFXBank(bank); effectEditMode.toggle() }
-                        }
-                        Button { model.endEffectTouches(); effectEditMode.toggle() } label: { Image(systemName: "pencil") }
-                            .buttonStyle(BronzeDeckButtonStyle()).frame(width: 34)
-                    }.frame(height: compact ? 26 : 38).disabled(model.loadingFXBank || model.importingMedia)
-                    VStack(spacing: 7) {
-                        ForEach(0..<2, id: \.self) { row in
-                            HStack(spacing: 7) {
-                                ForEach(0..<6, id: \.self) { column in
-                                    let index = row * 6 + column
-                                    VStack(spacing: 2) {
-                                        effectPad(index, compact: compact)
-                                        effectVolume(index, compact: compact)
-                                    }
-                                }
-                            }
-                        }
-                    }.disabled(model.loadingFXBank)
-                }.frame(maxWidth: contentWidth).frame(maxWidth: .infinity)
-                    .padding(10).modifier(BronzeDeckSurface()).frame(maxHeight: .infinity)
+            VStack(spacing: compact ? 5 : 8) {
+                padsSection(compact: compact)
+                    .frame(height: max(compact ? 136 : 168, geometry.size.height * 0.32))
+                effectsSection(compact: compact)
+                    .frame(maxHeight: .infinity)
             }
         }.onDisappear { model.endEffectTouches() }
             .fullScreenCover(isPresented: $showPadFilter) { Group { BronzePadFilterDialog(model: model) }.bronzePhoneMargins() }
+    }
+
+    /// Pads contínuos: coluna com o banco (Pads 1/Pads 2) e o Filter; ao lado as 12 notas em 6x2.
+    private func padsSection(compact: Bool) -> some View {
+        let tint = BronzePadsLook.bankTint(model.selectedPadBank)
+        let gap: CGFloat = compact ? 5 : 8
+        return HStack(spacing: compact ? 8 : 12) {
+            VStack(alignment: .leading, spacing: gap) {
+                BronzeSectionTitle(title: "Pads", tint: tint, size: compact ? 9 : 11)
+                ForEach(0..<2, id: \.self) { bank in
+                    Button("Pads \(bank + 1)") { model.selectPadBank(bank) }
+                        .buttonStyle(BronzeGlassButtonStyle(tint: BronzePadsLook.bankTint(bank), active: model.selectedPadBank == bank,
+                                                            size: BronzePlayerLayout.performanceButtonFontSize(compact ? 10 : 13), led: true))
+                        .accessibilityAddTraits(model.selectedPadBank == bank ? .isSelected : [])
+                }
+                padFilterButton(compact: compact)
+            }.frame(width: compact ? 112 : 150)
+            VStack(spacing: gap) {
+                ForEach(0..<2, id: \.self) { row in
+                    HStack(spacing: gap) {
+                        ForEach(0..<6, id: \.self) { column in
+                            let index = row * 6 + column
+                            Button { model.togglePad(index) } label: {
+                                BronzePadKey(note: noteName(index, relative: false), relative: noteName(index, relative: true), tint: tint,
+                                             active: model.isPadActive(index),
+                                             noteSize: BronzePlayerLayout.performanceButtonFontSize(compact ? 18 : 28),
+                                             relativeSize: BronzePlayerLayout.performanceButtonFontSize(compact ? 9 : 13))
+                            }.buttonStyle(.plain)
+                                .modifier(BronzeLearnOnHold(model: model, target: "note:1:\(model.selectedPadBank):\(index)", tapAction: { model.togglePad(index) }))
+                                .accessibilityIdentifier("bronze.pad.\(index)").accessibilityValue(model.isPadActive(index) ? "Tocando" : "Parado")
+                        }
+                    }
+                }
+            }
+        }
+        .padding(compact ? 6 : 10)
+        .modifier(BronzeStudioPanel())
+    }
+
+    // Low Cut e High Cut dos pads contínuos ficam na tela própria do Filter (verde quando o filtro está ativo).
+    private func padFilterButton(compact: Bool) -> some View {
+        let active = padFilterActive
+        let tint = active ? Color(bronzeHex: 0x6de23a) : BronzePadsLook.filter
+        return Button { showPadFilter = true } label: {
+            VStack(spacing: 2) {
+                HStack(spacing: 5) {
+                    Circle().fill(active ? tint : Color.white.opacity(0.2)).frame(width: 6, height: 6)
+                        .shadow(color: active ? tint : .clear, radius: 4)
+                    Text("Filter")
+                }
+                if !compact {
+                    Text("\(model.padFilterText(model.padFilterLow)) · \(model.padFilterText(model.padFilterHigh))")
+                        .font(.bronzeUI(9)).foregroundStyle(tint.opacity(0.9))
+                }
+            }
+        }
+        .buttonStyle(BronzeGlassButtonStyle(tint: tint, active: active, size: BronzePlayerLayout.performanceButtonFontSize(compact ? 10 : 13)))
+        .accessibilityIdentifier("bronze.pad.filter")
+    }
+
+    /// Efeitos: abas dos bancos com a canetinha e os 12 efeitos em 6x2, cada um com o volume em LEDs.
+    private func effectsSection(compact: Bool) -> some View {
+        let gap: CGFloat = compact ? 5 : 8
+        return VStack(spacing: gap) {
+            HStack(spacing: gap) {
+                if !compact {
+                    BronzeSectionTitle(title: "FX", tint: BronzePadsLook.fx).fixedSize().padding(.trailing, 4)
+                }
+                ForEach(0..<BronzePlayerLayout.fxBankCount, id: \.self) { bank in
+                    let selected = bank == model.workspace.fxBank
+                    Button(model.workspace.fxBanks[bank].name) { model.selectFXBank(bank) }
+                        .buttonStyle(BronzeGlassButtonStyle(tint: BronzePadsLook.fx, active: selected,
+                                                            size: BronzePlayerLayout.performanceButtonFontSize(compact ? 9 : 12), led: !compact))
+                        .overlay(alignment: .top) { if effectEditMode && selected { BronzeEditBadge().offset(y: -5) } }
+                        .bronzeTapHold(tap: { model.selectFXBank(bank) }, hold: {
+                            model.endEffectTouches(); model.selectFXBank(bank); effectEditMode.toggle()
+                        })
+                        .accessibilityAction(named: "Alternar edição de efeitos") { model.selectFXBank(bank); effectEditMode.toggle() }
+                }
+                Button { model.endEffectTouches(); effectEditMode.toggle() } label: { Image(systemName: "pencil") }
+                    .buttonStyle(BronzeGlassButtonStyle(tint: BronzePadsLook.edit, active: effectEditMode, size: 15, filled: true))
+                    .frame(width: compact ? 36 : 46)
+                    .accessibilityLabel("Editar efeitos").accessibilityValue(effectEditMode ? "Ligado" : "Desligado")
+            }.frame(height: compact ? 28 : 40).disabled(model.loadingFXBank || model.importingMedia)
+            VStack(spacing: gap) {
+                ForEach(0..<2, id: \.self) { row in
+                    HStack(spacing: gap) {
+                        ForEach(0..<6, id: \.self) { column in
+                            let index = row * 6 + column
+                            VStack(spacing: compact ? 3 : 5) {
+                                effectPad(index, compact: compact)
+                                effectVolume(index, compact: compact)
+                            }
+                        }
+                    }
+                }
+            }.disabled(model.loadingFXBank)
+        }
+        .padding(compact ? 6 : 10)
+        .modifier(BronzeStudioPanel())
     }
 
     private var padFilterActive: Bool { model.padFilterLow > 0.001 || model.padFilterHigh < 0.999 }
 
     private func effectPad(_ index: Int, compact: Bool) -> some View {
         let pad = model.workspace.fxBanks[model.workspace.fxBank].pads[index]
-        let face = Text(pad.name).font(.bronzeUI(BronzePlayerLayout.performanceButtonFontSize(compact ? 11 : 16))).lineLimit(2)
-            .multilineTextAlignment(.center).minimumScaleFactor(BronzePlayerLayout.runsOnMac ? 0.85 : 1)
-            .padding(.horizontal, BronzePlayerLayout.runsOnMac ? 4 : 0)
-            .foregroundStyle(.black).frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-                ZStack {
-                    LinearGradient(colors: [BronzePresetPalette.colors[pad.color], BronzePresetPalette.colors[pad.color].opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    BronzeEffectLight(level: model.effectLevels[index], pressed: model.effectPressed[index], color: BronzePresetPalette.colors[pad.color])
-                }
-            }
-            .clipShape(BronzeTheme.buttonShape)
-            .overlay(alignment: .top) { if effectEditMode { editBadge } }
+        let face = BronzeFXPadFace(name: pad.name, color: BronzePresetPalette.colors[pad.color],
+                                   level: model.effectLevels[index], pressed: model.effectPressed[index],
+                                   fontSize: BronzePlayerLayout.performanceButtonFontSize(compact ? 11 : 16), editing: effectEditMode)
         return Group {
             if effectEditMode {
                 // Editing and mapping share the effect's editor, as in the original UI.
@@ -511,20 +551,16 @@ struct BronzeNativeRootView: View {
     }
 
     private func effectVolume(_ index: Int, compact: Bool) -> some View {
-        HStack(spacing: 3) {
-            Slider(value: Binding(get: { model.workspace.fxBanks[model.workspace.fxBank].pads[index].gainDb },
-                set: { model.setEffectPadGain(bank: model.workspace.fxBank, index: index, gain: $0) }), in: -36...0)
-                .tint(.bronzeLight).accessibilityLabel("Volume do efeito \(index + 1)")
-            Text(String(format: "%.0f", model.workspace.fxBanks[model.workspace.fxBank].pads[index].gainDb))
-                .font(.bronzeUI(compact ? 8 : 10)).foregroundStyle(Color.bronzeLight).frame(width: 22)
-        }.frame(height: compact ? 22 : 28)
+        let thick = BronzePlayerLayout.runsOnMac && !compact
+        let bank = model.workspace.fxBank
+        let pad = model.workspace.fxBanks[bank].pads[index]
+        return BronzeLEDFader(value: Binding(get: { (model.workspace.fxBanks[model.workspace.fxBank].pads[index].gainDb + 36) / 36 },
+                                             set: { model.setEffectPadGain(bank: model.workspace.fxBank, index: index, gain: $0 * 36 - 36) }),
+                              tint: BronzePresetPalette.colors[pad.color], text: String(format: "%.0f", pad.gainDb),
+                              label: "Volume do efeito \(index + 1)", compact: compact, thick: thick)
+            // No Mac o volume é mais grosso (o efeito fica um pouco mais baixo para caber).
+            .frame(height: thick ? 34 : compact ? 18 : 24)
             .disabled(model.importingMedia || model.loadingFXBank)
-    }
-
-    private var editBadge: some View {
-        Text("EDIT").font(.bronzeUI(8)).foregroundStyle(Color(bronzeHex: 0x2a1800))
-            .padding(.horizontal, 5).padding(.vertical, 1).background(Color.yellow)
-            .clipShape(RoundedRectangle(cornerRadius: 3)).offset(y: -4).allowsHitTesting(false)
     }
 
     private var presetGrid: some View {
@@ -727,43 +763,29 @@ struct BronzePadsFXSidebar: View {
     var body: some View {
         GeometryReader { geometry in
             let compact = geometry.size.height < 560
-            let spacing: CGFloat = compact ? 4 : 6
+            let spacing: CGFloat = compact ? 5 : 8
+            let tint = BronzePadsLook.bankTint(model.selectedPadBank)
             VStack(spacing: spacing) {
                 HStack(spacing: spacing) {
                     ForEach(0..<2, id: \.self) { bank in
                         Button("Pad \(bank + 1)") { model.selectPadBank(bank) }
-                            .buttonStyle(BronzeDeckButtonStyle(palette: bank == 0 ? .bronze : .purple, selected: model.selectedPadBank == bank, size: compact ? 11 : 14))
+                            .buttonStyle(BronzeGlassButtonStyle(tint: BronzePadsLook.bankTint(bank), active: model.selectedPadBank == bank,
+                                                                size: compact ? 11 : 13, led: true))
                             .accessibilityIdentifier("bronze.sidebar.padBank.\(bank)")
                     }
-                }.frame(height: compact ? 28 : 36)
+                }.frame(height: compact ? 32 : 42)
                 VStack(spacing: spacing) {
                     ForEach(0..<2, id: \.self) { row in
                         HStack(spacing: spacing) {
-                            ForEach(0..<6, id: \.self) { column in pad(row * 6 + column, compact: compact) }
+                            ForEach(0..<6, id: \.self) { column in pad(row * 6 + column, tint: tint, compact: compact) }
                         }
                     }
                 }.frame(height: max(compact ? 84 : 110, geometry.size.height * 0.24))
-                HStack(spacing: compact ? 10 : 18) {
+                HStack(spacing: spacing) {
                     filterKnob(low: true, compact: compact)
                     filterKnob(low: false, compact: compact)
-                }.frame(height: compact ? 60 : 84)
-                HStack(spacing: spacing) {
-                    Button { stepFXBank(-1) } label: { Image(systemName: "chevron.left") }
-                        .buttonStyle(BronzeDeckButtonStyle(palette: .grey, size: compact ? 13 : 16)).frame(width: compact ? 34 : 44)
-                        .accessibilityLabel("Banco de efeitos anterior")
-                    Text(model.workspace.fxBanks[model.workspace.fxBank].name)
-                        .font(.bronzeUI(compact ? 12 : 15)).lineLimit(1).minimumScaleFactor(0.6)
-                        .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color(bronzeHex: 0x060d11)).clipShape(BronzeTheme.buttonShape)
-                        .accessibilityIdentifier("bronze.sidebar.fxBank")
-                    Button { stepFXBank(1) } label: { Image(systemName: "chevron.right") }
-                        .buttonStyle(BronzeDeckButtonStyle(palette: .grey, size: compact ? 13 : 16)).frame(width: compact ? 34 : 44)
-                        .accessibilityLabel("Próximo banco de efeitos")
-                    Button { model.endEffectTouches(); editMode.toggle() } label: { Image(systemName: "pencil") }
-                        .buttonStyle(BronzeDeckButtonStyle(palette: editMode ? .yellow : .grey, selected: editMode, size: compact ? 13 : 16)).frame(width: compact ? 34 : 44)
-                        .accessibilityLabel("Editar efeitos").accessibilityValue(editMode ? "Ligado" : "Desligado")
-                        .accessibilityIdentifier("bronze.sidebar.fxEdit")
-                }.frame(height: compact ? 28 : 36).disabled(model.loadingFXBank || model.importingMedia)
+                }.frame(height: compact ? 62 : 86)
+                bankBar(compact: compact, spacing: spacing)
                 VStack(spacing: spacing) {
                     ForEach(0..<3, id: \.self) { row in
                         HStack(spacing: spacing) {
@@ -771,7 +793,7 @@ struct BronzePadsFXSidebar: View {
                         }
                     }
                 }.frame(maxHeight: .infinity).disabled(model.loadingFXBank)
-            }.padding(compact ? 5 : 8)
+            }.padding(compact ? 6 : 10)
         }.onAppear { model.effectMetersInSidebar = true }
             .onDisappear { model.effectMetersInSidebar = false; model.endEffectTouches() }
             .fullScreenCover(item: $editTarget) { target in Group { BronzeNativeFXEditor(model: model, initialIndex: target.id) }.bronzePhoneMargins() }
@@ -782,51 +804,81 @@ struct BronzePadsFXSidebar: View {
         model.selectFXBank(((model.workspace.fxBank + delta) % count + count) % count)
     }
 
-    private func pad(_ index: Int, compact: Bool) -> some View {
+    /// ◀ banco ▶ com a canetinha: o visor mostra o nome do banco e em qual dos bancos você está.
+    private func bankBar(compact: Bool, spacing: CGFloat) -> some View {
+        let fx = BronzePadsLook.fx
+        let count = BronzePlayerLayout.fxBankCount
+        return HStack(spacing: spacing) {
+            Button { stepFXBank(-1) } label: { Image(systemName: "chevron.left") }
+                .buttonStyle(BronzeGlassButtonStyle(size: compact ? 13 : 15)).frame(width: compact ? 34 : 42)
+                .accessibilityLabel("Banco de efeitos anterior")
+            VStack(spacing: compact ? 2 : 4) {
+                HStack(spacing: 6) {
+                    Circle().fill(fx).frame(width: 5, height: 5).shadow(color: fx, radius: 3)
+                    Text(model.workspace.fxBanks[model.workspace.fxBank].name)
+                        .font(.bronzeUI(compact ? 12 : 15)).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(.white)
+                }
+                if !compact {
+                    HStack(spacing: 4) {
+                        ForEach(0..<count, id: \.self) { bank in
+                            Circle().fill(bank == model.workspace.fxBank ? fx : Color.white.opacity(0.15)).frame(width: 4, height: 4)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.55)))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("bronze.sidebar.fxBank")
+            Button { stepFXBank(1) } label: { Image(systemName: "chevron.right") }
+                .buttonStyle(BronzeGlassButtonStyle(size: compact ? 13 : 15)).frame(width: compact ? 34 : 42)
+                .accessibilityLabel("Próximo banco de efeitos")
+            Button { model.endEffectTouches(); editMode.toggle() } label: { Image(systemName: "pencil") }
+                .buttonStyle(BronzeGlassButtonStyle(tint: BronzePadsLook.edit, active: editMode, size: compact ? 13 : 15, filled: true))
+                .frame(width: compact ? 34 : 42)
+                .accessibilityLabel("Editar efeitos").accessibilityValue(editMode ? "Ligado" : "Desligado")
+                .accessibilityIdentifier("bronze.sidebar.fxEdit")
+        }.frame(height: compact ? 30 : 42).disabled(model.loadingFXBank || model.importingMedia)
+    }
+
+    private func pad(_ index: Int, tint: Color, compact: Bool) -> some View {
         Button { model.togglePad(index) } label: {
-            VStack(spacing: 2) {
-                Text(Self.names[index]).font(.bronzeUI(compact ? 15 : 21))
-                Text(Self.relatives[index]).font(.bronzeUI(compact ? 8 : 11))
-            }.lineLimit(1).minimumScaleFactor(0.6)
-        }.modifier(BronzeLearnOnHold(model: model, target: "note:1:\(model.selectedPadBank):\(index)", tapAction: { model.togglePad(index) }))
-            .buttonStyle(BronzeDeckButtonStyle(palette: model.isPadActive(index) ? .green : model.selectedPadBank == 0 ? .bronze : .purple, selected: model.isPadActive(index)))
+            BronzePadKey(note: Self.names[index], relative: Self.relatives[index], tint: tint, active: model.isPadActive(index),
+                         noteSize: compact ? 15 : 20, relativeSize: compact ? 8 : 10, radius: 9)
+        }.buttonStyle(.plain)
+            .modifier(BronzeLearnOnHold(model: model, target: "note:1:\(model.selectedPadBank):\(index)", tapAction: { model.togglePad(index) }))
             .accessibilityIdentifier("bronze.sidebar.pad.\(index)").accessibilityValue(model.isPadActive(index) ? "Tocando" : "Parado")
     }
 
     private func filterKnob(low: Bool, compact: Bool) -> some View {
         let value = low ? model.padFilterLow : model.padFilterHigh
-        let dial: CGFloat = compact ? 40 : 60
-        return HStack(spacing: 6) {
-            BronzeDial(value: Binding(get: { low ? model.padFilterLow : model.padFilterHigh }, set: { model.setPadFilter(low: low, normalized: $0) }),
-                tint: Color(bronzeHex: 0xffb02e), label: low ? "Low Cut" : "High Cut", displayValue: model.padFilterText(value))
+        let tint = BronzePadsLook.filter
+        let dial: CGFloat = compact ? 46 : 66
+        return HStack(spacing: compact ? 6 : 10) {
+            BronzeEncoder(value: Binding(get: { low ? model.padFilterLow : model.padFilterHigh }, set: { model.setPadFilter(low: low, normalized: $0) }),
+                          tint: tint, label: low ? "Low Cut" : "High Cut", text: model.padFilterText(value), showsText: false)
                 .frame(width: dial, height: dial)
             VStack(alignment: .leading, spacing: 2) {
-                Text(low ? "Low Cut" : "High Cut").font(.bronzeUI(compact ? 10 : 14)).foregroundStyle(.white)
-                Text(model.padFilterText(value)).font(.bronzeUI(compact ? 10 : 14)).foregroundStyle(Color(bronzeHex: 0xffb02e))
+                Text((low ? "Low Cut" : "High Cut").uppercased()).font(.bronzeUI(compact ? 8 : 10)).tracking(1.2)
+                    .foregroundStyle(.white.opacity(0.6))
+                Text(model.padFilterText(value)).font(.bronzeUI(compact ? 12 : 16)).monospacedDigit().foregroundStyle(tint)
             }.lineLimit(1).minimumScaleFactor(0.7)
-        }.modifier(BronzeConfigLearn(model: model, target: low ? "padLow" : "padHigh"))
-            .accessibilityIdentifier(low ? "bronze.sidebar.lowCut" : "bronze.sidebar.highCut")
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, compact ? 6 : 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .modifier(BronzeEncoderTile())
+        .modifier(BronzeConfigLearn(model: model, target: low ? "padLow" : "padHigh"))
+        .accessibilityIdentifier(low ? "bronze.sidebar.lowCut" : "bronze.sidebar.highCut")
     }
 
     private func effect(_ index: Int, compact: Bool) -> some View {
         let pad = model.workspace.fxBanks[model.workspace.fxBank].pads[index]
-        let face = Text(pad.name).font(.bronzeUI(compact ? 10 : 13)).lineLimit(2)
-            .multilineTextAlignment(.center).minimumScaleFactor(0.7).padding(.horizontal, 3)
-            .foregroundStyle(.black).frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-                ZStack {
-                    LinearGradient(colors: [BronzePresetPalette.colors[pad.color], BronzePresetPalette.colors[pad.color].opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    BronzeEffectLight(level: model.effectLevels[index], pressed: model.effectPressed[index], color: BronzePresetPalette.colors[pad.color])
-                }
-            }
-            .clipShape(BronzeTheme.buttonShape)
-            .overlay(alignment: .top) {
-                if editMode {
-                    Text("EDIT").font(.bronzeUI(8)).foregroundStyle(Color(bronzeHex: 0x2a1800))
-                        .padding(.horizontal, 5).padding(.vertical, 1).background(Color.yellow)
-                        .clipShape(RoundedRectangle(cornerRadius: 3)).offset(y: 2).allowsHitTesting(false)
-                }
-            }
+        let face = BronzeFXPadFace(name: pad.name, color: BronzePresetPalette.colors[pad.color],
+                                   level: model.effectLevels[index], pressed: model.effectPressed[index],
+                                   fontSize: compact ? 10 : 13, editing: editMode)
             .contentShape(Rectangle())
         return Group {
             if editMode {
@@ -840,6 +892,162 @@ struct BronzePadsFXSidebar: View {
         }.accessibilityAddTraits(.isButton).accessibilityLabel(pad.name)
             .accessibilityIdentifier("bronze.sidebar.fx.\(index)")
             .disabled(!editMode && !model.isFXReady(index))
+    }
+}
+
+// MARK: - Pads e Efeitos: peças do visual de estúdio
+
+enum BronzePadsLook {
+    /// Pads 1 em âmbar, Pads 2 em violeta.
+    static func bankTint(_ bank: Int) -> Color { Color(bronzeHex: bank == 0 ? 0xffb45c : 0xb18cff) }
+    static let filter = Color(bronzeHex: 0xffb02e)
+    static let edit = Color(bronzeHex: 0xffd60a)
+    static let fx = Color(bronzeHex: 0x5ee8c0)
+}
+
+/// Pad contínuo: vidro escuro com a nota grande e a relativa menor; tocando, acende na cor do banco e pulsa.
+struct BronzePadKey: View {
+    let note: String
+    let relative: String
+    let tint: Color
+    let active: Bool
+    var noteSize: CGFloat = 28
+    var relativeSize: CGFloat = 13
+    var radius: CGFloat = 12
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        VStack(spacing: 1) {
+            Text(note).font(.bronzeUI(noteSize)).foregroundStyle(.white.opacity(active ? 1 : 0.9))
+            Text(relative).font(.bronzeUI(relativeSize)).foregroundStyle(active ? Color.white.opacity(0.85) : tint.opacity(0.85))
+        }
+        .lineLimit(1).minimumScaleFactor(0.6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            Capsule().fill(active ? tint : Color.white.opacity(0.1))
+                .frame(height: 3).padding(.horizontal, radius).padding(.bottom, radius * 0.5)
+                .shadow(color: active ? tint : .clear, radius: 5)
+        }
+        .background {
+            ZStack {
+                shape.fill(LinearGradient(colors: [Color.white.opacity(0.07), Color.white.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                if active { BronzePadGlow(tint: tint) }
+            }
+        }
+        .clipShape(shape)
+        .overlay(shape.stroke(active ? tint.opacity(0.85) : Color.white.opacity(0.08), lineWidth: active ? 1.5 : 1))
+        .shadow(color: active ? tint.opacity(0.45) : .clear, radius: 8)
+        .contentShape(shape)
+    }
+}
+
+/// Brilho do pad que está tocando: respira devagar enquanto o pad soa.
+private struct BronzePadGlow: View {
+    let tint: Color
+    @State private var bright = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        LinearGradient(colors: [tint.opacity(0.55), tint.opacity(0.16)], startPoint: .top, endPoint: .bottom)
+            .opacity(bright ? 1 : 0.55)
+            .onAppear {
+                guard !reduceMotion else { bright = true; return }
+                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { bright = true }
+            }
+            .allowsHitTesting(false)
+    }
+}
+
+/// Botão de efeito: a própria cor em vidro, nome em preto; tocando, acende com a cor cheia (BronzeEffectLight).
+struct BronzeFXPadFace: View {
+    let name: String
+    let color: Color
+    let level: BronzeLiveValue<Double>
+    let pressed: BronzeLiveValue<Bool>
+    var fontSize: CGFloat = 16
+    var editing = false
+    var body: some View {
+        let shape = BronzeTheme.buttonShape
+        Text(name).font(.bronzeUI(fontSize)).lineLimit(2)
+            .multilineTextAlignment(.center).minimumScaleFactor(0.75)
+            .padding(.horizontal, 4)
+            .foregroundStyle(.black)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                ZStack {
+                    LinearGradient(colors: [color.opacity(0.82), color.opacity(0.42)], startPoint: .top, endPoint: .bottom)
+                    LinearGradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0)], startPoint: .top, endPoint: .center)
+                    BronzeEffectLight(level: level, pressed: pressed, color: color)
+                }
+            }
+            .clipShape(shape)
+            .overlay(shape.stroke(color.opacity(0.75), lineWidth: 1).allowsHitTesting(false))
+            .overlay(alignment: .top) { if editing { BronzeEditBadge().offset(y: 3) } }
+    }
+}
+
+struct BronzeEditBadge: View {
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "pencil").font(.system(size: 7, weight: .bold))
+            Text("EDIT").font(.bronzeUI(8))
+        }
+        .foregroundStyle(Color(bronzeHex: 0x2a1800))
+        .padding(.horizontal, 6).padding(.vertical, 1.5)
+        .background(Capsule().fill(BronzePadsLook.edit))
+        .shadow(color: BronzePadsLook.edit.opacity(0.6), radius: 4)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Volume em LEDs na cor do efeito: arrastar para os lados ajusta a partir de onde está (sem pular no toque).
+struct BronzeLEDFader: View {
+    @Binding var value: Double
+    let tint: Color
+    let text: String
+    let label: String
+    var compact = false
+    /// Mac: barra de LEDs mais alta e mais larga, com o valor maior.
+    var thick = false
+    @Environment(\.isEnabled) private var enabled
+    @State private var start: Double?
+    /// Posição desenhada durante o arraste (a tela inteira só é avisada algumas vezes por segundo).
+    @State private var live: Double?
+    @GestureState private var touching = false
+    private func finishDrag() {
+        live = nil
+        if start != nil { start = nil; BronzeInteraction.end() }
+    }
+    var body: some View {
+        HStack(spacing: 4) {
+            GeometryReader { g in
+                let count = max(6, Int(g.size.width / (thick ? 8 : compact ? 5 : 6)))
+                let lit = Int((min(1, max(0, live ?? value)) * Double(count)).rounded())
+                HStack(spacing: thick ? 2.5 : compact ? 1.5 : 2) {
+                    ForEach(0..<count, id: \.self) { segment in
+                        RoundedRectangle(cornerRadius: thick ? 2 : 1.5).fill(segment < lit ? tint : Color.white.opacity(0.09))
+                    }
+                }
+                .frame(height: thick ? 16 : compact ? 6 : 8)
+                .shadow(color: tint.opacity(0.45), radius: 3)
+                .frame(width: g.size.width, height: g.size.height)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 3).updating($touching) { _, active, _ in active = true }.onChanged { gesture in
+                    guard enabled else { return }
+                    if start == nil { start = value; BronzeInteraction.begin() }
+                    let next = min(1, max(0, (start ?? value) + gesture.translation.width / max(1, g.size.width)))
+                    live = next
+                    value = next
+                }.onEnded { _ in finishDrag() })
+                .onChange(of: touching) { active in if !active { finishDrag() } }
+            }
+            Text(text).font(.bronzeUI(thick ? 13 : compact ? 8 : 10)).monospacedDigit().foregroundStyle(tint)
+                .frame(width: thick ? 30 : compact ? 20 : 24, alignment: .trailing)
+        }
+        .opacity(enabled ? 1 : 0.45)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label).accessibilityValue(text)
+        .accessibilityAdjustableAction { direction in
+            value = min(1, max(0, value + (direction == .increment ? 1.0 / 36 : -1.0 / 36)))
+        }
     }
 }
 
@@ -1060,22 +1268,30 @@ struct BronzeNativeVelocityEditor: View {
         amp ? Fields(curve: \.ampCurveValues, mode: \.ampMode, userCurve: \.ampUserCurve, fixed: \.ampFixedValue, inputs: \.ampInputs, userInputs: \.ampUserInputs)
             : Fields(curve: \.velocityCurve, mode: \.velocityMode, userCurve: \.velocityUserCurve, fixed: \.velocityFixedValue, inputs: \.velocityInputs, userInputs: \.velocityUserInputs)
     }
-    private var points: [Int] { config[keyPath: fields.curve] }
+    private static let modeNames = ["Soft", "Middle", "Hard", "Fixed", "User", "Global"]
+    /// Velocity em Global: a tela mostra e edita a curva Global (a mesma em todos os módulos em Global).
+    private var global: Bool { !amp && config.velocityMode == BronzeModulePerformance.globalVelocityMode }
+    private var points: [Int] { global ? model.globalVelocity.curve : config[keyPath: fields.curve] }
+    private var curveInputs: [Int] {
+        global ? model.globalVelocity.inputs ?? BronzeVelocityInputs.grid : config[keyPath: fields.inputs] ?? BronzeVelocityInputs.grid
+    }
     private var tint: Color { amp ? .yellow : .purple }
     private var mode: Int { config[keyPath: fields.mode] ?? curves.firstIndex(of: points) ?? (Set(points).count == 1 ? 3 : 4) }
     var body: some View {
         VStack(spacing: 5) {
             HStack(spacing: 5) {
-                ForEach(0..<5, id: \.self) { index in
-                    Button(["Soft", "Middle", "Hard", "Fixed", "User"][index]) { select(index) }
+                // Velocity: Global à direita do Fixed. O Amp continua com os cinco modos.
+                ForEach(amp ? [0, 1, 2, 3, 4] : [0, 1, 2, 3, BronzeModulePerformance.globalVelocityMode, 4], id: \.self) { index in
+                    Button(Self.modeNames[index]) { select(index) }
                         .buttonStyle(BronzeDeckButtonStyle(palette: amp ? .yellow : .purple, selected: mode == index))
+                        .accessibilityIdentifier("bronze.\(amp ? "amp" : "velocity").mode.\(Self.modeNames[index].lowercased())")
                 }
             }.frame(height: 30)
             HStack(spacing: 8) {
                 GeometryReader { geometry in
                     let width = max(1, geometry.size.width - 28)
                     let height = max(1, geometry.size.height - 28)
-                    let inputs = config[keyPath: fields.inputs] ?? BronzeVelocityInputs.grid
+                    let inputs = curveInputs
                     ZStack(alignment: .topLeading) {
                         Canvas { context, _ in
                             var grid = Path()
@@ -1112,6 +1328,14 @@ struct BronzeNativeVelocityEditor: View {
                                         edit { $0[keyPath: f.fixed] = level; $0[keyPath: f.curve] = Array(repeating: level, count: 5); $0[keyPath: f.inputs] = nil }
                                         return
                                     }
+                                    // Global: o ponto anda como no User, mas muda a curva de todos os módulos em Global.
+                                    if global {
+                                        var next = model.globalVelocity
+                                        next.curve[index] = min(127, max(0, value))
+                                        next.inputs = BronzeVelocityInputs.moving(next.inputs, point: index, to: input)
+                                        model.setGlobalVelocity(next)
+                                        return
+                                    }
                                     edit {
                                         $0[keyPath: f.curve][index] = min(127, max(0, value)); $0[keyPath: f.mode] = 4
                                         $0[keyPath: f.userCurve] = $0[keyPath: f.curve]
@@ -1126,6 +1350,12 @@ struct BronzeNativeVelocityEditor: View {
                                     if mode == 3 {
                                         let level = min(127, max(0, points[index] + (direction == .increment ? 1 : -1)))
                                         edit { $0[keyPath: f.fixed] = level; $0[keyPath: f.curve] = Array(repeating: level, count: 5) }
+                                        return
+                                    }
+                                    if global {
+                                        var next = model.globalVelocity
+                                        next.curve[index] = min(127, max(0, next.curve[index] + (direction == .increment ? 1 : -1)))
+                                        model.setGlobalVelocity(next)
                                         return
                                     }
                                     edit {
@@ -1154,7 +1384,17 @@ struct BronzeNativeVelocityEditor: View {
                         Text("\(config.velocityCeiling)").font(.bronzeUI(16))
                     }.frame(width: size.width * 0.18)
                 }
-            }.frame(height: max(90, size.height - (mode == 3 ? 75 : 40)))
+            }.frame(height: max(90, size.height - (mode == 3 ? 75 : global ? 63 : 40)))
+            if global {
+                // Quem usa a curva Global agora.
+                let users = BronzePlayerLayout.moduleIDs
+                    .filter { model.modulePerformance[$0].velocityMode == BronzeModulePerformance.globalVelocityMode }
+                    .map { "\(BronzePlayerLayout.moduleNumber($0))" }
+                Text("Global: a mesma curva \(users.count == 1 ? "no módulo" : "nos módulos") \(users.joined(separator: ", "))")
+                    .font(.bronzeUI(10)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(height: 18)
+                    .accessibilityIdentifier("bronze.velocity.global.modules")
+            }
             if mode == 3 {
                 HStack {
                     Text("Fixed: \(points[0])")
@@ -1168,6 +1408,16 @@ struct BronzeNativeVelocityEditor: View {
     }
     private func select(_ index: Int) {
         let f = fields
+        if !amp && index == BronzeModulePerformance.globalVelocityMode {
+            // Primeira vez: a curva Global nasce da curva User deste módulo (ou da linear).
+            if model.workspace.globalVelocity == nil {
+                model.setGlobalVelocity(BronzeGlobalVelocityCurve(curve: mode == 4 ? points : config.velocityUserCurve ?? [0, 32, 64, 96, 127],
+                                                                  inputs: mode == 4 ? config.velocityInputs : config.velocityUserInputs))
+            }
+            let global = model.globalVelocity
+            edit { $0.velocityMode = BronzeModulePerformance.globalVelocityMode; $0 = $0.resolvingGlobalVelocity(global) }
+            return
+        }
         edit {
             $0[keyPath: f.mode] = index
             if index < 3 { $0[keyPath: f.curve] = curves[index] }
@@ -1334,7 +1584,7 @@ struct BronzeNativeSynthEditor: View {
                         let selected = (model.workspace.activeSynthPreset ?? 0) == index
                         Button { model.recallSynthPreset(index) } label: {
                             BronzeSynthPresetFace(name: stored.displayName(at: index), color: stored.color,
-                                                  selected: selected, size: compact ? 10 : 14)
+                                                  selected: selected, size: compact ? 11 : 14, number: index + 1)
                         }
                             .buttonStyle(.plain)
                             .frame(height: height)
@@ -1384,6 +1634,17 @@ struct BronzeNativeSynthEditor: View {
                     }
                         .buttonStyle(BronzeDeckButtonStyle(palette: .grey, size: compact ? 12 : 15))
                         .frame(width: 135, height: height)
+                }
+                // Teclado do Synth: cinco oitavas (C1 a C6), toca como o teclado da tela. Só iPad e Mac: no celular não cabe.
+                if BronzePlayerLayout.runsOnIPad || BronzePlayerLayout.runsOnMac {
+                    BronzeLiveContent(source: model.midiKeyboardNotes) { notes in
+                        BronzePerformanceKeyboard(midiNotes: notes, range: BronzePerformanceKeyboardView.splitRange) { note, pressed, velocity in
+                            model.setKeyboardNote(note, pressed: pressed, velocity: velocity)
+                        }
+                    }
+                    .frame(height: min(130, max(96, geometry.size.height * 0.17)))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(bronzeHex: 0xc04dff).opacity(0.45), lineWidth: 1).allowsHitTesting(false))
+                    .accessibilityLabel("Teclado do \(BronzeSynth.displayName)")
                 }
             }
         }
@@ -1862,18 +2123,82 @@ struct BronzeEffectLight: View {
     }
 }
 
-struct BronzePresetHighlight: View {
+/// Contorno arco-íris do item selecionado. O Core Animation gira o degradê e pulsa o brilho
+/// sozinho, fora do app: sem relógio do SwiftUI nem degradê recalculado na CPU a cada quadro
+/// (antes isso pesava o tempo todo, inclusive atrás do Settings, no iPad antigo).
+/// Com a tela coberta por um modal opaco, o root não redesenha o que está embaixo
+/// (o conteúdo também para de observar o model pelo BronzeCoverGate).
+struct BronzeCoverFreeze<Content: View>: View, Equatable {
+    let covered: Bool
+    @ViewBuilder let content: () -> Content
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.covered && rhs.covered }
+    var body: some View { content() }
+}
+
+struct BronzePresetHighlight: UIViewRepresentable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion)) { context in
-            let phase = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3) / 3
-            BronzeTheme.buttonShape
-                .strokeBorder(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red],
-                    center: .center, angle: .degrees(phase * 360)), lineWidth: 3)
-                .opacity(reduceMotion ? 1 : 0.72 + 0.28 * cos(phase * .pi * 2))
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+    func makeUIView(context: Context) -> BronzeRainbowBorderView { BronzeRainbowBorderView() }
+    func updateUIView(_ view: BronzeRainbowBorderView, context: Context) { view.still = reduceMotion }
+}
+
+final class BronzeRainbowBorderView: UIView {
+    private static let period: CFTimeInterval = 3
+    private let colors = CAGradientLayer()
+    private let ring = CAShapeLayer()
+    var still = false { didSet { if still != oldValue { restart() } } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        backgroundColor = .clear
+        colors.type = .conic
+        colors.startPoint = CGPoint(x: 0.5, y: 0.5); colors.endPoint = CGPoint(x: 1, y: 0.5)
+        ring.fillColor = nil
+        ring.strokeColor = UIColor.white.cgColor
+        ring.lineWidth = 3
+        layer.addSublayer(colors)
+        layer.mask = ring
+        NotificationCenter.default.addObserver(self, selector: #selector(restart), name: UIApplication.willEnterForegroundNotification, object: nil)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        let side = hypot(bounds.width, bounds.height)
+        colors.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        colors.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        ring.frame = bounds
+        ring.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), cornerRadius: max(0, BronzeTheme.buttonCornerRadius - 1.5)).cgPath
+        // As mesmas cores do SwiftUI (.red, .yellow…), resolvidas no tema da tela.
+        colors.colors = [UIColor.systemRed, .systemYellow, .systemGreen, .systemCyan, .systemBlue, .systemPurple, .systemRed]
+            .map { $0.resolvedColor(with: traitCollection).cgColor }
+        CATransaction.commit()
+        if !still, colors.animation(forKey: "turn") == nil { restart() }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { restart() }
+    }
+
+    @objc private func restart() {
+        colors.removeAllAnimations(); layer.removeAllAnimations()
+        guard !still, window != nil else { layer.opacity = 1; return }
+        // Fase pelo relógio do sistema: todos os contornos acesos giram juntos.
+        let now = CACurrentMediaTime()
+        let begin = colors.convertTime(now, from: nil) - now.truncatingRemainder(dividingBy: Self.period)
+        let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+        turn.fromValue = 0; turn.toValue = Double.pi * 2
+        turn.duration = Self.period; turn.repeatCount = .infinity; turn.isRemovedOnCompletion = false
+        turn.beginTime = begin
+        colors.add(turn, forKey: "turn")
+        let pulse = CAKeyframeAnimation(keyPath: "opacity")
+        pulse.values = (0...24).map { 0.72 + 0.28 * cos(Double($0) / 24 * .pi * 2) }
+        pulse.duration = Self.period; pulse.repeatCount = .infinity; pulse.isRemovedOnCompletion = false
+        pulse.beginTime = layer.convertTime(now, from: nil) - now.truncatingRemainder(dividingBy: Self.period)
+        layer.add(pulse, forKey: "pulse")
     }
 }
 
@@ -2217,7 +2542,7 @@ struct BronzeNativeSoundFontLibrary: View {
                 }.disabled(busy)
                 Button("Voltar") { dismiss() }.buttonStyle(BronzeConfigActionStyle(kind: .back)).frame(height: compact ? 36 : 50)
             }.padding(12)
-        }.background(BronzeScreenBackground()).preferredColorScheme(.dark)
+        }.background(BronzeLibraryBackground()).preferredColorScheme(.dark)
         .overlay {
             if let sound = selectedSound {
                 ZStack {
@@ -2425,6 +2750,26 @@ struct BronzeNativeSoundFontLibrary: View {
 }
 
 /// Biblioteca: a coluna de categorias tem a largura de um timbre (1/4) e a grade fica com os outros 3/4.
+/// Fundo da biblioteca: a foto do estúdio cobrindo a tela, presa pelo topo (o letreiro nunca some),
+/// com uma camada escura por cima para os timbres continuarem fáceis de ler.
+/// No Mac a foto é a 4K (3840) num conjunto só dele: o Mac procura a imagem genérica, não a do iPad.
+private struct BronzeLibraryBackground: View {
+    #if targetEnvironment(macCatalyst)
+    private static let asset = "BronzeLibraryBackgroundMac"
+    #else
+    private static let asset = "BronzeLibraryBackground"
+    #endif
+    var body: some View {
+        GeometryReader { g in
+            Image(Self.asset).resizable().scaledToFill()
+                .frame(width: g.size.width, height: g.size.height, alignment: .top).clipped()
+                .overlay(Color.black.opacity(0.85))
+        }
+        .background(BronzeTheme.surface)
+        .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 private struct BronzeLibrarySplit<List: View, Content: View>: View {
     let compact: Bool
     @ViewBuilder let list: () -> List

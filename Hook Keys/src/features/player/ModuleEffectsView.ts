@@ -33,6 +33,8 @@ export interface ModuleReverbSettings {
   dampen: number;
   // Ondulação do Shimmer (0 a 100); os outros ambientes ignoram.
   mod: number;
+  // Low Cut do sinal do reverb em Hz (20 = desligado), como o BronzeReverb do Swift.
+  lowCutHz: number;
   // Valores legados preservados para importar presets anteriores. O motor de
   // convolução usa o IR selecionado, o Mix, o Decay e o Mod.
   size: number;
@@ -84,6 +86,7 @@ const DEFAULT_REVERB: ModuleReverbSettings = {
   decay: 2.5,
   dampen: 50,
   mod: 0,
+  lowCutHz: 20,
   size: 60,
   mix: 25,
 };
@@ -94,6 +97,7 @@ export const FACTORY_MODULE_REVERB: ModuleReverbSettings = {
   decay: 1.2,
   dampen: 62,
   mod: 0,
+  lowCutHz: 20,
   size: 18,
   mix: 50,
 };
@@ -112,9 +116,9 @@ const DEFAULT_ROTARY: ModuleRotarySettings = {
   cabinetEnabled: true,
   modulationEnabled: false,
   speed: 'slow',
-  // Configuração inicial do Rotary do Bronze B3.
-  slowHz: 1.2,
-  fastHz: 10,
+  // Configuração inicial do Rotary do Bronze B3 (a mesma do BronzeOrganRotary do Swift).
+  slowHz: 2,
+  fastHz: 7.75,
   rampSeconds: 1.2,
   depth: 100,
   mix: 100,
@@ -200,11 +204,12 @@ function createProcessorShortcutCard(
 export function createModuleCompressorMarkup(settings: Readonly<Record<string, unknown>>): string {
   const value = readModuleCompressorSettings(settings.compressor);
   const controls: EffectControlDefinition[] = [
-    control('thresholdDb', 'Threshold', -60, 0, 0.1, value.thresholdDb, formatSignedDb(value.thresholdDb)),
+    // Faixas e textos iguais aos do app Swift (BronzeProcessorKind.compressor).
+    control('thresholdDb', 'Threshold', -60, 0, 0.1, value.thresholdDb, formatModuleEffectValue('compressor', 'thresholdDb', value.thresholdDb)),
     control('ratio', 'Ratio', 1, 20, 0.1, value.ratio, `${value.ratio.toFixed(1)}:1`),
-    control('gainDb', 'Gain', 0, 24, 0.1, value.gainDb, formatSignedDb(value.gainDb)),
-    control('attackMs', 'Attack', MIN_COMPRESSOR_ATTACK_MS, 100, 0.1, value.attackMs, `${formatNumber(value.attackMs)} ms`),
-    control('releaseMs', 'Release', 10, 1_000, 1, value.releaseMs, `${Math.round(value.releaseMs)} ms`),
+    control('gainDb', 'Gain', -24, 24, 0.1, value.gainDb, formatModuleEffectValue('compressor', 'gainDb', value.gainDb)),
+    control('attackMs', 'Attack', MIN_COMPRESSOR_ATTACK_MS, 250, 0.1, value.attackMs, formatModuleEffectValue('compressor', 'attackMs', value.attackMs)),
+    control('releaseMs', 'Release', 5, 3_000, 1, value.releaseMs, formatModuleEffectValue('compressor', 'releaseMs', value.releaseMs)),
     control('mix', 'Mix', 0, 100, 1, value.mix, `${Math.round(value.mix)}%`),
   ];
   return `
@@ -242,6 +247,11 @@ const REVERB_IMPULSE_SECONDS: Record<ReverbSpace, number> = {
 };
 
 // Time em ms: a fração da cauda (10-100%) vezes a duração do IR do ambiente.
+export function formatReverbLowCut(hz: number): string {
+  if (hz <= 20.5) return 'Off';
+  return hz >= 1_000 ? `${(hz / 1_000).toFixed(1)} kHz` : `${Math.round(hz)} Hz`;
+}
+
 export function formatReverbTime(decay: number, space: ReverbSpace): string {
   return `${Math.round(decay / 100 * REVERB_IMPULSE_SECONDS[space] * 1000)} ms`;
 }
@@ -282,12 +292,14 @@ export function createModuleReverbMarkup(settings: Readonly<Record<string, unkno
   const space = readReverbSpace(settings.reverbSpace);
   const mix = readReverbSpaceMix(settings, space);
   const decay = readReverbSpaceDecay(settings, space);
-  const mod = readModuleReverbSettings(settings.reverb).mod;
+  const { mod, lowCutHz } = readModuleReverbSettings(settings.reverb);
+  // Mesma ordem do Swift: Mix, Time, Mod (só no Shimmer) e Low Cut.
   const controls: EffectControlDefinition[] = [
+    control('mix', 'Mix', 0, 100, 1, mix, `${Math.round(mix)}%`),
     // Time: quanto da cauda do IR fica (10-100%), guardado por ambiente.
     control('decay', 'Time', 10, 100, 1, decay, formatReverbTime(decay, space)),
-    control('mix', 'Mix', 0, 100, 1, mix, `${Math.round(mix)}%`),
     ...(space === 'shimmer' ? [control('mod', 'Mod', 0, 100, 1, mod, `${Math.round(mod)}%`)] : []),
+    control('lowCutHz', 'Low Cut', 20, 1_000, 1, lowCutHz, formatReverbLowCut(lowCutHz)),
   ];
   return `
     <div class="module-reverb-page">
@@ -300,7 +312,7 @@ export function createModuleReverbMarkup(settings: Readonly<Record<string, unkno
       </div>
       <section class="module-effect-editor module-reverb-editor" data-module-effect-editor="reverb">
         <span class="module-reverb-convolution-badge">Convolution</span>
-        <div class="module-effect-controls module-effect-controls--reverb${controls.length > 2 ? ' has-three' : ''}">
+        <div class="module-effect-controls module-effect-controls--reverb${controls.length > 3 ? ' has-four' : ''}">
           ${controls.map((item) => createEffectKnob('reverb', item)).join('')}
         </div>
       </section>
@@ -504,9 +516,9 @@ export function createModuleRotaryMarkup(
 ): string {
   const value = readModuleRotarySettings(settings.rotary);
   const controls = [
-    control('slowHz', 'Slow', 0.2, 2, 0.001, value.slowHz, `${value.slowHz.toFixed(3)} Hz`),
-    control('fastHz', 'Fast', 2, 10, 0.001, value.fastHz, `${value.fastHz.toFixed(3)} Hz`),
-    control('rampSeconds', 'Acceleration', 0.1, 10, 0.1, value.rampSeconds, `${value.rampSeconds.toFixed(1)} s`),
+    control('slowHz', 'Slow', 0.2, 2, 0.01, value.slowHz, formatModuleEffectValue('rotary', 'slowHz', value.slowHz)),
+    control('fastHz', 'Fast', 2, 10, 0.01, value.fastHz, formatModuleEffectValue('rotary', 'fastHz', value.fastHz)),
+    control('rampSeconds', 'Acceleration', 0.1, 10, 0.01, value.rampSeconds, formatModuleEffectValue('rotary', 'rampSeconds', value.rampSeconds)),
     control('depth', 'Depth', 0, 100, 1, value.depth, `${Math.round(value.depth)}%`),
   ];
   return `
@@ -585,9 +597,9 @@ export function readModuleCompressorSettings(value: unknown): ModuleCompressorSe
     enabled: source.enabled === true,
     thresholdDb: numberInRange(source.thresholdDb, -60, 0, DEFAULT_COMPRESSOR.thresholdDb),
     ratio: numberInRange(source.ratio, 1, 20, DEFAULT_COMPRESSOR.ratio),
-    gainDb: numberInRange(source.gainDb, 0, 24, DEFAULT_COMPRESSOR.gainDb),
-    attackMs: numberInRange(source.attackMs, MIN_COMPRESSOR_ATTACK_MS, 100, DEFAULT_COMPRESSOR.attackMs),
-    releaseMs: numberInRange(source.releaseMs, 10, 1_000, DEFAULT_COMPRESSOR.releaseMs),
+    gainDb: numberInRange(source.gainDb, -24, 24, DEFAULT_COMPRESSOR.gainDb),
+    attackMs: numberInRange(source.attackMs, MIN_COMPRESSOR_ATTACK_MS, 250, DEFAULT_COMPRESSOR.attackMs),
+    releaseMs: numberInRange(source.releaseMs, 5, 3_000, DEFAULT_COMPRESSOR.releaseMs),
     mix: numberInRange(source.mix, 0, 100, DEFAULT_COMPRESSOR.mix),
   };
 }
@@ -599,6 +611,7 @@ export function readModuleReverbSettings(value: unknown): ModuleReverbSettings {
     decay: numberInRange(source.decay, 0.1, 20, DEFAULT_REVERB.decay),
     dampen: numberInRange(source.dampen, 0, 100, DEFAULT_REVERB.dampen),
     mod: numberInRange(source.mod, 0, 100, DEFAULT_REVERB.mod),
+    lowCutHz: numberInRange(source.lowCutHz, 20, 1_000, DEFAULT_REVERB.lowCutHz),
     size: numberInRange(source.size, 0, 100, DEFAULT_REVERB.size),
     mix: numberInRange(source.mix, 0, 100, DEFAULT_REVERB.mix),
   };
@@ -668,29 +681,33 @@ export function readModuleEffectSettings(kind: ModuleEffectKind, value: unknown)
 }
 
 export function formatModuleEffectValue(kind: ModuleEffectKind, key: string, value: number, reverbSpace?: ReverbSpace): string {
+  // Mesmos textos do Swift: "%.0f ms" e, a partir de 1 s, "%.1f s".
   const milliseconds = (amount: number): string => amount >= 1_000
-    ? `${(amount / 1_000).toFixed(1)}k ms`
+    ? `${(amount / 1_000).toFixed(1)} s`
     : `${Math.round(amount)} ms`;
   if (kind === 'rotary') {
-    if (key === 'slowHz' || key === 'fastHz') return `${value.toFixed(3)} Hz`;
-    if (key === 'rampSeconds') return `${value.toFixed(1)} s`;
+    // Swift: "%.2f Hz" e a aceleração em ms (a partir de 1 s, "%.1f s").
+    if (key === 'slowHz' || key === 'fastHz') return `${value.toFixed(2)} Hz`;
+    if (key === 'rampSeconds') return milliseconds(value * 1_000);
     return `${Math.round(value)}%`;
   }
   if (kind === 'compressor') {
     if (key === 'ratio') return `${value.toFixed(1)}:1`;
-    if (key === 'thresholdDb' || key === 'gainDb') return formatSignedDb(value);
+    if (key === 'thresholdDb' || key === 'gainDb') return `${value.toFixed(1)} dB`;
     if (key === 'mix') return `${Math.round(value)}%`;
-    if (value >= 1_000) return milliseconds(value);
-    return `${key === 'releaseMs' ? Math.round(value) : formatNumber(value)} ms`;
+    return milliseconds(value);
   }
   if (kind === 'chorus' || kind === 'wah' || kind === 'phaser') return key === 'rateHz' ? `${value.toFixed(2)} Hz` : `${Math.round(value)}%`;
-  if (kind === 'amp') return key === 'levelDb' ? formatSignedDb(Math.round(value * 10) / 10) : `${Math.round(value)}%`;
+  if (kind === 'amp') return key === 'levelDb' ? `${value.toFixed(1)} dB` : `${Math.round(value)}%`;
   if (kind === 'lofi') {
     if (key === 'rateHz') return `${value.toFixed(2)} Hz`;
     if (key === 'noiseDb') return `${value.toFixed(1)} dB`;
     return formatVibesAmount(value);
   }
-  if (kind === 'reverb') return key === 'decay' && reverbSpace ? formatReverbTime(value, reverbSpace) : `${Math.round(value)}%`;
+  if (kind === 'reverb') {
+    if (key === 'lowCutHz') return formatReverbLowCut(value);
+    return key === 'decay' && reverbSpace ? formatReverbTime(value, reverbSpace) : `${Math.round(value)}%`;
+  }
   if (kind === 'cutoffEnvelope') {
     if (key === 'depthOctaves') return `${value.toFixed(1)} oct`;
     if (key === 'sustain') return `${Math.round(value)}%`;
@@ -699,14 +716,58 @@ export function formatModuleEffectValue(kind: ModuleEffectKind, key: string, val
   return key === 'milliseconds' ? milliseconds(value) : `${Math.round(value)}%`;
 }
 
+// Igual ao BronzeProcessorParameter do Swift: Hz e ms com mínimo acima de zero
+// andam em escala logarítmica no knob e no fader (o Delay também, de 1 a 2000 ms).
+const LOG_EFFECT_CONTROLS = new Set([
+  'compressor:attackMs', 'compressor:releaseMs', 'chorus:rateHz', 'wah:rateHz',
+  'phaser:rateHz', 'lofi:rateHz', 'delay:milliseconds', 'reverb:lowCutHz',
+  'rotary:slowHz', 'rotary:fastHz', 'rotary:rampSeconds',
+]);
+
+/** Posição (0–1) de um parâmetro de efeito ("tipo:chave"), em log quando o Swift usa log. */
+export function effectControlProgress(control: string, value: number, minimum: number, maximum: number): number {
+  return scaledProgress(value, minimum, maximum, LOG_EFFECT_CONTROLS.has(control));
+}
+
+/** Valor de um parâmetro de efeito ("tipo:chave") numa posição 0–1, em log quando o Swift usa log. */
+export function effectRangeValue(control: string, range: readonly [number, number], progress: number): number {
+  const position = Math.min(1, Math.max(0, progress));
+  if (LOG_EFFECT_CONTROLS.has(control) && range[0] > 0) return range[0] * (range[1] / range[0]) ** position;
+  return range[0] + (range[1] - range[0]) * position;
+}
+
+function scaledProgress(value: number, minimum: number, maximum: number, logarithmic: boolean): number {
+  if (!(maximum > minimum) || !Number.isFinite(value)) return 0;
+  const progress = logarithmic && minimum > 0
+    ? Math.log(Math.max(minimum, value) / minimum) / Math.log(maximum / minimum)
+    : (value - minimum) / (maximum - minimum);
+  return Math.min(1, Math.max(0, progress));
+}
+
+/** Posição (0–1) do knob para o valor do range, respeitando data-scale="log". */
+export function rangeInputProgress(input: HTMLInputElement, value = Number(input.value)): number {
+  return scaledProgress(value, Number(input.min), Number(input.max), input.dataset.scale === 'log');
+}
+
+/** Valor do range para uma posição (0–1) do knob, respeitando data-scale="log". */
+export function rangeInputValueAt(input: HTMLInputElement, progress: number): number {
+  const minimum = Number(input.min);
+  const maximum = Number(input.max);
+  const position = Math.min(1, Math.max(0, progress));
+  if (input.dataset.scale === 'log' && minimum > 0 && maximum > minimum) return minimum * (maximum / minimum) ** position;
+  return minimum + position * (maximum - minimum);
+}
+
 function createEffectKnob(kind: ModuleEffectKind, item: EffectControlDefinition, disabled = false): string {
-  const progress = (item.value - item.min) / (item.max - item.min);
+  const logarithmic = LOG_EFFECT_CONTROLS.has(`${kind}:${item.key}`);
+  const progress = scaledProgress(item.value, item.min, item.max, logarithmic);
   const angle = -135 + progress * 270;
   return `
     <label class="module-effect-knob" style="--knob-angle:${angle}deg;--knob-progress:${progress}">
       <span>${item.label}</span>
       <span class="module-effect-knob__face" aria-hidden="true"><i></i></span>
-      <input type="range" min="${item.min}" max="${item.max}" step="${item.step}" value="${item.value}" data-module-effect-kind="${kind}" data-module-effect-control="${item.key}" aria-label="${item.label}" aria-valuetext="${item.formatted}"${disabled ? ' disabled' : ''}>
+      <bronze-encoder aria-hidden="true"></bronze-encoder>
+      <input type="range" min="${item.min}" max="${item.max}" step="${item.step}" value="${item.value}" data-module-effect-kind="${kind}" data-module-effect-control="${item.key}"${logarithmic ? ' data-scale="log"' : ''} aria-label="${item.label}" aria-valuetext="${item.formatted}"${disabled ? ' disabled' : ''}>
       <output data-module-effect-output="${item.key}">${item.formatted}</output>
     </label>
   `;
@@ -733,18 +794,9 @@ function numberInRange(value: unknown, min: number, max: number, fallback: numbe
   return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
 }
 
-function formatSignedDb(value: number): string {
-  return `${value > 0 ? '+' : ''}${formatNumber(value)} dB`;
-}
-
-function formatNumber(value: number): string {
-  return Number.isInteger(value) ? value.toFixed(0) : value.toFixed(1);
-}
-
+// Amount em cents, como o Swift: "%.1f cents".
 function formatVibesAmount(value: number): string {
-  if (value <= 0.0001) return 'OFF';
-  if (value >= 0.995) return '1.00 st';
-  return `${Math.round(value * 100)} ct`;
+  return `${(value * 100).toFixed(1)} cents`;
 }
 
 export function delayMillisecondsForBpm(bpm: number, division: string): number {

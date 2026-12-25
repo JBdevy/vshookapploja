@@ -70,7 +70,7 @@ assert.match(nativeModel, /loadBundledEffects\(\)/);
 assert.match(nativeModel, /applyOrganFactoryDefaults\(\)/);
 assert.match(nativeModel, /configureModuleEnvelope/,
   'os knobs do envelope nativo precisam alterar diretamente o motor C++');
-assert.match(nativeModel, /let meter = self\.moduleLevels\[index\]\s+meter\.update\(/,
+assert.match(nativeModel, /let meter = self\.moduleLevels\[index\]\s+(?:if self\.mainScreenCovered \{ meter\.update\(\.zero\); continue \}\s+)?meter\.update\(/,
   'cada medidor atualiza somente seus próprios observadores');
 assert.doesNotMatch(nativeModel, /@Published[^\n]*var moduleLevels/,
   'os medidores não devem invalidar toda a superfície do player');
@@ -81,8 +81,12 @@ assert.match(nativeRoot, /BronzePerformanceKeyboard/);
 assert.match(nativeModel, /fromSlot:\s*route/,
   'o teclado da tela deve enviar MIDI pela entrada selecionada');
 assert.match(nativeControls, /isMultipleTouchEnabled = true/);
-assert.match(nativeControls, /private let firstNote = 21\s+private let lastNote = 108/);
-assert.match(nativeControls, /accessibilityLabel = "Teclado de 88 teclas"/);
+// Teclado inteiro A-1 a C7; com a tela dividida (playlist ou Pads + FX ao lado) só C1 a C6.
+assert.match(nativeControls, /static let fullRange = 21\.\.\.108/);
+assert.match(nativeControls, /static let splitRange = 36\.\.\.96/);
+assert.match(nativeControls, /accessibilityLabel = "Teclado de \\\(noteRange\.count\) teclas"/);
+assert.match(nativeRoot,
+  /range: sidebarOpen \? BronzePerformanceKeyboardView\.splitRange : BronzePerformanceKeyboardView\.fullRange/);
 assert.doesNotMatch(nativeControls, /bronze\.keyboardFullRange/);
 assert.match(nativeControls, /touchesCancelled/,
   'o teclado nativo precisa soltar notas quando o sistema cancela o toque');
@@ -184,12 +188,13 @@ assert.match(nativeModel, /guard !pressedEffects\.contains\(index\)/,
   'mover o dedo dentro do FX não pode dispará-lo novamente');
 assert.match(nativeRoot, /model\?\.setPadFilter\(low: isLow, normalized: value\)/,
   'Low Cut e High Cut dos pads ficam nos dois modais flutuantes do Filter');
-assert.match(nativeRoot, /Button\("Filter"\) \{ showPadFilter = true \}/);
+assert.match(nativeRoot, /Button \{ showPadFilter = true \} label: \{[\s\S]*?Text\("Filter"\)/);
 for (const loop of ['Beat 4-4', 'Beat 4-4 2', 'Beat 6-8']) {
   assert.ok(fs.existsSync(path.join(root, 'public/assets/loops', `${loop}.mp3`)),
     `loop nativo precisa estar empacotado: ${loop}`);
 }
-assert.doesNotMatch(nativeRoot, /UIHostingController/,
+// O painel do Velocity (BronzeVelocityPopController) tem o próprio controlador; a view principal não.
+assert.doesNotMatch(read('ios/App/App/BronzeNativeRootView.swift') + read('ios/App/App/BronzeNativePlayerView.swift'), /UIHostingController/,
   'a view principal não deve gerenciar o controlador de hospedagem do iOS e do Mac Catalyst');
 assert.match(nativeHost, /UIHostingController<BronzeNativeRootView>/);
 assert.match(skia, /SkCanvas/);

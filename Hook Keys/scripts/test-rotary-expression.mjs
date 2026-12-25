@@ -7,6 +7,8 @@ import { Window } from 'happy-dom';
 
 function load(path, modules = {}, globals = {}) {
   const context = { exports: {}, ...globals, require(specifier) {
+    // StudioWidgets só registra os elementos do visual estúdio; nos testes não precisa.
+    if (specifier === './StudioWidgets' && !(specifier in modules)) return {};
     assert(specifier in modules, `Unexpected import: ${specifier}`);
     return modules[specifier];
   } };
@@ -95,8 +97,9 @@ test('Rotary defaults to OFF/Slow, validates ranges and no longer duplicates Mod
   assert.equal(effects.readModuleRotarySettings(undefined).cabinetEnabled, true);
   assert.equal(effects.readModuleRotarySettings(undefined).speed, 'slow');
   assert.equal(effects.readModuleRotarySettings(undefined).modulationEnabled, false);
-  assert.equal(effects.readModuleRotarySettings(undefined).slowHz, 1.2);
-  assert.equal(effects.readModuleRotarySettings(undefined).fastHz, 10);
+  // Padrão do BronzeOrganRotary do Swift.
+  assert.equal(effects.readModuleRotarySettings(undefined).slowHz, 2);
+  assert.equal(effects.readModuleRotarySettings(undefined).fastHz, 7.75);
   assert.equal(effects.readModuleRotarySettings(undefined).rampSeconds, 1.2);
   assert.equal(effects.readModuleRotarySettings(undefined).depth, 100);
   const stored = effects.readModuleRotarySettings({ enabled: true, cabinetEnabled: false, modulationEnabled: true, speed: 'fast', slowHz: 1.5, fastHz: 8, rampSeconds: 3, depth: 55, mix: 80 });
@@ -115,8 +118,10 @@ test('Rotary defaults to OFF/Slow, validates ranges and no longer duplicates Mod
   assert.doesNotMatch(effects.createModuleRotaryMarkup({}), /data-module-rotary-cabinet/);
   assert.match(effects.createModuleRotaryMarkup({}, true), /data-module-rotary-cabinet[\s\S]*aria-pressed="true">Gabinet/);
   assert.match(effects.createModuleRotaryMarkup({ rotary: { cabinetEnabled: false } }, true), /data-module-rotary-cabinet[\s\S]*aria-pressed="false">Gabinet/);
-  assert.equal(effects.formatModuleEffectValue('rotary', 'fastHz', 10), '10.000 Hz');
+  // Swift: "%.2f Hz" e a aceleração em ms (a partir de 1 s, "%.1f s").
+  assert.equal(effects.formatModuleEffectValue('rotary', 'fastHz', 10), '10.00 Hz');
   assert.equal(effects.formatModuleEffectValue('rotary', 'rampSeconds', 1.2), '1.2 s');
+  assert.equal(effects.formatModuleEffectValue('rotary', 'rampSeconds', 0.5), '500 ms');
 });
 
 test('real Rotary handlers update module 5, retain parameters through ON/OFF and reset to OFF', () => {
@@ -157,7 +162,7 @@ test('real Rotary handlers update module 5, retain parameters through ON/OFF and
   screen.updateModuleEffectControl(modal, input, 5);
   assert.equal(modules[4].settings.rotary.fastHz, 8);
   assert.equal(properties.get('--knob-progress'), '0.75');
-  assert.equal(output.value, '8.000 Hz');
+  assert.equal(output.value, '8.00 Hz');
   const power = { dataset: { moduleEffectPower: 'rotary' }, classList: { toggle() {} }, setAttribute() {}, closest: () => null };
   screen.toggleModuleEffectPower(power, 5);
   assert.equal(power.textContent, 'ON');
@@ -383,7 +388,7 @@ test('all native bridges forward Rotary modulation enablement', () => {
 test('Gabinet do Organ é salvo e encaminhado até o IR nas três plataformas', () => {
   const organ = readFileSync(new URL('../src/features/player/OrganView.ts', import.meta.url), 'utf8');
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
-  assert.match(organ, /createModuleRotaryMarkup\(moduleSettings, true\)/);
+  assert.match(organ, /data-module-rotary-cabinet class="b3-cabinet\$\{rotary\.cabinetEnabled \? ' is-selected' : ''\}"/);
   assert.match(player, /rotaryCabinetEnabled: moduleIndex === 6 && rotary\.cabinetEnabled/);
   for (const path of [
     '../src/platform/native/HookKeysNative.ts', '../android/app/src/main/cpp/HookKeysNativeBridge.cpp',

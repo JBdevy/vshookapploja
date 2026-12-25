@@ -1,6 +1,6 @@
 {
   "name": "hook-keys",
-  "version": "1.0.10",
+  "version": "1.0.12",
   "private": true,
   "type": "module",
   "engines": {
@@ -47,7 +47,8 @@
     "@capacitor/screen-orientation": "^8.0.0",
     "@tauri-apps/api": "^2.8.0",
     "@tonaljs/chord-detect": "^4.9.1",
-    "@zip.js/zip.js": "2.25.1"
+    "@zip.js/zip.js": "2.25.1",
+    "mp4-muxer": "^5.2.2"
   },
   "devDependencies": {
     "@capacitor/cli": "8.4.2",

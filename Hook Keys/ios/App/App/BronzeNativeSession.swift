@@ -692,6 +692,30 @@ enum BronzeVelocityInputs {
     }
 }
 
+/// Velocity Global: uma curva só (alturas e posições dos cinco pontos) para todos os módulos que
+/// escolhem Global. Fica no workspace, fora dos presets: trocar de preset não muda a curva.
+struct BronzeGlobalVelocityCurve: Codable, Equatable, Sendable {
+    var curve = [0, 32, 64, 96, 127]
+    var inputs: [Int]?
+    func validate() throws {
+        guard curve.count == 5, curve.allSatisfy({ (0...127).contains($0) }), BronzeVelocityInputs.valid(inputs) else {
+            throw BronzeSessionError.invalid
+        }
+    }
+}
+
+/// Cópia da curva Global que o motor lê, de qualquer thread. Os módulos em Global tocam sempre com
+/// ela, até os de presets salvos antes de a curva mudar.
+final class BronzeGlobalVelocity: @unchecked Sendable {
+    static let shared = BronzeGlobalVelocity()
+    private let lock = NSLock()
+    private var stored = BronzeGlobalVelocityCurve()
+    var value: BronzeGlobalVelocityCurve {
+        get { lock.lock(); defer { lock.unlock() }; return stored }
+        set { lock.lock(); stored = newValue; lock.unlock() }
+    }
+}
+
 // Release Noise: nos quatro primeiros módulos, só com pianos acústicos: Grand
 // Piano e Upright, e na Premium só as faixas Grand Pianos e Upright.
 enum BronzeReleaseNoise {
@@ -802,6 +826,9 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     /// Re-pedaling: o pedal pisado prende a nota que ainda cai no release. Vem ligado (nil); só desligado fica salvo.
     var rePedaling: Bool?
     var rePedalingOn: Bool { rePedaling != false }
+    /// PITCH do módulo (segurar o MOD): vem ligado (nil); só o desligado fica salvo.
+    var pitchBend: Bool?
+    var pitchBendOn: Bool { pitchBend != false }
     /// Pedal Noise, Release Noise e Felt seguem a mesma regra do Re-Pedaling: vêm ligados (nil) e só o
     /// desligado fica salvo. O timbre novo e o Reset voltam ao padrão (ligado).
     var pedalNoiseOn: Bool { pedalNoise != false }
@@ -895,9 +922,25 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
         guard modulation, modulationMode == 4, input == -1 || input == slot || slot == 3 else { return nil }
         return value >= 64 ? 2 : 1
     }
+    /// Velocity Global (modo 5): a mesma curva em todos os módulos que escolhem Global.
+    static let globalVelocityMode = 5
+    /// Cópia do módulo em Global com a curva Global (para a tela e para salvar).
+    func resolvingGlobalVelocity(_ global: BronzeGlobalVelocityCurve) -> Self {
+        guard velocityMode == Self.globalVelocityMode else { return self }
+        var next = self
+        next.velocityCurve = global.curve
+        next.velocityInputs = global.inputs
+        return next
+    }
     // No Fixed toda nota toca no mesmo valor, mesmo que a curva salva não esteja plana.
+    // No Global vale a curva Global, não a cópia guardada no módulo.
     var engineVelocityCurve: [Int] {
-        velocityMode == 3 ? Array(repeating: min(127, max(0, velocityFixedValue ?? velocityCurve.max() ?? 100)), count: 5) : velocityCurve
+        if velocityMode == Self.globalVelocityMode { return BronzeGlobalVelocity.shared.value.curve }
+        return velocityMode == 3 ? Array(repeating: min(127, max(0, velocityFixedValue ?? velocityCurve.max() ?? 100)), count: 5) : velocityCurve
+    }
+    private var engineVelocityInputs: [Int] {
+        if velocityMode == Self.globalVelocityMode { return BronzeGlobalVelocity.shared.value.inputs ?? BronzeVelocityInputs.grid }
+        return velocityMode == 3 ? BronzeVelocityInputs.grid : velocityInputs ?? BronzeVelocityInputs.grid
     }
     var engineAmpCurve: [Int] {
         ampMode == 3 ? Array(repeating: min(127, max(0, ampFixedValue ?? ampCurveValues.max() ?? 100)), count: 5) : ampCurveValues
@@ -907,19 +950,19 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     // Re-Pedaling e o piso do Limite Velocity (posição 31).
     func engineVelocityValues(pedalNoise allowed: Bool, releaseNoise releaseAllowed: Bool = false,
                               felt feltAllowed: Bool = false, sameKeyMode: Int = 0) -> [Int] {
-        velocityValues + (velocityMode == 3 ? BronzeVelocityInputs.grid : velocityInputs ?? BronzeVelocityInputs.grid) + [allowed && pedalNoiseOn ? 1 : 0,
+        velocityValues + engineVelocityInputs + [allowed && pedalNoiseOn ? 1 : 0,
             Int((pedalNoiseDb ?? Self.pedalNoiseDefaultDb).rounded()) + 60, min(100, max(0, velocityDepth))]
             + engineAmpCurve + (ampMode == 3 ? BronzeVelocityInputs.grid : ampInputs ?? BronzeVelocityInputs.grid)
             + [releaseAllowed && releaseNoiseOn ? 1 : 0, Int((releaseNoiseDb ?? Self.releaseNoiseDefaultDb).rounded()) + 60]
             + [feltAllowed && feltOn ? 1 : 0, Int((feltDb ?? Self.feltDefaultDb).rounded()) + 60]
-            + [min(2, max(0, sameKeyMode)), rePedalingOn ? 1 : 0, velocityFloor]
+            + [min(2, max(0, sameKeyMode)), rePedalingOn ? 1 : 0, velocityFloor, pitchBendOn ? 1 : 0]
     }
     func validate() throws {
         guard (-1...2).contains(input), (0...127).contains(lowNote), (lowNote...127).contains(highNote),
               (-3...3).contains(octave), (1...256).contains(polyphony), (0...31).contains(outputStart),
               (1...2).contains(outputCount), outputStart + outputCount <= 32, (0...2).contains(mode),
               velocityCurve.count == 5, velocityCurve.allSatisfy({ (0...127).contains($0) }),
-              velocityMode.map({ (0...4).contains($0) }) ?? true,
+              velocityMode.map({ (0...Self.globalVelocityMode).contains($0) }) ?? true,
               velocityUserCurve.map({ $0.count == 5 && $0.allSatisfy { (0...127).contains($0) } }) ?? true,
               velocityFixedValue.map({ (0...127).contains($0) }) ?? true,
               BronzeVelocityInputs.valid(velocityInputs), BronzeVelocityInputs.valid(velocityUserInputs),
@@ -947,6 +990,8 @@ enum BronzeToneParameter: String, CaseIterable, Identifiable {
     case cutoff = "Cutoff", gain = "Gain", attack = "Attack", decay = "Decay", sustain = "Sustain", release = "Release", depth = "Depth"
     var id: String { rawValue }
     var index: Int { Self.allCases.firstIndex(of: self)! }
+    /// Bronze B3 (6) não tem o Gain interno: o volume dele é só o do fader.
+    static func moduleHasGain(_ module: Int) -> Bool { module != 6 }
     var definition: BronzeProcessorParameter {
         switch self {
         case .cutoff: return .init(rawValue, 20, 20000, 20000, .frequency)
@@ -1251,7 +1296,7 @@ enum BronzePlayerLayout {
     static let bankCount = 4
     static let slotsPerBank = 16
     static let columns = slotsPerBank / 2
-    static let fxBankCount = 6
+    static let fxBankCount = 8
     // Saved presets use sixteen positions per bank in existing projects.
     static func containsPreset(_ id: Int) -> Bool {
         id >= 0 && id / 16 < bankCount && id % 16 < slotsPerBank
@@ -1270,6 +1315,10 @@ struct BronzeNativeSession: Codable, Equatable, Sendable {
     var soloModule: Int?
     // Organ performance state is global, deliberately outside preset slots.
     var organDrawbars = BronzeModuleSettings.factoryOrgan.drawbars
+    // Bronze B3 de dois manuais (opcionais: sessões antigas não têm). Lower fechado e os dois no dispositivo do módulo.
+    var organLowerDrawbars: [Int]?
+    var organUpperInput: Int?
+    var organLowerInput: Int?
     var organRotaryFast = BronzeModuleSettings.factoryOrgan.rotary.speed == 2
     var organRotary: BronzeOrganRotary? = BronzeModuleSettings.factoryOrgan.rotary
     var organCabinetEnabled = BronzeModuleSettings.factoryOrgan.cabinet
@@ -1316,8 +1365,10 @@ struct BronzeNativeSession: Codable, Equatable, Sendable {
               soloModule.map({ (0..<BronzePlayerLayout.moduleCount).contains($0) }) ?? true,
               activePreset.map({ (0..<96).contains($0) }) ?? true,
               organDrawbars.count == 9, organDrawbars.allSatisfy({ (0...8).contains($0) }),
+              organLowerDrawbars.map({ $0.count == 9 && $0.allSatisfy({ (0...8).contains($0) }) }) ?? true,
+              organUpperInput.map({ (-2...2).contains($0) }) ?? true, organLowerInput.map({ (-2...2).contains($0) }) ?? true,
               tempo.isFinite, (60...300).contains(tempo), (1...5).contains(clickSound),
-              (1...16).contains(numerator), [2, 4, 8, 16].contains(denominator),
+              (1...16).contains(numerator), (1...16).contains(denominator),
               (0..<2).contains(padBank), padLow.isFinite, (0...1).contains(padLow),
               padHigh.isFinite, (0...1).contains(padHigh),
               loopID.map({ (1...3).contains($0) }) ?? true else { throw BronzeSessionError.invalid }

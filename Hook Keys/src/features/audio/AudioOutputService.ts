@@ -54,11 +54,13 @@ export type ModuleOutputRoute = AudioBusRoute | 'default';
 
 export function createAudioRouteOptions(channelCount: number, selected: ModuleOutputRoute): string {
   const channels = Math.max(1, Math.min(32, Math.trunc(channelCount)));
+  // Como o BronzeAudioRouteOption do Mac: primeiro os pares "1 + 2", depois cada canal "1 · Mono".
   const options: Array<{ value: AudioBusRoute; label: string }> = [];
-  for (let channel = 0; channel < channels; channel += 2) {
-    if (channel + 1 < channels) options.push({ value: `stereo:${channel}`, label: `${channel + 1}+${channel + 2}` });
-    options.push({ value: `mono:${channel}`, label: String(channel + 1) });
-    if (channel + 1 < channels) options.push({ value: `mono:${channel + 1}`, label: String(channel + 2) });
+  for (let channel = 0; channel + 1 < channels; channel += 2) {
+    options.push({ value: `stereo:${channel}`, label: `${channel + 1} + ${channel + 2}` });
+  }
+  for (let channel = 0; channel < channels; channel += 1) {
+    options.push({ value: `mono:${channel}`, label: `${channel + 1} · Mono` });
   }
   return options.map(({ value, label }) => `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`).join('');
 }

@@ -8,6 +8,8 @@ import ts from 'typescript';
 function transpile(path, modules = {}) {
   const source = readFileSync(new URL(path, import.meta.url), 'utf8');
   const context = { exports: {}, require(specifier) {
+    // StudioWidgets só registra os elementos do visual estúdio (knobs desenhados); no teste não precisa.
+    if (specifier === './StudioWidgets' && !(specifier in modules)) return {};
     assert(specifier in modules, `Unexpected runtime import: ${specifier}`);
     return modules[specifier];
   } };
@@ -201,12 +203,13 @@ test('A troca sem corte continua disponível no mobile, inclusive com uma prefer
   assert.doesNotMatch(app, /data-desktop-keyboard-midi-slot|data-keyboard-style/);
 });
 
-test('Buffer Size keeps driver details out of the commercial interface', () => {
+test('Buffer Size mostra o buffer em uso como o Mac (amostras e ms), sem detalhes do driver', () => {
   assert.deepEqual(Array.from(appSettingsView.BUFFER_SIZES), [64, 128, 256, 512]);
-  const markup = appSettingsView.createAudioSettingsMarkup([], '', { pads: '1+2', effects: '1+2' }, 128);
+  const markup = appSettingsView.createAudioSettingsMarkup([], '', { pads: '1+2', effects: '1+2' }, 128, 48_000);
   assert.match(markup, /<option value="128" selected>128<\/option>/);
   assert.doesNotMatch(markup, /value="32"/);
-  assert.doesNotMatch(markup, /ms|samples|latência/i);
+  assert.match(markup, /Em uso: 128 amostras · 2\.67 ms/);
+  assert.doesNotMatch(markup, /samples|latência/i);
 });
 
 test('Settings de áudio permite escolher as saídas de Metrônomo e Playlist', () => {
@@ -367,8 +370,9 @@ test('knobs update the common value bar, label and assistive text on input', () 
     assert.equal(synthView.updateSynthRangeOutput(input), position);
     const knob = input.closest('.module-envelope-knob');
     assert.equal(Number(knob.style.getPropertyValue('--knob-progress')), (position + 100) / 200);
-    assert.equal(input.closest('article').querySelector('output').value, position + ' ct');
-    assert.equal(input.getAttribute('aria-valuetext'), position + ' ct');
+    // Fine em cents, como o Swift.
+    assert.equal(input.closest('article').querySelector('output').value, position + ' cents');
+    assert.equal(input.getAttribute('aria-valuetext'), position + ' cents');
   }
 });
 
@@ -412,7 +416,7 @@ test('only the selected CatSynth preset is highlighted', () => {
     editor.innerHTML = synthView.createSynthModuleMarkup({}, [], i);
     const active = editor.querySelectorAll('button[aria-pressed="true"]');
     assert.equal(active.length, 1);
-    assert.equal(active[0].textContent, catCatalog.presets[i - 1].name);
+    assert.equal(active[0].querySelector('.synth-preset-button__label').textContent, catCatalog.presets[i - 1].name);
   }
 });
 
@@ -429,10 +433,11 @@ test('Vibes has Rate, microtonal Amount and an independently switched vinyl-nois
   assert.match(markup, /min="0" max="1"[^>]*data-module-effect-control="amountSemitones"/);
   assert.match(markup, /min="-36" max="0"[^>]*data-module-effect-control="noiseDb"/);
   assert.match(markup, /data-module-vibes-vinyl[^>]*aria-pressed="false"[^>]*>OFF<\/button>/);
-  assert.match(markup, />OFF<\/output>/);
+  // Amount em cents com uma casa, como o Swift ("%.1f cents").
+  assert.match(markup, />0\.0 cents<\/output>/);
   assert.doesNotMatch(markup, /Bits|bitDepth|sampleRateHz|data-module-effect-control="mix"/);
-  assert.equal(effects.formatModuleEffectValue('lofi', 'amountSemitones', 0.37), '37 ct');
-  assert.equal(effects.formatModuleEffectValue('lofi', 'amountSemitones', 1), '1.00 st');
+  assert.equal(effects.formatModuleEffectValue('lofi', 'amountSemitones', 0.37), '37.0 cents');
+  assert.equal(effects.formatModuleEffectValue('lofi', 'amountSemitones', 1), '100.0 cents');
   assert.equal(effects.formatModuleEffectValue('lofi', 'noiseDb', -18), '-18.0 dB');
 });
 
@@ -440,9 +445,12 @@ test('custom preset names are displayed as text and untouched slots retain their
   const editor = new Window().document.createElement('div');
   editor.innerHTML = synthView.createSynthModuleMarkup({}, [], 1, 120, ['Lead', '<Azul & Rosa>']);
   const buttons = [...editor.querySelectorAll('[data-synth-preset]')];
-  assert.equal(buttons[1].textContent, '<Azul & Rosa>');
-  assert.equal(buttons[1].childElementCount, 0);
-  assert.equal(buttons[2].textContent, catCatalog.presets[2].name);
+  // Visual dos presets da tela principal: número e nome, o nome sempre como texto.
+  const label = (button) => button.querySelector('.synth-preset-button__label');
+  assert.equal(buttons[1].querySelector('.synth-preset-button__number').textContent, '02');
+  assert.equal(label(buttons[1]).textContent, '<Azul & Rosa>');
+  assert.equal(label(buttons[1]).childElementCount, 0);
+  assert.equal(label(buttons[2]).textContent, catCatalog.presets[2].name);
 });
 
 function synthPresetHandler(document, names) {
@@ -450,7 +458,7 @@ function synthPresetHandler(document, names) {
   const ast = ts.createSourceFile('PlayerScreen.ts', source, ts.ScriptTarget.Latest, true);
   const player = ast.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'PlayerScreen');
   const methods = player.members.filter(node => ts.isMethodDeclaration(node) && names.includes(node.name.getText(ast)));
-  const context = { exports: {}, document, ...synthView,
+  const context = { exports: {}, document, ...synthView, mobilePlayer: true, desktopPlayer: false,
     isRecord: value => value !== null && typeof value === 'object',
     boundedNumber: (value, min, max, fallback) => Math.max(min, Math.min(max, value ?? fallback)) };
   vm.runInNewContext(ts.transpileModule('export class Handler {' + methods.map(node => node.getText(ast)).join('\n') + '}', {
@@ -494,7 +502,7 @@ test('a synth preset color previews before Save and survives rendering the saved
   const button = editor.querySelector('[data-synth-preset="2"]');
   assert.equal(button.getAttribute('aria-pressed'), 'false');
   assert.equal(button.style.getPropertyValue('--synth-accent'), presetColors[6].hex);
-  assert.equal(button.textContent, '<Meu preset>');
+  assert.equal(button.querySelector('.synth-preset-button__label').textContent, '<Meu preset>');
 });
 
 test('saving and confirming a factory reset changes only the chosen Bronze Synth preset', () => {
@@ -586,7 +594,7 @@ test('common knobs retain the dynamic fill and synth presets show their color wi
 
 test('both native hosts forward the full CatSynth patch and Hold to the same engine', () => {
   const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
-  assert.match(source('../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java'), /nativeConfigureSynth\(floatArray\(patch, 34, Float.NaN\), call.getFloat\("holdMs"/);
+  assert.match(source('../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java'), /nativeConfigureSynthOptions\(floatArray\(patch, 34, Float.NaN\), call.getFloat\("holdMs"/);
   assert.match(source('../android/app/src/main/cpp/HookKeysNativeBridge.cpp'), /GetFloatArrayRegion\(patch, 0,[^;]*config.patch.data\(\)/);
   assert.match(source('../ios/App/App/BronzeNativeAppModel.swift'), /configureCatSynth\(sound.catPatch.map[^\n]+holdMs/);
   assert.match(source('../native-engine/src/NativeEngineRuntime.cpp'), /make_unique<CatSynthModule>/);

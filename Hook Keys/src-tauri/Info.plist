@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSCameraUsageDescription</key>
+	<string>O CAM do Bronze Keys usa a câmera para mostrar e gravar você tocando, com o teclado e o display de acordes por cima.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>O Bronze Keys usa o microfone só quando você liga o microfone no CAM, para gravar a sua voz junto com o vídeo.</string>
+</dict>
+</plist>

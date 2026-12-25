@@ -64,6 +64,10 @@ typedef void (^HKHostTempoHandler)(double bpm);
 - (void)setMidiDeviceIds:(NSArray *)deviceIds;
 - (BOOL)loadSoundFontAtPath:(NSString *)path moduleIndex:(NSInteger)moduleIndex;
 - (BOOL)configureOrganDrawbars:(NSArray<NSNumber *> *)drawbars;
+/// Bronze B3: os nove drawbars do Lower (o segundo manual).
+- (BOOL)configureOrganLowerDrawbars:(NSArray<NSNumber *> *)drawbars;
+/// Dispositivo de cada manual (Map Keyboard): -2 = o do módulo, -1 = todos, 0..2 = MIDI 1 a 3.
+- (BOOL)setOrganManualInputsUpper:(NSInteger)upper lower:(NSInteger)lower NS_SWIFT_NAME(setOrganManualInputs(upper:lower:));
 - (BOOL)applyOrganFactoryDefaults;
 - (BOOL)setOrganRotaryParameters:(NSInteger)speed slowHz:(float)slowHz fastHz:(float)fastHz rampSeconds:(float)rampSeconds depth:(float)depth;
 - (BOOL)setOrganRotaryFast:(BOOL)fast;
@@ -302,6 +306,12 @@ typedef void (^HKHostTempoHandler)(double bpm);
 - (double)stopRecording;
 - (BOOL)isRecording;
 - (double)recordingSeconds;
+// CAM com o microfone ligado: a sessão do iOS passa a aceitar entrada (PlayAndRecord).
+// Desligado, volta ao normal. No Mac não muda nada.
+- (void)setMicrophoneCapture:(BOOL)enabled NS_SWIFT_NAME(setMicrophoneCapture(_:));
+// Entrada escolhida no CAM (UID da porta do iOS). O motor pede essa entrada de novo sempre que reabre a
+// sessão, para o iOS não voltar para a placa. nil esquece. No Mac não faz nada.
++ (void)setPreferredMicrophoneInput:(nullable NSString *)uid NS_SWIFT_NAME(setPreferredMicrophoneInput(_:));
 // MP3 CBR 320 kbps (LAME), com tag gapless.
 + (BOOL)encodeMP3FromWav:(NSString *)source to:(NSString *)destination
     NS_SWIFT_NAME(encodeMP3(fromWav:to:));

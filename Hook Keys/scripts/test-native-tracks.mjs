@@ -66,7 +66,7 @@ window.document.body.append(root);
 let snapshot = null;
 const messages = [];
 let loopClockStarts = 0;
-const transport = new TrackTransportController(root, library, (next) => { snapshot = next; }, (message) => messages.push(message), () => {},
+const transport = new TrackTransportController(root, library, (next) => { snapshot = next; }, (message) => messages.push(message),
   new NativeTrackPlayer(bridge), async () => { loopClockStarts += 1; });
 transport.mount();
 const controls = (action) => calls.filter(([kind, , name]) => kind === 'control' && name === action);

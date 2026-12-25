@@ -49,6 +49,8 @@ public final class BronzeEngine {
         float lowCutHz, float highCutHz
     );
     public static native void nativeSetOrganDrawbarPosition(int drawbarIndex, int position);
+    public static native void nativeSetOrganLowerDrawbarPosition(int drawbarIndex, int position);
+    public static native void nativeSetOrganManualInputs(int upper, int lower);
     public static native boolean nativeSetOrganRotary(int speed, float slowHz, float fastHz, float rampSeconds, float depth);
     public static native boolean nativeSetOrganCabinet(boolean enabled);
     public static native boolean nativeCloneSoundFont(int sourceModuleIndex, int targetModuleIndex);
@@ -80,7 +82,8 @@ public final class BronzeEngine {
         boolean legato,
         int outputChannelStart,
         int outputChannelCount,
-        boolean outputDualMono
+        boolean outputDualMono,
+        boolean pitchBend
     );
     public static native boolean nativeSetModuleGain(int moduleIndex, float db);
     public static native boolean nativeSetModuleEnabledMask(int mask);
@@ -121,6 +124,7 @@ public final class BronzeEngine {
         float reverbDecay,
         float reverbDampen,
         float reverbMod,
+        float reverbLowCut,
         float reverbSize,
         float reverbMix, int reverbImpulse, boolean rotaryEnabled, int rotarySpeed,
         float rotarySlowHz, float rotaryFastHz, float rotaryRampSeconds,
@@ -146,6 +150,7 @@ public final class BronzeEngine {
     /** Felt: o SF2 fixo do feltro, carregado uma vez e dividido entre os módulos de piano. */
     public static native boolean nativeLoadFeltSoundFont(String path);
     public static native boolean nativeConfigureModuleAmp(int moduleIndex, float depthPercent, int[] curve);
+    public static native boolean nativeConfigureModuleVelocityInputs(int moduleIndex, int[] velocity, int[] amp);
     public static native boolean nativeConfigureModuleModulation(
         int moduleIndex, int mode, float rateHz, float intensity
     );

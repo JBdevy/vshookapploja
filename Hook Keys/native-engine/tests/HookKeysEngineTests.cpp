@@ -783,6 +783,61 @@ void testPianoKeyMonoWithRealSoundFont() {
   expect(std::abs(stacked - lastTwo) > lastTwo * 0.05, "without the rule the first strike still mixes in");
 }
 
+// Bronze B3 de dois manuais: Upper e Lower escutam cada um o seu dispositivo (Map Keyboard) e
+// tocam com os seus próprios drawbars. O Lower começa fechado e, por padrão, os dois seguem a
+// entrada do módulo.
+void testOrganTwoManualsFollowTheirDevices() {
+  const char* path = "assets/hook-b3/drawbar-2.sf2";
+  hook_keys::OrganModule organ(48000.0, 256);
+  expect(organ.loadVoice(2, path), "load the 8' drawbar for both manuals");
+  expect(organ.manualsForInput(0, hook_keys::kAllMidiInputs) == 0b11 &&
+         organ.manualsForInput(2, 1) == 0 && organ.manualsForInput(1, 1) == 0b11,
+      "by default both manuals follow the module input");
+  organ.setManualInputs(0, 1);
+  expect(organ.manualsForInput(0, hook_keys::kAllMidiInputs) == 0b01 &&
+         organ.manualsForInput(1, hook_keys::kAllMidiInputs) == 0b10 &&
+         organ.manualsForInput(2, hook_keys::kAllMidiInputs) == 0 &&
+         organ.manualsForInput(hook_keys::kKeyboardBroadcastInput, 0) == 0b11,
+      "each manual listens only to its device; the screen keyboard broadcast reaches both");
+
+  hook_keys::HookKeysEngine::SynthModules modules{};
+  modules[6] = &organ;
+  hook_keys::HookKeysEngine engine(modules);
+  hook_keys::ModuleConfig config;
+  config.midiInputSlot = hook_keys::kAllMidiInputs;
+  expect(engine.setModuleConfig(6, config), "configure the Organ module");
+  const auto energy = [&](std::size_t blocks) {
+    std::array<float, 256> left{}, right{};
+    float sum = 0.0f;
+    for (std::size_t block = 0; block < blocks; ++block) {
+      left.fill(0.0f);
+      right.fill(0.0f);
+      engine.render(left.data(), right.data(), left.size());
+      for (std::size_t i = 0; i < left.size(); ++i) sum += std::abs(left[i]) + std::abs(right[i]);
+    }
+    return sum;
+  };
+  (void)energy(2);
+  organ.setManualDrawbarPosition(hook_keys::OrganModule::kUpperManual, 2, 8);
+  expect(engine.enqueueMidi(midi(0x90, 60, 100, 1)), "play on the Lower device");
+  expect(energy(40) < 0.0001f, "the Lower starts with every drawbar closed");
+  expect(engine.enqueueMidi(midi(0x80, 60, 0, 1)), "release the Lower key");
+  expect(engine.enqueueMidi(midi(0x90, 64, 100, 0)), "play on the Upper device");
+  expect(energy(40) > 1.0f, "the Upper plays with its own drawbars");
+  expect(engine.enqueueMidi(midi(0x80, 64, 0, 0)), "release the Upper key");
+  (void)energy(400);
+
+  organ.setManualDrawbarPosition(hook_keys::OrganModule::kUpperManual, 2, 0);
+  organ.setManualDrawbarPosition(hook_keys::OrganModule::kLowerManual, 2, 8);
+  (void)energy(20);
+  expect(engine.enqueueMidi(midi(0x90, 67, 100, 0)), "Upper device with the Upper closed");
+  expect(energy(40) < 0.0001f, "a note from the Upper device never sounds the Lower drawbars");
+  expect(engine.enqueueMidi(midi(0x80, 67, 0, 0)), "release it");
+  expect(engine.enqueueMidi(midi(0x90, 72, 100, 1)), "Lower device with the Lower open");
+  expect(energy(40) > 1.0f, "the Lower plays its own registration");
+  expect(engine.enqueueMidi(midi(0x80, 72, 0, 1)), "release the Lower key");
+}
+
 void testOrganSustainedNoteDoesNotOverlap() {
   RecordingSynth synth, plain;
   hook_keys::HookKeysEngine::SynthModules modules{};
@@ -1666,8 +1721,10 @@ void testDryOrganPreservesItsSoundFontVoice() {
     organ.renderAdd(actual[0].data() + offset, actual[1].data() + offset, block, 1.0f);
     reference.renderAdd(expected[0].data() + offset, expected[1].data() + offset, block, 1.0f);
   }
+  // O B3 tem só o corte fixo de -8 dB dos drawbars por cima da voz do SF2.
+  for (auto& lane : expected) for (auto& sample : lane) sample *= hook_keys::OrganModule::kDrawbarTrim;
   expect(actual == expected,
-      "dry Organ adds no hidden click, envelope or first-note drawbar fade to the SF2 voice");
+      "dry Organ adds no hidden click, envelope or first-note drawbar fade to the SF2 voice (only the fixed -8 dB trim)");
 }
 
 void testLateOrganDrawbarHonorsNoteOff() {
@@ -6437,6 +6494,7 @@ int main() {
   testGmDrumPerNoteZeroRelease();
   testFifoPolyphonySteal();
   testOrganSustainedNoteDoesNotOverlap();
+  testOrganTwoManualsFollowTheirDevices();
   testPianoKeyIsMonoOnItself();
   testPianoKeyMonoWithRealSoundFont();
   testSustainPedalCatchesNotesStillReleasing();

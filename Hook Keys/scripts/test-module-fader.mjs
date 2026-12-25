@@ -124,7 +124,8 @@ test('botões de timbres mantêm dimensões fixas sem crescer no hover', () => {
 
 test('Rotary do Organ tem ON/OFF no desktop e cursor dos knobs não usa quatro setas', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
-  assert.match(player, /kind === 'module-organ'[\s\S]*?this\.desktopRuntime \? `<button[\s\S]*?data-module-effect-power="rotary"/);
+  // Bronze B3 como o BronzeNativeModal do Swift: Voltar no topo e sem ON na barra do modal.
+  assert.match(player, /kind === 'module-organ'\s*\? ''/);
   assert.match(player, /pageKind\(\) === 'module-env-filter' \|\| kind === 'module-organ'/);
   assert.match(css, /html\[data-runtime="desktop"\] :is\(\.module-envelope-knob, \.module-effect-knob, \.player-output-knob\)\s*\{[^}]*cursor:\s*pointer/);
 });
@@ -137,16 +138,14 @@ test('transporte superior e medidor da Playlist usam progresso e sinal reais', (
   assert.match(css, /\.track-transport__progress\s*\{[^}]*grid-column:\s*1 \/ -1/);
 });
 
-test('modal de posição oferece Play à esquerda do OK, sem Voltar', () => {
+test('transporte: barra da posição no lugar do modal de posição (só arrasta parado)', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
   const transport = readFileSync(new URL('../src/features/tracks/TrackTransport.ts', import.meta.url), 'utf8');
-  const footer = player.match(/: kind === 'track-position'\s*\? `([\s\S]*?)`\s*: kind === 'compatibility-mode'/)?.[1] ?? '';
-  assert.match(footer, /data-modal-action="play-track-position"/);
-  assert.match(footer, /data-modal-action="confirm">OK/);
-  assert.doesNotMatch(footer, />Voltar</);
-  assert.match(player, /modalAction === 'play-track-position'[\s\S]*?playFromCurrentPosition\(\)/);
-  assert.match(transport, /async playFromCurrentPosition\(\): Promise<void>/);
-  assert.match(css, /\.player-modal--track-position \.player-modal__actions \{\s*justify-content: space-between;/);
+  const studio = readFileSync(new URL('../src/features/player/StudioLook.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(player, /track-position/);
+  assert.match(transport, /data-transport-seek role="slider"/);
+  assert.match(transport, /private canSeek\(\): boolean \{[\s\S]*?this\.state !== 'playing'/);
+  assert.match(studio, /\.track-transport__seek > b \{/);
 });
 
 test('medidor dos efeitos no desktop lê o áudio dos efeitos, não apenas o volume configurado', () => {
@@ -172,7 +171,7 @@ test('FX 1 mantém Church fixo e Learn CC no editor, com volume abaixo dos pads'
   assert.match(player, /const hasFixedEffectName = this\.activeEffectBank === '1'/);
   assert.match(player, /hasFixedEffectName \? '' : `[\s\S]*?data-effect-name-input/);
   assert.match(player, /if \(this\.activeEffectBank !== '1' && input\)[\s\S]*?effect\.name =/);
-  assert.match(player, /if \(bank !== '1'\)[\s\S]*?openModal\('effect-bank-name'/);
+  assert.match(player, /modalAction === 'rename-effect-bank' && moduleNumber !== null && this\.activeEffectBank !== '1'\)[\s\S]*?openChildModal\('effect-bank-name'/);
   const editor = player.slice(player.indexOf('class="effect-pad-editor'), player.indexOf('class="effect-pad-editor') + 8000);
   assert.match(editor, /learn-effect-cc/);
   assert.doesNotMatch(editor, /data-effect-pad-volume/);
@@ -387,6 +386,7 @@ test('module faders and output levels pass through -90 dB before -inf', () => {
     '../../shared/gestures/LongPressGesture': { LongPressGesture: class {} },
     '../../shared/gestures/DoubleTapTracker': { DoubleTapTracker: class {} },
     '../../platform/runtime': { isDesktopRuntime: () => true },
+    './FireMeter': { FireMeter: class {} },
   });
   const output = transpile('../src/features/player/OutputControls.ts', { './ModuleFader': fader });
   assert.equal(fader.MODULE_FADER_MIN_DB, -90);
@@ -463,24 +463,9 @@ test('Glide mode and velocity gate are forwarded by every native platform bridge
   }
 });
 
-test('track waveform peaks follow the loudness of the music', () => {
-  const transport = transpile('../src/features/tracks/TrackTransport.ts', {
-    './TrackLibraryStore': {},
-    './BundledLoops': { isTempoSyncedLoopTrack: () => false },
-    '../../shared/gestures/LongPressGesture': { LongPressGesture: class {} },
-    '../../platform/runtime': { isDesktopRuntime: () => false },
-  });
-  const quietThenLoud = new Float32Array(1000).map((_, index) => (index < 500 ? 0.1 : -0.8) * (index % 2 ? 1 : 0.5));
-  const peaks = transport.waveformPeaksFromChannels([quietThenLoud], 4);
-  assert.equal(peaks.length, 4);
-  assert.equal(Math.max(...peaks), 1, 'a parte mais alta da música ocupa a altura toda');
-  assert(peaks[0] < 0.2 && peaks[1] < 0.2 && peaks[2] === 1 && peaks[3] === 1, `picos: ${peaks.join(', ')}`);
-  const left = new Float32Array(400).fill(0.25);
-  const right = new Float32Array(400).fill(-0.5);
-  assert.equal(JSON.stringify(transport.waveformPeaksFromChannels([left, right], 2)), '[1,1]', 'o pico junta os canais');
-  assert.equal(JSON.stringify(transport.waveformPeaksFromChannels([new Float32Array(100)], 3)), '[0,0,0]', 'silêncio não divide por zero');
-  assert.equal(JSON.stringify(transport.waveformPeaksFromChannels([], 3)), '[]');
-  assert.equal(transport.TRACK_WAVEFORM_BARS, 96);
+test('transporte superior mostra só a música, sem desenhar a forma de onda', () => {
+  const transport = readFileSync(new URL('../src/features/tracks/TrackTransport.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(transport, /waveformPeaksFromChannels/);
 });
 
 
@@ -548,7 +533,7 @@ test('Android confere a placa aberta, reabre após desconectar e lista só saíd
 test('seletores do módulo usam o seletor próprio do app', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
   assert.match(player, /APP_SELECT_QUERY = 'select\[data-setting\], select\[data-module-setting\]'/);
-  assert.match(player, /kind === 'app-settings-audio' \|\| kind === 'module-settings'\) \{\s*this\.enhanceAppSelects\(modal\);/);
+  assert.match(player, /kind === 'app-settings-audio' \|\| kind === 'module-settings'(?: \|\| kind === 'organ-map-keyboard')?\) \{\s*this\.enhanceAppSelects\(modal\);/);
 });
 
 test('toque não vaza para a tela aberta pelo próprio toque', () => {
@@ -596,10 +581,11 @@ test('Android e desktop mostram RAM; desktop mantém CPU', () => {
   assert.match(player, /Memória usada no aparelho: \$\{formatGigabytes\(usage\.usedBytes\)\} de \$\{formatGigabytes\(usage\.limitBytes\)\}/);
 });
 
-test('só os dós (e o lá mais grave) levam o nome escrito na tecla', () => {
+test('só os dós e as duas pontas do teclado levam o nome escrito na tecla', () => {
   const keyboard = readFileSync(new URL('../src/features/player/PerformanceKeyboard.ts', import.meta.url), 'utf8');
-  assert.match(keyboard, /const named = !black && \(noteNumber % 12 === 0 \|\| noteNumber === FIRST_NOTE\);/);
-  assert.match(keyboard, /\$\{named \? `<span>\$\{formatMidiNote\(noteNumber\)\}<\/span>` : ''\}/);
+  // Dós, a primeira e a última tecla do teclado visível (como o Swift).
+  assert.match(keyboard, /const named = !black && \(noteNumber % 12 === 0 \|\| noteNumber === first \|\| noteNumber === last\);/);
+  assert.match(keyboard, /\$\{named \? `<span>\$\{keyLabelMarkup\(noteNumber\)\}<\/span>` : ''\}/);
   assert.match(keyboard, /aria-label="\$\{formatMidiNote\(noteNumber\)\}"/, 'todas as teclas seguem com o nome na acessibilidade');
   assert.match(css, /\.performance-keyboard__key--white > span \{/);
 });
@@ -682,7 +668,7 @@ test('trocar OCT do módulo libera a nota ativa antes de aplicar a nova oitava',
 test('módulos nascem com Reverb Room, exceto o Bronze B3, que nasce com Rotary', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
   const effects = readFileSync(new URL('../src/features/player/ModuleEffectsView.ts', import.meta.url), 'utf8');
-  assert.match(effects, /FACTORY_MODULE_REVERB: ModuleReverbSettings = \{\s*enabled: true,\s*decay: 1\.2,\s*dampen: 62,\s*mod: 0,\s*size: 18,\s*mix: 50,/);
+  assert.match(effects, /FACTORY_MODULE_REVERB: ModuleReverbSettings = \{\s*enabled: true,\s*decay: 1\.2,\s*dampen: 62,\s*mod: 0,\s*lowCutHz: 20,\s*size: 18,\s*mix: 50,/);
   assert.match(player, /modulationMode: moduleIndex === 6 \? 'rotary' : 'user',/);
   assert.match(player, /reverb: \{ \.\.\.FACTORY_MODULE_REVERB, enabled: moduleIndex !== 6 \},/);
   assert.match(player, /enabled: moduleIndex === 6,\s*modulationEnabled: moduleIndex === 6,/);
@@ -831,7 +817,7 @@ test('paisagem dos dois lados no iOS e no Android', () => {
   assert.match(runtime, /if \(await hookKeysNative\.lockOrientation\(mode\)\) return;/);
   assert.match(runtime, /window\.addEventListener\('resize', refreshNotchSideAfterOrientationChange\)/);
   // Paisagem sempre; só no celular, com uma janela de teclado aberta (desbloquear a biblioteca), vai para a vertical.
-  assert.match(iosController, /supportedInterfaceOrientations: UIInterfaceOrientationMask \{\s*BronzePortraitRequest\.active \? \.portrait : \.landscape\s*\}/);
+  assert.match(iosController, /supportedInterfaceOrientations: UIInterfaceOrientationMask \{\s*BronzePortraitRequest\.active \? \.portrait : BronzeCameraRotation\.mask\s*\}/);
   assert.match(iosController, /static var active: Bool \{ count > 0 && UIDevice\.current\.userInterfaceIdiom == \.phone \}/);
   assert.match(iosController, /override var shouldAutorotate: Bool \{ true \}/);
   assert.match(orientationTransition, /await refreshNativeNotchSide\(\);/);
@@ -852,8 +838,8 @@ test('compressor de fábrica e Reset com o padrão da categoria', () => {
   // Attack abaixo de 1 ms sujava o som: 1 ms vira o mínimo no knob, na leitura
   // de um preset salvo e no motor.
   assert.match(effects, /const MIN_COMPRESSOR_ATTACK_MS = 1;/);
-  assert.match(effects, /control\('attackMs', 'Attack', MIN_COMPRESSOR_ATTACK_MS, 100/);
-  assert.match(effects, /attackMs: numberInRange\(source\.attackMs, MIN_COMPRESSOR_ATTACK_MS, 100/);
+  assert.match(effects, /control\('attackMs', 'Attack', MIN_COMPRESSOR_ATTACK_MS, 250/);
+  assert.match(effects, /attackMs: numberInRange\(source\.attackMs, MIN_COMPRESSOR_ATTACK_MS, 250/);
   assert.match(engine, /attackMs = std::clamp\(attackMs, 1\.0f, 250\.0f\);/);
   // O Reset usa o padrão do timbre. Para timbres sem padrão de catálogo,
   // o estado ligado/desligado é preservado.
@@ -908,7 +894,7 @@ test('os parâmetros são editáveis e o timbre só fecha depois de carregar', (
 });
 
 test('Reverb oferece Mix e Time (cauda do IR) em todos os apps e usa os IRs reais', () => {
-  const knob = transpile('../src/features/player/ParameterKnobView.ts');
+  const knob = transpile('../src/features/player/ParameterKnobView.ts', { './StudioWidgets': {} });
   const renderEffects = mobilePlayer => transpile('../src/features/player/ModuleEffectsView.ts', {
     './ParameterKnobView': knob,
     './PlayerLayout': { mobilePlayer },
@@ -1045,7 +1031,7 @@ test('Organ envia Rotary, Tremolo e Pan às nove vozes em vez de ficar no LFO', 
   const bridge = readFileSync(new URL('../src/platform/native/HookKeysNative.ts', import.meta.url), 'utf8');
   assert.match(player, /moduleIndex === 6 && modulationMode === 'rotary'\s*\? 4/);
   assert.match(runtime, /if \(moduleIndex == 6\) \{[^]*?rotary\.modulationEnabled = wheelControlsRotary;[^]*?organModule_->setModulationMode\(mode, rateHz, intensity\);/);
-  assert.match(organ, /for \(auto& voice : voices_\) voice->setModulationMode\(mode, rateHz, intensity\);/);
+  assert.match(organ, /forEachVoice\(\[&\]\(TinySoundFontModule& voice\) \{ voice\.setModulationMode\(mode, rateHz, intensity\); \}\);/);
   assert.match(bridge, /Math\.min\(4, Math\.max\(0, config\.mode\)\)/);
 });
 
@@ -1220,10 +1206,12 @@ test('segurar o Keyboard abre Pads + FX no lugar da playlist (desktop, tablet, i
   assert.match(nativeView, /if splitPads \{ splitPads = false; return \}/);
   // Os botões de efeito acendem ao toque e enquanto tocam, também na lateral.
   const nativeModel = readFileSync(new URL('../ios/App/App/BronzeNativeAppModel.swift', import.meta.url), 'utf8');
-  assert.equal(nativeRoot.match(/BronzeEffectLight\(level: model\.effectLevels\[index\], pressed: model\.effectPressed\[index\], color: BronzePresetPalette\.colors\[pad\.color\]\)/g)?.length, 2);
+  // A página cheia e a lateral usam o mesmo botão de efeito (BronzeFXPadFace), que acende com BronzeEffectLight.
+  assert.equal(nativeRoot.match(/BronzeFXPadFace\(name: pad\.name, color: BronzePresetPalette\.colors\[pad\.color\],\s*level: model\.effectLevels\[index\], pressed: model\.effectPressed\[index\]/g)?.length, 2);
+  assert.match(nativeRoot, /BronzeEffectLight\(level: level, pressed: pressed, color: color\)/);
   // Nome do efeito em preto dentro do botão (web e Swift).
   assert.match(css, /\.player-screen \.performance-pad\.performance-pad--effect span \{\s*color: #000;/);
-  assert.equal(nativeRoot.match(/\.foregroundStyle\(\.black\)\.frame\(maxWidth: \.infinity, maxHeight: \.infinity\)/g)?.length, 2);
+  assert.match(nativeRoot, /struct BronzeFXPadFace: View \{[\s\S]*?\.foregroundStyle\(\.black\)\s*\.frame\(maxWidth: \.infinity, maxHeight: \.infinity\)/);
   // Aceso = a própria cor mais forte, também na web (não troca para verde).
   assert.match(css, /\.performance-pad--effect\.is-active \{[\s\S]*?linear-gradient\(160deg, var\(--effect-accent\), color-mix\(in srgb, var\(--effect-accent\) 80%, #000\)\);/);
   assert.match(nativeModel, /if self\.page == \.pads \|\| self\.effectMetersInSidebar \{/);

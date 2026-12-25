@@ -1,5 +1,4 @@
 import { type LocalTrack, TrackLibraryStore } from './TrackLibraryStore';
-import { LongPressGesture } from '../../shared/gestures/LongPressGesture';
 import { isDesktopRuntime } from '../../platform/runtime';
 import type { NativeTrackPlayer, NativeTrackSource } from './NativeTrackPlayer';
 import { bundledLoopAssetUrl, isTempoSyncedLoopTrack } from './BundledLoops';
@@ -19,32 +18,6 @@ export interface TrackPlaybackSnapshot {
   state: TrackPlaybackState;
 }
 
-export const TRACK_WAVEFORM_BARS = 96;
-export const SEEK_LOCKED_MESSAGE = 'Não é possível mover a posição com a música reproduzindo.';
-
-// Picos normalizados (0-1) de cada faixa da música, para desenhar a waveform.
-export function waveformPeaksFromChannels(channels: readonly Float32Array[], count: number): number[] {
-  const length = channels[0]?.length ?? 0;
-  if (!length || count <= 0) return [];
-  const bucket = Math.max(1, Math.floor(length / count));
-  // Ler cada amostra de uma música inteira pesa no aparelho antigo; umas
-  // centenas por faixa já desenham o mesmo contorno.
-  const stride = Math.max(1, Math.floor(bucket / 256));
-  const peaks = Array.from({ length: count }, (_, index) => {
-    const start = index * bucket;
-    const end = Math.min(length, start + bucket);
-    let peak = 0;
-    for (const channel of channels) {
-      for (let sample = start; sample < end; sample += stride) {
-        const value = Math.abs(channel[sample] ?? 0);
-        if (value > peak) peak = value;
-      }
-    }
-    return peak;
-  });
-  const loudest = Math.max(...peaks);
-  return loudest > 0 ? peaks.map((peak) => Math.round((peak / loudest) * 1000) / 1000) : peaks.map(() => 0);
-}
 
 // No Mac (e no Windows, que copia o Mac) o espaço vazio diz "Selecionar música".
 function emptyTrackLabel(): string {
@@ -58,6 +31,8 @@ export function createTrackTransportMarkup(): string {
       <button class="track-transport__name" type="button" data-transport-track-name><span>${emptyTrackLabel()}</span></button>
       <output data-transport-remaining aria-label="Tempo restante">00:00</output>
       <span class="track-transport__progress" data-top-transport-progress aria-hidden="true"><i></i></span>
+      <span class="track-transport__seek" data-transport-seek role="slider" aria-label="Posição da música"
+        aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><i></i><b></b></span>
     </section>
   `;
 }
@@ -68,23 +43,14 @@ type TrackAudio = HTMLAudioElement | NativeTrackSource;
 export class TrackTransportController {
   private audio: TrackAudio;
   private readonly handleClick = (event: Event) => this.onClick(event);
-  private readonly handleInput = (event: Event) => this.onInput(event);
   private readonly handleLoadedMetadata = () => this.onLoadedMetadata();
   private readonly handleTimeUpdate = () => this.renderTimeline();
   private readonly handleEnded = () => this.onEnded();
   private readonly handleError = () => this.onAudioError();
   private readonly handlePointerDown = (event: PointerEvent) => this.onPointerDown(event);
-  private readonly handlePointerMove = (event: PointerEvent) => {
-    this.nameHoldGesture.move(event);
-    this.moveNeedleDrag(event);
-  };
-  private readonly handlePointerEnd = (event: PointerEvent) => {
-    this.nameHoldGesture.end(event);
-    this.endNeedleDrag(event);
-  };
-  private needleDrag: { pointerId: number; waveform: HTMLElement } | null = null;
-  private readonly handleContextMenu = (event: MouseEvent) => this.onContextMenu(event);
-  private readonly nameHoldGesture = new LongPressGesture(620);
+  private readonly handlePointerMove = (event: PointerEvent) => this.moveSeekDrag(event);
+  private readonly handlePointerEnd = (event: PointerEvent) => this.endSeekDrag(event);
+  private seekDrag: { pointerId: number; bar: HTMLElement } | null = null;
   private suppressNameClick = false;
   private objectUrl: string | null = null;
   private queuedAudio: TrackAudio | null = null;
@@ -114,15 +80,12 @@ export class TrackTransportController {
   ];
   private readonly connectedAudio = new WeakSet<HTMLAudioElement>();
   private renderedTrackName = '';
-  private readonly waveformPeaks = new Map<string, Promise<number[] | null>>();
-  private seekNoticeTimer: number | null = null;
 
   constructor(
     private readonly root: HTMLElement,
     private readonly library: TrackLibraryStore,
     private readonly onPlaybackChanged: (snapshot: TrackPlaybackSnapshot) => void,
     private readonly onMessage: (message: string) => void,
-    private readonly onPositionRequested: (trigger: HTMLElement) => void,
     private readonly nativeTracks: NativeTrackPlayer | null = null,
     private readonly onLoopPlaybackStarting: () => Promise<void> = () => Promise.resolve(),
     private readonly onLibraryRequested: (trigger: HTMLElement) => void = () => {},
@@ -133,12 +96,10 @@ export class TrackTransportController {
 
   mount(): void {
     this.root.addEventListener('click', this.handleClick);
-    this.root.addEventListener('input', this.handleInput);
     this.root.addEventListener('pointerdown', this.handlePointerDown);
     this.root.addEventListener('pointermove', this.handlePointerMove);
     this.root.addEventListener('pointerup', this.handlePointerEnd);
     this.root.addEventListener('pointercancel', this.handlePointerEnd);
-    this.root.addEventListener('contextmenu', this.handleContextMenu);
     this.bindCurrentAudio();
     this.render();
   }
@@ -149,13 +110,11 @@ export class TrackTransportController {
     this.unbindCurrentAudio();
     this.audio.pause();
     this.root.removeEventListener('click', this.handleClick);
-    this.root.removeEventListener('input', this.handleInput);
     this.root.removeEventListener('pointerdown', this.handlePointerDown);
     this.root.removeEventListener('pointermove', this.handlePointerMove);
     this.root.removeEventListener('pointerup', this.handlePointerEnd);
     this.root.removeEventListener('pointercancel', this.handlePointerEnd);
-    this.root.removeEventListener('contextmenu', this.handleContextMenu);
-    this.nameHoldGesture.cancel();
+    this.seekDrag = null;
     this.releaseCurrentSource();
     this.clearQueuedTrack();
     this.outputGain?.disconnect();
@@ -282,6 +241,19 @@ export class TrackTransportController {
     await this.loadCurrentTrack(track, false);
   }
 
+  /** Play de cada música na playlist (como no Mac): a que já toca para; outra troca na hora e já sai tocando. */
+  async playTrackNow(track: LocalTrack): Promise<void> {
+    if (track.id === this.selectedTrack?.id && this.state !== 'empty') {
+      if (this.state === 'loading') return;
+      this.selectedTrack = track;
+      this.applyPlaybackRate(this.audio, track);
+      this.applyLoop();
+      await this.togglePlayStop();
+      return;
+    }
+    await this.loadCurrentTrack(track, true);
+  }
+
   async setAutoQueue(track: LocalTrack | null): Promise<void> {
     if (this.queueSource === 'manual') return;
     // Playlist Loops: repeat travado e sem Auto, igual ao app da loja.
@@ -336,6 +308,8 @@ export class TrackTransportController {
       ? target.closest<HTMLButtonElement>('[data-transport-action]')?.dataset.transportAction
       : undefined;
     if (action === 'play-stop') { void this.togglePlayStop(); return; }
+    // REC e CAM têm a própria ação: o toque neles não abre a playlist.
+    if (target instanceof Element && target.closest('[data-record-action], [data-camera-action]')) return;
     const name = target instanceof Element ? target.closest<HTMLElement>('.track-transport') : null;
     if (name) {
       if (this.suppressNameClick) { this.suppressNameClick = false; return; }
@@ -343,73 +317,27 @@ export class TrackTransportController {
     }
   }
 
+  // Barra da posição (BronzeTransportSeekBar): com a música parada, tocar ou arrastar
+  // leva a bolinha até o ponto. Tocando, a barra só acompanha e o toque abre a playlist.
   private onPointerDown(event: PointerEvent): void {
     const target = event.target;
-    const lockedWaveform = target instanceof Element
-      ? target.closest<HTMLElement>('.waveform-position.is-locked')
-      : null;
-    if (lockedWaveform) {
-      event.preventDefault();
-      this.showSeekLockedNotice(lockedWaveform);
-      return;
-    }
-    // A agulha segue o dedo pela waveform inteira: no iOS o cursor nativo do
-    // range só arrastava acertando em cheio o traço invisível.
-    const waveform = target instanceof Element
-      ? target.closest<HTMLElement>('.waveform-position')
-      : null;
-    if (waveform && this.selectedTrack && this.hasDuration() && this.state !== 'loading') {
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
-      event.preventDefault();
-      this.needleDrag = { pointerId: event.pointerId, waveform };
-      try {
-        waveform.setPointerCapture(event.pointerId);
-      } catch {
-        // Sem captura o arraste continua pelos eventos da raiz.
-      }
-      this.seekToWaveformPoint(waveform, event.clientX);
-      return;
-    }
-    const nameButton = target instanceof Element
-      ? target.closest<HTMLButtonElement>('[data-transport-track-name]')
-      : null;
-    if (!nameButton || nameButton.disabled) return;
-    this.suppressNameClick = false;
-    if (!this.selectedTrack) return;
+    const bar = target instanceof Element ? target.closest<HTMLElement>('[data-transport-seek]') : null;
+    if (!bar || !this.canSeek()) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
-    if (!isDesktopRuntime()) {
-      this.nameHoldGesture.start(event, () => {
-        this.suppressNameClick = true;
-        this.onPositionRequested(nameButton);
-      });
-    }
-  }
-
-  private onContextMenu(event: MouseEvent): void {
-    if (!isDesktopRuntime()) return;
-    const nameButton = event.target instanceof Element
-      ? event.target.closest<HTMLElement>('.track-transport')
-      : null;
-    if (!nameButton) return;
     event.preventDefault();
-    event.stopPropagation();
-    this.nameHoldGesture.cancel();
-    this.onPositionRequested(nameButton);
+    this.suppressNameClick = true;
+    this.seekDrag = { pointerId: event.pointerId, bar };
+    try {
+      bar.setPointerCapture(event.pointerId);
+    } catch {
+      // Sem captura o arraste continua pelos eventos da raiz.
+    }
+    this.seekToBarPoint(bar, event.clientX);
   }
 
-  private onInput(event: Event): void {
-    const input = event.target;
-    if (!(input instanceof HTMLInputElement) || !input.matches('[data-transport-progress]')) return;
-    if (this.state === 'playing' || !this.hasDuration()) {
-      if (this.state === 'playing') {
-        const waveform = input.closest<HTMLElement>('.waveform-position');
-        if (waveform) this.showSeekLockedNotice(waveform);
-      }
-      this.renderTimeline();
-      return;
-    }
-    this.audio.currentTime = (Number(input.value) / 1000) * this.audio.duration;
-    this.renderTimeline();
+  private canSeek(): boolean {
+    return Boolean(this.selectedTrack) && this.hasDuration()
+      && this.state !== 'loading' && this.state !== 'playing';
   }
 
   async togglePlayStop(): Promise<void> {
@@ -422,11 +350,6 @@ export class TrackTransportController {
       this.render();
       return;
     }
-    await this.startPlayback();
-  }
-
-  async playFromCurrentPosition(): Promise<void> {
-    if (!this.selectedTrack || this.state === 'loading' || this.state === 'playing' || !this.audio.src) return;
     await this.startPlayback();
   }
 
@@ -625,26 +548,21 @@ export class TrackTransportController {
 
   private renderTimeline(): void {
     this.applyLoop();
-    const progress = this.root.querySelector<HTMLInputElement>('[data-transport-progress]');
     const remaining = this.root.querySelector<HTMLOutputElement>('[data-transport-remaining]');
     const ready = Boolean(this.selectedTrack) && this.state !== 'loading' && this.hasDuration();
     const ratio = this.currentProgress();
     this.root.querySelector<HTMLElement>('[data-top-transport-progress]')
       ?.style.setProperty('--track-progress-ratio', String(ratio));
-    if (progress) {
-      progress.value = String(Math.round(ratio * 1000));
-      // Tocando, a agulha fica travada mas o toque continua chegando: quem
-      // tenta mover recebe o aviso em vez de um controle mudo.
-      progress.disabled = !ready;
-      progress.setAttribute('aria-disabled', String(this.state === 'playing'));
-      progress.style.setProperty('--track-progress', `${ratio * 100}%`);
-      const waveform = progress.closest<HTMLElement>('.waveform-position');
-      waveform?.style.setProperty('--track-progress', `${ratio * 100}%`);
-      waveform?.style.setProperty('--track-ratio', String(ratio));
-      waveform?.classList.toggle('is-locked', this.state === 'playing');
-      progress.title = this.state === 'playing'
-        ? 'Pare ou pause a música para mover a posição'
-        : 'Mover posição da música';
+    const seek = this.root.querySelector<HTMLElement>('[data-transport-seek]');
+    if (seek) {
+      // A barra aparece com a música escolhida; tocando ela fica travada.
+      const visible = Boolean(this.selectedTrack);
+      seek.hidden = !visible;
+      seek.closest('.track-transport')?.classList.toggle('has-seek', visible);
+      seek.classList.toggle('is-locked', !this.canSeek());
+      seek.style.setProperty('--seek-ratio', String(ratio));
+      seek.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
+      seek.setAttribute('aria-disabled', String(!this.canSeek()));
     }
     if (remaining) {
       const seconds = ready ? Math.max(0, this.audio.duration - this.audio.currentTime) : 0;
@@ -653,93 +571,38 @@ export class TrackTransportController {
     this.onPlaybackChanged(this.getSnapshot());
   }
 
-  // Picos da música selecionada. Decodificar a música inteira é o trabalho
-  // pesado, então roda uma vez por música e o resultado fica guardado.
-  loadWaveformPeaks(count = TRACK_WAVEFORM_BARS): Promise<number[] | null> {
-    const track = this.selectedTrack;
-    if (!track) return Promise.resolve(null);
-    const key = `${track.id}:${count}`;
-    let pending = this.waveformPeaks.get(key);
-    if (!pending) {
-      pending = this.decodeWaveformPeaks(track.id, count).catch(() => null);
-      this.waveformPeaks.set(key, pending);
-    }
-    return pending;
-  }
-
-  private async decodeWaveformPeaks(trackId: string, count: number): Promise<number[] | null> {
-    const storageKey = `hookkeys.waveform.${trackId}.${count}`;
-    try {
-      const stored = JSON.parse(window.localStorage.getItem(storageKey) ?? 'null') as unknown;
-      if (Array.isArray(stored) && stored.length === count) return stored.map(Number);
-    } catch {
-      // Sem cache: decodifica abaixo.
-    }
-    const OfflineContext = (window as unknown as { OfflineAudioContext?: typeof OfflineAudioContext }).OfflineAudioContext;
-    if (!OfflineContext) return null;
-    const file = await this.library.getFile(trackId);
-    if (!file) return null;
-    // Offline: decodificar não mexe na sessão de áudio que toca a música.
-    const decoded = await new OfflineContext(1, 1, 44_100).decodeAudioData(await file.arrayBuffer());
-    const channels = Array.from({ length: decoded.numberOfChannels }, (_, index) => decoded.getChannelData(index));
-    const peaks = waveformPeaksFromChannels(channels, count);
-    try {
-      window.localStorage.setItem(storageKey, JSON.stringify(peaks));
-    } catch {
-      // Sem espaço: a waveform continua valendo nesta sessão.
-    }
-    return peaks;
-  }
-
-  private moveNeedleDrag(event: PointerEvent): void {
-    if (this.needleDrag?.pointerId !== event.pointerId) return;
+  private moveSeekDrag(event: PointerEvent): void {
+    if (this.seekDrag?.pointerId !== event.pointerId) return;
     event.preventDefault();
-    this.seekToWaveformPoint(this.needleDrag.waveform, event.clientX);
+    this.seekToBarPoint(this.seekDrag.bar, event.clientX);
   }
 
-  private endNeedleDrag(event: PointerEvent): void {
-    const drag = this.needleDrag;
+  private endSeekDrag(event: PointerEvent): void {
+    const drag = this.seekDrag;
     if (drag?.pointerId !== event.pointerId) return;
-    this.needleDrag = null;
+    this.seekDrag = null;
+    // Soltar fora do transporte não gera clique: a trava do clique some logo depois.
+    window.setTimeout(() => { this.suppressNameClick = false; }, 0);
     try {
-      if (drag.waveform.hasPointerCapture(event.pointerId)) drag.waveform.releasePointerCapture(event.pointerId);
+      if (drag.bar.hasPointerCapture(event.pointerId)) drag.bar.releasePointerCapture(event.pointerId);
     } catch {
       // Captura já liberada.
     }
   }
 
-  // Mesma geometria da agulha: 12 px de margem de cada lado.
-  private seekToWaveformPoint(waveform: HTMLElement, clientX: number): void {
-    if (this.state === 'playing') {
-      this.needleDrag = null;
-      this.showSeekLockedNotice(waveform);
+  // Mesma geometria do Swift: a bolinha anda dentro da largura menos o diâmetro dela.
+  private seekToBarPoint(bar: HTMLElement, clientX: number): void {
+    if (!this.canSeek()) {
+      this.seekDrag = null;
       return;
     }
-    if (!this.hasDuration()) return;
-    const rect = waveform.getBoundingClientRect();
-    const usable = rect.width - 24;
+    const rect = bar.getBoundingClientRect();
+    const knob = bar.querySelector<HTMLElement>('b')?.getBoundingClientRect().width ?? 0;
+    const usable = rect.width - knob;
     if (usable <= 0) return;
-    const ratio = Math.min(1, Math.max(0, (clientX - rect.left - 12) / usable));
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left - knob / 2) / usable));
     this.audio.currentTime = ratio * this.audio.duration;
     this.renderTimeline();
-  }
-
-  private showSeekLockedNotice(waveform: HTMLElement): void {
-    let notice = waveform.querySelector<HTMLElement>('[data-waveform-notice]');
-    if (!notice) {
-      notice = document.createElement('div');
-      notice.className = 'waveform-position__notice';
-      notice.dataset.waveformNotice = '';
-      notice.setAttribute('role', 'status');
-      waveform.append(notice);
-    }
-    notice.textContent = SEEK_LOCKED_MESSAGE;
-    notice.hidden = false;
-    if (this.seekNoticeTimer !== null) window.clearTimeout(this.seekNoticeTimer);
-    this.seekNoticeTimer = window.setTimeout(() => {
-      this.seekNoticeTimer = null;
-      if (notice) notice.hidden = true;
-    }, 2_200);
   }
 
   private currentProgress(): number {

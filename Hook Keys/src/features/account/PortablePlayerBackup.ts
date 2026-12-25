@@ -94,6 +94,13 @@ function validateState(value: unknown): State {
   }
   if (value.appleDrummer !== undefined && !record(value.appleDrummer)) throw invalid();
   if (value.libraryLayout !== undefined && value.libraryLayout !== 'split' && value.libraryLayout !== 'bands') throw invalid();
+  // CAM: qualidade e filtro; valor desconhecido é ignorado na hora de restaurar.
+  for (const key of ['cameraQuality', 'cameraFilter'] as const) {
+    if (value[key] !== undefined && typeof value[key] !== 'string') throw invalid();
+  }
+  if (value.cameraMic !== undefined && typeof value.cameraMic !== 'boolean') throw invalid();
+  if (value.cameraMicInput !== undefined && value.cameraMicInput !== 'device' && value.cameraMicInput !== 'external') throw invalid();
+  if (value.cameraLayout !== undefined && (value.cameraLayout === null || typeof value.cameraLayout !== 'object' || Array.isArray(value.cameraLayout))) throw invalid();
   return value as State;
 }
 
@@ -148,13 +155,13 @@ export function selectPortableState(value: unknown): State {
   for (const key of [
     'activeBank', 'activeEffectBank', 'effectBankNames', 'effectPads', 'organModuleSettings',
     'ccMappings', 'ccMappingOptions', 'ccMappingSources', 'compatibilityMode', 'presetCompatibilityMode', 'moduleView',
-    'globalOctaveShift', 'globalTransposeSemitones', 'moduleOutputMono', 'outputLevels', 'outputEnabled',
+    'globalOctaveShift', 'globalTransposeSemitones', 'moduleOutputMono', 'globalVelocityCurve', 'outputLevels', 'outputEnabled',
     'activePadBank', 'padLowCutHz', 'padHighCutHz', 'padBankSelections', 'loopClickEnabled', 'metronome',
     'seamlessPresetSwitching', 'bottomView', 'keyboardMidiSlot', 'keyboardStyle',
     'velocityCurveDefault', 'fixedModuleVelocityDefault', 'filterVelocityDefault', 'moduleGlideDefault',
     'modulationRateDefault', 'organTranceGateDefault', 'organModulationDefault', 'moduleReverbDefault',
     'playlistLibrary', 'tracksActivePlaylistId', 'tracksSelectedId', 'tracksAutoEnabled', 'tracksLoopEnabled', 'appleSettings', 'appleMidi',
-    'moduleFavorites', 'presetFavorites', 'appleDrummer', 'libraryLayout',
+    'moduleFavorites', 'presetFavorites', 'appleDrummer', 'libraryLayout', 'cameraQuality', 'cameraFilter', 'cameraMic', 'cameraMicInput', 'cameraLayout',
   ]) {
     if (value[key] !== undefined) core[key] = value[key];
   }

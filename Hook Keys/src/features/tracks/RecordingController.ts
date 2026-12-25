@@ -97,7 +97,10 @@ export class RecordingController {
     if (this.recordingId) void this.stop();
     this.stopWatch();
     this.button?.removeEventListener('click', this.handleClick);
-    this.button?.closest('.track-transport')?.classList.remove('has-rec', 'is-recording');
+    const transport = this.button?.closest('.track-transport');
+    transport?.classList.remove('has-rec', 'is-recording');
+    const camera = transport?.querySelector<HTMLButtonElement>('.track-transport__cam');
+    if (camera) camera.disabled = false;
     this.button?.remove();
     this.button = null;
     document.querySelector('[data-record-dialog]')?.remove();
@@ -125,6 +128,9 @@ export class RecordingController {
     this.button.closest('.track-transport')?.classList.toggle('is-recording', active);
     this.button.setAttribute('aria-pressed', String(active));
     this.button.setAttribute('aria-label', active ? 'Parar gravação' : 'Gravar');
+    // Gravando pelo REC, o CAM (botão do player, ao lado) fica desligado.
+    const camera = this.button.closest('.track-transport')?.querySelector<HTMLButtonElement>('.track-transport__cam');
+    if (camera) camera.disabled = active;
   }
 
   private dialog(markup: string): HTMLElement {

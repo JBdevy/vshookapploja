@@ -1,5 +1,7 @@
 import './styles.css';
 import './features/player/AndroidPerformance.css';
+// Visual estúdio (igual ao iPad/Mac): por último, vale sobre as regras antigas.
+import './features/player/StudioLook.css';
 import { HookKeysApp } from './app/HookKeysApp';
 import { initializePlatformRuntime } from './platform/runtime';
 import { initializeKeyboardExperience } from './platform/keyboard';
