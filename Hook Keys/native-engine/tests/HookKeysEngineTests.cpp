@@ -1367,6 +1367,8 @@ void testNativeRuntimeStereoRecording() {
   expect(silentBytes.size() == 44 + 20u * 512u * 6u &&
          std::all_of(silentBytes.begin() + 44, silentBytes.end(), [](unsigned char b) { return b == 0; }),
          "unselected sources stay out of the recording");
+  file.close(); // O Windows não apaga arquivo aberto.
+  silent.close();
   fs::remove(path);
   fs::remove(silentPath);
 }
@@ -1457,7 +1459,7 @@ void testRuntimeSoundFontUsesConfiguredEnvelope() {
 
 void testSoundFontReleaseDuration() {
   constexpr int sampleRate = 48000;
-  constexpr std::size_t block = 64;
+  static constexpr std::size_t block = 64;
   auto lastAudibleFrame = [&](float releaseMs) {
     hook_keys::TinySoundFontModule instrument(sampleRate, block);
     expect(instrument.loadFromFile("third_party/TinySoundFont/examples/florestan-subset.sf2"),
@@ -4239,7 +4241,7 @@ void testWahPhaserAmpProcessing() {
     }
     const auto dry = left;
     for (std::size_t offset = 0; offset < left.size(); offset += 256) {
-      effects.process(left.data() + offset, right.data() + offset, 256);
+      effects.process(left.data() + offset, right.data() + offset, std::min<std::size_t>(256, left.size() - offset));
     }
     float difference = 0.0f, peak = 0.0f;
     bool finite = true;
@@ -4290,7 +4292,7 @@ void testGainLimiterHoldsCeiling() {
     right[index] = -left[index];
   }
   for (std::size_t offset = 0; offset < left.size(); offset += 256) {
-    effects.process(left.data() + offset, right.data() + offset, 256);
+    effects.process(left.data() + offset, right.data() + offset, std::min<std::size_t>(256, left.size() - offset));
   }
   float peak = 0.0f, loud = 0.0f;
   for (std::size_t index = 0; index < left.size(); ++index) {

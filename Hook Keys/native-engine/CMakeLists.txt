@@ -21,6 +21,10 @@ add_library(hook_keys_engine STATIC
   third_party/FFTConvolver/Utilities.cpp
 )
 
+if(WIN32)
+  target_sources(hook_keys_engine PRIVATE src/Utf8File.cpp)
+endif()
+
 target_include_directories(hook_keys_engine
   PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include

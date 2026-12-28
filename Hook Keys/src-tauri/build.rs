@@ -20,6 +20,7 @@ fn main() {
         .file(format!("{engine}/src/OrganModule.cpp"))
         .file(format!("{engine}/src/TinySoundFontImplementation.cpp"))
         .file(format!("{engine}/src/TinySoundFontModule.cpp"))
+        .file(format!("{engine}/src/Utf8File.cpp"))
         .file(format!("{engine}/src/VoiceCaptureFeed.cpp"));
     build
         .file(format!("{engine}/third_party/FFTConvolver/AudioFFT.cpp"))

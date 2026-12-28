@@ -5,26 +5,14 @@
 
 #include <cstdio>
 
-#if defined(_WIN32)
-#include <filesystem>
-#include <string>
-#endif
-
 namespace hook_keys {
 
-inline std::FILE* openUtf8File(const char* utf8Path, const char* mode) noexcept {
-  if (utf8Path == nullptr || mode == nullptr) return nullptr;
 #if defined(_WIN32)
-  try {
-    const auto path = std::filesystem::u8path(utf8Path);
-    const std::wstring flags(mode, mode + std::char_traits<char>::length(mode));
-    return _wfopen(path.c_str(), flags.c_str());
-  } catch (...) {
-    return nullptr;
-  }
+std::FILE* openUtf8File(const char* utf8Path, const char* mode) noexcept; // Utf8File.cpp
 #else
-  return std::fopen(utf8Path, mode);
-#endif
+inline std::FILE* openUtf8File(const char* utf8Path, const char* mode) noexcept {
+  return utf8Path == nullptr || mode == nullptr ? nullptr : std::fopen(utf8Path, mode);
 }
+#endif
 
 } // namespace hook_keys
