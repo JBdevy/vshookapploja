@@ -1184,6 +1184,8 @@ struct BronzeModuleSnapshot: Codable, Equatable, Sendable {
     var arpeggiator: BronzeArpeggiator?
     var performance: BronzeModulePerformance?
     var tone: BronzeTone?
+    /// Vocoder no módulo; com um timbre da biblioteca junto, a voz molda o som dele.
+    var vocoder: BronzeVocoder?
 
     mutating func useFactorySynth() {
         let sound = BronzeSynth()
@@ -1402,6 +1404,10 @@ struct BronzeNativeSession: Codable, Equatable, Sendable {
                 guard index == 7 else { throw BronzeSessionError.invalid }
                 try synth.validate()
             }
+            if let vocoder = module.vocoder {
+                guard BronzePlayerLayout.isNormal(index) else { throw BronzeSessionError.invalid }
+                try vocoder.synth?.validate()
+            }
             if let key = module.soundFontKey {
                 guard BronzePlayerLayout.isSampleModule(index) else { throw BronzeSessionError.invalid }
                 try BronzeSessionStore.validateSoundFontKey(key)
@@ -1568,3 +1574,138 @@ enum BronzeMeterDisplay {
     }
 }
 
+/// Ajustes do Vocoder de um módulo. Vão no preset, nos favoritos e no backup.
+struct BronzeVocoder: Codable, Equatable, Sendable {
+    var bands = 32
+    /// 0 Saw, 1 Pulse, 2 um preset do Bronze Synth, 3 o timbre da biblioteca que está no módulo,
+    /// 4 em diante os timbres prontos (mesma ordem do motor).
+    var carrier = BronzeVocoderTimbre.classic.carrier
+    /// Preset escolhido (só para mostrar o nome) e o som dele, guardado junto.
+    var synthPreset = 0
+    var synth: BronzeSynth?
+    var voice = BronzeVocoderParameter.voice.definition.initial
+    var formant = BronzeVocoderParameter.formant.definition.initial
+    var attack = BronzeVocoderParameter.attack.definition.initial
+    var release = BronzeVocoderParameter.release.definition.initial
+    var consonants = BronzeVocoderParameter.consonants.definition.initial
+    var mix = BronzeVocoderParameter.mix.definition.initial
+    var gate = BronzeVocoderParameter.gate.definition.initial
+    var ensemble = BronzeVocoderParameter.ensemble.definition.initial
+    var isolate = false
+
+    static let displayName = "Vocoder"
+    static let color: UInt32 = 0xd62f2f
+    static let gateOff = -80.0
+    static let synthCarrier = 2, libraryCarrier = 3
+
+    init() {}
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bands = (try c.decodeIfPresent(Int.self, forKey: .bands) ?? 32) <= 16 ? 16 : 32
+        let classic = BronzeVocoderTimbre.classic.carrier
+        let saved = try c.decodeIfPresent(Int.self, forKey: .carrier) ?? classic
+        carrier = (0...13).contains(saved) ? saved : classic
+        isolate = try c.decodeIfPresent(Bool.self, forKey: .isolate) ?? false
+        synthPreset = max(0, try c.decodeIfPresent(Int.self, forKey: .synthPreset) ?? 0)
+        synth = try c.decodeIfPresent(BronzeSynth.self, forKey: .synth)
+        if carrier == Self.synthCarrier && synth == nil { carrier = classic }
+        let keys: [(BronzeVocoderParameter, CodingKeys)] = [(.voice, .voice), (.formant, .formant), (.attack, .attack),
+            (.release, .release), (.consonants, .consonants), (.mix, .mix), (.gate, .gate), (.ensemble, .ensemble)]
+        for (parameter, key) in keys {
+            if let value = try c.decodeIfPresent(Double.self, forKey: key), value.isFinite { self[parameter] = value }
+        }
+    }
+    subscript(parameter: BronzeVocoderParameter) -> Double {
+        get {
+            switch parameter {
+            case .voice: return voice
+            case .formant: return formant
+            case .attack: return attack
+            case .release: return release
+            case .consonants: return consonants
+            case .mix: return mix
+            case .gate: return gate
+            case .ensemble: return ensemble
+            }
+        }
+        set {
+            let value = min(parameter.definition.maximum, max(parameter.definition.minimum, newValue))
+            switch parameter {
+            case .voice: voice = value
+            case .formant: formant = value
+            case .attack: attack = value
+            case .release: release = value
+            case .consonants: consonants = value
+            case .mix: mix = value
+            case .gate: gate = value
+            case .ensemble: ensemble = value
+            }
+        }
+    }
+    func text(_ parameter: BronzeVocoderParameter) -> String { parameter.text(self[parameter]) }
+
+    /// Timbre pronto: troca a onda e os knobs que fazem o som dele. Voz, Gate, Mix e Isolador ficam como estão.
+    mutating func apply(_ timbre: BronzeVocoderTimbre) {
+        carrier = timbre.carrier; bands = timbre.bands
+        self[.formant] = timbre.formant; self[.attack] = timbre.attack; self[.release] = timbre.release
+        self[.consonants] = timbre.consonants; self[.ensemble] = timbre.ensemble
+    }
+}
+
+struct BronzeVocoderTimbre: Sendable {
+    let name: String
+    let carrier: Int
+    let bands: Int
+    let formant, attack, release, consonants, ensemble: Double
+
+    static let classic = Self(name: "Clássico", carrier: 4, bands: 32, formant: 0, attack: 4, release: 28, consonants: 0.5, ensemble: 0.6)
+    static let all: [Self] = [
+        classic,
+        .init(name: "Coral", carrier: 5, bands: 32, formant: 0, attack: 12, release: 70, consonants: 0.3, ensemble: 0.9),
+        .init(name: "Cordas", carrier: 6, bands: 32, formant: 0, attack: 8, release: 90, consonants: 0.35, ensemble: 1),
+        .init(name: "Eletro", carrier: 7, bands: 16, formant: 0, attack: 2, release: 22, consonants: 0.6, ensemble: 0.15),
+        .init(name: "Talk Box", carrier: 8, bands: 32, formant: 0, attack: 2, release: 18, consonants: 0.4, ensemble: 0),
+        .init(name: "Robô", carrier: 9, bands: 16, formant: 0, attack: 1, release: 12, consonants: 0.5, ensemble: 0),
+        .init(name: "Grave", carrier: 10, bands: 32, formant: -4, attack: 4, release: 35, consonants: 0.5, ensemble: 0.4),
+        .init(name: "Cristal", carrier: 11, bands: 32, formant: 3, attack: 4, release: 60, consonants: 0.6, ensemble: 0.7),
+        .init(name: "Sussurro", carrier: 12, bands: 32, formant: 0, attack: 3, release: 30, consonants: 0.8, ensemble: 0.5),
+        .init(name: "Vintage", carrier: 13, bands: 16, formant: 0, attack: 6, release: 40, consonants: 0.5, ensemble: 0.5),
+        .init(name: "Saw", carrier: 0, bands: 32, formant: 0, attack: 4, release: 28, consonants: 0.5, ensemble: 0),
+        .init(name: "Pulse", carrier: 1, bands: 32, formant: 0, attack: 4, release: 28, consonants: 0.5, ensemble: 0)
+    ]
+}
+
+enum BronzeVocoderParameter: String, CaseIterable, Sendable {
+    // A ordem é a do MIDI Learn salvo: um knob novo entra no fim.
+    case voice, gate, formant, attack, release, consonants, mix, ensemble
+    var name: String {
+        switch self {
+        case .voice: return "Voz"
+        case .gate: return "Gate"
+        case .formant: return "Formant"
+        case .attack: return "Attack"
+        case .release: return "Release"
+        case .consonants: return "Consoantes"
+        case .mix: return "Mix"
+        case .ensemble: return "Ensemble"
+        }
+    }
+    var index: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+    var definition: BronzeProcessorParameter {
+        switch self {
+        case .voice: return .init("Voz", -24, 24, 0, .decibels)
+        case .gate: return .init("Gate", BronzeVocoder.gateOff, 0, -52, .decibels)
+        case .formant: return .init("Formant", -12, 12, 0, .semitones)
+        case .attack: return .init("Attack", 1, 100, 4, .milliseconds)
+        case .release: return .init("Release", 5, 1000, 28, .milliseconds)
+        case .consonants: return .init("Consoantes", 0, 1, 0.5, .percent)
+        case .mix: return .init("Mix", 0, 1, 1, .percent)
+        case .ensemble: return .init("Ensemble", 0, 1, 0.6, .percent)
+        }
+    }
+    func text(_ value: Double) -> String {
+        if self == .gate && value <= BronzeVocoder.gateOff { return "OFF" }
+        if self == .formant { return String(format: "%+.1f st", value) }
+        return definition.text(value)
+    }
+}

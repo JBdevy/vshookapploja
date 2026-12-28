@@ -1,5 +1,6 @@
 import type { FixedSoundDefinition, SoundCatalogCategory } from '../sound-library/SoundCatalog';
 import type { SoundCategoryId } from '../sound-library/SoundCategories';
+import { VOCODER_COLOR, VOCODER_NAME } from './Vocoder';
 
 export const USER_SOUNDFONT_COLOR = '#7254bb';
 // Folder buttons: Favorites in yellow and User in blue (the user's SF2 stay purple).
@@ -12,6 +13,8 @@ export interface FavoriteSummary {
   name: string;
   /** Catalog sound of the favorite; none for an SF2 added by the user. */
   sound?: FixedSoundDefinition | null;
+  /** Favorito com o Vocoder no módulo. */
+  vocoder?: boolean;
 }
 
 /** Preset inteiro salvo em Favorites › Presets. */
@@ -34,7 +37,7 @@ export interface SoundLibraryView {
   favoritesKind?: FavoritesKind;
   presetFavorites?: readonly PresetFavoriteSummary[];
   layout?: LibraryLayout;
-  /** Bronze Drummer (Windows/macOS antigo): último botão da coluna; com cadeado sem a biblioteca. */
+  /** Bronze Drummer (Windows/macOS antigo): no fim da coluna, com o Vocoder embaixo; com cadeado sem a biblioteca. */
   drummer?: { locked: boolean } | null;
 }
 
@@ -141,7 +144,7 @@ export function findSoundLibraryFolder(folders: readonly SoundLibraryFolder[], i
   return folders.find((folder) => folder.id === id) ?? folders.find((folder) => folder.categoryIds.includes(id));
 }
 
-function soundButtonStyle(color: string): string {
+export function soundButtonStyle(color: string): string {
   return `--sound-button-color:${color}`;
 }
 
@@ -191,13 +194,15 @@ export function createSoundSelectionMarkup(
 
   return `
     <section class="sound-browser" aria-label="Categorias de timbres">
-      <nav class="sound-browser__categories${view.drummer && folders.length ? ' has-drummer' : ''}" aria-label="Categorias">
+      <nav class="sound-browser__categories${folders.length ? ' has-drummer' : ''}${view.drummer ? '' : ' is-vocoder-only'}" aria-label="Categorias">
         <button class="sound-category-button${activeCategory === 'user' ? ' is-selected' : ''}" type="button" data-sound-category="user" style="${soundButtonStyle(USER_FOLDER_COLOR)}" aria-pressed="${activeCategory === 'user'}">User</button>
         <button class="sound-category-button${activeCategory === FAVORITES_CATEGORY ? ' is-selected' : ''}" type="button" data-sound-category="${FAVORITES_CATEGORY}" style="${soundButtonStyle(FAVORITES_COLOR)}" aria-pressed="${activeCategory === FAVORITES_CATEGORY}">Favorites</button>
         <span class="sound-category-divider" aria-hidden="true"></span>
         ${categoryButtons || '<p class="sound-browser__empty">Nenhuma categoria de fábrica disponível para este módulo.</p>'}
         ${view.drummer && folders.length ? `<button class="sound-category-button drummer-library-button" type="button" data-drummer-open
           style="${soundButtonStyle('#d62f2f')}"${view.drummer.locked ? ' aria-description="Desbloqueie a biblioteca para usar o Bronze Drummer"' : ''}>${view.drummer.locked ? '🔒 ' : ''}Bronze Drummer</button>` : ''}
+        ${folders.length ? `<button class="sound-category-button drummer-library-button vocoder-library-button" type="button" data-vocoder-open
+          style="${soundButtonStyle(VOCODER_COLOR)}">${VOCODER_NAME}</button>` : ''}
       </nav>
       <div class="sound-browser__content">
         ${activeCategory ? createSoundCategoryContentMarkup(activeCategory, categories, useTabletKeyboard, installedSoundIds, selectedTimbreId, seenSoundIds, favorites, lockedSoundIds, view) : createEmptyCatalogMarkup()}
@@ -293,12 +298,12 @@ export function librarySectionIndex(folder: SoundLibraryFolder, requested: numbe
   return holding >= 0 ? holding : 0;
 }
 
-function librarySectionButton(name: string, color: string, selected: boolean, data: string): string {
+export function librarySectionButton(name: string, color: string, selected: boolean, data: string): string {
   return `<button class="library-section-button${selected ? ' is-selected' : ''}" type="button" ${data}
     style="${soundButtonStyle(color)}" aria-pressed="${selected}"><span>${escapeMarkup(name)}</span></button>`;
 }
 
-function fixedSoundButton(
+export function fixedSoundButton(
   sound: FixedSoundDefinition,
   installedSoundIds: ReadonlySet<string>,
   selectedTimbreId: string | null,
@@ -328,7 +333,7 @@ function moduleFavoriteButton(favorite: FavoriteSummary, color: string, categori
           <button class="is-installed" type="button" data-module-favorite-id="${escapeMarkup(favorite.id)}"
             data-module-favorite-name="${escapeMarkup(favorite.name)}" style="${soundButtonStyle(color)}"
             aria-label="${escapeMarkup(favorite.name)}. Favorito">
-            <span>${escapeMarkup(favorite.name)}</span><small class="favorite-origin">${escapeMarkup((favorite.sound && soundFolderName(favorite.sound, categories)) || 'User')}</small>
+            <span>${escapeMarkup(favorite.name)}</span><small class="favorite-origin">${escapeMarkup((favorite.sound && soundFolderName(favorite.sound, categories)) || (favorite.vocoder ? VOCODER_NAME : 'User'))}</small>
           </button>`;
 }
 

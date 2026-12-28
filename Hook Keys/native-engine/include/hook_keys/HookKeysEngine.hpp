@@ -63,6 +63,11 @@ public:
   // Audio thread. Bronze Drummer: um sintetizador extra por módulo, somado antes dos
   // efeitos e do fader. Só a camada que está tocando recebe (as caudas não).
   void setAuxiliarySynths(const SynthModules* synths) noexcept { auxiliary_ = synths; }
+  // Audio thread. Vocoder: quem recebe as notas do módulo no lugar do SF2. A camada que está
+  // tocando troca aqui; as que viraram cauda guardam o seu, para soltar no lugar certo as
+  // teclas presas antes da troca de preset, até esse Vocoder sair do módulo.
+  void setNoteReceivers(const SynthModules& synths) noexcept;
+  void keepNoteReceivers(const SynthModules& synths) noexcept;
   // Felt: um sampler extra por módulo com o SF2 fixo do app. Definido antes de a
   // camada ir ao ar; o motor só toca os módulos com `felt` ligado.
   void setFeltSynths(const SynthModules& synths) noexcept { feltSynths_ = synths; }
@@ -108,6 +113,13 @@ private:
   SynthModules modules_{};
   float* recordTap_ = nullptr;
   const SynthModules* auxiliary_ = nullptr;
+  SynthModules noteReceivers_{};
+  // Módulo com o SF2 dentro do Vocoder: quando a camada vira cauda, o som puro dele não pode aparecer.
+  std::array<bool, kModuleCount> soundReplaced_{};
+  std::array<float, kModuleCount> replacedGain_{};
+  [[nodiscard]] ModuleSynth* noteSynth(std::size_t index) const noexcept {
+    return noteReceivers_[index] ? noteReceivers_[index] : modules_[index];
+  }
   EngineSettings settings_{};
   std::array<ModuleConfig, kModuleCount> configs_{};
   std::array<ModuleEffects, kModuleCount> effects_{};

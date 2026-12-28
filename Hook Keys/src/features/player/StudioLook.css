@@ -176,10 +176,22 @@ html[data-runtime] body .player-screen.player-screen .player-module .player-modu
   box-shadow: 0 0 3px var(--studio-on);
 }
 
-/* Medidor em fogo: o canvas cobre a faixa do medidor; as barras antigas ficam escondidas. */
-html[data-runtime] body .player-screen .player-module__meter { background: transparent !important; box-shadow: none !important; border: 0 !important; }
-html[data-runtime] body .player-screen .player-module__meter::after { display: none !important; }
-html[data-runtime] body .player-screen .player-module__meter .player-module__meter-channel { visibility: hidden !important; }
+/* Medidor em fogo: o canvas cobre a faixa do medidor; as barras antigas ficam escondidas.
+   No Modo Lite (.hook-keys-lite no #screen-root) não há chama: as barras antigas voltam. */
+html[data-runtime] body .screen-root:not(.hook-keys-lite) .player-screen .player-module__meter { background: transparent !important; box-shadow: none !important; border: 0 !important; }
+html[data-runtime] body .screen-root:not(.hook-keys-lite) .player-screen .player-module__meter::after { display: none !important; }
+html[data-runtime] body .screen-root:not(.hook-keys-lite) .player-screen .player-module__meter .player-module__meter-channel { visibility: hidden !important; }
+/* Modo Lite: o medidor básico também fica com uma pista só, a soma L+R na largura das duas, na cor
+   do timbre do módulo (a mesma da chama; o topo fica vermelho quando passa de 0 dB). */
+html[data-runtime] body .hook-keys-lite .player-screen .player-module__meter::after { display: none !important; }
+html[data-runtime] body .hook-keys-lite .player-screen .player-module__meter .player-module__meter-channel:last-child { display: none !important; }
+html[data-runtime] body .hook-keys-lite .player-screen .player-module__meter .player-module__meter-fill--left { width: 100% !important; }
+html[data-runtime] body .hook-keys-lite .player-screen .player-module__meter.is-lite-tinted { border-radius: 999px !important; background: var(--lite-meter-lane) !important; }
+html[data-runtime] body .hook-keys-lite .player-screen .player-module__meter.is-lite-tinted .player-module__meter-channel { background: transparent !important; }
+html[data-runtime] body .hook-keys-lite .player-screen .player-module__meter.is-lite-tinted .player-module__meter-fill > i {
+  background: linear-gradient(to top, var(--lite-meter-low), var(--lite-meter-tint) 88.3%, var(--meter-peak-color, var(--lite-meter-tint))) !important;
+  box-shadow: none !important;
+}
 html[data-runtime] body .player-screen .player-module__meter .player-module__fire {
   position: absolute;
   inset: 0;
@@ -1383,7 +1395,36 @@ html[data-runtime] body :is(.player-screen.player-screen .performance-keyboard, 
     linear-gradient(180deg, #ffd54a, #ff6a00 55%, #d61f0a) !important;
   box-shadow: 0 0 calc(12 * var(--pt)) rgba(255, 90, 0, .95) !important;
 }
-html[data-runtime] body.hook-keys-lite :is(.player-screen.player-screen .performance-keyboard, .player-modal .editor-keyboard--neon) .performance-keyboard__keys::before { animation: none; }
+/* Modo Lite: o teclado antigo, brancas escuras, pretas claras e verde na tecla tocada; sem neon,
+   sem sombras e sem cantos (igual ao paintClassic do Swift). A classe fica no #screen-root. */
+html[data-runtime] body .hook-keys-lite .player-screen.player-screen .performance-keyboard .performance-keyboard__scroller { border-radius: 0 !important; }
+html[data-runtime] body .hook-keys-lite :is(.player-screen.player-screen .performance-keyboard, .player-modal .editor-keyboard--neon) .performance-keyboard__keys {
+  border-radius: 0 !important;
+  background: #000 !important;
+}
+html[data-runtime] body .hook-keys-lite :is(.player-screen.player-screen .performance-keyboard, .player-modal .editor-keyboard--neon) .performance-keyboard__keys::before,
+html[data-runtime] body .hook-keys-lite :is(.player-screen.player-screen .performance-keyboard, .player-modal .editor-keyboard--neon) .performance-keyboard__keys::after { display: none !important; }
+html[data-runtime] body .hook-keys-lite :is(.player-screen.player-screen .performance-keyboard, .player-modal .editor-keyboard--neon) .performance-keyboard__key.performance-keyboard__key--white {
+  border: 1px solid #555 !important;
+  background: linear-gradient(90deg, #050505, #292929 50%, #060606) !important;
+  box-shadow: none !important;
+}
+html[data-runtime] body .hook-keys-lite :is(.player-screen.player-screen .performance-keyboard, .player-modal .editor-keyboard--neon) .performance-keyboard__key.performance-keyboard__key--white.is-pressed {
+  background: linear-gradient(90deg, #69f796, #14a64a) !important;
+}
+html[data-runtime] body .hook-keys-lite :is(.player-screen.player-screen .performance-keyboard, .player-modal .editor-keyboard--neon) .performance-keyboard__key--white > span,
+html[data-runtime] body .hook-keys-lite :is(.player-screen.player-screen .performance-keyboard, .player-modal .editor-keyboard--neon) .performance-keyboard__key--white.is-pressed > span { color: #aaa !important; }
+html[data-runtime] body .hook-keys-lite :is(.player-screen.player-screen .performance-keyboard, .player-modal .editor-keyboard--neon) .performance-keyboard__key.performance-keyboard__key--black {
+  border: calc(.8 * var(--pt)) solid #555 !important;
+  border-radius: 0 0 calc(2 * var(--pt)) calc(2 * var(--pt)) !important;
+  background: #e6e6e6 !important;
+  box-shadow: none !important;
+}
+html[data-runtime] body .hook-keys-lite :is(.player-screen.player-screen .performance-keyboard, .player-modal .editor-keyboard--neon) .performance-keyboard__key.performance-keyboard__key--black.is-pressed {
+  border-color: #555 !important;
+  background: #57d678 !important;
+  box-shadow: none !important;
+}
 
 /* Rodas: trilho violeta escuro com 12 riscos; Pitch acende do centro, Mod enche de baixo. */
 html[data-runtime] body .player-screen.player-screen .performance-keyboard .keyboard-expression {
@@ -1888,6 +1929,8 @@ html[data-runtime="desktop"] body .player-modal.player-modal--module-settings .m
 }
 /* Cores das abas do BronzeConfigTabStyle. */
 html[data-runtime] body .module-settings-pages [role="tablist"] button[data-module-settings-page="config"] { --page-color: #3fd07a; }
+html[data-runtime] body .module-settings-pages [role="tablist"] button[data-module-settings-page="vocoder"] { --page-color: #ff4246; }
+html[data-runtime] body .module-settings-pages [role="tablist"] button[data-module-settings-page="vocoder-library"] { --page-color: #3fd07a; }
 html[data-runtime="desktop"] body .module-settings-pages [role="tablist"] button:is([data-module-settings-page="envelope"], [data-module-settings-page="general"], [data-module-settings-page="lofi"]) { --page-color: #cd8836; }
 html[data-runtime="desktop"] body .module-settings-pages [role="tablist"] button[data-module-settings-page="eq"] { --page-color: #2fb8e6; }
 html[data-runtime="desktop"] body .module-settings-pages [role="tablist"] button[data-module-settings-page="compressor"] { --page-color: #d8a33a; }
@@ -8938,8 +8981,8 @@ html[data-runtime] body .player-modal.player-modal--sound-selection .sound-brows
  * Timbres: BronzeTileCell (vidro escuro com LED da cor; o timbre em uso cheio na cor com borda arco-íris).
  * Faixas: BronzeBandView (etiqueta branca no meio e pontilhado laranja dos dois lados). */
 html[data-runtime] body .player-modal--sound-selection .sound-browser__categories { gap: calc(5 * var(--pt)) !important; }
-html[data-runtime] body .player-modal--sound-selection .library-sections { gap: calc(4 * var(--pt)) !important; }
-html[data-runtime] body .player-modal--sound-selection :is(.sound-category-button, .library-section-button) {
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .library-sections { gap: calc(4 * var(--pt)) !important; }
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) :is(.sound-category-button, .library-section-button) {
   position: relative !important;
   display: flex !important;
   flex: none !important;
@@ -8968,11 +9011,11 @@ html[data-runtime] body .player-modal--sound-selection :is(.sound-category-butto
   opacity: 1 !important;
   transform: none !important;
 }
-html[data-runtime] body .player-modal--sound-selection .library-section-button {
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .library-section-button {
   min-height: calc(40 * var(--pt)) !important;
   font-size: calc(13 * var(--pt)) !important;
 }
-html[data-runtime] body .player-modal--sound-selection .library-section-button > span {
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .library-section-button > span {
   overflow: hidden !important;
   color: inherit !important;
   font: inherit !important;
@@ -8980,7 +9023,7 @@ html[data-runtime] body .player-modal--sound-selection .library-section-button >
   -webkit-line-clamp: 2 !important;
   -webkit-box-orient: vertical !important;
 }
-html[data-runtime] body .player-modal--sound-selection :is(.sound-category-button, .library-section-button)::before {
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) :is(.sound-category-button, .library-section-button)::before {
   content: "" !important;
   position: static !important;
   display: block !important;
@@ -8997,15 +9040,15 @@ html[data-runtime] body .player-modal--sound-selection :is(.sound-category-butto
   opacity: 1 !important;
   transform: none !important;
 }
-html[data-runtime] body .player-modal--sound-selection :is(.sound-category-button, .library-section-button)::after { display: none !important; }
-html[data-runtime] body .player-modal--sound-selection :is(.sound-category-button, .library-section-button).is-selected {
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) :is(.sound-category-button, .library-section-button)::after { display: none !important; }
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) :is(.sound-category-button, .library-section-button).is-selected {
   color: #000 !important;
   background:
     linear-gradient(135deg, rgba(255, 255, 255, .24) 0%, rgba(255, 255, 255, .04) 42%, rgba(0, 0, 0, .62) 100%),
     #2cf604 !important;
   box-shadow: inset 0 0 0 calc(2 * var(--pt)) #fff !important;
 }
-html[data-runtime] body .player-modal--sound-selection :is(.sound-category-button, .library-section-button).is-selected::before { opacity: 0 !important; }
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) :is(.sound-category-button, .library-section-button).is-selected::before { opacity: 0 !important; }
 html[data-runtime] body .player-modal--sound-selection .sound-category-divider {
   display: block !important;
   flex: none !important;
@@ -9029,10 +9072,10 @@ html[data-runtime] body .player-modal--sound-selection .sound-category-button.dr
 }
 html[data-runtime] body .player-modal--sound-selection .sound-category-button.drummer-library-button::before { display: none !important; }
 /* O Swift não tem o selo "new" na biblioteca. */
-html[data-runtime] body .player-modal--sound-selection .fixed-sound-new-badge { display: none !important; }
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .fixed-sound-new-badge { display: none !important; }
 
 /* Timbres: 4 por linha (3 com a coluna de categorias), 46 pt de altura e 6 entre eles. */
-html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid {
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .fixed-sound-grid {
   display: grid !important;
   grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
   grid-auto-rows: calc(46 * var(--pt)) !important;
@@ -9042,14 +9085,14 @@ html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid {
   padding: 0 !important;
 }
 html[data-runtime] body .player-modal--sound-selection .has-library-split .fixed-sound-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
-html[data-runtime] body .player-modal--sound-selection .fixed-sound-section {
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .fixed-sound-section {
   height: auto !important;
   min-height: 0 !important;
   margin: 0 !important;
   padding: 0 0 calc(6 * var(--pt)) !important;
 }
-html[data-runtime] body .player-modal--sound-selection .fixed-sound-sections { gap: 0 !important; }
-html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > button {
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .fixed-sound-sections { gap: 0 !important; }
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .fixed-sound-grid > button {
   position: relative !important;
   isolation: isolate !important;
   display: flex !important;
@@ -9081,7 +9124,7 @@ html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > butto
   animation: none !important;
 }
 /* LED na lateral esquerda: x 5, y 8, 3 de largura, com brilho da cor. */
-html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > button::before {
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .fixed-sound-grid > button::before {
   content: "" !important;
   position: absolute !important;
   top: calc(8 * var(--pt)) !important;
@@ -9100,8 +9143,8 @@ html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > butto
   transform: none !important;
   animation: none !important;
 }
-html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > button::after { display: none !important; }
-html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > button > span {
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .fixed-sound-grid > button::after { display: none !important; }
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .fixed-sound-grid > button > span {
   display: -webkit-box !important;
   overflow: hidden !important;
   margin: 0 !important;
@@ -9115,7 +9158,7 @@ html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > butto
   -webkit-line-clamp: 2 !important;
   -webkit-box-orient: vertical !important;
 }
-html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > button > small {
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .fixed-sound-grid > button > small {
   display: block !important;
   overflow: hidden !important;
   margin: 0 !important;
@@ -9129,12 +9172,12 @@ html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > butto
   text-overflow: ellipsis !important;
   opacity: 1 !important;
 }
-html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > button.is-installed > small { color: #8dffb4 !important; }
-html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > button.is-locked > small { color: #fff !important; }
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .fixed-sound-grid > button.is-installed > small { color: #8dffb4 !important; }
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .fixed-sound-grid > button.is-locked > small { color: #fff !important; }
 /* Timbre em uso: a cor cheia com brilho, LED branco, letra preta e a borda arco-íris girando. */
 @property --library-turn { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
 @keyframes library-current-turn { to { --library-turn: 360deg; } }
-html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > button.is-current-timbre {
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .fixed-sound-grid > button.is-current-timbre {
   color: #000 !important;
   background:
     linear-gradient(180deg, rgba(255, 255, 255, .25), rgba(255, 255, 255, 0) 50%, rgba(0, 0, 0, .28)),
@@ -9143,12 +9186,12 @@ html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > butto
     inset 0 0 0 1px var(--sound-button-color, #888),
     0 0 calc(8 * var(--pt)) color-mix(in srgb, var(--sound-button-color, #888) 50%, transparent) !important;
 }
-html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > button.is-current-timbre::before {
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .fixed-sound-grid > button.is-current-timbre::before {
   background: rgba(255, 255, 255, .85) !important;
   box-shadow: none !important;
 }
 /* O status mantém a cor de sempre no timbre em uso (verde "No dispositivo"), como no BronzeTileGrid. */
-html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > button.is-current-timbre::after {
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .fixed-sound-grid > button.is-current-timbre::after {
   content: "" !important;
   position: absolute !important;
   inset: 0 !important;
@@ -9165,7 +9208,7 @@ html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > butto
   animation: library-current-turn 3s linear infinite !important;
 }
 @media (prefers-reduced-motion: reduce) {
-  html[data-runtime] body .player-modal--sound-selection .fixed-sound-grid > button.is-current-timbre::after { animation: none !important; }
+  html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .fixed-sound-grid > button.is-current-timbre::after { animation: none !important; }
 }
 
 /* Faixa da categoria: etiqueta branca de cantos 6 com letra preta 15 (12 no celular) e pontilhado laranja a 8 pt dela. */
@@ -9215,7 +9258,7 @@ html[data-runtime] body .player-modal--sound-selection .fixed-sound-band > span 
   white-space: nowrap !important;
   text-shadow: none !important;
 }
-html[data-runtime] body .player-modal--sound-selection .fixed-sound-section:first-child > .fixed-sound-band { margin-top: 0 !important; }
+html[data-runtime] body :is(.player-modal--sound-selection, .vocoder-library-page) .fixed-sound-section:first-child > .fixed-sound-band { margin-top: 0 !important; }
 
 /* Celular (altura < 500 no Swift): pastas 125 de largura e 34 de altura; categorias 34 com letra 11;
  * timbres de 40 e faixas de 22 com letra 12. */
@@ -9296,6 +9339,159 @@ html[data-runtime] body .player-modal--sound-selection .fixed-sound-clean {
 /* Bronze Drummer fica no fim da coluna de pastas, como no iPad e no Mac. */
 html[data-runtime] body .player-modal--sound-selection .sound-browser__categories { display: flex !important; flex-direction: column !important; }
 html[data-runtime] body .player-modal--sound-selection .sound-browser__categories > .drummer-library-button { margin-top: auto !important; }
+/* O Vocoder vem logo abaixo dele; os dois ficam presos no fim da coluna ao rolar. */
+html[data-runtime] body .player-modal--sound-selection .sound-browser__categories > .drummer-library-button { bottom: calc(47 * var(--pt)) !important; }
+html[data-runtime] body .player-modal--sound-selection.player-modal--cellular .sound-browser__categories > .drummer-library-button { bottom: calc(39 * var(--pt)) !important; }
+html[data-runtime] body .player-modal--sound-selection .sound-browser__categories > .vocoder-library-button { bottom: 0 !important; margin-top: 0 !important; }
+/* Sem o Bronze Drummer (Android), é ele que vai para o fim da coluna. */
+html[data-runtime] body .player-modal--sound-selection .sound-browser__categories.is-vocoder-only > .vocoder-library-button { margin-top: auto !important; }
+
+/* ---------- Vocoder (BronzeNativeVocoderEditor): barras em cima, os sons no meio e 8 knobs embaixo ---------- */
+html[data-runtime] body .player-modal--module-settings .module-settings-workspace .module-effect-editor[data-module-effect-editor="vocoder"] { --fx-accent: #ff4246; --fx-fill: #3a1616; }
+html[data-runtime] body .player-modal--module-settings .module-settings-workspace .module-vocoder-editor { flex-direction: column !important; }
+html[data-runtime] body .module-vocoder-editor .vocoder-display {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: calc(8 * var(--pt));
+  overflow: hidden;
+  border-radius: calc(12 * var(--pt));
+  background: #0c0a0d;
+}
+html[data-runtime] body .module-vocoder-editor .vocoder-display > canvas { display: block; width: 100%; height: 100%; }
+html[data-runtime] body .module-vocoder-editor .vocoder-permission {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(8 * var(--pt));
+  background: rgba(0, 0, 0, .75);
+  color: #fff;
+  font: 800 calc(15 * var(--pt)) / 1.2 "JetBrains Mono", ui-monospace, monospace;
+}
+html[data-runtime] body .module-vocoder-editor .vocoder-sources {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  gap: calc(8 * var(--pt));
+  height: calc(44 * var(--pt));
+}
+html[data-runtime] body .module-vocoder-editor .vocoder-sources > small {
+  align-self: center;
+  color: rgba(255, 255, 255, .6);
+  font: 800 calc(12 * var(--pt)) / 1 "JetBrains Mono", ui-monospace, monospace;
+}
+html[data-runtime] body .module-vocoder-editor :is(.vocoder-choice, .vocoder-permission > button, .vocoder-picker > header > button) {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: calc(6 * var(--pt));
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0 calc(8 * var(--pt));
+  border: 0;
+  border-radius: calc(7 * var(--pt));
+  background: linear-gradient(180deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .04)), #1a1d25;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1);
+  color: rgba(255, 255, 255, .9);
+  font: 800 calc(13 * var(--pt)) / 1.15 "JetBrains Mono", ui-monospace, monospace;
+  text-align: center;
+}
+html[data-runtime] body .module-vocoder-editor .vocoder-choice > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-runtime] body .module-vocoder-editor .vocoder-choice.has-menu::after {
+  content: "";
+  flex: none;
+  width: calc(5 * var(--pt));
+  height: calc(5 * var(--pt));
+  margin-top: calc(-3 * var(--pt));
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  opacity: .6;
+  transform: rotate(45deg);
+}
+html[data-runtime] body .module-vocoder-editor .vocoder-choice.is-selected {
+  background: linear-gradient(180deg, rgba(49, 209, 88, .34), rgba(49, 209, 88, .14)), #12201a;
+  box-shadow: inset 0 0 0 1.5px #31d158;
+  color: #fff;
+}
+html[data-runtime] body .module-vocoder-editor .vocoder-choice.is-narrow { flex: 0 0 calc(54 * var(--pt)); }
+html[data-runtime] body .module-vocoder-editor .vocoder-choice.is-isolate { flex: 0 0 calc(130 * var(--pt)); }
+html[data-runtime] body .module-vocoder-editor .vocoder-permission > button { flex: none; height: calc(36 * var(--pt)); padding: 0 calc(24 * var(--pt)); background: #1f8f45; }
+html[data-runtime] body .player-modal--module-settings .module-settings-workspace .module-effect-controls--vocoder { flex: 0 0 max(calc(84 * var(--pt)), 40%) !important; }
+/* Verde, amarelo, rosa, ciano, laranja, roxo, vermelho e azul, como no iPad. */
+html[data-runtime] body .player-modal--module-settings .module-effect-controls--vocoder > :nth-child(1) { --studio-tint: #31d158; }
+html[data-runtime] body .player-modal--module-settings .module-effect-controls--vocoder > :nth-child(2) { --studio-tint: #ffd702; }
+html[data-runtime] body .player-modal--module-settings .module-effect-controls--vocoder > :nth-child(3) { --studio-tint: #ff375f; }
+html[data-runtime] body .player-modal--module-settings .module-effect-controls--vocoder > :nth-child(4) { --studio-tint: #3cd3fe; }
+html[data-runtime] body .player-modal--module-settings .module-effect-controls--vocoder > :nth-child(5) { --studio-tint: #ff9230; }
+html[data-runtime] body .player-modal--module-settings .module-effect-controls--vocoder > :nth-child(6) { --studio-tint: #db33f2; }
+html[data-runtime] body .player-modal--module-settings .module-effect-controls--vocoder > :nth-child(7) { --studio-tint: #ff4246; }
+html[data-runtime] body .player-modal--module-settings .module-effect-controls--vocoder > :nth-child(8) { --studio-tint: #0091ff; }
+/* Lista de timbres prontos ou de presets do Bronze Synth. */
+html[data-runtime] body .module-vocoder-editor .vocoder-picker {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--pt));
+  box-sizing: border-box;
+  padding: calc(14 * var(--pt)) calc(10 * var(--pt)) calc(10 * var(--pt));
+  background: #120c0f;
+}
+html[data-runtime] body .module-vocoder-editor .vocoder-picker > header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: calc(32 * var(--pt));
+  color: #fff;
+  font: 800 calc(15 * var(--pt)) / 1 "JetBrains Mono", ui-monospace, monospace;
+}
+html[data-runtime] body .module-vocoder-editor .vocoder-picker > header > button { flex: none; height: 100%; padding: 0 calc(18 * var(--pt)); }
+html[data-runtime] body .module-vocoder-editor .vocoder-picker > div {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: repeat(auto-fill, minmax(calc(130 * var(--pt)), 1fr));
+  grid-auto-rows: calc(42 * var(--pt));
+  align-content: start;
+  gap: calc(6 * var(--pt));
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+/* Aba Biblioteca: categorias na esquerda e 3 timbres por linha. */
+html[data-runtime] body .player-modal--module-settings .module-settings-workspace .vocoder-library-page { gap: calc(6 * var(--pt)) !important; }
+html[data-runtime] body .vocoder-library-page > .library-sections {
+  display: flex;
+  flex: 0 0 calc((100% - 18 * var(--pt)) / 4);
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden auto;
+}
+html[data-runtime] body .vocoder-library-page > .fixed-sound-sections {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+html[data-runtime] body .vocoder-library-page .fixed-sound-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+/* Celular: tudo mais baixo, como no iPhone. */
+html[data-runtime] body .player-modal--cellular .module-vocoder-editor .vocoder-sources { gap: calc(4 * var(--pt)); height: calc(30 * var(--pt)); }
+html[data-runtime] body .player-modal--cellular .module-vocoder-editor .vocoder-sources > small { font-size: calc(9 * var(--pt)); }
+html[data-runtime] body .player-modal--cellular .module-vocoder-editor .vocoder-sources > .vocoder-choice { padding: 0 calc(4 * var(--pt)); font-size: calc(10 * var(--pt)); }
+html[data-runtime] body .player-modal--cellular .module-vocoder-editor .vocoder-choice.is-narrow { flex-basis: calc(38 * var(--pt)); }
+html[data-runtime] body .player-modal--cellular .module-vocoder-editor .vocoder-choice.is-isolate { flex-basis: calc(92 * var(--pt)); }
+html[data-runtime] body .player-modal--cellular .vocoder-library-page .fixed-sound-grid { grid-auto-rows: calc(40 * var(--pt)) !important; }
 
 /* Só o Voltar, cinza e da largura toda (BronzeConfigActionStyle .back): 50 pt, 36 no celular. */
 html[data-runtime] body .player-modal--sound-selection .player-modal__actions > .player-modal__confirm-button { display: none !important; }

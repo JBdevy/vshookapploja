@@ -6,6 +6,7 @@ import ts from 'typescript';
 
 function load(path, modules = {}, globals = {}) {
   const context = { exports: {}, URL, ...globals, require: (specifier) => {
+    if (specifier === './Vocoder' && !(specifier in modules)) return load('../src/features/player/Vocoder.ts');
     assert(specifier in modules, `Unexpected import: ${specifier}`);
     return modules[specifier];
   } };

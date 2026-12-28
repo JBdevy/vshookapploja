@@ -8,6 +8,7 @@
 namespace hook_keys {
 
 class EqSpectrum;
+struct ModuleConfig;
 
 class ModuleSynth {
 public:
@@ -20,6 +21,13 @@ public:
   virtual bool hasActiveSoundFont() const noexcept { return true; }
   // Bronze Drummer: o RTA do EQ de um canal do kit lê dentro do synth. Áudio só.
   virtual void setSpectrumTap(EqSpectrum* /*spectrum*/, int /*channel*/) noexcept {}
+
+  // Vocoder: o sintetizador extra do módulo recebe as notas, o pedal e as rodas no lugar do SF2.
+  virtual bool receivesNotes() const noexcept { return false; }
+  // Vocoder em cima do SF2: o som que sai do módulo é o dele, não o do SF2 puro.
+  virtual bool replacesSound() const noexcept { return false; }
+  // Áudio, uma vez por bloco: a configuração atual do módulo (mono, Tuner, Cutoff, Amp).
+  virtual void followModuleConfig(const ModuleConfig& /*config*/) noexcept {}
 
   virtual void noteOn(std::uint8_t note, std::uint8_t velocity) noexcept = 0;
   // Raw key velocity drives the filter independently of the amplitude curve.

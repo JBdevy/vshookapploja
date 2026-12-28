@@ -207,17 +207,11 @@ struct BronzeNativeOrganEditor: View {
             .frame(maxWidth: .infinity)
             .background(LinearGradient(colors: [Color(bronzeHex: 0x5a321b), Color(bronzeHex: 0x2e180b)], startPoint: .top, endPoint: .bottom))
             .overlay(alignment: .bottom) { Color.black.opacity(0.7).frame(height: 1) }
-            Group {
-                if showsMIDI {
-                    BronzeLiveContent(source: model.midiKeyboardNotes) { notes in organKeys(midiNotes: notes, lower: false) }
-                } else {
-                    organKeys(midiNotes: [], lower: true)
-                }
-            }.frame(maxHeight: .infinity)
+            organKeys(midiNotes: showsMIDI ? model.midiKeyboardNotes : nil, lower: !showsMIDI).frame(maxHeight: .infinity)
         }
     }
 
-    private func organKeys(midiNotes: Set<Int>, lower: Bool) -> some View {
+    private func organKeys(midiNotes: BronzeLiveValue<Set<Int>>?, lower: Bool) -> some View {
         BronzePerformanceKeyboard(midiNotes: midiNotes, range: BronzePerformanceKeyboardView.splitRange, organ: true) { note, pressed, velocity in
             model.setOrganManualNote(lower: lower, note: note, pressed: pressed, velocity: velocity)
         }.accessibilityLabel(lower ? "Manual inferior do órgão" : "Manual superior do órgão")
@@ -251,8 +245,8 @@ struct BronzeNativeOrganEditor: View {
                 }
                 HStack(spacing: compact ? 6 : 10) {
                     if showsManuals { mapKeyboardButton.fixedSize() }
-                    Text(registration).font(.system(size: compact ? 11 : 15, weight: .semibold, design: .monospaced))
-                        .tracking(compact ? 1 : 2)
+                    Text(registration).tracking(compact ? 1 : 2).bronzeLiveSlot { BronzeLiveContent(source: model.dragTick) { _ in Text(registration).tracking(compact ? 1 : 2) } }
+                        .font(.system(size: compact ? 11 : 15, weight: .semibold, design: .monospaced))
                         .foregroundStyle(amber).shadow(color: amber.opacity(0.6), radius: 4)
                         .padding(.horizontal, compact ? 8 : 12).frame(height: compact ? 20 : 28)
                         .background(Capsule().fill(Color.black.opacity(0.55)))
@@ -488,7 +482,7 @@ struct BronzeOrganDrawbar: View {
                     if !interacting { interacting = true; BronzeInteraction.begin() }
                     let next = (min(1, max(0, Double((gesture.location.y - handle / 2) / travel))) * 8).rounded() / 8
                     live = next
-                    if next != value { value = next }
+                    if next != value { BronzeInteraction.write { value = next } }
                 }.onEnded { _ in finishDrag() })
                 .onChange(of: touching) { active in if !active { finishDrag() } }
             }
@@ -582,7 +576,7 @@ struct BronzeModuleEnvelopeGrid: View {
         GeometryReader { page in
         VStack(spacing: gap) {
             if index != 7 {
-                BronzeEnvelopeDisplay(model: model, index: index)
+                Color.clear.overlay { BronzeLiveContent(source: model.dragTick) { _ in BronzeEnvelopeDisplay(model: model, index: index) } }
                     .frame(height: max(70, page.size.height * 0.3))
                 HStack(spacing: gap) {
                     envelope(.attack, color: .pink)
@@ -1014,7 +1008,7 @@ struct BronzeVelocityRangeCard: View {
                             let next = dragging == true ? (low: low, high: max(clamped, low)) : (low: min(clamped, high), high: high)
                             guard next.low != low || next.high != high else { return }
                             live = next
-                            change(next.low, next.high)
+                            BronzeInteraction.write { change(next.low, next.high) }
                         }.onEnded { _ in finishDrag() })
                         .onChange(of: touching) { active in if !active { finishDrag() } }
                     }
@@ -1050,7 +1044,8 @@ struct BronzeVelocityRangeCard: View {
 
 struct BronzeParameterCard: View {
     let title: String
-    let text: String
+    /// Lido de novo a cada passo do arraste, sem esperar a tela.
+    let text: () -> String
     @Binding var value: Double
     var tint: Color = .cyan
     var border: Color = .clear
@@ -1066,6 +1061,15 @@ struct BronzeParameterCard: View {
     var sideAction = false
     /// Sem a placa de fundo (quando já está dentro de outra).
     var plain = false
+
+    init(title: String, text: @escaping @autoclosure () -> String, value: Binding<Double>, tint: Color = .cyan, border: Color = .clear,
+         topAction: String? = nil, action: (() -> Void)? = nil, topSelected: Bool? = nil, definition: BronzeProcessorParameter? = nil,
+         step: Double = 0.01, expanded: Bool = false, knobToggle: BronzeKnobToggle? = nil, sideAction: Bool = false, plain: Bool = false) {
+        self.title = title; self.text = text; _value = value; self.tint = tint; self.border = border
+        self.topAction = topAction; self.action = action; self.topSelected = topSelected; self.definition = definition
+        self.step = step; self.expanded = expanded; self.knobToggle = knobToggle; self.sideAction = sideAction; self.plain = plain
+    }
+
     var body: some View {
         if sideAction, let topAction, let action {
             sideLayout(topAction, action: action)
@@ -1079,7 +1083,7 @@ struct BronzeParameterCard: View {
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         return GeometryReader { g in
             HStack(spacing: phone ? 4 : 8) {
-                BronzeParameterCard(title: title, text: text, value: $value, tint: tint, definition: definition, step: step, knobToggle: knobToggle, plain: true)
+                BronzeParameterCard(title: title, text: text(), value: $value, tint: tint, definition: definition, step: step, knobToggle: knobToggle, plain: true)
                 Button(topAction, action: action)
                     .buttonStyle(BronzeDeckButtonStyle(palette: topSelected.map { $0 ? .purple : .grey } ?? .cyan,
                                                        selected: topSelected ?? false, size: phone ? 9 : (BronzePlayerLayout.runsOnMac ? 14 : 12)))
@@ -1116,7 +1120,7 @@ struct BronzeParameterCard: View {
                     }.frame(height: header)
                 }
                 Spacer(minLength: 0)
-                BronzeEncoder(value: $value, tint: tint, label: title, text: text, definition: definition, step: step, toggle: knobToggle)
+                BronzeEncoder(value: $value, tint: tint, label: title, text: text(), definition: definition, step: step, toggle: knobToggle)
                     .frame(width: ring, height: ring)
                 Spacer(minLength: 0)
             }.padding(small ? 4 : 8).frame(width: g.size.width, height: g.size.height)
@@ -1276,7 +1280,8 @@ struct BronzeEncoder: View {
     @Binding var value: Double
     let tint: Color
     let label: String
-    let text: String
+    /// Lido de novo a cada passo do arraste, sem esperar a tela.
+    let text: () -> String
     var definition: BronzeProcessorParameter? = nil
     var step = 0.01
     var toggle: BronzeKnobToggle? = nil
@@ -1292,7 +1297,20 @@ struct BronzeEncoder: View {
     @State private var interacting = false
     @GestureState private var touching = false
 
+    init(value: Binding<Double>, tint: Color, label: String, text: @escaping @autoclosure () -> String,
+         definition: BronzeProcessorParameter? = nil, step: Double = 0.01, toggle: BronzeKnobToggle? = nil, showsText: Bool = true) {
+        _value = value; self.tint = tint; self.label = label; self.text = text
+        self.definition = definition; self.step = step; self.toggle = toggle; self.showsText = showsText
+    }
+
     private var clamped: Double { min(1, max(0, value.isFinite ? value : 0)) }
+    /// O cartão do ajuste fino também move só este knob; a tela é avisada ao soltar.
+    private var focusValue: Binding<Double> {
+        Binding(get: { value }, set: { next in
+            liveValue = next
+            BronzeInteraction.write { value = next }
+        })
+    }
     private func finishDrag() {
         liveValue = nil
         if interacting { interacting = false; BronzeInteraction.end() }
@@ -1320,7 +1338,7 @@ struct BronzeEncoder: View {
                     .offset(y: -side * 0.27)
                     .rotationEffect(.degrees(-150 + shown * 300))
                 if showsText && side >= 50 {
-                    Text(text).font(.bronzeUI(max(8, side * 0.12))).foregroundStyle(.white)
+                    Text(text()).font(.bronzeUI(max(8, side * 0.12))).foregroundStyle(.white)
                         .lineLimit(1).minimumScaleFactor(0.45).monospacedDigit()
                         .frame(width: side * 0.48)
                 }
@@ -1351,7 +1369,7 @@ struct BronzeEncoder: View {
                     let raw = min(1, max(0, start + (dy + dx * 0.4) / max(160, side * 2.2)))
                     let next = min(1, max(0, step > 0 ? (raw / step).rounded() * step : raw))
                     liveValue = next
-                    if abs(next - value) > 1e-9 { value = next }
+                    if abs(next - value) > 1e-9 { BronzeInteraction.write { value = next } }
                 }
                 .onEnded { _ in
                     if enabled, !dragged, !held { focused = true }
@@ -1364,12 +1382,13 @@ struct BronzeEncoder: View {
         // O apresentador (view UIKit) só existe com o ajuste fino aberto: uma por knob, sempre presente,
         // pesava em toda atualização do Settings. Ao fechar, ele sai e o desmonte fecha o cartão.
         .background { if focused {
-            BronzeKnobFocusPresenter(isPresented: $focused, value: $value, label: label,
-                displayValue: text, definition: definition, step: step, tint: tint, toggle: toggle)
+            BronzeKnobFocusPresenter(isPresented: $focused, value: focusValue, label: label,
+                displayValue: text(), definition: definition, step: step, tint: tint, toggle: toggle)
         } }
         .opacity(enabled ? 1 : 0.4)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label).accessibilityValue(text)
+        .accessibilityLabel(label).accessibilityValue(text())
+        .onChange(of: focused) { open in if !open { liveValue = nil } }
         .accessibilityHint("Arraste para ajustar ou toque para o ajuste fino")
         .accessibilityAdjustableAction { direction in
             value = min(1, max(0, value + (direction == .increment ? 0.02 : -0.02)))
@@ -1598,16 +1617,29 @@ struct BronzeFireMeter: View {
         ]),
         glow: Color(bronzeHex: 0xff5a00), spark: Color(bronzeHex: 0xffc04a), lane: Color(bronzeHex: 0x140705))
 
-    /// Chama na cor do timbre: o mesmo matiz (clareado quando a cor é escura, para a chama
-    /// aparecer), com o miolo quase branco, a ponta mais funda e o fundo da pista tingido.
-    private static func palette(_ tint: UInt32?) -> Palette {
-        guard let tint else { return fire }
+    /// Cor do timbre como aparece no medidor: o mesmo matiz, clareado quando é escuro.
+    private static func timbre(_ tint: UInt32) -> (CGFloat, CGFloat, CGFloat) {
         var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
         UIColor(red: CGFloat(tint >> 16 & 255) / 255, green: CGFloat(tint >> 8 & 255) / 255, blue: CGFloat(tint & 255) / 255, alpha: 1)
             .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
         UIColor(hue: hue, saturation: saturation, brightness: max(brightness, 0.82), alpha: 1)
             .getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        return (red, green, blue)
+    }
+
+    /// A mesma cor para o medidor do Modo Lite; `amount` vai em direção ao branco (1) ou ao preto (0).
+    static func shade(_ tint: UInt32, _ amount: CGFloat, toward target: CGFloat) -> CGColor {
+        let (red, green, blue) = timbre(tint)
+        return UIColor(red: red + (target - red) * amount, green: green + (target - green) * amount,
+                       blue: blue + (target - blue) * amount, alpha: 1).cgColor
+    }
+
+    /// Chama na cor do timbre: o mesmo matiz (clareado quando a cor é escura, para a chama
+    /// aparecer), com o miolo quase branco, a ponta mais funda e o fundo da pista tingido.
+    private static func palette(_ tint: UInt32?) -> Palette {
+        guard let tint else { return fire }
+        let (red, green, blue) = timbre(tint)
         // t = quanto vai em direção ao branco (toward 1) ou ao preto (toward 0).
         func shade(_ t: CGFloat, toward target: CGFloat) -> Color {
             Color(red: Double(red + (target - red) * t), green: Double(green + (target - green) * t), blue: Double(blue + (target - blue) * t))

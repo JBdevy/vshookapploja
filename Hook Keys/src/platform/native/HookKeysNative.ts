@@ -352,7 +352,40 @@ export interface NativeMicInput {
   builtIn: boolean;
 }
 
+/** Entrada de áudio (voz do Vocoder). O id não muda quando a placa é religada. */
+export interface NativeAudioInputDevice {
+  id: string;
+  name: string;
+  channels: number;
+}
+
+/** Vocoder de um módulo, já com o patch do Bronze Synth que ele usa como onda (se for o caso). */
+export interface NativeVocoderConfig {
+  moduleIndex: number;
+  bands: number;
+  carrier: number;
+  catPatch: number[];
+  holdMs: number;
+  options: number;
+  voice: number;
+  formant: number;
+  attack: number;
+  release: number;
+  consonants: number;
+  mix: number;
+  gate: number;
+  ensemble: number;
+}
+
 interface HookKeysNativePlugin {
+  listAudioInputDevices(): Promise<{ devices: NativeAudioInputDevice[] }>;
+  requestVoiceInput(options: { prompt: boolean }): Promise<{ granted: boolean }>;
+  openAppSettings(): Promise<void>;
+  setVoiceCapture(options: { enabled: boolean; deviceId: string; channel: number }): Promise<void>;
+  setVoiceIsolation(options: { enabled: boolean }): Promise<void>;
+  setVocoder(options: NativeVocoderConfig): Promise<void>;
+  removeVocoder(options: { moduleIndex: number }): Promise<void>;
+  vocoderLevels(options: { moduleIndex: number }): Promise<{ values: number[] }>;
   setMidiInputEnabled(options: { enabled: boolean }): Promise<void>;
   initialize(options: { bufferSize: number; sampleRate: number }): Promise<{ ready: boolean }>;
   discoverBluetoothMidi(): Promise<void>;
@@ -493,6 +526,9 @@ class HookKeysNativeBridge {
   private readonly moduleModulationKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
   private readonly glideKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
   private readonly velocityLimitKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
+  private readonly vocoderKeys: (string | null)[] = Array.from({ length: 10 }, () => null);
+  private lastVoiceCaptureKey: string | null = null;
+  private lastVoiceIsolation: boolean | null = null;
   private lastSynthKey: string | null = null;
   private lastOrganKey: string | null = null;
   private lastTempo: number | null = null;
@@ -1009,6 +1045,64 @@ class HookKeysNativeBridge {
     this.lastSynthKey = key;
   }
 
+  // ---- Vocoder ----------------------------------------------------------------
+
+  /** Vocoder do módulo; null tira. Só o que mudou vai ao motor. */
+  async setVocoder(moduleIndex: number, config: NativeVocoderConfig | null): Promise<void> {
+    if (!await this.initialize()) return;
+    const key = config ? JSON.stringify(config) : '';
+    if (this.vocoderKeys[moduleIndex] === key) return;
+    if (config) await this.call('set_vocoder', { config }, () => plugin.setVocoder(config));
+    else await this.call('remove_vocoder', { moduleIndex }, () => plugin.removeVocoder({ moduleIndex }));
+    this.vocoderKeys[moduleIndex] = key;
+  }
+
+  /** Voz, Gate aberto (1/0) e as bandas; vazio sem Vocoder no módulo. */
+  async vocoderLevels(moduleIndex: number): Promise<number[]> {
+    if (!this.isAvailable()) return [];
+    const result = await this.call<number[] | { values: number[] }>(
+      'vocoder_levels', { moduleIndex }, () => plugin.vocoderLevels({ moduleIndex }),
+    );
+    return Array.isArray(result) ? result : result.values;
+  }
+
+  async listAudioInputDevices(): Promise<NativeAudioInputDevice[]> {
+    if (!this.isAvailable()) return [];
+    const result = await this.call<NativeAudioInputDevice[] | { devices: NativeAudioInputDevice[] }>(
+      'list_audio_input_devices', {}, () => plugin.listAudioInputDevices(),
+    );
+    const devices = Array.isArray(result) ? result : result.devices;
+    return Array.isArray(devices) ? devices : [];
+  }
+
+  /** Permissão do microfone. `prompt` false só confere, sem perguntar. */
+  async requestVoiceInput(prompt: boolean): Promise<boolean> {
+    if (!this.isAvailable()) return false;
+    const result = await this.call<{ granted: boolean }>(
+      'request_voice_input', { prompt }, () => plugin.requestVoiceInput({ prompt }),
+    );
+    return result.granted === true;
+  }
+
+  async openVoiceInputSettings(): Promise<void> {
+    await this.call('open_voice_input_settings', {}, () => plugin.openAppSettings());
+  }
+
+  async setVoiceCapture(enabled: boolean, deviceId: string, channel: number): Promise<void> {
+    if (!await this.initialize()) return;
+    const options = { enabled, deviceId, channel };
+    const key = JSON.stringify(options);
+    if (this.lastVoiceCaptureKey === key) return;
+    await this.call('set_voice_capture', options, () => plugin.setVoiceCapture(options));
+    this.lastVoiceCaptureKey = key;
+  }
+
+  async setVoiceIsolation(enabled: boolean): Promise<void> {
+    if (!await this.initialize() || this.lastVoiceIsolation === enabled) return;
+    await this.call('set_voice_isolation', { enabled }, () => plugin.setVoiceIsolation({ enabled }));
+    this.lastVoiceIsolation = enabled;
+  }
+
   async configureOrgan(config: NativeOrganConfig): Promise<void> {
     if (!await this.initialize()) return;
     const bars = (values: readonly number[] | undefined) => Array.from({ length: 9 }, (_, index) => (
@@ -1444,6 +1538,9 @@ class HookKeysNativeBridge {
     this.moduleModulationKeys.fill(null);
     this.glideKeys.fill(null);
     this.velocityLimitKeys.fill(null);
+    this.vocoderKeys.fill(null);
+    this.lastVoiceCaptureKey = null;
+    this.lastVoiceIsolation = null;
     this.lastSynthKey = null;
     this.lastOrganKey = null;
     this.lastTempo = null;

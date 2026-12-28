@@ -82,6 +82,8 @@ struct BronzeNativeCatalogList: View {
     let moduleIndex: Int
     let sections: [BronzeLibraryFolder.Section]
     var columns = 4
+    /// Aba Biblioteca do Vocoder: o timbre entra como som dele.
+    var vocoder = false
     let preview: (BronzeCatalogSound) -> Void
     let purchase: (BronzeCatalogSound) -> Void
     let selected: () -> Void
@@ -93,7 +95,7 @@ struct BronzeNativeCatalogList: View {
             model.clearDownloadHighlight()
             if let font {
                 selected()
-                model.selectUserSoundFont(font, moduleIndex: moduleIndex, catalogSound: sound)
+                model.selectUserSoundFont(font, moduleIndex: moduleIndex, catalogSound: sound, vocoder: vocoder)
             } else {
                 preview(sound)
             }

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 extension Color {
@@ -538,11 +539,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
             HStack(spacing: 4) {
                 if showChords {
                     // A própria área da logo vira o display dos acordes do MIDI 1.
-                    BronzeLiveContent(source: model.chordDisplay) { chord in
-                        Text(chord.isEmpty ? "–" : chord).font(.bronzeUI(onMac ? 24 : (compact ? 16 : 22))).lineLimit(1)
-                            .minimumScaleFactor(0.5).foregroundStyle(Color.bronzeLight)
-                            .frame(maxWidth: .infinity)
-                    }
+                    BronzeChordLabel(chord: model.chordDisplay, size: onMac ? 24 : (compact ? 16 : 22))
                 } else {
                     Image("BronzeBrand").resizable().scaledToFit().frame(width: logoWidth)
                     (Text("Bronze").foregroundColor(.bronzeLight) + Text(" Keys").foregroundColor(.white))
@@ -577,9 +574,13 @@ struct BronzeNativePlayerView<Pads: View>: View {
             }
             HStack(spacing: onMac ? 6 : 2) {
                 #if targetEnvironment(macCatalyst)
-                BronzeLiveContent(source: model.cpuLive) { transportUsage("CPU", percent: $0, compact: compact) }
+                transportUsage("CPU", percent: 100, compact: compact).bronzeLiveSlot {
+                    BronzeLiveContent(source: model.cpuLive) { transportUsage("CPU", percent: $0, compact: compact) }
+                }
                 #endif
-                BronzeLiveContent(source: model.memoryLive) { transportUsage("RAM", percent: $0, compact: compact) }
+                transportUsage("RAM", percent: 100, compact: compact).bronzeLiveSlot {
+                    BronzeLiveContent(source: model.memoryLive) { transportUsage("RAM", percent: $0, compact: compact) }
+                }
             }.padding(onMac ? 0 : 3)
         }
         .frame(height: onMac ? BronzeHeaderPanel.controlHeight : nil)
@@ -600,12 +601,16 @@ struct BronzeNativePlayerView<Pads: View>: View {
                     Text(name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     Text("\(min(model.catalogDownloadTotal, model.catalogDownloadCompleted + 1))/\(model.catalogDownloadTotal)")
                         .fixedSize()
-                    BronzeLiveContent(source: model.catalogDownloadPercent) { percent in
-                        Text(model.catalogDownloadInstalling ? "Salvando…" : percent.map { "\($0)%" } ?? "…")
-                    }.fixedSize()
+                    Text(model.catalogDownloadInstalling ? "Salvando…" : "100%").fixedSize().bronzeLiveSlot(alignment: .trailing) {
+                        BronzeLiveContent(source: model.catalogDownloadPercent) { percent in
+                            Text(model.catalogDownloadInstalling ? "Salvando…" : percent.map { "\($0)%" } ?? "…")
+                        }.fixedSize()
+                    }
                 }.font(.bronzeUI(compact ? 8 : 10))
-                BronzeLiveContent(source: model.catalogDownloadPercent) { percent in
-                    ProgressView(value: percent.map { Double($0) / 100 }).progressViewStyle(.linear).tint(.green)
+                ProgressView(value: 1.0).progressViewStyle(.linear).bronzeLiveSlot {
+                    BronzeLiveContent(source: model.catalogDownloadPercent) { percent in
+                        ProgressView(value: percent.map { Double($0) / 100 }).progressViewStyle(.linear).tint(.green)
+                    }
                 }
             }.padding(.horizontal, 7).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(bronzeHex: 0x153323)).clipShape(shape)
@@ -631,7 +636,9 @@ struct BronzeNativePlayerView<Pads: View>: View {
                             Text(onMac ? "Selecionar música" : "Nenhuma música selecionada").font(.bronzeUI(musicFont)).lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: onMac ? .leading : .center)
                         }
-                        BronzeLiveContent(source: model.trackClock) { Text(remainingTime(at: $0)) }
+                        Text(remainingTime(at: 0)).fixedSize().bronzeLiveSlot(alignment: .trailing) {
+                            BronzeLiveContent(source: model.trackClock) { Text(remainingTime(at: $0)) }.fixedSize()
+                        }
                             .font(.bronzeUI(musicFont)).monospacedDigit().foregroundStyle(Color(bronzeHex: 0xff8fd8))
                             .shadow(color: Color(bronzeHex: 0xff4fd8).opacity(0.6), radius: 3).fixedSize()
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -890,16 +897,23 @@ struct BronzeNativePlayerView<Pads: View>: View {
     @ViewBuilder private func mixerBus(_ bus: Int, compact: Bool, dialSide: CGFloat) -> some View {
         let title = Text(busNames[bus]).font(.bronzeUI(BronzePlayerLayout.runsOnMac ? 12 : (compact ? 8 : 10))).foregroundStyle(.white)
             .lineLimit(1).minimumScaleFactor(0.85)
-        let value = Text(model.mixer.levels[bus] <= 0 ? "−∞ dB" : String(format: "%.1f dB", -90 + model.mixer.levels[bus] * 90))
+        let decibels = { (level: Double) in level <= 0 ? "−∞ dB" : String(format: "%.1f dB", -90 + level * 90) }
+        let value = Text("-90.0 dB").bronzeLiveSlot {
+            BronzeLiveContent(source: model.liveMixerLevels[bus]) { Text(decibels($0)) }
+        }
             .font(.bronzeUI(BronzePlayerLayout.runsOnMac ? 10 : (compact ? 5 : 8))).foregroundStyle(Color(bronzeHex: busColors[bus])).lineLimit(1)
         let controls = HStack(spacing: compact ? 2 : 4) {
-            BronzeEncoder(value: Binding(get: { model.mixer.levels[bus] }, set: { model.setMixerLevel(bus, value: $0) }),
-                tint: Color(bronzeHex: busColors[bus]), label: "Volume \(busNames[bus])",
-                text: model.mixer.levels[bus] <= 0 ? "−∞ dB" : String(format: "%.1f dB", -90 + model.mixer.levels[bus] * 90), step: 1.0 / 90, showsText: false)
+            Color.clear.overlay {
+                BronzeLiveContent(source: model.liveMixerLevels[bus]) { level in
+                    BronzeEncoder(value: Binding(get: { level }, set: { model.setMixerLevel(bus, value: $0) }),
+                        tint: Color(bronzeHex: busColors[bus]), label: "Volume \(busNames[bus])",
+                        text: decibels(level), step: 1.0 / 90, showsText: false)
+                }
+            }
                 .frame(width: dialSide, height: dialSide)
                 .modifier(BronzeConfigLearn(model: model, target: "output:\(bus)"))
                 .opacity(model.mixer.enabled[bus] ? 1 : 0.35)
-            BronzeLiveContent(source: model.outputLevels[bus]) { BronzeMiniMeter(level: $0) }.frame(width: compact ? 5 : 7, height: min(dialSide, 38))
+            Color.clear.overlay { BronzeLiveContent(source: model.outputLevels[bus]) { BronzeMiniMeter(level: $0) } }.frame(width: compact ? 5 : 7, height: min(dialSide, 38))
         }
         VStack(spacing: 1) { title; controls; value }.frame(maxWidth: .infinity)
     }
@@ -908,9 +922,10 @@ struct BronzeNativePlayerView<Pads: View>: View {
         let available = model.moduleIsAvailable(index)
         let config = model.modulePerformance[index]
         let drummer = model.isDrummer(index)
-        let sound = index == 6 ? "Bronze B3" : index == 7 ? BronzeSynth.displayName : drummer ? BronzeNativeAppModel.drummerName : model.moduleSoundFonts[index]?.name ?? "+"
+        let vocoder = model.isVocoder(index)
+        let sound = index == 6 ? "Bronze B3" : index == 7 ? BronzeSynth.displayName : drummer ? BronzeNativeAppModel.drummerName : vocoder ? BronzeVocoder.displayName : model.moduleSoundFonts[index]?.name ?? "+"
         // Com timbre, o botão fica na mesma cor do timbre dentro da biblioteca (User: roxo).
-        let soundTint: UInt32? = drummer ? BronzeNativeAppModel.drummerColor : index == 6 || index == 7 || model.moduleSoundFonts[index] == nil ? nil
+        let soundTint: UInt32? = drummer ? BronzeNativeAppModel.drummerColor : vocoder ? BronzeVocoder.color : index == 6 || index == 7 || model.moduleSoundFonts[index] == nil ? nil
             : model.catalogSound(forModule: index)?.color ?? 0x7254bb
         let soundAccent = Color(bronzeHex: soundTint ?? BronzeModuleLook.noSound)
         let empty = sound == "+"
@@ -975,11 +990,13 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 .accessibilityAction(named: "Solo") { model.toggleModuleSolo(index) }
             HStack(spacing: 4) {
                 VStack(spacing: compact ? 3 : 6) {
-                    BronzeLiveContent(source: model.liveFaders[index]) { fader in
+                    // Por cima de um espaço vazio: mexer no fader só refaz o próprio fader, não a tela.
+                    Color.clear.overlay { BronzeLiveContent(source: model.liveFaders[index]) { fader in
                         // Medidor na cor do timbre (Organ e Synth: o verde do botão deles).
                         BronzeModuleFader(value: Binding(get: { fader }, set: { model.setModuleFader(index, value: $0) }), level: model.moduleLevels[index], label: "Volume do módulo \(BronzePlayerLayout.moduleNumber(index))",
-                                          tint: soundTint ?? BronzeModuleLook.noSound, number: phone ? "\(BronzePlayerLayout.moduleNumber(index))" : nil)
-                    }
+                                          tint: soundTint ?? BronzeModuleLook.noSound, number: phone ? "\(BronzePlayerLayout.moduleNumber(index))" : nil,
+                                          lite: model.liteMode)
+                    } }
                         .modifier(BronzeLearnOnHold(model: model, target: "fader:\(index)"))
                     Button(model.moduleReceivesNotes(index) ? "ON" : "OFF") { model.toggleModuleEnabled(index) }
                         .buttonStyle(BronzeModuleKeyStyle(tint: BronzeModuleLook.on, active: model.moduleReceivesNotes(index), offTint: BronzeModuleLook.off,
@@ -1145,17 +1162,15 @@ struct BronzeNativePlayerView<Pads: View>: View {
 
     private var performanceKeyboard: some View {
                 HStack(spacing: 5) {
-                    BronzeLiveContent(source: model.livePitch) { pitch in
+                    Color.clear.frame(width: 44).overlay { BronzeLiveContent(source: model.livePitch) { pitch in
                         BronzeKeyboardExpressionWheel(title: "Pitch", mark: "B", value: Binding(get: { pitch }, set: { model.setKeyboardPitch($0) }), spring: true)
-                    }
-                    BronzeLiveContent(source: model.liveModulation) { modulation in
+                    } }
+                    Color.clear.frame(width: 44).overlay { BronzeLiveContent(source: model.liveModulation) { modulation in
                         BronzeKeyboardExpressionWheel(title: "Mod", mark: "K", value: Binding(get: { modulation }, set: { model.setKeyboardModulation($0) }), spring: false)
-                    }
-                    BronzeLiveContent(source: model.midiKeyboardNotes) { notes in
-                        // Com a tela dividida (playlist ou Pads + FX ao lado) o teclado fica com cinco oitavas, C1 a C6.
-                        BronzePerformanceKeyboard(midiNotes: notes, range: sidebarOpen ? BronzePerformanceKeyboardView.splitRange : BronzePerformanceKeyboardView.fullRange) { note, pressed, velocity in
-                            model.setKeyboardNote(note, pressed: pressed, velocity: velocity)
-                        }
+                    } }
+                    // Com a tela dividida (playlist ou Pads + FX ao lado) o teclado fica com cinco oitavas, C1 a C6.
+                    BronzePerformanceKeyboard(midiNotes: model.midiKeyboardNotes, range: sidebarOpen ? BronzePerformanceKeyboardView.splitRange : BronzePerformanceKeyboardView.fullRange) { note, pressed, velocity in
+                        model.setKeyboardNote(note, pressed: pressed, velocity: velocity)
                     }
                 }
     }
@@ -1356,6 +1371,15 @@ struct BronzeLiveContent<Value: Equatable, Content: View>: View {
     var body: some View { content(source.value) }
 }
 
+extension View {
+    /// Valor ao vivo dentro de um lugar de tamanho fixo: a view só reserva o espaço (escondida) e o
+    /// conteúdo fica por cima. Assim a mudança do valor não refaz o layout da tela inteira, que no
+    /// iPad mais antigo leva mais de meio segundo.
+    func bronzeLiveSlot<Live: View>(alignment: Alignment = .center, @ViewBuilder _ live: () -> Live) -> some View {
+        hidden().overlay(alignment: alignment, content: live)
+    }
+}
+
 struct BronzeMiniMeter: View {
     let level: Double
     var rightLevel: Double? = nil
@@ -1389,6 +1413,146 @@ struct BronzeMiniMeter: View {
     }
 }
 
+/// Medidor básico do Modo Lite: uma pista só com a soma L+R, na cor do timbre do módulo (sem cor, o
+/// verde/amarelo/laranja de sempre) e o topo vermelho se um lado passar de 0 dB. São camadas que
+/// assinam o nível direto: o SwiftUI não refaz nada a cada leitura.
+struct BronzeLiteMeter: UIViewRepresentable {
+    let level: BronzeLiveValue<SIMD2<Double>>
+    var tint: UInt32? = nil
+
+    func makeUIView(context: Context) -> BronzeLiteMeterView { BronzeLiteMeterView(frame: .zero) }
+    func updateUIView(_ view: BronzeLiteMeterView, context: Context) {
+        view.timbre = tint
+        view.follow(level)
+    }
+}
+
+final class BronzeLiteMeterView: UIView {
+    private let bar = CALayer()
+    private let gradient = CAGradientLayer()
+    private weak var source: BronzeLiveValue<SIMD2<Double>>?
+    private var subscription: AnyCancellable?
+    private var level: CGFloat = 0
+    private var clipping = false
+    var timbre: UInt32? { didSet { if oldValue != timbre { applyColors() } } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        layer.masksToBounds = true
+        layer.borderWidth = 0.5
+        layer.borderColor = UIColor(white: 0, alpha: 0.7).cgColor
+        bar.masksToBounds = true
+        gradient.startPoint = CGPoint(x: 0.5, y: 1)
+        gradient.endPoint = CGPoint(x: 0.5, y: 0)
+        bar.addSublayer(gradient)
+        layer.addSublayer(bar)
+        applyColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError("BronzeLiteMeterView não usa storyboard") }
+
+    func follow(_ next: BronzeLiveValue<SIMD2<Double>>) {
+        guard next !== source else { return }
+        source = next
+        subscription = next.$value.sink { [weak self] value in self?.show(left: value.x, right: value.y) }
+    }
+
+    private func show(left: Double, right: Double) {
+        let position = CGFloat(BronzeMeterDisplay.position(peak: (left + right) / 2))
+        let clips = left > 1 || right > 1
+        if clips != clipping { clipping = clips; applyColors() }
+        guard abs(position - level) > 0.001 else { return }
+        level = position
+        place(animated: true)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.width / 2
+        place(animated: false)
+    }
+
+    /// A barra sobe e o degradê fica parado: cada cor continua sempre na mesma altura.
+    private func place(animated: Bool) {
+        let height = bounds.height * level
+        CATransaction.begin()
+        if animated {
+            CATransaction.setAnimationDuration(0.09)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .linear))
+        } else {
+            CATransaction.setDisableActions(true)
+        }
+        bar.frame = CGRect(x: 0, y: bounds.height - height, width: bounds.width, height: height)
+        bar.cornerRadius = min(bounds.width, height) / 2
+        gradient.frame = CGRect(x: 0, y: height - bounds.height, width: bounds.width, height: bounds.height)
+        CATransaction.commit()
+    }
+
+    private func applyColors() {
+        func color(_ hex: UInt32) -> CGColor {
+            UIColor(red: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1).cgColor
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let timbre {
+            let base = BronzeFireMeter.shade(timbre, 0, toward: 0)
+            gradient.colors = [BronzeFireMeter.shade(timbre, 0.3, toward: 0), base, clipping ? color(0xff3e32) : base]
+            gradient.locations = [0, 0.883, 1]
+            layer.backgroundColor = BronzeFireMeter.shade(timbre, 0.92, toward: 0)
+        } else {
+            gradient.colors = [color(0x00e568), color(0x79f52a), color(0xffe633), color(0xffe633), color(0xff981a),
+                               color(clipping ? 0xff3e32 : 0xff981a)]
+            gradient.locations = [0, 0.767, 0.767, 0.883, 0.883, 1]
+            layer.backgroundColor = UIColor.black.cgColor
+        }
+        CATransaction.commit()
+    }
+}
+
+/// Display de acordes no lugar da logo. Assina o acorde direto, pelo mesmo motivo do teclado.
+struct BronzeChordLabel: UIViewRepresentable {
+    let chord: BronzeLiveValue<String>
+    let size: CGFloat
+
+    func makeUIView(context: Context) -> BronzeChordLabelView { BronzeChordLabelView(frame: .zero) }
+    func updateUIView(_ view: BronzeChordLabelView, context: Context) {
+        view.label.font = UIFont(name: "JetBrainsMono-ExtraBold", size: size) ?? .systemFont(ofSize: size, weight: .heavy)
+        view.follow(chord)
+    }
+}
+
+/// O texto fica dentro de uma view sem tamanho próprio: mudar o acorde não mexe no layout em volta.
+final class BronzeChordLabelView: UIView {
+    let label = UILabel()
+    private weak var source: BronzeLiveValue<String>?
+    private var subscription: AnyCancellable?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        label.textAlignment = .center
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.5
+        label.baselineAdjustment = .alignCenters
+        label.textColor = UIColor(Color.bronzeLight)
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("BronzeChordLabelView não usa storyboard") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        label.frame = bounds
+    }
+
+    func follow(_ next: BronzeLiveValue<String>) {
+        guard next !== source else { return }
+        source = next
+        subscription = next.$value.sink { [weak self] chord in self?.label.text = chord.isEmpty ? "–" : chord }
+    }
+}
+
 struct BronzeModuleFader: View {
     @Binding var value: Double
     @ObservedObject private var appearance = BronzeAppearance.shared
@@ -1400,6 +1564,8 @@ struct BronzeModuleFader: View {
     var tint: UInt32? = nil
     /// Celular: número do módulo pequeno à esquerda do fader, um pouco acima do dB.
     var number: String? = nil
+    /// Modo Lite: medidor básico, na mesma cor, no lugar da chama animada.
+    var lite = false
     @State private var dragStart: Double?
     private var displayValue: String {
         guard value > 0 else { return "−∞ dB" }
@@ -1431,9 +1597,13 @@ struct BronzeModuleFader: View {
                                 .frame(width: handleWidth, height: handleHeight)
                                 .offset(y: (1 - value / BronzeModuleGain.maximumValue) * travel)
                         }.frame(width: laneWidth).frame(maxHeight: .infinity)
-                        BronzeLiveContent(source: level) {
-                            // Um medidor só: soma L+R na largura dos dois.
-                            BronzeFireMeter(level: $0.x, rightLevel: $0.y, tint: tint, mono: true)
+                        // Um medidor só: soma L+R na largura dos dois.
+                        Group {
+                            if lite {
+                                BronzeLiteMeter(level: level, tint: tint).allowsHitTesting(false)
+                            } else {
+                                BronzeLiveContent(source: level) { BronzeFireMeter(level: $0.x, rightLevel: $0.y, tint: tint, mono: true) }
+                            }
                         }.frame(width: meterWidth)
                     }
                 }.frame(width: width).frame(maxWidth: .infinity).contentShape(Rectangle())

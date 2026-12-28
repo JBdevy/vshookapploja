@@ -15862,44 +15862,54 @@ html[data-runtime="desktop"] .player-screen--tablet.is-tracks-split .player-outp
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.player-modal--app-settings-audio .app-settings-field--audio-device {
+.player-modal--app-settings-audio .app-settings-field--audio-input {
   grid-column: 1;
+  grid-row: 1;
+}
+
+.player-modal--app-settings-audio .app-settings-field--audio-input-channel {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.player-modal--app-settings-audio .app-settings-field--audio-device {
+  grid-column: 2;
   grid-row: 1;
 }
 
 .player-modal--app-settings-audio .app-settings-field--buffer {
   grid-column: 2;
-  grid-row: 1;
+  grid-row: 2;
 }
 
 .player-modal--app-settings-audio [data-audio-route-field="timbres"] {
   grid-column: 1;
-  grid-row: 2;
+  grid-row: 3;
 }
 
 .player-modal--app-settings-audio [data-audio-route-field="music"] {
   grid-column: 2;
-  grid-row: 2;
+  grid-row: 3;
 }
 
 .player-modal--app-settings-audio [data-audio-route-field="pads"] {
   grid-column: 1;
-  grid-row: 3;
+  grid-row: 4;
 }
 
 .player-modal--app-settings-audio [data-audio-route-field="effects"] {
   grid-column: 2;
-  grid-row: 3;
+  grid-row: 4;
 }
 
 .player-modal--app-settings-audio [data-audio-route-field="metronome"] {
   grid-column: 1;
-  grid-row: 4;
+  grid-row: 5;
 }
 
 .player-modal--app-settings-audio .app-settings-field--sample-rate {
   grid-column: 2;
-  grid-row: 4;
+  grid-row: 5;
 }
 
 .about-panel {

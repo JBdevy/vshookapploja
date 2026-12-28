@@ -4,6 +4,7 @@ mod audio_config;
 mod audio_callback_gate;
 mod desktop_io;
 mod drummer;
+mod voice;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use cpal::{
@@ -429,6 +430,7 @@ struct AudioRuntime {
     _stream: Stream,
     _engine: Arc<NativeRuntime>,
     sample_rate: u32,
+    buffer_frames: u32,
     failed: Arc<AtomicBool>,
     callback_seen: Arc<AtomicBool>,
     callback_gate: Arc<audio_callback_gate::CallbackGate>,
@@ -495,6 +497,8 @@ struct AppState {
     allow_close: AtomicBool,
     /// Caminho rápido do MIDI do Bronze Drummer.
     drummer: Arc<drummer::Router>,
+    /// Entrada de voz do Vocoder.
+    voice: voice::VoiceInput,
 }
 
 impl Default for AppState {
@@ -509,6 +513,7 @@ impl Default for AppState {
             blocked_notes: Arc::new(RwLock::new(BlockedNotes::default())),
             allow_close: AtomicBool::new(false),
             drummer: Arc::new(drummer::Router::default()),
+            voice: voice::VoiceInput::default(),
         }
     }
 }
@@ -710,6 +715,20 @@ struct EffectsConfig {
     input_gain_db: f32,
 }
 
+/// No WASAPI, `name()` pode ser apenas "Alto-falantes" ou "Line". A linha estendida contém o
+/// FriendlyName do Windows (normalmente com fabricante/modelo) e é o nome útil ao músico.
+fn device_name(device: &Device) -> Option<String> {
+    let description = device.description().ok()?;
+    let extended = description
+        .extended()
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .max_by_key(|line| line.len())
+        .filter(|line| line.len() > description.name().len())
+        .cloned();
+    Some(extended.unwrap_or_else(|| description.name().to_owned()))
+}
+
 fn audio_devices() -> Vec<(Device, AudioDevice)> {
     cpal::default_host()
         .output_devices()
@@ -720,22 +739,7 @@ fn audio_devices() -> Vec<(Device, AudioDevice)> {
                     // Algumas interfaces USB aparecem no WASAPI antes que a lista
                     // completa de formatos esteja disponível. Elas ainda são saídas
                     // válidas e não podem desaparecer do seletor por causa disso.
-                    let description = device.description().ok();
-                    // No WASAPI, `name()` pode ser apenas "Alto-falantes" ou
-                    // "Line". A linha estendida contém o FriendlyName do Windows
-                    // (normalmente com fabricante/modelo) e é o nome útil ao músico.
-                    let name = description
-                        .as_ref()
-                        .and_then(|description| {
-                            description
-                                .extended()
-                                .iter()
-                                .filter(|line| !line.trim().is_empty())
-                                .max_by_key(|line| line.len())
-                                .filter(|line| line.len() > description.name().len())
-                                .cloned()
-                        })
-                        .or_else(|| description.as_ref().map(|description| description.name().to_owned()))
+                    let name = device_name(&device)
                         .unwrap_or_else(|| format!("Saída de áudio {}", index + 1));
                     let channels = device
                         .supported_output_configs()
@@ -982,10 +986,14 @@ fn start_audio(
         _stream: stream,
         _engine: engine,
         sample_rate,
+        buffer_frames: buffer_size,
         failed,
         callback_seen,
         callback_gate,
     });
+    drop(old_audio);
+    // Motor, taxa ou bloco novos: a voz do Vocoder acompanha.
+    state.voice.ensure(state);
     Ok(())
 }
 
@@ -2454,6 +2462,14 @@ fn main() {
             begin_preset_transition,
             commit_preset_transition,
             configure_synth,
+            voice::set_vocoder,
+            voice::remove_vocoder,
+            voice::vocoder_levels,
+            voice::list_audio_input_devices,
+            voice::request_voice_input,
+            voice::open_voice_input_settings,
+            voice::set_voice_capture,
+            voice::set_voice_isolation,
             configure_organ,
             send_midi,
             set_tempo,

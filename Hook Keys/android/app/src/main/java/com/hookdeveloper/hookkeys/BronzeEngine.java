@@ -162,6 +162,16 @@ public final class BronzeEngine {
         int moduleIndex, boolean portamento, boolean velocityGateEnabled,
         boolean velocityGateInverted, int velocityThreshold
     );
+    /** Vocoder no módulo; `values` = voz, formant, attack, release, consoantes, mix, gate, ensemble. */
+    public static native boolean nativeSetVocoder(int moduleIndex, int bands, int carrier, float[] patch, float holdMs,
+            int options, float[] values);
+    public static native void nativeRemoveVocoder(int moduleIndex);
+    /** Voz, Gate aberto (1/0) e as bandas; vazio sem Vocoder no módulo. */
+    public static native float[] nativeVocoderLevels(int moduleIndex);
+    /** Entrada de voz num stream próprio; `channel` -1 soma todas as entradas. */
+    public static native boolean nativeSetVoiceCapture(boolean enabled, int deviceId, int channels, int channel);
+    public static native boolean nativeRefreshVoiceCapture();
+    public static native void nativeSetVoiceIsolation(boolean enabled);
     public static native boolean nativeConfigureSynth(float[] patch, float holdMs);
     // options: bits 0..2 turn OSC 1..3 off, bit 3 is Glide Auto (legato only).
     public static native boolean nativeConfigureSynthOptions(float[] patch, float holdMs, int options);

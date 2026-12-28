@@ -372,6 +372,7 @@ test('mobile modules have rounded corners and no border or shadow', () => {
 function transpile(path, modules = {}) {
   const source = readFileSync(new URL(path, import.meta.url), 'utf8');
   const context = { exports: {}, require(specifier) {
+    if (specifier === './Vocoder' && !(specifier in modules)) return transpile('../src/features/player/Vocoder.ts');
     assert(specifier in modules, `Unexpected runtime import: ${specifier}`);
     return modules[specifier];
   } };
@@ -662,7 +663,7 @@ test('presets usam cores claras variadas, texto preto e paleta salva no modal', 
 test('trocar OCT do módulo libera a nota ativa antes de aplicar a nova oitava', () => {
   const engine = readFileSync(new URL('../native-engine/src/HookKeysEngine.cpp', import.meta.url), 'utf8');
   assert.match(engine, /const auto octaveChanged = configs_\[index\]\.octaveShift != command\.moduleConfig\.octaveShift\s*\|\| configs_\[index\]\.transposeSemitones != command\.moduleConfig\.transposeSemitones;/);
-  assert.match(engine, /\(inputRouteChanged \|\| octaveChanged \|\| arpChanged\)[\s\S]*?modules_\[index\]->allNotesOff\(\);[\s\S]*?clearActiveNoteState\(index\);/);
+  assert.match(engine, /\(inputRouteChanged \|\| octaveChanged \|\| arpChanged\)[\s\S]*?noteSynth\(index\)->allNotesOff\(\);[\s\S]*?clearActiveNoteState\(index\);/);
 });
 
 test('módulos nascem com Reverb Room, exceto o Bronze B3, que nasce com Rotary', () => {
@@ -716,7 +717,7 @@ test('Config do Bronze B3 remove controles sem função e mantém Envelope, Mod 
 
 test('Config dos módulos 1 a 6 mostra Empty quando nenhum timbre está selecionado', () => {
   const player = readFileSync(new URL('../src/features/player/PlayerScreen.ts', import.meta.url), 'utf8');
-  assert.match(player, /if \(kind === 'module-settings'\)[\s\S]*?: 'Empty';/);
+  assert.match(player, /if \(kind === 'module-settings'\)[\s\S]*?moduleSoundTitle\(moduleState, 'Empty'\);/);
 });
 
 test('arrasto das cinco bandas do EQ continua registrado e sincroniza o áudio ao vivo', () => {

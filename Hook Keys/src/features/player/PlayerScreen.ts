@@ -1,4 +1,12 @@
 import { watchModuleLabels } from './ModuleLabelFit';
+import {
+  VOCODER_CLASSIC_CARRIER, VOCODER_COLOR, VOCODER_EFFECT_RANGES, VOCODER_LIBRARY_CARRIER, VOCODER_NAME, VOCODER_SYNTH_CARRIER,
+  VOCODER_TIMBRES, applyVocoderTimbre, hasVocoder, readModuleVocoderSettings, resetVocoder, vocoderAcceptsSound,
+  type ModuleVocoderSettings,
+} from './Vocoder';
+import {
+  createVocoderLibraryMarkup, createVocoderPageMarkup, createVocoderPickerMarkup, drawVocoderDisplay, type VocoderLevels,
+} from './VocoderView';
 import { desktopPlayer, hasNoiseControls, isTimbreModuleNumber, mobilePlayer, moduleCount, moduleNumbers, moduleIndices, presetColumns as PRESETS_PER_ROW, presetCount as PRESET_COUNT } from './PlayerLayout';
 import type { HookKeysAccount } from '../auth/types';
 import {
@@ -34,6 +42,8 @@ import {
 } from '../midi/MidiInputService';
 import { createModuleFaderMarkup, formatFaderDb, MODULE_FADER_MAX_DB, MODULE_FADER_MIN_DB, ModuleFader, visualPositionToFaderDb } from './ModuleFader';
 import {
+  createAudioInputChannelOptions,
+  createAudioInputOptions,
   createAudioSettingsMarkup,
   createAppSettingsMarkup,
   type PresetCompatibilityMode,
@@ -287,7 +297,7 @@ import {
   type AudioBusRouting,
   type AudioOutputDevice,
 } from '../audio/AudioOutputService';
-import { androidCatalogStorage, fetchCatalogLoop, hookKeysNative } from '../../platform/native/HookKeysNative';
+import { androidCatalogStorage, fetchCatalogLoop, hookKeysNative, type NativeAudioInputDevice } from '../../platform/native/HookKeysNative';
 import {
   RecordingController,
   createRecordConfigMarkup,
@@ -716,6 +726,7 @@ function formatCcLimit(target: CcLearnTarget, limitPercent: number): string {
     'cutoffEnvelope:attackMs': [0, 5_000], 'cutoffEnvelope:decayMs': [0, 5_000],
     'cutoffEnvelope:sustain': [0, 100], 'cutoffEnvelope:releaseMs': [0, 5_000],
     'cutoffEnvelope:depthOctaves': [0, 8],
+    ...VOCODER_EFFECT_RANGES,
   };
   const range = ranges[control];
   if (!range) return `${limitPercent}%`;
@@ -798,6 +809,18 @@ const DESKTOP_MODULE_METER_INTERVAL_MS = 50;
 const DESKTOP_CPU_METER_INTERVAL_MS = 250;
 // Todo <select> dos modais vira o seletor próprio do app; o do sistema abre
 // uma roda/lista nativa diferente em cada plataforma.
+const VOICE_INPUT_DEVICE_KEY = 'bronze.audio.inputDevice';
+const VOICE_INPUT_CHANNEL_KEY = 'bronze.audio.inputChannel';
+
+function readStoredText(key: string): string {
+  try { return window.localStorage.getItem(key)?.slice(0, 500) ?? ''; } catch { return ''; }
+}
+
+function readVoiceInputChannel(): number {
+  const saved = Number.parseInt(readStoredText(VOICE_INPUT_CHANNEL_KEY), 10);
+  return Number.isInteger(saved) && saved >= 0 && saved < 32 ? saved : -1;
+}
+
 const APP_SELECT_QUERY = 'select[data-setting], select[data-module-setting]';
 const MOBILE_MODULE_METER_INTERVAL_MS = 90;
 const MOBILE_LITE_MODULE_METER_INTERVAL_MS = 180;
@@ -945,7 +968,7 @@ function isCcMappingKey(value: string): boolean {
   if (/^module:(?:[1-9]|10)$/.test(value)) return true;
   if (/^module-control:7:rotary:(slowHz|fastHz|rampSeconds|depth|mix|toggle|speed:(brake|slow|fast))$/.test(value)) return true;
   if (/^module-control:7:organ:drawbar:[0-8]$/.test(value)) return true;
-  if (/^module-control:(?:[1-9]|10):(attackMs|releaseMs|holdMs|decayMs|cutoff|(compressor|reverb|delay|chorus|wah|phaser|amp|lofi|cutoffEnvelope):[A-Za-z]+|synth:(?:cat[0-9]+|holdMs)|arpeggiator:(octaves|gate|swing|rateMs|autoFaderDepthDb))$/.test(value)) return true;
+  if (/^module-control:(?:[1-9]|10):(attackMs|releaseMs|holdMs|decayMs|cutoff|(compressor|reverb|delay|chorus|wah|phaser|amp|lofi|cutoffEnvelope|vocoder):[A-Za-z]+|synth:(?:cat[0-9]+|holdMs)|arpeggiator:(octaves|gate|swing|rateMs|autoFaderDepthDb))$/.test(value)) return true;
   if (/^octave:(?:[1-9]|10):(up|down)$/.test(value)) return true;
   if (/^power:(?:[1-9]|10)$/.test(value)) return true;
   if (/^solo:(?:[1-9]|10)$/.test(value)) return true;
@@ -1399,6 +1422,8 @@ export class PlayerScreen {
     this.nativeEngineReady = false;
     void this.ensureNativeAudioReady().catch(() => undefined);
     void this.verifyLibraryAccess();
+    // Microfone liberado nos Ajustes: o Vocoder volta a ouvir sem reabrir o app.
+    if (this.voiceInputDenied) void this.updateVoiceInput();
   };
   private readonly handleModalKeydown = (event: KeyboardEvent) => this.onModalKeydown(event);
   private readonly handleDesktopPlaylistKeydown = (event: KeyboardEvent) => this.onDesktopPlaylistKeydown(event);
@@ -1717,6 +1742,18 @@ export class PlayerScreen {
   private readonly audioOutput = new AudioOutputService();
   private audioDevices: AudioOutputDevice[] = [];
   private selectedAudioDeviceId = '';
+  // Entrada de voz do Vocoder: escolha do aparelho (não vai no preset nem no backup). Vazio = padrão, -1 = todos os canais.
+  private audioInputDevices: NativeAudioInputDevice[] = [];
+  private selectedAudioInputId = readStoredText(VOICE_INPUT_DEVICE_KEY);
+  private selectedAudioInputChannel = readVoiceInputChannel();
+  private voiceInputOpen = false;
+  private voiceInputDenied = false;
+  private voiceInputAsked = false;
+  private voiceInputBusy = false;
+  private voiceInputStale = false;
+  /** Timbre de cada módulo na última vez que os SF2 terminaram de carregar (achado ou não). */
+  private readonly settledTimbres: (string | null)[] = [];
+  private vocoderLibrarySection: string | null = null;
   private openedAudioDevice: { id: string; channels: number } | null = null;
   private audioRouting: AudioBusRouting = { ...DEFAULT_AUDIO_ROUTING };
   private bufferSize: BufferSize = DEFAULT_BUFFER_SIZE;
@@ -2020,6 +2057,7 @@ export class PlayerScreen {
           this.openCcLearn({ kind: 'module-volume', moduleNumber: targetModuleNumber }, trigger);
         },
       );
+      fader.setLite(this.liteMode);
       fader.mount();
       this.faders.set(moduleNumber, fader);
     }
@@ -3884,7 +3922,7 @@ export class PlayerScreen {
       && fixedSoundId
       && !this.isLockedLibrarySound(fixedSoundId)
       && this.modal
-      && this.currentModalKind === 'sound-selection'
+      && this.showingSoundLibrary()
     ) {
       this.openLibrarySoundSheet(fixedSoundId);
       return;
@@ -3895,7 +3933,7 @@ export class PlayerScreen {
       && this.installedFixedSoundIds.has(fixedSoundId)
       && !this.isLockedLibrarySound(fixedSoundId)
       && this.modal
-      && this.currentModalKind === 'sound-selection'
+      && this.showingSoundLibrary()
     ) {
       this.selectedCatalogSoundId = fixedSoundId;
       this.openChildModal('sound-download', this.currentModalModuleNumber, fixedSound);
@@ -5067,7 +5105,7 @@ export class PlayerScreen {
   private saveModuleFavorite(moduleNumber: number, customName?: string): boolean {
     const module = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!module || !isTimbreModuleNumber(moduleNumber)) return false;
-    if (!module.timbreId) {
+    if (!module.timbreId && !hasVocoder(module.settings)) {
       this.setStatus('Escolha um timbre neste módulo antes de salvar um favorito.');
       return false;
     }
@@ -5078,7 +5116,7 @@ export class PlayerScreen {
     const saved = JSON.parse(JSON.stringify(module)) as ModulePresetState;
     saved.midiInputId = null;
     // O nome digitado no diálogo; vazio volta para o nome original do timbre.
-    const favoriteName = (customName?.trim() || module.timbreName.trim()).slice(0, 40) || 'Favorito';
+    const favoriteName = (customName?.trim() || moduleSoundTitle(module, module.timbreName).trim()).slice(0, 40) || 'Favorito';
     this.moduleFavorites.push({ id: createFavoriteId(), name: favoriteName, module: saved });
     this.markPlayerStateChanged();
     this.setStatus(`${favoriteLabel(this.moduleFavorites.length - 1, favoriteName)} salvo em Favorites.`);
@@ -5258,6 +5296,7 @@ export class PlayerScreen {
       id,
       name: favoriteLabel(index, name),
       sound: savedCatalogSound(this.soundCatalog, module.timbreId),
+      vocoder: hasVocoder(module.settings),
     }));
   }
 
@@ -5408,6 +5447,14 @@ export class PlayerScreen {
         } else if (moduleNumber === 7) {
           soundLabel.textContent = 'Bronze B3';
           soundButton.setAttribute('aria-label', 'Abrir o Bronze B3');
+        } else if (this.vocoderOnModule(moduleNumber, moduleState)) {
+          soundLabel.textContent = VOCODER_NAME;
+          soundLabel.classList.remove('is-empty');
+          soundButton.classList.add('has-sound-color');
+          soundButton.style.setProperty('--module-sound-color', VOCODER_COLOR);
+          moduleElement.style.setProperty('--module-accent', VOCODER_COLOR);
+          fader.setMeterTint(VOCODER_COLOR);
+          soundButton.setAttribute('aria-label', `Escolher timbre do módulo ${moduleDisplayName(moduleNumber)}. Atual: ${VOCODER_NAME}`);
         } else if (this.drummer && this.drummerOnModule(moduleNumber, moduleState.timbreId)) {
           soundLabel.textContent = 'Bronze Drummer';
           soundLabel.classList.remove('is-empty');
@@ -5629,7 +5676,7 @@ export class PlayerScreen {
       arpeggiator: {
         moduleEnabled: moduleNumber !== 7 && arpeggiator?.enabled === true,
         // O Synth é interno e não possui timbreId da biblioteca.
-        hasSound: moduleNumber === 7 || moduleNumber === 8 || Boolean(arpeggiator?.timbreId),
+        hasSound: moduleNumber === 7 || moduleNumber === 8 || Boolean(arpeggiator?.timbreId) || hasVocoder(arpeggiator?.settings),
         midiInputId: arpeggiator?.midiInputId ?? null,
         lowNote: arpeggiator?.lowNote ?? 0,
         highNote: arpeggiator?.highNote ?? 127,
@@ -7296,7 +7343,7 @@ export class PlayerScreen {
       const replacement = moduleNumber === 7 ? 'organ'
         : moduleNumber === 8 ? 'synth' : 'chorus';
       if (moduleNumber === 8 && moduleState) Object.assign(moduleState.settings, synthEnvelope(readSynthSettings(moduleState.settings.synth)));
-      const pages = moduleSettingsPages(replacement);
+      const pages = moduleSettingsPages(replacement, hasVocoder(moduleState?.settings));
       // Abrir o módulo de novo começa fora das páginas de performance; voltar de um diálogo mantém.
       if (!preserveHistory) {
         this.modulePerformanceSection = null;
@@ -7447,6 +7494,7 @@ export class PlayerScreen {
     } else if (kind === 'app-settings-audio') {
       bodyMarkup = createAudioSettingsMarkup(
         this.audioDevices, this.selectedAudioDeviceId, this.audioRouting, this.bufferSize, this.sampleRate, this.activeAudioChannelCount(),
+        { devices: this.audioInputDevices, deviceId: this.selectedAudioInputId, channel: this.selectedAudioInputChannel },
       );
     } else if (kind === 'keyboard-settings') {
       bodyMarkup = createPerformanceKeyboardSettingsMarkup(this.keyboardMidiSlot, this.keyboardStyle);
@@ -7506,7 +7554,7 @@ export class PlayerScreen {
     } else if (kind === 'output-volume') {
       bodyMarkup = createOutputFaderPanelMarkup(this.outputLevels, this.outputEnabled, OUTPUTS);
     } else if (kind === 'module-favorite-save' && moduleNumber !== null) {
-      const timbre = moduleState?.timbreId ? moduleState.timbreName : null;
+      const timbre = hasVocoder(moduleState?.settings) || moduleState?.timbreId ? moduleSoundTitle(moduleState, 'Timbre') : null;
       bodyMarkup = timbre ? `
         <section class="preset-name-editor module-favorite-editor">
           <p>Salvar o timbre <b>${escapeMarkup(timbre)}</b> com toda a configuração do módulo ${moduleDisplayName(moduleNumber)} em Favorites?</p>
@@ -7999,7 +8047,7 @@ export class PlayerScreen {
         ? `
           <button class="player-modal__back-button" type="button" data-modal-action="cancel">Cancelar</button>
           <button class="player-modal__back-button" type="button" data-modal-action="favorite-copy-settings">Copiar ajustes</button>
-          <button class="player-modal__confirm-button" type="button" data-modal-action="save-module-favorite" ${moduleState?.timbreId ? '' : 'disabled'}>Salvar</button>
+          <button class="player-modal__confirm-button" type="button" data-modal-action="save-module-favorite" ${moduleState?.timbreId || hasVocoder(moduleState?.settings) ? '' : 'disabled'}>Salvar</button>
         `
       : kind === 'module-config-copy-confirm'
         ? `
@@ -8126,23 +8174,15 @@ export class PlayerScreen {
       title.textContent = moduleNumber === 8
         ? SYNTH_NAME
         : moduleNumber === 7 ? 'Bronze B3'
-        : moduleState?.timbreId && moduleState.timbreName !== 'Sem timbre'
-        ? moduleState.timbreName
-        : 'Empty';
+        : moduleSoundTitle(moduleState, 'Empty');
     } else if (kind === 'module-polyphony') {
-      eyebrow.textContent = moduleState?.timbreId && moduleState.timbreName !== 'Sem timbre'
-        ? moduleState.timbreName
-        : 'Timbre';
+      eyebrow.textContent = moduleSoundTitle(moduleState, 'Timbre');
       title.textContent = 'Polifonia';
     } else if (kind === 'module-velocity') {
-      eyebrow.textContent = moduleState?.timbreId && moduleState.timbreName !== 'Sem timbre'
-        ? moduleState.timbreName
-        : 'Timbre';
+      eyebrow.textContent = moduleSoundTitle(moduleState, 'Timbre');
       title.textContent = 'Velocity';
     } else if (kind === 'module-amp-curve') {
-      eyebrow.textContent = moduleState?.timbreId && moduleState.timbreName !== 'Sem timbre'
-        ? moduleState.timbreName
-        : 'Timbre';
+      eyebrow.textContent = moduleSoundTitle(moduleState, 'Timbre');
       title.textContent = 'Amp';
     } else if (kind === 'glide-config') {
       eyebrow.textContent = moduleNumber === 8 ? SYNTH_NAME : `Módulo ${moduleDisplayName(moduleNumber ?? 0).padStart(2, '0')}`;
@@ -8171,14 +8211,10 @@ export class PlayerScreen {
       eyebrow.textContent = SYNTH_NAME;
       title.textContent = `${SYNTH_NAME} · Preset ${moduleNumber ?? ''}`;
     } else if (kind === 'module-eq') {
-      eyebrow.textContent = moduleState?.timbreId && moduleState.timbreName !== 'Sem timbre'
-        ? moduleState.timbreName
-        : 'Timbre';
+      eyebrow.textContent = moduleSoundTitle(moduleState, 'Timbre');
       title.textContent = 'EQ';
     } else if (kind === 'module-compressor' || kind === 'module-reverb' || kind === 'module-delay' || kind === 'module-rotary' || kind === 'module-chorus' || kind === 'module-wah' || kind === 'module-phaser' || kind === 'module-amp' || kind === 'module-lofi') {
-      eyebrow.textContent = moduleState?.timbreId && moduleState.timbreName !== 'Sem timbre'
-        ? moduleState.timbreName
-        : 'Timbre';
+      eyebrow.textContent = moduleSoundTitle(moduleState, 'Timbre');
       title.textContent = kind === 'module-compressor'
         ? 'Compressor'
         : kind === 'module-reverb' ? 'Reverb'
@@ -8207,7 +8243,7 @@ export class PlayerScreen {
       eyebrow.textContent = 'Backup restaurado';
       title.textContent = 'Baixar timbres usados?';
     } else if (kind === 'about') {
-      eyebrow.textContent = 'Version 1.0.12';
+      eyebrow.textContent = 'Version 1.0.13';
       title.textContent = 'ReiVs';
       description.textContent = 'Copyright 2026';
     } else if (kind === 'app-settings') {
@@ -8386,6 +8422,7 @@ export class PlayerScreen {
             && this.handleModulePerformanceClick(modal, moduleNumber, target)) {
           return;
         }
+        if (this.handleVocoderClick(modal, moduleNumber, target)) return;
         const pageButton = target.closest<HTMLButtonElement>('[data-module-settings-page]');
         const page = pageButton?.dataset.moduleSettingsPage;
         if (pageButton && isModuleSettingsPage(page)) {
@@ -8988,6 +9025,13 @@ export class PlayerScreen {
         ? target.closest<HTMLButtonElement>('[data-drummer-open]') : null;
       if (drummerButton && moduleNumber !== null) {
         void this.chooseDrummer(moduleNumber, drummerButton);
+        return;
+      }
+
+      const vocoderButton = kind === 'sound-selection' && target instanceof Element
+        ? target.closest<HTMLButtonElement>('[data-vocoder-open]') : null;
+      if (vocoderButton && moduleNumber !== null) {
+        this.selectVocoder(moduleNumber);
         return;
       }
 
@@ -9954,7 +9998,7 @@ export class PlayerScreen {
       modal.addEventListener('pointerup', (event) => this.keyboardSettingsHoldGesture.end(event));
       modal.addEventListener('pointercancel', (event) => this.keyboardSettingsHoldGesture.end(event));
     }
-    if (kind === 'sound-selection' && moduleNumber !== null) {
+    if ((kind === 'sound-selection' || kind === 'module-settings') && moduleNumber !== null) {
       modal.addEventListener('pointerdown', (event) => {
         const button = event.target instanceof Element
           ? event.target.closest<HTMLButtonElement>('button[data-fixed-sound-id]')
@@ -10197,6 +10241,7 @@ export class PlayerScreen {
     this.modal = modal;
     this.mountEditorKeyboards(modal);
     if (moduleNumber !== null) this.startEqSpectrum(modal, moduleNumber);
+    if (kind === 'module-settings' && moduleNumber !== null) this.renderVocoderPage(modal, moduleNumber);
     // Barra de páginas com rolagem: a aba lembrada aparece já à vista.
     modal.querySelector<HTMLElement>('.module-settings-pages [role="tablist"] button.is-selected')
       ?.scrollIntoView({ block: 'nearest', inline: 'center' });
@@ -10336,6 +10381,7 @@ export class PlayerScreen {
       void this.midiInput.requestAccess().then(() => this.refreshMidiDeviceOptions(modal));
     } else if (kind === 'app-settings-audio') {
       void this.refreshAudioDeviceOptions(modal);
+      void this.refreshAudioInputOptions(modal);
     } else if (kind === 'module-settings') {
       void this.midiInput.requestAccess().then(() => this.refreshModuleMidiOptions(modal, moduleNumber));
     } else if (kind === 'sound-selection' && moduleState?.category === 'user') {
@@ -11145,7 +11191,7 @@ export class PlayerScreen {
   // A janela do timbre (Baixar / Selecionar / Apagar) por cima da biblioteca, igual ao Mac (desktop e Android).
   private openLibrarySoundSheet(soundId: string): void {
     const modal = this.modal;
-    if (!modal || this.currentModalKind !== 'sound-selection') return;
+    if (!modal || !this.showingSoundLibrary()) return;
     this.selectedCatalogSoundId = soundId;
     this.librarySoundSheetId = soundId;
     this.librarySoundSheetError = '';
@@ -11219,7 +11265,7 @@ export class PlayerScreen {
     if (action === 'select' && moduleNumber !== null && this.installedFixedSoundIds.has(soundId)) {
       this.closeLibrarySoundSheet();
       const tile = this.modal?.querySelector<HTMLButtonElement>(`[data-fixed-sound-id="${CSS.escape(soundId)}"]`) ?? undefined;
-      void this.selectFixedSound(moduleNumber, soundId, tile);
+      void this.selectFixedSound(moduleNumber, soundId, tile, this.showingVocoderLibrary());
       return;
     }
     if (action === 'remove') {
@@ -11253,10 +11299,10 @@ export class PlayerScreen {
 
   // Barra de download do Mac: no topo da biblioteca e dentro da janela do timbre que está baixando.
   private renderLibraryDownloadStatus(): void {
-    if (!this.modal || this.currentModalKind !== 'sound-selection') return;
+    if (!this.modal || !this.showingSoundLibrary()) return;
     const entries = [...this.activeSoundDownloads.entries()];
     const current = entries.find(([, entry]) => entry.state === 'downloading') ?? entries[0];
-    const header = this.modal.querySelector<HTMLElement>('.player-modal__header');
+    const header = this.currentModalKind === 'sound-selection' ? this.modal.querySelector<HTMLElement>('.player-modal__header') : null;
     const sheetSlot = this.modal.querySelector<HTMLElement>('[data-library-sound-sheet] [data-sheet-status]');
     const slots: HTMLElement[] = [];
     if (header) {
@@ -11627,7 +11673,8 @@ export class PlayerScreen {
       this.nativePresetTransitionPending = true;
       this.preparePatternPlaybackForPresetTransition();
     }
-    moduleState.settings = this.librarySoundSettings(moduleState, moduleNumber, null);
+    // Pela biblioteca normal, o timbre entra no lugar do Vocoder.
+    moduleState.settings = withoutVocoder(this.librarySoundSettings(moduleState, moduleNumber, null));
     moduleState.category = 'user';
     moduleState.timbreId = `user:${id}`;
     moduleState.timbreName = name;
@@ -11862,6 +11909,20 @@ export class PlayerScreen {
       void this.applyNativeAudioOutput();
       return;
     }
+    if (select.dataset.setting === 'audio-input') {
+      if (select.value === this.selectedAudioInputId) return;
+      this.selectedAudioInputId = select.value;
+      this.selectedAudioInputChannel = -1;
+      this.applyAudioInputChoice();
+      if (this.modal) this.renderAudioInputOptions(this.modal);
+      return;
+    }
+    if (select.dataset.setting === 'audio-input-channel') {
+      const channel = Number.parseInt(select.value, 10);
+      this.selectedAudioInputChannel = Number.isInteger(channel) && channel >= 0 ? channel : -1;
+      this.applyAudioInputChoice();
+      return;
+    }
     if (select.dataset.setting === 'audio-route') {
       const bus = select.dataset.audioBus;
       const channels = this.activeAudioChannelCount();
@@ -11934,7 +11995,9 @@ export class PlayerScreen {
   private applyLiteMode(): void {
     this.root.classList.toggle('hook-keys-lite', this.liteMode);
     this.root.classList.toggle('hook-keys-lite-keys', this.liteMode);
-    this.performanceKeyboard?.setKeyLighting(!this.liteMode);
+    // Lite: teclado antigo (brancas escuras, pretas claras) e medidor básico, como no Swift.
+    // As teclas continuam acendendo, em verde.
+    for (const fader of this.faders.values()) fader.setLite(this.liteMode);
     const organ = this.root.querySelector<HTMLElement>('.player-module[data-module="7"]');
     if (organ) {
       organ.inert = this.liteMode;
@@ -12207,6 +12270,7 @@ export class PlayerScreen {
       hasNoiseControls(moduleNumber),
     );
     if (page === 'eq') this.startEqSpectrum(modal, moduleNumber);
+    this.renderVocoderPage(modal, moduleNumber);
     for (const button of row.querySelectorAll<HTMLButtonElement>('[data-module-settings-page]')) {
       const selected = button.dataset.moduleSettingsPage === page;
       button.classList.toggle('is-selected', selected);
@@ -13284,9 +13348,12 @@ export class PlayerScreen {
       'cutoffEnvelope:sustain': [0, 100],
       'cutoffEnvelope:releaseMs': [0, 5_000],
       'cutoffEnvelope:depthOctaves': [0, 8],
+      ...VOCODER_EFFECT_RANGES,
     };
     const range = ranges[control];
     if (!range) return;
+    // Sem o Vocoder no módulo o mapa fica parado: criar os ajustes ligaria o Vocoder.
+    if (effectKind === 'vocoder' && !hasVocoder(moduleState.settings)) return;
     const value = effectRangeValue(control, range, progress);
     const settings = readModuleEffectSettings(effectKind, moduleState.settings[effectKind]);
     const reverbMixes = effectKind === 'reverb' && (effectControl === 'mix' || effectControl === 'decay')
@@ -13508,6 +13575,7 @@ export class PlayerScreen {
     const value = Number(input.value);
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!moduleState || !isModuleEffectKind(kind) || !key || !Number.isFinite(value)) return;
+    if (kind === 'vocoder' && !hasVocoder(moduleState.settings)) return;
 
     const settings = readModuleEffectSettings(kind, moduleState.settings[kind]);
     if (!(key in settings)) return;
@@ -13564,8 +13632,9 @@ export class PlayerScreen {
       this.markPlayerStateChanged();
       return;
     }
-    if (!isModuleEffectKind(kind)) return;
-    const settings = readModuleEffectSettings(kind, moduleState.settings[kind]);
+    // O Vocoder não tem ON próprio: quem corta o som é o ON/OFF do módulo.
+    if (!isModuleEffectKind(kind) || kind === 'vocoder') return;
+    const settings = readModuleEffectSettings(kind, moduleState.settings[kind]) as { enabled: boolean };
     settings.enabled = !settings.enabled;
     moduleState.settings[kind] = settings;
     if (kind === 'compressor' && !settings.enabled) this.renderModuleAnalysis([]);
@@ -13679,6 +13748,7 @@ export class PlayerScreen {
     const catalogDefaults = this.timbreModuleDefaults(moduleState.timbreId);
     const defaults = catalogDefaults ? mergeSettings(moduleDefaults, catalogDefaults) : moduleDefaults;
     const drum = findDrumCatalogSound(this.soundCatalog, moduleState.timbreId);
+    const previousVocoder = hasVocoder(moduleState.settings) ? readModuleVocoderSettings(moduleState.settings.vocoder) : null;
     moduleState.settings = {
       ...(drum && !catalogDefaults ? settingsForSoundSelection(defaults, true) : defaults),
       synthPresets: moduleState.settings.synthPresets ?? defaults.synthPresets,
@@ -13687,6 +13757,8 @@ export class PlayerScreen {
         synthPresetColors: readSynthPresetColors(moduleState.settings.synthPresetColors),
       } : {}),
     };
+    // O som do módulo continua: o Vocoder volta aos valores iniciais, no lugar dele.
+    if (previousVocoder) moduleState.settings.vocoder = resetVocoder(previousVocoder);
     moduleState.midiInputId = null;
     const trigger = this.modalTrigger ?? this.root;
     this.markPlayerStateChanged();
@@ -13701,7 +13773,7 @@ export class PlayerScreen {
   ): void {
     if (modal.querySelector('[data-processor-reset-confirmation]')) return;
     const label = processor === 'performance' ? 'Performance' : processor === 'general' ? 'Geral' : processor === 'eq' ? 'EQ'
-      : processor === 'envelope' ? 'Envelope'
+      : processor === 'envelope' ? 'Envelope' : processor === 'vocoder' || processor === 'vocoder-library' ? VOCODER_NAME
         : processor === 'compressor' ? 'Compressor'
           : processor === 'reverb' ? 'Reverb'
             : processor === 'rotary' ? 'Rotary'
@@ -13750,6 +13822,15 @@ export class PlayerScreen {
   private confirmProcessorReset(moduleNumber: number, processor: ModuleSettingsPage | 'eq' | ModuleEffectKind): void {
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!moduleState) return;
+    if (processor === 'vocoder' || processor === 'vocoder-library') {
+      if (!hasVocoder(moduleState.settings)) return;
+      moduleState.settings.vocoder = resetVocoder(readModuleVocoderSettings(moduleState.settings.vocoder));
+      this.markPlayerStateChanged();
+      void this.syncNativeEngine();
+      this.openModal('module-settings', moduleNumber, this.modalTrigger ?? this.root, true);
+      this.setStatus(`Vocoder resetado no módulo ${moduleDisplayName(moduleNumber)}.`);
+      return;
+    }
     // O Reset usa o padrão do timbre e afeta apenas a página ativa.
     const moduleDefaults = createDefaultModuleSettings(moduleNumber - 1);
     const catalogDefaults = this.timbreModuleDefaults(moduleState.timbreId);
@@ -14072,6 +14153,7 @@ export class PlayerScreen {
       if (deviceListChanged && this.currentModalKind === 'app-settings-audio' && this.modal) {
         this.renderAudioDeviceOptions(this.modal);
       }
+      if (this.currentModalKind === 'app-settings-audio' && this.modal) void this.refreshAudioInputOptions(this.modal);
       if (!selectedId || devices.some(({ id }) => id === selectedId)) {
         this.selectedAudioDeviceMissCount = 0;
         return;
@@ -14329,6 +14411,33 @@ export class PlayerScreen {
     } catch {
       // Mantém a saída padrão se o ambiente não permitir enumerar dispositivos.
     }
+  }
+
+  private applyAudioInputChoice(): void {
+    try {
+      window.localStorage.setItem(VOICE_INPUT_DEVICE_KEY, this.selectedAudioInputId);
+      window.localStorage.setItem(VOICE_INPUT_CHANNEL_KEY, String(this.selectedAudioInputChannel));
+    } catch { /* sem storage */ }
+    void this.updateVoiceInput();
+  }
+
+  private async refreshAudioInputOptions(modal: HTMLElement): Promise<void> {
+    const devices = await hookKeysNative.listAudioInputDevices().catch(() => null);
+    if (!devices || !modal.isConnected) return;
+    if (JSON.stringify(devices) === JSON.stringify(this.audioInputDevices)) return;
+    this.audioInputDevices = devices;
+    this.renderAudioInputOptions(modal);
+  }
+
+  private renderAudioInputOptions(modal: HTMLElement): void {
+    const device = modal.querySelector<HTMLSelectElement>('[data-setting="audio-input"]');
+    const channel = modal.querySelector<HTMLSelectElement>('[data-setting="audio-input-channel"]');
+    if (!device || !channel) return;
+    const input = { devices: this.audioInputDevices, deviceId: this.selectedAudioInputId, channel: this.selectedAudioInputChannel };
+    device.innerHTML = createAudioInputOptions(input);
+    channel.innerHTML = createAudioInputChannelOptions(input);
+    this.syncAppSelect(device);
+    this.syncAppSelect(channel);
   }
 
   private renderAudioDeviceOptions(modal: HTMLElement): void {
@@ -14687,6 +14796,275 @@ export class PlayerScreen {
     return this.drummer.isDrummer(moduleNumber - 1);
   }
 
+  // ---- Vocoder -----------------------------------------------------------------
+
+  /** O Vocoder no módulo tira o Bronze Drummer dele (igual ao Mac). */
+  private vocoderOnModule(moduleNumber: number, moduleState: ModulePresetState): boolean {
+    if (!isTimbreModuleNumber(moduleNumber) || !hasVocoder(moduleState.settings)) return false;
+    if (this.drummer && this.drummerStateReady && this.drummer.kits.has(moduleNumber - 1)) this.drummer.remove(moduleNumber - 1);
+    return true;
+  }
+
+  /** Põe o Vocoder no módulo, no lugar do timbre ou do Drummer. */
+  private selectVocoder(moduleNumber: number): void {
+    const moduleState = this.ensureActivePresetState()?.modules[moduleNumber - 1];
+    if (!moduleState || !isTimbreModuleNumber(moduleNumber)) return;
+    if (!hasVocoder(moduleState.settings)) {
+      const vocoder = readModuleVocoderSettings({});
+      const sound = savedCatalogSound(this.soundCatalog, moduleState.timbreId);
+      // Timbre de Synth, Synth Pad ou Lead continua no módulo e vira o som do Vocoder.
+      if (vocoderAcceptsSound(this.soundCatalog.categories, sound?.id)) {
+        vocoder.carrier = VOCODER_LIBRARY_CARRIER;
+      } else {
+        moduleState.settings = settingsForSoundSelection(moduleState.settings, false);
+        moduleState.category = '' as SoundCategoryId;
+        moduleState.timbreId = null;
+        moduleState.timbreName = moduleEmptySoundName(moduleNumber);
+        moduleState.timbreColor = null;
+      }
+      this.soundfontSelectionRevision += 1;
+      this.drummer?.remove(moduleNumber - 1);
+      moduleState.settings = { ...moduleState.settings, vocoder };
+      moduleState.enabled = true;
+      this.moduleConfigPages.set(moduleNumber, 'vocoder');
+    }
+    this.closeModal();
+    this.restoreActivePresetState();
+    this.patternPlayback.settingsChanged();
+    this.markPlayerStateChanged();
+    this.setStatus(`Vocoder no módulo ${moduleDisplayName(moduleNumber)}.`);
+    if (hookKeysNative.isAvailable()) void this.syncNativeEngine();
+  }
+
+  /** Preenche a página Vocoder ou a Biblioteca dele no Settings do módulo. */
+  private renderVocoderPage(modal: HTMLElement, moduleNumber: number): void {
+    const page = this.moduleConfigPage;
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    const workspace = modal.querySelector<HTMLElement>('[data-module-settings-workspace]');
+    if (!workspace || !moduleState || this.modulePerformanceSection || !hasVocoder(moduleState.settings)) return;
+    if (page === 'vocoder') {
+      workspace.innerHTML = createVocoderPageMarkup(readModuleVocoderSettings(moduleState.settings.vocoder), {
+        soundName: moduleState.timbreId ? moduleState.timbreName : null,
+        synthNames: this.vocoderSynthNames(),
+        denied: this.voiceInputDenied,
+      });
+      this.startVocoderLevels(modal, moduleNumber);
+      void this.updateVoiceInput();
+    } else if (page === 'vocoder-library') {
+      const scroll = workspace.querySelector<HTMLElement>('.fixed-sound-sections')?.scrollTop ?? 0;
+      workspace.innerHTML = createVocoderLibraryMarkup(
+        this.soundCatalog.categories, this.vocoderLibrarySection, moduleState.timbreId,
+        this.installedFixedSoundIds, this.seenSoundIds, this.lockedLibrarySoundIds(moduleNumber),
+      );
+      this.syncSoundDownloadButtons(workspace);
+      const list = workspace.querySelector<HTMLElement>('.fixed-sound-sections');
+      if (list) list.scrollTop = scroll;
+    }
+  }
+
+  private vocoderSynthNames(): string[] {
+    const synth = this.getActivePresetState()?.modules[7];
+    return synth ? this.synthPresetNames(synth) : [];
+  }
+
+  private editVocoder(modal: HTMLElement, moduleNumber: number, change: (vocoder: ModuleVocoderSettings) => void): void {
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    if (!moduleState || !hasVocoder(moduleState.settings)) return;
+    const vocoder = readModuleVocoderSettings(moduleState.settings.vocoder);
+    change(vocoder);
+    moduleState.settings.vocoder = vocoder;
+    this.markPlayerStateChanged();
+    this.renderVocoderPage(modal, moduleNumber);
+  }
+
+  /** Toques nas páginas do Vocoder. Devolve false quando o toque não é delas. */
+  private handleVocoderClick(modal: HTMLElement, moduleNumber: number, target: Element): boolean {
+    const page = target.closest<HTMLElement>('[data-module-effect-editor="vocoder"]');
+    if (!page) return false;
+    const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
+    if (!moduleState || !hasVocoder(moduleState.settings)) return false;
+
+    const sectionButton = target.closest<HTMLElement>('[data-vocoder-section]');
+    if (sectionButton) {
+      this.vocoderLibrarySection = sectionButton.dataset.vocoderSection ?? null;
+      page.querySelector('.fixed-sound-sections')?.scrollTo({ top: 0 });
+      this.renderVocoderPage(modal, moduleNumber);
+      return true;
+    }
+    const soundButton = target.closest<HTMLButtonElement>('button[data-fixed-sound-id]');
+    if (soundButton) {
+      const soundId = soundButton.dataset.fixedSoundId;
+      if (this.suppressNextFixedSoundClick) {
+        this.suppressNextFixedSoundClick = false;
+        return true;
+      }
+      if (!soundId || this.activeSoundDownloads.has(soundId)) return true;
+      if (this.isLockedLibrarySound(soundId)) this.openChildModal('library-unlock', null, soundButton);
+      else if (this.installedFixedSoundIds.has(soundId)) void this.selectFixedSound(moduleNumber, soundId, soundButton, true);
+      else this.openLibrarySoundSheet(soundId);
+      return true;
+    }
+    const timbre = VOCODER_TIMBRES[Number(target.closest<HTMLElement>('[data-vocoder-timbre]')?.dataset.vocoderTimbre ?? -1)];
+    if (timbre) {
+      this.editVocoder(modal, moduleNumber, (vocoder) => applyVocoderTimbre(vocoder, timbre));
+      return true;
+    }
+    const synthButton = target.closest<HTMLElement>('[data-vocoder-synth]');
+    if (synthButton) {
+      const index = Number(synthButton.dataset.vocoderSynth);
+      const synthModule = this.getActivePresetState()?.modules[7];
+      const synth = synthModule ? this.synthPresetSlots(synthModule)[index] : null;
+      if (synth) {
+        this.editVocoder(modal, moduleNumber, (vocoder) => Object.assign(vocoder, {
+          carrier: VOCODER_SYNTH_CARRIER, synthPreset: index, synth: cloneSettings(synth as unknown as Record<string, unknown>),
+        }));
+      }
+      return true;
+    }
+    const action = target.closest<HTMLElement>('[data-vocoder-action]')?.dataset.vocoderAction;
+    if (!action) return false;
+    if (action === 'timbres' || action === 'synths') {
+      page.querySelector('[data-vocoder-picker]')?.remove();
+      page.insertAdjacentHTML('beforeend', createVocoderPickerMarkup(
+        action, readModuleVocoderSettings(moduleState.settings.vocoder), this.vocoderSynthNames()));
+      page.querySelector('[data-vocoder-picker] .is-selected')?.scrollIntoView({ block: 'center' });
+    } else if (action === 'close-picker') {
+      page.querySelector('[data-vocoder-picker]')?.remove();
+    } else if (action === 'library') {
+      const usesLibrary = readModuleVocoderSettings(moduleState.settings.vocoder).carrier === VOCODER_LIBRARY_CARRIER;
+      if (moduleState.timbreId && !usesLibrary) {
+        this.editVocoder(modal, moduleNumber, (vocoder) => { vocoder.carrier = VOCODER_LIBRARY_CARRIER; });
+      } else {
+        this.selectModuleSettingsPage(modal, moduleNumber, 'vocoder-library');
+      }
+    } else if (action === 'bands-16' || action === 'bands-32') {
+      this.editVocoder(modal, moduleNumber, (vocoder) => { vocoder.bands = action === 'bands-16' ? 16 : 32; });
+    } else if (action === 'isolate') {
+      this.editVocoder(modal, moduleNumber, (vocoder) => { vocoder.isolate = !vocoder.isolate; });
+    } else if (action === 'permission') {
+      void hookKeysNative.openVoiceInputSettings().catch(() => undefined);
+    }
+    return true;
+  }
+
+  /** Barras e voz do Vocoder aberto, 30 vezes por segundo, só enquanto a página está na tela. */
+  private startVocoderLevels(modal: HTMLElement, moduleNumber: number): void {
+    const canvas = modal.querySelector<HTMLCanvasElement>('[data-vocoder-display]');
+    if (!canvas) return;
+    const levels: VocoderLevels = { voice: 0, open: false, bands: [] };
+    const bands = (): number => readModuleVocoderSettings(this.getActivePresetState()?.modules[moduleNumber - 1]?.settings.vocoder).bands;
+    let last = performance.now();
+    let idle = false;
+    let size = '';
+    const poll = async (): Promise<void> => {
+      if (this.modal !== modal || !canvas.isConnected) return;
+      const start = performance.now();
+      if (document.visibilityState !== 'hidden') {
+        const values = await hookKeysNative.vocoderLevels(moduleNumber - 1).catch(() => [] as number[]);
+        if (this.modal !== modal || !canvas.isConnected) return;
+        const fall = 0.5 ** ((start - last) / 60);
+        const smooth = (peak: number, previous: number): number => {
+          const next = Math.max(peak, previous * fall);
+          return next < 0.0005 ? 0 : next;
+        };
+        levels.voice = smooth(values[0] ?? 0, levels.voice);
+        levels.open = (values[1] ?? 0) > 0;
+        const count = bands();
+        levels.bands = Array.from({ length: count }, (_, index) => smooth(values[index + 2] ?? 0, levels.bands[index] ?? 0));
+        // Parado e do mesmo tamanho, não precisa redesenhar.
+        const quiet = levels.voice === 0 && !levels.open && levels.bands.every((value) => value === 0);
+        const currentSize = `${canvas.clientWidth}x${canvas.clientHeight}`;
+        if (!quiet || !idle || size !== currentSize) drawVocoderDisplay(canvas, levels, count);
+        idle = quiet;
+        size = currentSize;
+      }
+      last = start;
+      const interval = document.visibilityState === 'hidden' ? 250 : 1000 / 30;
+      window.setTimeout(() => { void poll(); }, Math.max(0, interval - (performance.now() - start)));
+    };
+    void poll();
+  }
+
+  /** Manda ao motor só o que mudou em cada Vocoder e abre ou fecha a entrada de voz. */
+  private async syncVocoders(): Promise<void> {
+    const preset = this.getActivePresetState();
+    for (const moduleIndex of moduleIndices) {
+      if (!isTimbreModuleNumber(moduleIndex + 1)) continue;
+      const moduleState = preset?.modules[moduleIndex];
+      if (!moduleState || !hasVocoder(moduleState.settings)) {
+        await hookKeysNative.setVocoder(moduleIndex, null);
+        continue;
+      }
+      const vocoder = readModuleVocoderSettings(moduleState.settings.vocoder);
+      // Sem timbre da biblioteca no módulo não há o que moldar: toca o Clássico.
+      const loaded = moduleState.timbreId && moduleState.timbreId === this.nativeLoadedTimbres[moduleIndex];
+      // Enquanto o SF2 ainda está chegando ele espera calado, sem tocar outro som no lugar.
+      const missing = !moduleState.timbreId || (!loaded && this.settledTimbres[moduleIndex] === moduleState.timbreId);
+      const carrier = vocoder.carrier === VOCODER_LIBRARY_CARRIER && missing ? VOCODER_CLASSIC_CARRIER : vocoder.carrier;
+      const synth = carrier === VOCODER_SYNTH_CARRIER ? readSynthSettings(vocoder.synth) : null;
+      const { voice, formant, attack, release, consonants, mix, gate, ensemble, bands } = vocoder;
+      await hookKeysNative.setVocoder(moduleIndex, {
+        moduleIndex, bands, carrier, voice, formant, attack, release, consonants, mix, gate, ensemble,
+        catPatch: synth ? [...synth.catPatch] : [], holdMs: synth?.holdMs ?? 0, options: synth ? synthEngineOptions(synth) : 0,
+      });
+    }
+    // Sem esperar: a pergunta do microfone não pode segurar o som.
+    void this.updateVoiceInput();
+  }
+
+  /** A entrada fica aberta enquanto o preset atual, ou algum do mesmo banco, usa o Vocoder:
+   * trocar de preset ao vivo não pode reabrir o áudio. */
+  private async updateVoiceInput(): Promise<void> {
+    if (!hookKeysNative.isAvailable() || !hookKeysNative.engineInitialized) return;
+    if (this.voiceInputBusy) {
+      this.voiceInputStale = true;
+      return;
+    }
+    this.voiceInputBusy = true;
+    try {
+      const modules = this.getActivePresetState()?.modules ?? [];
+      await hookKeysNative.setVoiceIsolation(modules.some(({ settings }) =>
+        hasVocoder(settings) && readModuleVocoderSettings(settings.vocoder).isolate));
+      const wanted = modules.some(({ settings }) => hasVocoder(settings)) || (this.voiceInputOpen
+        && (this.bankStates.get(this.activeBank)?.presets ?? []).some((preset) => preset.modules.some(({ settings }) => hasVocoder(settings))));
+      let denied = false;
+      if (wanted) {
+        // Pergunta uma vez só; depois de um "não", quem libera é o Ajustes do aparelho.
+        const granted = this.voiceInputOpen || await hookKeysNative.requestVoiceInput(!this.voiceInputAsked);
+        this.voiceInputAsked = true;
+        denied = !granted;
+        this.voiceInputOpen = granted;
+      } else {
+        this.voiceInputOpen = false;
+      }
+      await hookKeysNative.setVoiceCapture(this.voiceInputOpen, this.selectedAudioInputId, this.selectedAudioInputChannel);
+      if (denied !== this.voiceInputDenied) {
+        this.voiceInputDenied = denied;
+        const moduleNumber = this.currentModalModuleNumber;
+        if (this.modal && this.currentModalKind === 'module-settings' && this.moduleConfigPage === 'vocoder' && moduleNumber !== null) {
+          this.renderVocoderPage(this.modal, moduleNumber);
+        }
+      }
+    } catch {
+      // Entrada fora do ar: a próxima sincronização tenta de novo.
+    } finally {
+      this.voiceInputBusy = false;
+      if (this.voiceInputStale) {
+        this.voiceInputStale = false;
+        void this.updateVoiceInput();
+      }
+    }
+  }
+
+  /** Biblioteca na tela: a normal ou a aba Biblioteca do Vocoder. */
+  private showingSoundLibrary(): boolean {
+    return this.currentModalKind === 'sound-selection' || this.showingVocoderLibrary();
+  }
+
+  private showingVocoderLibrary(): boolean {
+    return this.currentModalKind === 'module-settings' && this.moduleConfigPage === 'vocoder-library';
+  }
+
   /** Botão Bronze Drummer da biblioteca: cadeado → desbloqueio; sem o pacote → pergunta e baixa. */
   private async chooseDrummer(moduleNumber: number, button: HTMLButtonElement): Promise<void> {
     const drummer = this.drummer;
@@ -14748,6 +15126,10 @@ export class PlayerScreen {
       moduleState.timbreColor = null;
       this.markPlayerStateChanged();
     }
+    if (hasVocoder(moduleState.settings)) {
+      moduleState.settings = withoutVocoder(moduleState.settings);
+      this.markPlayerStateChanged();
+    }
     drummer.select(moduleNumber - 1);
     this.closeModal();
     this.restoreActivePresetState();
@@ -14779,8 +15161,8 @@ export class PlayerScreen {
     // O Bronze Drummer não é um SF2 do módulo: o Clean também tira o kit (o salvo continua guardado).
     const hadDrummer = this.drummer?.kits.has(moduleNumber - 1) ?? false;
     this.drummer?.remove(moduleNumber - 1);
-    const alreadyEmpty = !moduleState.timbreId && !moduleState.category && !hadDrummer;
-    moduleState.settings = settingsForSoundSelection(moduleState.settings, false);
+    const alreadyEmpty = !moduleState.timbreId && !moduleState.category && !hadDrummer && !hasVocoder(moduleState.settings);
+    moduleState.settings = withoutVocoder(settingsForSoundSelection(moduleState.settings, false));
     moduleState.category = '' as SoundCategoryId;
     moduleState.timbreId = null;
     moduleState.timbreName = moduleEmptySoundName(moduleNumber);
@@ -14813,7 +15195,8 @@ export class PlayerScreen {
     categoryButton?.querySelector('.fixed-sound-new-badge')?.remove();
   }
 
-  private async selectFixedSound(moduleNumber: number, soundId: string, button?: HTMLButtonElement): Promise<void> {
+  /** `vocoder`: o timbre vira o som do Vocoder do módulo (aba Biblioteca dele). Pela biblioteca normal, entra no lugar do Vocoder. */
+  private async selectFixedSound(moduleNumber: number, soundId: string, button?: HTMLButtonElement, vocoder = false): Promise<void> {
     const sound = this.soundCatalog.get(soundId);
     const moduleState = this.getActivePresetState()?.modules[moduleNumber - 1];
     if (!sound || !moduleState || !this.installedFixedSoundIds.has(soundId)) return;
@@ -14829,13 +15212,17 @@ export class PlayerScreen {
       this.nativePresetTransitionPending = true;
       this.preparePatternPlaybackForPresetTransition();
     }
-    moduleState.settings = this.librarySoundSettings(moduleState, moduleNumber, sound);
+    const keep = vocoder && hasVocoder(moduleState.settings) ? readModuleVocoderSettings(moduleState.settings.vocoder) : null;
+    moduleState.settings = {
+      ...withoutVocoder(this.librarySoundSettings(moduleState, moduleNumber, sound)),
+      ...(keep ? { vocoder: { ...keep, carrier: VOCODER_LIBRARY_CARRIER } } : {}),
+    };
     moduleState.category = sound.category;
     moduleState.timbreId = `fixed:${sound.id}`;
     moduleState.timbreName = sound.name;
     moduleState.timbreColor = sound.color;
     if (button) {
-      for (const candidate of button.closest('.fixed-sound-panel')?.querySelectorAll<HTMLButtonElement>('[data-fixed-sound-id]') ?? []) {
+      for (const candidate of button.closest('.fixed-sound-panel, .vocoder-library-page')?.querySelectorAll<HTMLButtonElement>('[data-fixed-sound-id]') ?? []) {
         const selected = candidate === button;
         candidate.classList.toggle('is-current-timbre', selected);
         candidate.setAttribute('aria-current', String(selected));
@@ -14844,7 +15231,7 @@ export class PlayerScreen {
     this.restoreActivePresetState();
     this.markPlayerStateChanged();
     if (!hookKeysNative.isAvailable()) {
-      this.closeModal();
+      if (!keep) this.closeModal();
       return;
     }
     const loading = this.showSoundLoadingOverlay(this.modal, sound.name, moduleNumber);
@@ -14862,7 +15249,9 @@ export class PlayerScreen {
       return;
     }
     this.setStatus(`${sound.name} carregado no módulo ${moduleDisplayName(moduleNumber)}.`);
-    this.closeModal();
+    // No Vocoder a aba Biblioteca continua aberta, para ouvir um timbre atrás do outro.
+    if (keep) loading?.remove();
+    else this.closeModal();
   }
 
   private showSoundLoadingOverlay(modal: HTMLElement | null, name: string, moduleNumber: number): HTMLElement | null {
@@ -15167,7 +15556,6 @@ export class PlayerScreen {
       const controller = new PerformanceKeyboardController(root, () => {},
         manual ? this.organManualNote(manual === 'lower') : this.screenKeyboardNote);
       controller.mount();
-      controller.setKeyLighting(!this.liteMode);
       this.editorKeyboards.push({ controller, midi: root.hasAttribute('data-editor-keyboard-midi') });
     }
   }
@@ -15585,10 +15973,15 @@ export class PlayerScreen {
           await hookKeysNative.commitPresetTransition();
           await this.releasePatternNotesAfterPresetCommit();
           this.nativePresetTransitionInFlight = false;
+          await this.syncVocoders();
         }
         if (!this.mounted || revision !== this.soundfontSelectionRevision) return;
         this.prepareNativeBank();
         await this.syncNativeSoundfonts(revision);
+        if (revision === this.soundfontSelectionRevision) {
+          const modules = this.getActivePresetState()?.modules;
+          for (const index of moduleIndices) this.settledTimbres[index] = modules?.[index]?.timbreId ?? null;
+        }
         if (this.mounted) await this.queueNativeConfiguration();
       })
       .catch(() => {
@@ -15679,6 +16072,7 @@ export class PlayerScreen {
         enabled: Boolean(moduleState?.enabled
           && (this.soloedModuleNumber === null || this.soloedModuleNumber === moduleIndex + 1)
           && (moduleIndex === 6 || moduleIndex === 7 ||
+          (isTimbreModuleNumber(moduleIndex + 1) && hasVocoder(moduleState.settings)) ||
           (moduleState.timbreId && moduleState.timbreId === this.nativeLoadedTimbres[moduleIndex]))),
         inputSlot: patternInputSlot ?? (selectedSlot >= 0 ? selectedSlot : ALL_MIDI_INPUTS),
         lowNote: moduleState?.lowNote ?? 0,
@@ -15948,6 +16342,8 @@ export class PlayerScreen {
     // Synth, master, metrônomo, módulos e efeitos pertencem ao mesmo lote.
     // Só depois desse lote os SF2 são entregues e o motor aceita notas.
     await Promise.all(configurationTasks);
+    // Na troca de preset os Vocoders entram junto com a camada nova, depois do commit.
+    if (!this.nativePresetTransitionInFlight) await this.syncVocoders();
   }
 
   private nativeBankSignature = '';
@@ -16827,7 +17223,7 @@ function isModuleEnvelopeParameter(value: string | undefined): value is ModuleEn
 function isModuleEffectKind(value: string | undefined): value is ModuleEffectKind {
   return value === 'compressor' || value === 'reverb' || value === 'delay' || value === 'rotary'
       || value === 'chorus' || value === 'wah' || value === 'phaser' || value === 'amp'
-      || value === 'lofi' || value === 'cutoffEnvelope';
+      || value === 'lofi' || value === 'cutoffEnvelope' || value === 'vocoder';
 }
 
 function isArpeggiatorModeValue(value: string | undefined): value is ArpeggiatorMode {
@@ -16929,6 +17325,17 @@ function settingsForSoundSelection(settings: Record<string, unknown>, drum: bool
 function isDrumCategory(catalog: SoundCatalog, categoryId: SoundCategoryId): boolean {
   const name = catalog.getCategory(categoryId)?.name.trim().toLowerCase();
   return categoryId.toLowerCase() === 'drum' || name === 'drum' || name === 'bateria';
+}
+
+/** Nome do som do módulo nos títulos: o Vocoder, o timbre, ou `empty`. */
+function moduleSoundTitle(module: ModulePresetState | null | undefined, empty: string): string {
+  if (hasVocoder(module?.settings)) return VOCODER_NAME;
+  return module?.timbreId && module.timbreName !== 'Sem timbre' ? module.timbreName : empty;
+}
+
+function withoutVocoder(settings: Record<string, unknown>): Record<string, unknown> {
+  const { vocoder: _vocoder, ...rest } = settings;
+  return rest;
 }
 
 function savedCatalogSound(catalog: SoundCatalog, timbreId: string | null | undefined): FixedSoundDefinition | null {
@@ -17082,7 +17489,8 @@ function readModuleFavorites(value: unknown, base: ModulePresetState | undefined
   for (const item of value.slice(0, MODULE_FAVORITE_LIMIT)) {
     if (!isRecord(item) || typeof item.id !== 'string' || !item.id || item.id.length > 100 || ids.has(item.id)) continue;
     const source = isRecord(item.module) ? item.module : null;
-    if (!source || typeof source.timbreId !== 'string' || !source.timbreId) continue;
+    const timbreId = typeof source?.timbreId === 'string' && source.timbreId ? source.timbreId.slice(0, 200) : null;
+    if (!source || (!timbreId && !hasVocoder(isRecord(source.settings) ? source.settings : null))) continue;
     const name = typeof item.name === 'string' ? item.name.trim().slice(0, 40) : '';
     const fallback = JSON.parse(JSON.stringify(base)) as ModulePresetState;
     ids.add(item.id);
@@ -17103,7 +17511,7 @@ function readModuleFavorites(value: unknown, base: ModulePresetState | undefined
         transposeShift: Math.round(boundedNumber(source.transposeShift, -12, 12, fallback.transposeShift)),
         sustainInputEnabled: typeof source.sustainInputEnabled === 'boolean'
           ? source.sustainInputEnabled : fallback.sustainInputEnabled,
-        timbreId: source.timbreId.slice(0, 200),
+        timbreId,
         timbreName: typeof source.timbreName === 'string' ? source.timbreName.slice(0, 120) : fallback.timbreName,
         timbreColor: normalizeSoundColor(source.timbreColor),
         volumeDb: boundedNumber(source.volumeDb, MODULE_FADER_MIN_DB, MODULE_FADER_MAX_DB, fallback.volumeDb),

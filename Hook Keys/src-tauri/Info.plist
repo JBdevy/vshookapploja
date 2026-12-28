@@ -5,6 +5,6 @@
 	<key>NSCameraUsageDescription</key>
 	<string>O CAM do Bronze Keys usa a câmera para mostrar e gravar você tocando, com o teclado e o display de acordes por cima.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>O Bronze Keys usa o microfone só quando você liga o microfone no CAM, para gravar a sua voz junto com o vídeo.</string>
+	<string>O Bronze Keys usa a sua voz no Vocoder e, no CAM, para gravar junto com o vídeo.</string>
 </dict>
 </plist>

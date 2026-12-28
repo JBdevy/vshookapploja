@@ -103,16 +103,25 @@ static BOOL gBronzeMicrophoneCapture = NO;
 // Entrada escolhida no CAM (o microfone do aparelho com a placa ligada, por exemplo).
 static NSString *gBronzePreferredInputUID = nil;
 static BOOL gBronzeSpeakerOverrideActive = NO;
+// Vocoder tocando (ou a lista de entradas aberta na tela de áudio): também precisa da entrada.
+static BOOL gBronzeVoiceCapture = NO;
+static BOOL gBronzeInputBrowsing = NO;
+static NSString *gBronzeVoiceInputUID = nil;
 
+static BOOL bronzeSessionNeedsInput() { return gBronzeMicrophoneCapture || gBronzeVoiceCapture || gBronzeInputBrowsing; }
+
+// Com o CAM gravando a voz, a entrada é a que foi escolhida nele; senão, a da tela de áudio.
 static NSString *bronzePreferredInputUID() {
-  @synchronized([HookKeysNativeEngine class]) { return gBronzePreferredInputUID; }
+  @synchronized([HookKeysNativeEngine class]) {
+    return gBronzeMicrophoneCapture && gBronzePreferredInputUID.length ? gBronzePreferredInputUID : gBronzeVoiceInputUID;
+  }
 }
 
 
 BOOL applyBronzeSessionCategory(AVAudioSession *session, BOOL speaker, NSError **error) {
   AVAudioSessionCategory category = AVAudioSessionCategoryPlayback;
   AVAudioSessionCategoryOptions options = AVAudioSessionCategoryOptionMixWithOthers;
-  if (speaker || gBronzeMicrophoneCapture) {
+  if (speaker || bronzeSessionNeedsInput()) {
     category = AVAudioSessionCategoryPlayAndRecord;
     options |= AVAudioSessionCategoryOptionDefaultToSpeaker;
     if (!speaker) options |= AVAudioSessionCategoryOptionAllowBluetoothA2DP;
@@ -136,7 +145,13 @@ void applyBronzeSpeakerOverride(AVAudioSession *session, BOOL speaker) {
 void applyBronzePreferredInput(AVAudioSession *session) {
 #if !TARGET_OS_MACCATALYST
   NSString *uid = bronzePreferredInputUID();
-  if (!gBronzeMicrophoneCapture || uid.length == 0 || [session.preferredInput.UID isEqualToString:uid]) return;
+  if (!bronzeSessionNeedsInput()) return;
+  if (uid.length == 0) {
+    // "Padrão do sistema": solta a escolha antiga, o iOS decide.
+    if (!gBronzeMicrophoneCapture && session.preferredInput != nil) [session setPreferredInput:nil error:nil];
+    return;
+  }
+  if ([session.preferredInput.UID isEqualToString:uid]) return;
   for (AVAudioSessionPortDescription *port in session.availableInputs) {
     if ([port.UID isEqualToString:uid]) { [session setPreferredInput:port error:nil]; return; }
   }
@@ -145,6 +160,46 @@ void applyBronzePreferredInput(AVAudioSession *session) {
 #endif
 }
 
+
+#if TARGET_OS_MACCATALYST
+UInt32 deviceChannels(AudioDeviceID device, AudioObjectPropertyScope scope) {
+  AudioObjectPropertyAddress streams{kAudioDevicePropertyStreamConfiguration, scope, kAudioObjectPropertyElementMain};
+  UInt32 bytes = 0;
+  if (AudioObjectGetPropertyDataSize(device, &streams, 0, nullptr, &bytes) != noErr || bytes == 0) return 0;
+  std::vector<std::uint8_t> storage(bytes);
+  auto *buffers = reinterpret_cast<AudioBufferList *>(storage.data());
+  if (AudioObjectGetPropertyData(device, &streams, 0, nullptr, &bytes, buffers) != noErr) return 0;
+  UInt32 channels = 0;
+  for (UInt32 i = 0; i < buffers->mNumberBuffers; ++i) channels += buffers->mBuffers[i].mNumberChannels;
+  return channels;
+}
+NSString *deviceText(AudioDeviceID device, AudioObjectPropertySelector selector) {
+  AudioObjectPropertyAddress address{selector, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+  CFStringRef value = nullptr;
+  UInt32 bytes = sizeof(value);
+  if (AudioObjectGetPropertyData(device, &address, 0, nullptr, &bytes, &value) != noErr || value == nullptr) return nil;
+  return CFBridgingRelease(value);
+}
+std::vector<AudioDeviceID> audioDevices() {
+  AudioObjectPropertyAddress address{kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+  UInt32 bytes = 0;
+  if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &address, 0, nullptr, &bytes) != noErr) return {};
+  std::vector<AudioDeviceID> devices(bytes / sizeof(AudioDeviceID));
+  if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &bytes, devices.data()) != noErr) return {};
+  devices.resize(bytes / sizeof(AudioDeviceID));
+  return devices;
+}
+// UID vazio (ou desconectado): a entrada padrão do macOS.
+AudioDeviceID inputDevice(NSString *uid) {
+  if (uid.length) for (const auto device : audioDevices())
+    if (deviceChannels(device, kAudioDevicePropertyScopeInput) > 0 && [deviceText(device, kAudioDevicePropertyDeviceUID) isEqualToString:uid]) return device;
+  AudioObjectPropertyAddress address{kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+  AudioDeviceID device = kAudioObjectUnknown;
+  UInt32 size = sizeof(device);
+  if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, &device) != noErr) return kAudioObjectUnknown;
+  return device;
+}
+#endif
 
 constexpr std::size_t kRenderChunkFrames = 512;
 constexpr NSInteger kMidiSlotCount = 3;
@@ -411,6 +466,8 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
 
 } // namespace
 
+#include "BronzeVoiceCapture.inc"
+
 @interface HookKeysNativeEngine () {
   AVAudioEngine *_audioEngine;
   AVAudioSourceNode *_sourceNode;
@@ -433,6 +490,12 @@ bool decodeEffectFile(NSString *path, double sampleRate, std::vector<float>& ste
 #endif
   // Alto-falante do aparelho escolhido mesmo com interface externa conectada (só iOS).
   BOOL _speakerOutput;
+  // Entrada de voz do Vocoder: aparelho aberto, canal (-1 = soma) e a conta de amostras da última conferência.
+  BronzeVoiceCapture *_voiceCapture;
+  NSString *_voiceDeviceUID;
+  NSInteger _voiceChannel;
+  BOOL _voiceIsolation;
+  std::uint64_t _voiceFrames;
   NSString *_lastAudioErrorMessage;
   NSString *_startupStage;
   // Audio Unit: nulo no app.
@@ -1200,6 +1263,7 @@ static NSString *describeFormat(AVAudioFormat *format) {
 - (void)stop {
   std::scoped_lock lock(_controlMutex);
   if (_hostedBridge) _hostedBridge->detachRuntime();
+  [_voiceCapture stop];
   if (_audioState) _audioState->activeRuntime.store(nullptr, std::memory_order_release);
   [_audioEngine stop];
   if (_sourceNode && _audioEngine) [_audioEngine detachNode:_sourceNode];
@@ -2072,6 +2136,183 @@ static std::uint8_t organManualInputSlot(NSInteger value) {
 - (double)recordingSeconds {
   std::scoped_lock lock(_controlMutex);
   return _audioState && _audioState->runtime ? _audioState->runtime->recordingSeconds() : 0;
+}
+
+#pragma mark - Entrada de voz (Vocoder)
+
+- (NSArray<NSDictionary<NSString *, id> *> *)listAudioInputDevices {
+  if (_hostedBridge) return @[];
+#if TARGET_OS_MACCATALYST
+  const auto system = inputDevice(nil);
+  NSMutableArray *result = [NSMutableArray arrayWithObject:@{@"id": @"", @"name": @"Padrão do sistema",
+      @"channels": @(system == kAudioObjectUnknown ? 0 : deviceChannels(system, kAudioDevicePropertyScopeInput))}];
+  for (const auto device : audioDevices()) {
+    const auto channels = deviceChannels(device, kAudioDevicePropertyScopeInput);
+    NSString *uid = channels > 0 ? deviceText(device, kAudioDevicePropertyDeviceUID) : nil;
+    if (uid == nil) continue;
+    [result addObject:@{@"id": uid, @"name": deviceText(device, kAudioObjectPropertyName) ?: uid, @"channels": @(channels)}];
+  }
+  return result;
+#else
+  AVAudioSession *session = AVAudioSession.sharedInstance;
+  NSMutableArray *result = [NSMutableArray arrayWithObject:@{@"id": @"", @"name": @"Padrão do sistema",
+      @"channels": @(std::max<NSInteger>(1, session.inputNumberOfChannels))}];
+  for (AVAudioSessionPortDescription *port in session.availableInputs) {
+    const BOOL builtIn = [port.portType isEqualToString:AVAudioSessionPortBuiltInMic];
+    [result addObject:@{@"id": port.UID, @"name": builtIn ? @"Microfone do aparelho" : port.portName,
+        @"channels": @(std::max<NSUInteger>(1, port.channels.count))}];
+  }
+  return result;
+#endif
+}
+
+// Category e entrada da sessão do iOS. Com _controlMutex.
+- (void)applyInputSession {
+#if !TARGET_OS_MACCATALYST
+  AVAudioSession *session = AVAudioSession.sharedInstance;
+  if (!bronzeSessionNeedsInput() && session.preferredInput != nil) [session setPreferredInput:nil error:nil];
+  applyBronzeSessionCategory(session, _speakerOutput, nil);
+  [session setActive:YES error:nil];
+  applyBronzeSpeakerOverride(session, _speakerOutput);
+  applyBronzePreferredInput(session);
+  if (gBronzeVoiceCapture && session.maximumInputNumberOfChannels > 0 &&
+      session.preferredInputNumberOfChannels != session.maximumInputNumberOfChannels)
+    [session setPreferredInputNumberOfChannels:session.maximumInputNumberOfChannels error:nil];
+#endif
+}
+
+- (void)setInputBrowsing:(BOOL)enabled {
+  if (_hostedBridge) return;
+  std::scoped_lock lock(_controlMutex);
+  if (gBronzeInputBrowsing == enabled) return;
+  const BOOL needed = bronzeSessionNeedsInput();
+  gBronzeInputBrowsing = enabled;
+  if (needed != bronzeSessionNeedsInput()) [self applyInputSession];
+}
+
+// Abre (ou reabre) a captura no aparelho escolhido. Com _controlMutex.
+- (BOOL)openVoiceCapture {
+  if (_voiceCapture == nil) _voiceCapture = [[BronzeVoiceCapture alloc] init];
+  [_voiceCapture stop];
+  _voiceFrames = 0;
+  if (!_audioState || !_audioState->runtime) return NO;
+  _voiceCapture->_channel.store(static_cast<int>(_voiceChannel));
+  const auto voice = _audioState->runtime->voiceInput();
+  const double rate = _audioState->sampleRate;
+#if TARGET_OS_MACCATALYST
+  const auto device = inputDevice(gBronzeVoiceInputUID);
+  const unsigned frames = std::max<UInt32>(64, deviceBufferFrames(_audioEngine));
+  _voiceDeviceUID = device == kAudioObjectUnknown ? @"" : deviceText(device, kAudioDevicePropertyDeviceUID);
+  const BOOL opened = [_voiceCapture startDevice:device renderRate:rate renderFrames:frames bufferFrames:frames voice:voice];
+#else
+  AVAudioSession *session = AVAudioSession.sharedInstance;
+  _voiceDeviceUID = [session.currentRoute.inputs.firstObject.UID copy] ?: @"";
+  const auto frames = static_cast<unsigned>(std::max(64.0, std::ceil(session.IOBufferDuration * rate)));
+  const BOOL opened = [_voiceCapture startWithRenderRate:rate renderFrames:frames voice:voice];
+#endif
+  if (opened && _voiceIsolation) [_voiceCapture setIsolation:YES];
+  return opened;
+}
+
+- (BOOL)voiceIsolationAvailable { return [BronzeVoiceCapture isolationComponent] != nullptr; }
+
+- (BOOL)setVoiceIsolation:(BOOL)enabled {
+  if (_hostedBridge) return NO;
+  std::scoped_lock lock(_controlMutex);
+  _voiceIsolation = enabled;
+  return _voiceCapture && _voiceCapture->_voice ? [_voiceCapture setIsolation:enabled] : YES;
+}
+
+- (BOOL)setVoiceCapture:(BOOL)enabled deviceId:(NSString *)deviceId channel:(NSInteger)channel {
+  if (_hostedBridge) return NO;
+  std::scoped_lock lock(_controlMutex);
+  const BOOL sameDevice = [(gBronzeVoiceInputUID ?: @"") isEqualToString:deviceId ?: @""];
+  @synchronized([HookKeysNativeEngine class]) { gBronzeVoiceInputUID = [deviceId copy]; }
+  _voiceChannel = channel;
+  if (_voiceCapture) _voiceCapture->_channel.store(static_cast<int>(channel));
+  if (!enabled) {
+    const BOOL was = gBronzeVoiceCapture;
+    gBronzeVoiceCapture = NO;
+    [_voiceCapture stop];
+    if (was || (!sameDevice && gBronzeInputBrowsing)) [self applyInputSession];
+    return YES;
+  }
+  if (gBronzeVoiceCapture && sameDevice && _voiceCapture && _voiceCapture->_voice) return YES;
+  gBronzeVoiceCapture = YES;
+  [self applyInputSession];
+  return [self openVoiceCapture];
+}
+
+- (BOOL)refreshVoiceCapture {
+  if (_hostedBridge) return YES;
+  std::scoped_lock lock(_controlMutex);
+  if (!gBronzeVoiceCapture) return YES;
+  const auto frames = _voiceCapture && _voiceCapture->_voice ? _voiceCapture->_frames.load(std::memory_order_relaxed) : 0;
+  const BOOL alive = frames != 0 && frames != _voiceFrames && _audioState && _voiceCapture->_voice == _audioState->runtime->voiceInput();
+  _voiceFrames = frames;
+#if TARGET_OS_MACCATALYST
+  // Aparelho escolhido voltou, saiu ou o padrão do macOS mudou.
+  NSString *wanted = deviceText(inputDevice(gBronzeVoiceInputUID), kAudioDevicePropertyDeviceUID) ?: @"";
+  const BOOL sameRoute = [wanted isEqualToString:_voiceDeviceUID ?: @""];
+#else
+  AVAudioSession *session = AVAudioSession.sharedInstance;
+  applyBronzePreferredInput(session);
+  NSString *current = session.currentRoute.inputs.firstObject.UID ?: @"";
+  const BOOL sameRoute = [current isEqualToString:_voiceDeviceUID ?: @""] && _voiceCapture && _voiceCapture->_rate == session.sampleRate &&
+      _voiceCapture->_channels == session.inputNumberOfChannels;
+#endif
+  if (alive && sameRoute) return YES;
+  return [self openVoiceCapture];
+}
+
+- (float)voiceInputPeak {
+  std::unique_lock lock(_controlMutex, std::try_to_lock);
+  const auto state = lock.owns_lock() ? _audioState : std::shared_ptr<AudioState>{};
+  return state && state->runtime ? state->runtime->consumeVoiceInputPeak() : 0;
+}
+
+- (BOOL)setVocoder:(NSInteger)moduleIndex bands:(NSInteger)bands carrier:(NSInteger)carrier
+        synthPatch:(NSArray<NSNumber *> *)patch synthHoldMs:(float)holdMs synthOptions:(NSInteger)options
+         voiceGain:(float)voiceGain formant:(float)formant attackMs:(float)attackMs releaseMs:(float)releaseMs
+        consonants:(float)consonants mix:(float)mix gateDb:(float)gateDb ensemble:(float)ensemble {
+  auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
+  if (!runtime || moduleIndex < 0) return NO;
+  hook_keys::VocoderSettings settings;
+  settings.bands = static_cast<std::uint8_t>(bands);
+  settings.carrier = static_cast<std::uint8_t>(std::clamp<NSInteger>(carrier, 0, hook_keys::VocoderSettings::carrierCount - 1));
+  if (patch.count == settings.synthPatch.patch.size()) {
+    for (NSUInteger i = 0; i < patch.count; ++i) settings.synthPatch.patch[i] = patch[i].floatValue;
+    settings.synthPatch.holdMs = holdMs;
+    settings.synthPatch.options = static_cast<unsigned>(options);
+  }
+  settings.voiceGainDb = voiceGain;
+  settings.formant = formant;
+  settings.attackMs = attackMs;
+  settings.releaseMs = releaseMs;
+  settings.consonants = consonants;
+  settings.mix = mix;
+  settings.gateDb = gateDb;
+  settings.ensemble = ensemble;
+  return runtime->setVocoder(static_cast<std::size_t>(moduleIndex), settings);
+}
+
+- (void)removeVocoder:(NSInteger)moduleIndex {
+  auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
+  if (runtime && moduleIndex >= 0) runtime->removeVocoder(static_cast<std::size_t>(moduleIndex));
+}
+
+- (NSArray<NSNumber *> *)vocoderLevels:(NSInteger)moduleIndex {
+  auto *runtime = _audioState ? _audioState->activeRuntime.load(std::memory_order_acquire) : nullptr;
+  if (!runtime || moduleIndex < 0) return @[];
+  std::array<float, hook_keys::VocoderModule::kMaximumBands> bands{};
+  float peak = 0;
+  bool gate = false;
+  const unsigned count = runtime->consumeVocoderLevels(static_cast<std::size_t>(moduleIndex), bands.data(),
+      static_cast<unsigned>(bands.size()), peak, gate);
+  if (count == 0) return @[];
+  NSMutableArray *result = [NSMutableArray arrayWithObjects:@(peak), @(gate ? 1 : 0), nil];
+  for (unsigned b = 0; b < count; ++b) [result addObject:@(bands[b])];
+  return result;
 }
 
 - (void)setMicrophoneCapture:(BOOL)enabled {

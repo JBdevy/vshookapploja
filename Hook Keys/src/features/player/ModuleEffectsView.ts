@@ -1,6 +1,7 @@
 import { createParameterKnobMarkup } from './ParameterKnobView';
+import { formatVocoderValue, readModuleVocoderSettings } from './Vocoder';
 
-export type ModuleEffectKind = 'compressor' | 'reverb' | 'delay' | 'rotary' | 'chorus' | 'wah' | 'phaser' | 'amp' | 'lofi' | 'cutoffEnvelope';
+export type ModuleEffectKind = 'compressor' | 'reverb' | 'delay' | 'rotary' | 'chorus' | 'wah' | 'phaser' | 'amp' | 'lofi' | 'cutoffEnvelope' | 'vocoder';
 export type ModuleProcessorReplacement =
   'compressor' | 'chorus' | 'rotary' | 'arpeggiator' | 'trance-gate' | 'organ' | 'synth';
 
@@ -677,6 +678,7 @@ export function readModuleEffectSettings(kind: ModuleEffectKind, value: unknown)
   if (kind === 'amp') return readModuleAmpSettings(value);
   if (kind === 'lofi') return readModuleLoFiSettings(value);
   if (kind === 'cutoffEnvelope') return readModuleCutoffEnvelopeSettings(value);
+  if (kind === 'vocoder') return readModuleVocoderSettings(value);
   return readModuleDelaySettings(value);
 }
 
@@ -713,6 +715,7 @@ export function formatModuleEffectValue(kind: ModuleEffectKind, key: string, val
     if (key === 'sustain') return `${Math.round(value)}%`;
     return milliseconds(value);
   }
+  if (kind === 'vocoder') return formatVocoderValue(key, value);
   return key === 'milliseconds' ? milliseconds(value) : `${Math.round(value)}%`;
 }
 
@@ -722,6 +725,7 @@ const LOG_EFFECT_CONTROLS = new Set([
   'compressor:attackMs', 'compressor:releaseMs', 'chorus:rateHz', 'wah:rateHz',
   'phaser:rateHz', 'lofi:rateHz', 'delay:milliseconds', 'reverb:lowCutHz',
   'rotary:slowHz', 'rotary:fastHz', 'rotary:rampSeconds',
+  'vocoder:attack', 'vocoder:release',
 ]);
 
 /** Posição (0–1) de um parâmetro de efeito ("tipo:chave"), em log quando o Swift usa log. */
@@ -758,7 +762,7 @@ export function rangeInputValueAt(input: HTMLInputElement, progress: number): nu
   return minimum + position * (maximum - minimum);
 }
 
-function createEffectKnob(kind: ModuleEffectKind, item: EffectControlDefinition, disabled = false): string {
+export function createEffectKnob(kind: ModuleEffectKind, item: EffectControlDefinition, disabled = false): string {
   const logarithmic = LOG_EFFECT_CONTROLS.has(`${kind}:${item.key}`);
   const progress = scaledProgress(item.value, item.min, item.max, logarithmic);
   const angle = -135 + progress * 270;

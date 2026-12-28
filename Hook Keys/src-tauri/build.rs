@@ -9,6 +9,7 @@ fn main() {
         .include(format!("{engine}/third_party/TinySoundFont"))
         .include(format!("{engine}/third_party/FFTConvolver"))
         .include(format!("{engine}/third_party/lame"))
+        .include(format!("{engine}/third_party/rnnoise"))
         .include("src")
         .file("src/native_engine_bridge.cpp")
         .file("src/desktop_track_decoder.cpp")
@@ -18,7 +19,8 @@ fn main() {
         .file(format!("{engine}/src/NativeEngineRuntime.cpp"))
         .file(format!("{engine}/src/OrganModule.cpp"))
         .file(format!("{engine}/src/TinySoundFontImplementation.cpp"))
-        .file(format!("{engine}/src/TinySoundFontModule.cpp"));
+        .file(format!("{engine}/src/TinySoundFontModule.cpp"))
+        .file(format!("{engine}/src/VoiceCaptureFeed.cpp"));
     build
         .file(format!("{engine}/third_party/FFTConvolver/AudioFFT.cpp"))
         .file(format!("{engine}/third_party/FFTConvolver/FFTConvolver.cpp"))
@@ -30,6 +32,24 @@ fn main() {
         build.flag("-fexceptions");
     }
     build.compile("hook_keys_engine");
+
+    // RNNoise (o mesmo do Android): isolador de voz do Vocoder.
+    let mut rnnoise = cc::Build::new();
+    let rnnoise_root = format!("{engine}/third_party/rnnoise");
+    rnnoise
+        .include(&rnnoise_root)
+        .std("c11")
+        .opt_level(3)
+        .define("DISABLE_DEBUG_FLOAT", None)
+        .define("HAVE_STDINT_H", None)
+        .warnings(false);
+    for name in [
+        "denoise", "rnn", "pitch", "kiss_fft", "celt_lpc", "nnet", "nnet_default",
+        "parse_lpcnet_weights", "rnnoise_data", "rnnoise_tables",
+    ] {
+        rnnoise.file(format!("{rnnoise_root}/{name}.c"));
+    }
+    rnnoise.compile("bronze_rnnoise");
 
     // LAME 3.100 (o mesmo do Android) para exportar as gravações do Rec em MP3 320.
     let mut lame = cc::Build::new();
@@ -52,11 +72,18 @@ fn main() {
         }
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        for framework in ["AudioToolbox", "CoreFoundation"] {
+        // Permissão do microfone (a voz do Vocoder).
+        cc::Build::new()
+            .file("src/microphone_permission.m")
+            .flag("-fobjc-arc")
+            .compile("bronze_microphone");
+        for framework in ["AudioToolbox", "AVFoundation", "CoreFoundation", "Foundation"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }
     println!("cargo:rerun-if-changed=src/desktop_track_decoder.cpp");
+    println!("cargo:rerun-if-changed=src/microphone_permission.m");
+    println!("cargo:rerun-if-changed={engine}/third_party/rnnoise");
     println!("cargo:rerun-if-changed=lame_win");
     println!("cargo:rerun-if-changed={engine}/third_party/lame");
     println!("cargo:rerun-if-changed=src/native_engine_bridge.cpp");

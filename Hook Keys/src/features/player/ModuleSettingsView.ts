@@ -1,3 +1,4 @@
+import { hasVocoder } from './Vocoder';
 import { createModuleNoiseButtonsMarkup } from './ModuleNoiseAmp';
 import type { MidiInputDevice } from '../midi/MidiInputService';
 import {
@@ -387,11 +388,13 @@ const ENVELOPE_CONTROLS: readonly {
 // Páginas do Config. O topo (MIDI, saída, Polifonia, Modo) e o rodapé (Gain,
 // Velocity, Glide, Mod) ficam sempre na tela; só o miolo troca de página.
 export type ModuleSettingsPage =
-  'config' | 'general' | 'envelope' | 'eq' | 'compressor' | 'chorus' | 'wah' | 'phaser' | 'amp' | 'lofi' | 'reverb' | 'delay'
+  'config' | 'vocoder' | 'vocoder-library' | 'general' | 'envelope' | 'eq' | 'compressor' | 'chorus' | 'wah' | 'phaser' | 'amp' | 'lofi' | 'reverb' | 'delay'
   | 'rotary' | 'arpeggiator' | 'trance-gate';
 
 const MODULE_SETTINGS_PAGE_LABELS: Readonly<Record<ModuleSettingsPage, string>> = {
   config: 'Config',
+  vocoder: 'Vocoder',
+  'vocoder-library': 'Biblioteca',
   general: 'Geral',
   envelope: 'Envelope',
   eq: 'EQ',
@@ -410,6 +413,7 @@ const MODULE_SETTINGS_PAGE_LABELS: Readonly<Record<ModuleSettingsPage, string>> 
 
 export function moduleSettingsPages(
   processorReplacement: ModuleProcessorReplacement,
+  vocoder = false,
 ): readonly ModuleSettingsPage[] {
   const pages: ModuleSettingsPage[] = processorReplacement === 'organ'
     ? ['envelope', 'eq', 'chorus', 'wah', 'phaser', 'amp', 'reverb', 'delay']
@@ -419,6 +423,8 @@ export function moduleSettingsPages(
   // O Bronze B3 não usa Arpeggiator; Pulse continua disponível.
   if (processorReplacement !== 'organ') pages.push('arpeggiator');
   pages.push('trance-gate');
+  // Módulo com o Vocoder: a página dele e os timbres da biblioteca que ele usa, logo depois do Config.
+  if (vocoder) pages.unshift('vocoder', 'vocoder-library');
   // Igual ao Swift (iPad, iPhone e Mac): MIDI, saída, Polifonia e Modo ficam na aba Config.
   // O Organ (Bronze B3) não tem Config: o dispositivo de cada manual fica no Map Keyboard.
   if (processorReplacement !== 'organ') pages.unshift('config');
@@ -461,7 +467,8 @@ export function createModuleSettingsPageMarkup(
   processorReplacement: ModuleProcessorReplacement = 'compressor',
   pitchControls = false,
 ): string {
-  if (page === 'config') return '';
+  // As páginas do Vocoder dependem da biblioteca e do motor: quem preenche é o player.
+  if (page === 'config' || page === 'vocoder' || page === 'vocoder-library') return '';
   if (page === 'general') {
     return '<div class="module-envelope-grid module-general-grid module-envelope-grid--studio module-envelope-grid--synth">' +
       createCutoffControl(readModuleCutoffFrequency(settings.cutoffHz), readFilterVelocityEnabled(settings), settings, false) +
@@ -539,7 +546,7 @@ export function createModuleSettingsMarkup(
   // Pedal Noise e Release Noise (módulos 1 a 4): disponíveis só com pianos.
   noise: { pedal: boolean; release: boolean; felt: boolean } | null = null,
 ): string {
-  const pages = moduleSettingsPages(processorReplacement);
+  const pages = moduleSettingsPages(processorReplacement, hasVocoder(settings));
   const page = pages.includes(activePage) ? activePage : defaultModuleSettingsPage(pages);
   const deviceNames = new Map(devices.map((device) => [device.id, device.name]));
   const options = activeDeviceIds.map((deviceId, index) => {

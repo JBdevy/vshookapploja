@@ -932,6 +932,7 @@ extension BronzeNativeAppModel {
         // O módulo estava ocupado (carregando timbre): continua como estava.
         guard moduleSoundFonts[index] == nil else { return }
         guard drummerKits[index] == nil else { return }
+        moduleVocoders[index] = nil
         // Volta no último kit salvo deste módulo; na primeira vez, abre no kit Bronze de fábrica.
         let kit = drummerSavedKits[index] ?? BronzeDrummerPresetStore.firstOpenKit
         drummerKits[index] = kit
@@ -1901,7 +1902,7 @@ struct BronzeDrummerEditor: View {
                     .opacity(value.enabled ? 1 : 0.45)
             } else {
                 BronzeModuleFader(value: binding.volume, level: model.drummerLevels.indices.contains(index) ? model.drummerLevels[index] : Self.silentLevel,
-                                  label: "Volume \(value.name)", dragOnly: true)
+                                  label: "Volume \(value.name)", dragOnly: true, lite: model.liteMode)
                     .frame(maxHeight: .infinity)
                     .opacity(value.enabled ? 1 : 0.45)
             }

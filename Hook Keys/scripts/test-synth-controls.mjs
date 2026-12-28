@@ -10,6 +10,7 @@ function transpile(path, modules = {}) {
   const context = { exports: {}, require(specifier) {
     // StudioWidgets só registra os elementos do visual estúdio (knobs desenhados); no teste não precisa.
     if (specifier === './StudioWidgets' && !(specifier in modules)) return {};
+    if (specifier === './Vocoder' && !(specifier in modules)) return transpile('../src/features/player/Vocoder.ts');
     assert(specifier in modules, `Unexpected runtime import: ${specifier}`);
     return modules[specifier];
   } };
@@ -235,12 +236,12 @@ test('Settings de áudio permite escolher as saídas de Metrônomo e Playlist', 
   assert.equal(timbres[1].match(/<option/g).length, pads[1].match(/<option/g).length);
   const order = [...markup.matchAll(/data-(?:audio-route-field|setting)="([a-z-]+)"/g)]
     .map(([, name]) => name).filter((name) => name !== 'audio-route');
-  assert.deepEqual(order, ['audio-device', 'buffer-size', 'timbres', 'music', 'pads', 'effects', 'metronome', 'sample-rate']);
+  assert.deepEqual(order, ['audio-input', 'audio-device', 'audio-input-channel', 'buffer-size', 'timbres', 'music', 'pads', 'effects', 'metronome', 'sample-rate']);
 
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
-  assert.match(css, /\[data-audio-route-field="timbres"\] \{\s*grid-column: 1;\s*grid-row: 2;/);
-  assert.match(css, /\[data-audio-route-field="metronome"\] \{\s*grid-column: 1;\s*grid-row: 4;/);
-  assert.match(css, /--sample-rate \{\s*grid-column: 2;\s*grid-row: 4;/);
+  assert.match(css, /\[data-audio-route-field="timbres"\] \{\s*grid-column: 1;\s*grid-row: 3;/);
+  assert.match(css, /\[data-audio-route-field="metronome"\] \{\s*grid-column: 1;\s*grid-row: 5;/);
+  assert.match(css, /--sample-rate \{\s*grid-column: 2;\s*grid-row: 5;/);
   assert.doesNotMatch(css, /audio-route-diagnostics/, 'o diagnóstico da rota saiu da tela');
 });
 

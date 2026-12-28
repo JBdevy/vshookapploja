@@ -86,6 +86,15 @@ enum BronzeInteraction {
     private(set) static var active = false
     private static var depth = 0
     fileprivate static var onEnd: [() -> Void] = []
+    /// Escrita do próprio controle arrastado: ele, o valor dele e as curvas se redesenham sozinhos,
+    /// então a tela inteira só é avisada uma vez, ao soltar.
+    private(set) static var writing = false
+    static func write(_ change: () -> Void) {
+        let outer = writing
+        writing = active
+        change()
+        writing = outer
+    }
     static func begin() { depth += 1; active = true }
     static func end() {
         guard depth > 0 else { return }
@@ -128,7 +137,12 @@ final class BronzeNativeAppModel: ObservableObject {
         guard BronzeInteraction.active else { objectWillChange.send(); return }
         if !observesInteractionEnd {
             observesInteractionEnd = true
-            BronzeInteraction.onEnd.append { [weak self] in self?.flushInteractionPublish() }
+            BronzeInteraction.onEnd.append { [weak self] in self?.finishInteraction() }
+        }
+        if BronzeInteraction.writing {
+            writtenInInteraction = true
+            tickDrag()
+            return
         }
         let now = ProcessInfo.processInfo.systemUptime
         let wait = Self.interactionPublishInterval - (now - lastInteractionPublish)
@@ -139,6 +153,24 @@ final class BronzeNativeAppModel: ObservableObject {
             interactionPublishPending = true
             DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.flushInteractionPublish() }
         }
+    }
+    /// Anda a cada valor do arraste (no máximo 30 vezes por segundo): curvas e textos ligados ao
+    /// controle leem o model de novo por aqui, sem redesenhar a tela.
+    let dragTick = BronzeLiveValue(0)
+    private var writtenInInteraction = false
+    private var dragTickPending = false
+    private func tickDrag() {
+        guard !dragTickPending else { return }
+        dragTickPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.033) { [weak self] in
+            guard let self else { return }
+            self.dragTickPending = false
+            self.dragTick.update(self.dragTick.value &+ 1)
+        }
+    }
+    private func finishInteraction() {
+        if writtenInInteraction { writtenInInteraction = false; interactionPublishPending = true }
+        flushInteractionPublish()
     }
     private func flushInteractionPublish() {
         guard interactionPublishPending else { return }
@@ -309,6 +341,9 @@ final class BronzeNativeAppModel: ObservableObject {
         }
     }
     let liveFaders = (0..<BronzePlayerLayout.moduleCount).map { _ in BronzeLiveValue(1.0) }
+    // O mesmo para os volumes do topo e para o filtro dos pads: cada knob lê só o valor dele.
+    let liveMixerLevels = BronzeMixerSettings().levels.map { BronzeLiveValue($0) }
+    let livePadFilter = BronzeLiveValue(SIMD2(0.0, 1.0))
     private var quietUpdate = false
     private let midiInbox = BronzeMIDIInbox()
     @BronzeModelState private(set) var moduleEnabled = (0..<BronzePlayerLayout.moduleCount).map { $0 == 6 } { didSet { scheduleSessionSave(); refreshDrummerRealtime() } }
@@ -331,8 +366,25 @@ final class BronzeNativeAppModel: ObservableObject {
             for index in drummerKits.keys where moduleSoundFonts.indices.contains(index) && moduleSoundFonts[index] != nil {
                 drummerKits[index] = nil
             }
+            // O Vocoder em cima de um timbre da biblioteca depende de ele estar no módulo.
+            syncVocoderEngine()
         }
     }
+    /// Módulos com o Vocoder: a voz da entrada molda o som tocado no teclado.
+    @BronzeModelState var moduleVocoders: [BronzeVocoder?] = Array(repeating: nil, count: BronzePlayerLayout.moduleCount) {
+        didSet { scheduleSessionSave(); syncVocoderEngine() }
+    }
+    /// O que já foi mandado ao motor de cada Vocoder.
+    var sentVocoders: [BronzeVocoder?] = Array(repeating: nil, count: BronzePlayerLayout.moduleCount)
+    @BronzeModelState var voiceInputDenied = false
+    var voiceInputOpen = false
+    var voiceIsolationOn = false
+    /// Preset ou timbre entrando: o motor recebe o Vocoder uma vez só, no fim.
+    var adoptingVocoders = false
+    var voiceInputAsking = false
+    var voiceInputTimer: Timer?
+    var vocoderMeterModule: Int?
+    let vocoderLevels = BronzeLiveValue(BronzeVocoderLevels())
     /// Módulos com o Bronze Drummer (iPad e Mac). Por enquanto só a interface: o som das peças vem depois.
     @BronzeModelState var drummerKits: [Int: BronzeDrummerKit] = BronzeDrummerKit.loadSaved() {
         didSet { scheduleDrummerSave(); syncDrummerEngine() }
@@ -370,8 +422,9 @@ final class BronzeNativeAppModel: ObservableObject {
     private var committedSoundEffects = Array(repeating: BronzeSoundEffects(), count: BronzePlayerLayout.moduleCount)
     private var pendingSoundEffects: [Int: BronzeSoundEffects] = [:]
     var updatingEffects: Bool { updatingReverb || updatingDelay || updatingSoundEffects }
-    @BronzeModelState private(set) var padFilterLow = 0.0 { didSet { scheduleSessionSave() } }
-    @BronzeModelState private(set) var padFilterHigh = 1.0 { didSet { scheduleSessionSave() } }
+    // Quem mostra o filtro dos pads lê o livePadFilter (a tela inteira não é avisada).
+    private(set) var padFilterLow = 0.0 { didSet { livePadFilter.update(SIMD2(padFilterLow, padFilterHigh)); scheduleSessionSave() } }
+    private(set) var padFilterHigh = 1.0 { didSet { livePadFilter.update(SIMD2(padFilterLow, padFilterHigh)); scheduleSessionSave() } }
     @BronzeModelState private(set) var selectedPadBank = 0 { didSet { scheduleSessionSave() } }
     @BronzeModelState private(set) var liteMode = UserDefaults.standard.bool(forKey: "bronze.liteMode")
     private var activePadBank = 0
@@ -394,6 +447,7 @@ final class BronzeNativeAppModel: ObservableObject {
             if oldValue.catalogDownloads != workspace.catalogDownloads { indexSoundFonts() }
             if oldValue.midi != workspace.midi { syncBlockedNotes() }
             if oldValue.globalVelocity != workspace.globalVelocity { BronzeGlobalVelocity.shared.value = globalVelocity }
+            for (live, value) in zip(liveMixerLevels, mixer.levels) { live.update(value) }
             scheduleSessionSave()
         }
     }
@@ -436,7 +490,10 @@ final class BronzeNativeAppModel: ObservableObject {
     func setMixerLevel(_ index: Int, value: Double) {
         guard (0..<5).contains(index), value.isFinite, !isApplyingSnapshot else { return }
         var next = mixer; next.levels[index] = min(1, max(0, value))
-        workspace.mixer = next; applyMixer()
+        quietUpdate = true
+        workspace.mixer = next
+        quietUpdate = false
+        applyMixer()
     }
 
     func toggleMixerOutput(_ index: Int) {
@@ -547,6 +604,7 @@ final class BronzeNativeAppModel: ObservableObject {
 
     /// Selo do favorito: a pasta de onde o timbre vem, ou User para um SF2 próprio.
     func favoriteOrigin(_ favorite: BronzeModuleFavorite) -> String {
+        if favorite.module.soundFontKey == nil && favorite.module.vocoder != nil { return BronzeVocoder.displayName }
         guard let sound = favoriteSound(favorite) else { return "User" }
         return BronzeLibraryFolder.folderName(of: sound, in: account.categories) ?? "User"
     }
@@ -566,13 +624,13 @@ final class BronzeNativeAppModel: ObservableObject {
         guard BronzePlayerLayout.isNormal(moduleIndex), persistenceAvailable,
               !isApplyingSnapshot, !updatingEffects, loadingSoundFontModule == nil else { return false }
         let module = moduleSnapshot()[moduleIndex]
-        guard module.soundFontKey != nil else {
+        guard module.soundFontKey != nil || module.vocoder != nil else {
             controlError = "Escolha um timbre neste módulo antes de salvar um favorito."
             return false
         }
         // O nome digitado no diálogo; vazio volta para o nome original do timbre.
         let typed = customName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let name = String(BronzeUserWorkspace.name(typed.isEmpty ? moduleSoundFonts[moduleIndex]?.name ?? "" : typed,
+        let name = String(BronzeUserWorkspace.name(typed.isEmpty ? moduleSoundFonts[moduleIndex]?.name ?? (module.vocoder != nil ? BronzeVocoder.displayName : "") : typed,
                                                    fallback: "Favorito").prefix(40))
         let favorite = BronzeModuleFavorite(name: name, module: module)
         workspace.moduleFavorites = moduleFavorites + [favorite]
@@ -1022,6 +1080,8 @@ final class BronzeNativeAppModel: ObservableObject {
                     self.loadBundledEffects()
                     self.drummerEngine.reset()
                     self.syncDrummerEngine()
+                    self.sentVocoders = Array(repeating: nil, count: BronzePlayerLayout.moduleCount)
+                    self.syncVocoderEngine()
                 } else {
                     self.engineState = .failed(message.isEmpty
                         ? "Não foi possível iniciar o áudio nativo."
@@ -1115,6 +1175,7 @@ final class BronzeNativeAppModel: ObservableObject {
         moduleSoundFonts[index] = nil
         // O Bronze Drummer não é um SF2 do módulo: o Clean também tira o kit (o salvo continua guardado).
         drummerKits[index] = nil
+        moduleVocoders[index] = nil
     }
 
     func setModuleFader(_ moduleIndex: Int, value: Double) {
@@ -1142,7 +1203,8 @@ final class BronzeNativeAppModel: ObservableObject {
         guard enabled != liteMode else { return }
         liteMode = enabled
         refreshDrummerRealtime()
-        UserDefaults.standard.set(enabled, forKey: "bronze.liteMode")
+        UserDefaults.standard.set(enabled, forKey: BronzePerformanceKeyboardView.liteModeKey)
+        NotificationCenter.default.post(name: .bronzeLiteModeChanged, object: nil)
         if enabled {
             if soloModule == 6 { applyModuleActivation(moduleEnabled, solo: nil) }
             if rangeLearnModule == 6 { rangeLearnModule = nil }
@@ -1246,12 +1308,16 @@ final class BronzeNativeAppModel: ObservableObject {
         }
     }
 
-    func selectUserSoundFont(_ entry: UserSoundFont, moduleIndex: Int, catalogSound: BronzeCatalogSound? = nil) {
+    /// `vocoder`: o timbre vira o som do Vocoder que está no módulo (aba Biblioteca dele). Pela
+    /// biblioteca normal, o timbre entra no lugar do Vocoder.
+    func selectUserSoundFont(_ entry: UserSoundFont, moduleIndex: Int, catalogSound: BronzeCatalogSound? = nil, vocoder: Bool = false) {
         guard userSoundFonts.contains(entry) else { return }
-        loadLibrarySoundFont(moduleIndex: moduleIndex, catalogSound: catalogSound) { entry }
+        var keep = vocoder && isVocoder(moduleIndex) ? moduleVocoders[moduleIndex] : nil
+        keep?.carrier = BronzeVocoder.libraryCarrier
+        loadLibrarySoundFont(moduleIndex: moduleIndex, catalogSound: catalogSound, vocoder: keep) { entry }
     }
 
-    private func loadLibrarySoundFont(moduleIndex: Int, catalogSound: BronzeCatalogSound?, importing: Bool = false,
+    private func loadLibrarySoundFont(moduleIndex: Int, catalogSound: BronzeCatalogSound?, importing: Bool = false, vocoder: BronzeVocoder? = nil,
                                       completion: @escaping () -> Void = {}, makeFont: @escaping () throws -> UserSoundFont) {
         guard BronzePlayerLayout.isNormal(moduleIndex), loadingSoundFontModule == nil,
               !isApplyingSnapshot, !updatingEffects, !backupBusy, engineState == .ready else {
@@ -1276,6 +1342,7 @@ final class BronzeNativeAppModel: ObservableObject {
                     target[moduleIndex] = previous[moduleIndex].selectingLibrarySound(
                         key: entry.id, sound: catalogSound, previousSound: previousSound, moduleIndex: moduleIndex,
                         userDefaults: userDefaults)
+                    target[moduleIndex].vocoder = vocoder
                     let fonts = try Self.applySnapshot(target, previous: previous, solo: solo, tempo: bpm,
                         numerator: numerator, denominator: denominator, engine: engine, store: BronzeSessionStore.applicationStore())
                     return (target, fonts, entry)
@@ -1750,11 +1817,11 @@ final class BronzeNativeAppModel: ObservableObject {
 
     private func sendNextReverb() {
         guard let index = pendingReverbs.keys.min(), let next = pendingReverbs.removeValue(forKey: index) else {
-            updatingReverb = false
+            BronzeInteraction.write { updatingReverb = false }
             scheduleSessionSave()
             return
         }
-        updatingReverb = true
+        BronzeInteraction.write { updatingReverb = true }
         let engine = self.engine
         audioQueue.async { [weak self] in
             let success = engine.configureReverb(index, enabled: next.enabled, impulse: next.impulse,
@@ -1783,11 +1850,11 @@ final class BronzeNativeAppModel: ObservableObject {
 
     private func sendNextDelay() {
         guard let index = pendingDelays.keys.min(), let next = pendingDelays.removeValue(forKey: index) else {
-            updatingDelay = false
+            BronzeInteraction.write { updatingDelay = false }
             scheduleSessionSave()
             return
         }
-        updatingDelay = true
+        BronzeInteraction.write { updatingDelay = true }
         let engine = self.engine
         audioQueue.async { [weak self] in
             let success = Self.sendDelay(next, moduleIndex: index, engine: engine)
@@ -1821,11 +1888,11 @@ final class BronzeNativeAppModel: ObservableObject {
 
     private func sendNextSoundEffects() {
         guard let index = pendingSoundEffects.keys.min(), let next = pendingSoundEffects.removeValue(forKey: index) else {
-            updatingSoundEffects = false
+            BronzeInteraction.write { updatingSoundEffects = false }
             scheduleSessionSave()
             return
         }
-        updatingSoundEffects = true
+        BronzeInteraction.write { updatingSoundEffects = true }
         let engine = self.engine
         audioQueue.async { [weak self] in
             let success = Self.sendSoundEffects(next, moduleIndex: index, engine: engine)
@@ -2979,6 +3046,7 @@ final class BronzeNativeAppModel: ObservableObject {
                 if self.mainScreenCovered { meter.update(0); continue }
                 meter.update(BronzeMeterDisplay.smooth(peak: peak, previous: meter.value, elapsed: elapsed))
             }
+            self.updateVocoderLevels(elapsed: elapsed)
             var drummerValues: [NSNumber] = []
             if let module = self.drummerMeterModule {
                 let values = self.engine.drummerMeterLevels(module)
@@ -3077,7 +3145,7 @@ final class BronzeNativeAppModel: ObservableObject {
                 fader: moduleFaders[index], envelope: moduleEnvelopes[index], equalizer: moduleEqualizers[index],
                 reverb: moduleReverbs[index], delay: moduleDelays[index], soundEffects: moduleSoundEffects[index],
                 synth: index == 7 ? synth : nil, pulse: modulePulses[index], arpeggiator: moduleArpeggiators[index],
-                performance: modulePerformance[index], tone: moduleTones[index])
+                performance: modulePerformance[index], tone: moduleTones[index], vocoder: moduleVocoders[index])
         }
     }
 
@@ -4066,6 +4134,10 @@ final class BronzeNativeAppModel: ObservableObject {
             guard let kind = BronzeProcessorKind(rawValue: parts.count > 2 ? parts[2] : ""),
                   let p = Int(parts.count > 3 ? parts[3] : ""), kind.parameters.indices.contains(p) else { return percent(n) }
             return kind.parameters[p].text(kind.parameters[p].value(n))
+        case "vocoder":
+            guard BronzeVocoderParameter.allCases.indices.contains(parameter) else { return percent(n) }
+            let control = BronzeVocoderParameter.allCases[parameter]
+            return control.text(control.definition.value(n))
         case "catsynth":
             guard BronzeCatSynthCatalog.shared.controls.indices.contains(module) else { return percent(n) }
             let control = BronzeCatSynthCatalog.shared.controls[module]
@@ -4148,6 +4220,10 @@ final class BronzeNativeAppModel: ObservableObject {
         case "fx":
             guard let kind = BronzeProcessorKind(rawValue: parts[2]), let p = Int(parts[3]) else { return }
             var effects = moduleSoundEffects[module]; effects[kind].values[p] = kind.parameters[p].value(n); setSoundEffects(effects, moduleIndex: module)
+        case "vocoder":
+            guard BronzeVocoderParameter.allCases.indices.contains(parameter) else { return }
+            let control = BronzeVocoderParameter.allCases[parameter]
+            editVocoder(module) { $0[control] = control.definition.value(n) }
         case "catsynth":
             guard let i = Int(parts[1]), BronzeCatSynthCatalog.shared.controls.indices.contains(i) else { return }
             let c = BronzeCatSynthCatalog.shared.controls[i]
@@ -4299,6 +4375,7 @@ final class BronzeNativeAppModel: ObservableObject {
         for index in modules.indices where !BronzePlayerLayout.moduleIDs.contains(index) {
             inactiveModules[index] = modules[index]
         }
+        adoptingVocoders = true
         moduleSoundFonts = fonts
         moduleEnabled = modules.map(\.enabled)
         moduleFaders = modules.map(\.fader)
@@ -4320,6 +4397,13 @@ final class BronzeNativeAppModel: ObservableObject {
             ($0.element.performance ?? BronzeModulePerformance.initial($0.offset)).resolvingGlobalVelocity(global)
         }
         moduleTones = modules.map { $0.tone ?? BronzeTone() }
+        let vocoders = modules.enumerated().map { index, module in
+            BronzePlayerLayout.isNormal(index) && !engine.isHosted ? module.vocoder : nil
+        }
+        // Preset com Vocoder tira o Bronze Drummer do módulo, como um timbre.
+        for index in vocoders.indices where vocoders[index] != nil && drummerKits[index] != nil { drummerKits[index] = nil }
+        adoptingVocoders = false
+        moduleVocoders = vocoders
         let organMod = modulePerformance[6]
         _ = engine.configureModuleModulation(6, mode: organMod.modulationMode,
             rateHz: Float(organMod.modulationRate), intensity: Float(organMod.modulationIntensity))

@@ -9,6 +9,7 @@ function load(path, modules = {}, globals = {}) {
   const context = { exports: {}, ...globals, require(specifier) {
     // StudioWidgets só registra os elementos do visual estúdio; nos testes não precisa.
     if (specifier === './StudioWidgets' && !(specifier in modules)) return {};
+    if (specifier === './Vocoder' && !(specifier in modules)) return load('../src/features/player/Vocoder.ts');
     assert(specifier in modules, `Unexpected import: ${specifier}`);
     return modules[specifier];
   } };

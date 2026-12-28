@@ -1199,7 +1199,7 @@ struct BronzeModuleFavoriteDialog: View {
     @Environment(\.dismiss) private var dismiss
     // Nome do favorito: nasce com o nome original do timbre.
     @State private var name = ""
-    private var soundName: String? { model.moduleSoundFonts[moduleIndex]?.name }
+    private var soundName: String? { model.isVocoder(moduleIndex) ? BronzeVocoder.displayName : model.moduleSoundFonts[moduleIndex]?.name }
     private var finalName: String {
         let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return String(BronzeUserWorkspace.name(typed.isEmpty ? soundName ?? "" : typed, fallback: "Favorito").prefix(40))

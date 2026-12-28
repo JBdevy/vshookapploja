@@ -122,6 +122,20 @@ public class HookKeysNativePlugin extends Plugin {
     private volatile boolean organVoicesLoaded = false;
     private volatile boolean padBankLoaded = false;
     private volatile boolean feltLoaded = false;
+    // Entrada de voz do Vocoder: abrir e fechar o microfone fica fora da thread principal.
+    private final ExecutorService voiceExecutor = Executors.newSingleThreadExecutor();
+    private volatile boolean voiceWanted = false;
+    private volatile String voiceDeviceId = "";
+    private volatile int voiceChannel = -1;
+    // Placa religada ou stream derrubado pelo sistema: confere a cada 2 s enquanto o Vocoder está em uso.
+    private final Runnable voiceWatch = new Runnable() {
+        @Override
+        public void run() {
+            if (!voiceWanted) return;
+            voiceExecutor.execute(BronzeEngine::nativeRefreshVoiceCapture);
+            mainHandler.postDelayed(this, 2000);
+        }
+    };
 
     private final AudioDeviceCallback audioDeviceCallback = new AudioDeviceCallback() {
         @Override
@@ -131,7 +145,10 @@ public class HookKeysNativePlugin extends Plugin {
                 if (device.isSink()) recordAudioRouteEvent("conectou: " + describeAudioDevice(device));
                 if (device.isSource()) inputs = true;
             }
-            if (inputs) notifyListeners("micInputsChanged", new JSObject());
+            if (inputs) {
+                notifyListeners("micInputsChanged", new JSObject());
+                applyVoiceCapture();
+            }
         }
 
         @Override
@@ -141,7 +158,10 @@ public class HookKeysNativePlugin extends Plugin {
                 if (device.isSink()) recordAudioRouteEvent("saiu: " + describeAudioDevice(device));
                 if (device.isSource()) inputs = true;
             }
-            if (inputs) notifyListeners("micInputsChanged", new JSObject());
+            if (inputs) {
+                notifyListeners("micInputsChanged", new JSObject());
+                applyVoiceCapture();
+            }
         }
     };
 
@@ -188,11 +208,178 @@ public class HookKeysNativePlugin extends Plugin {
         playlistExecutor.shutdown();
         memoryExecutor.shutdownNow();
         organExecutor.shutdownNow();
+        voiceWanted = false;
+        mainHandler.removeCallbacks(voiceWatch);
+        voiceExecutor.shutdown();
         catalogSoundFiles.close();
         BronzeEngine.nativeStop();
         organVoicesLoaded = false;
         padBankLoaded = false;
         super.handleOnDestroy();
+    }
+
+    // ---- Vocoder ---------------------------------------------------------------
+
+    private static boolean isVoiceInput(int type) {
+        switch (type) {
+            case AudioDeviceInfo.TYPE_BUILTIN_MIC:
+            case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+            case AudioDeviceInfo.TYPE_USB_DEVICE:
+            case AudioDeviceInfo.TYPE_USB_HEADSET:
+            case AudioDeviceInfo.TYPE_USB_ACCESSORY:
+            case AudioDeviceInfo.TYPE_BLE_HEADSET:
+            case AudioDeviceInfo.TYPE_LINE_ANALOG:
+            case AudioDeviceInfo.TYPE_LINE_DIGITAL:
+            case AudioDeviceInfo.TYPE_AUX_LINE:
+            case AudioDeviceInfo.TYPE_DOCK:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** O id do Android muda a cada conexão: o app guarda o tipo e o nome da entrada. */
+    private static String voiceInputId(AudioDeviceInfo info) {
+        CharSequence product = info.getProductName();
+        return info.getType() + ":" + (product == null ? "" : product.toString().trim());
+    }
+
+    private static int voiceInputChannels(AudioDeviceInfo info) {
+        if (info.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC) return 1;
+        int channels = 0;
+        for (int count : info.getChannelCounts()) channels = Math.max(channels, count);
+        return channels <= 0 ? 1 : Math.min(32, channels);
+    }
+
+    /** As entradas do aparelho, sem repetir (o celular anuncia mais de um microfone interno). */
+    private Map<String, AudioDeviceInfo> voiceInputs() {
+        Map<String, AudioDeviceInfo> inputs = new java.util.LinkedHashMap<>();
+        if (audioManager == null) return inputs;
+        boolean builtIn = false;
+        for (AudioDeviceInfo info : audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
+            if (!isVoiceInput(info.getType())) continue;
+            if (info.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC) {
+                if (builtIn) continue;
+                builtIn = true;
+            }
+            inputs.putIfAbsent(voiceInputId(info), info);
+        }
+        return inputs;
+    }
+
+    @PluginMethod
+    public void listAudioInputDevices(PluginCall call) {
+        JSArray devices = new JSArray();
+        for (Map.Entry<String, AudioDeviceInfo> entry : voiceInputs().entrySet()) {
+            AudioDeviceInfo info = entry.getValue();
+            JSObject device = new JSObject();
+            device.put("id", entry.getKey());
+            device.put("name", info.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC ? "Microfone do aparelho" : audioDeviceName(info));
+            device.put("channels", voiceInputChannels(info));
+            devices.put(device);
+        }
+        JSObject result = new JSObject();
+        result.put("devices", devices);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void requestVoiceInput(PluginCall call) {
+        if (getPermissionState("microphone") != PermissionState.GRANTED && Boolean.TRUE.equals(call.getBoolean("prompt", true))) {
+            requestPermissionForAlias("microphone", call, "voiceInputPermission");
+            return;
+        }
+        voiceInputPermission(call);
+    }
+
+    @PermissionCallback
+    private void voiceInputPermission(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("granted", getPermissionState("microphone") == PermissionState.GRANTED);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        Intent intent = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", getContext().getPackageName(), null));
+        try {
+            getActivity().startActivity(intent);
+            call.resolve();
+        } catch (RuntimeException error) {
+            call.reject("Não foi possível abrir os Ajustes.");
+        }
+    }
+
+    @PluginMethod
+    public void setVoiceCapture(PluginCall call) {
+        String deviceId = call.getString("deviceId", "");
+        voiceDeviceId = deviceId == null ? "" : deviceId;
+        voiceChannel = Math.max(-1, Math.min(31, call.getInt("channel", -1)));
+        voiceWanted = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        mainHandler.removeCallbacks(voiceWatch);
+        if (voiceWanted) mainHandler.postDelayed(voiceWatch, 2000);
+        applyVoiceCapture();
+        call.resolve();
+    }
+
+    private void applyVoiceCapture() {
+        if (voiceExecutor.isShutdown()) return;
+        voiceExecutor.execute(() -> {
+            boolean enabled = voiceWanted && getPermissionState("microphone") == PermissionState.GRANTED;
+            AudioDeviceInfo device = null;
+            if (enabled) {
+                Map<String, AudioDeviceInfo> inputs = voiceInputs();
+                device = inputs.get(voiceDeviceId);
+                // Padrão do sistema (ou a escolhida está desligada): a placa ligada, senão o microfone do aparelho.
+                if (device == null) {
+                    for (AudioDeviceInfo info : inputs.values()) {
+                        if (device == null || device.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC) device = info;
+                    }
+                }
+            }
+            BronzeEngine.nativeSetVoiceCapture(enabled, device == null ? 0 : device.getId(),
+                    device == null ? 1 : voiceInputChannels(device), voiceChannel);
+        });
+    }
+
+    @PluginMethod
+    public void setVoiceIsolation(PluginCall call) {
+        BronzeEngine.nativeSetVoiceIsolation(Boolean.TRUE.equals(call.getBoolean("enabled", false)));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void setVocoder(PluginCall call) {
+        int moduleIndex = call.getInt("moduleIndex", -1);
+        if (moduleIndex < 0 || moduleIndex >= 8) {
+            call.reject("Módulo inválido.");
+            return;
+        }
+        JSArray patch = call.getArray("catPatch");
+        float[] values = {
+            call.getFloat("voice", 0f), call.getFloat("formant", 0f), call.getFloat("attack", 4f), call.getFloat("release", 28f),
+            call.getFloat("consonants", 0.5f), call.getFloat("mix", 1f), call.getFloat("gate", -52f), call.getFloat("ensemble", 0.6f),
+        };
+        if (BronzeEngine.nativeSetVocoder(moduleIndex, call.getInt("bands", 32), call.getInt("carrier", 4),
+                patch != null && patch.length() == 34 ? floatArray(patch, 34, Float.NaN) : null,
+                call.getFloat("holdMs", 0f), call.getInt("options", 0), values)) call.resolve();
+        else call.reject("O motor não pôde ligar o Vocoder.");
+    }
+
+    @PluginMethod
+    public void removeVocoder(PluginCall call) {
+        BronzeEngine.nativeRemoveVocoder(call.getInt("moduleIndex", -1));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void vocoderLevels(PluginCall call) {
+        JSArray values = new JSArray();
+        for (float value : BronzeEngine.nativeVocoderLevels(call.getInt("moduleIndex", -1))) values.put(Double.valueOf(finiteLevel(value)));
+        JSObject result = new JSObject();
+        result.put("values", values);
+        call.resolve(result);
     }
 
     // ---- Microfone do CAM ------------------------------------------------------

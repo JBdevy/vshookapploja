@@ -179,6 +179,29 @@ export function createMidiSettingsMarkup(
   `;
 }
 
+/** Entrada de áudio (voz do Vocoder): '' = padrão do sistema; canal -1 = todos somados. */
+export interface AudioInputChoice {
+  devices: readonly { id: string; name: string; channels: number }[];
+  deviceId: string;
+  channel: number;
+}
+
+export function createAudioInputOptions({ devices, deviceId }: AudioInputChoice): string {
+  const missing = deviceId !== '' && !devices.some(({ id }) => id === deviceId);
+  return `<option value=""${deviceId === '' ? ' selected' : ''}>Padrão</option>${devices.map((device) => (
+    `<option value="${escapeHtml(device.id)}"${device.id === deviceId ? ' selected' : ''}>${escapeHtml(device.name)}</option>`
+  )).join('')}${missing ? `<option value="${escapeHtml(deviceId)}" selected>Dispositivo reconectando…</option>` : ''}`;
+}
+
+export function createAudioInputChannelOptions({ devices, deviceId, channel }: AudioInputChoice): string {
+  const device = devices.find(({ id }) => id === deviceId);
+  // No Padrão a entrada pode ser qualquer uma: oferece os canais da maior.
+  const channels = Math.max(1, channel + 1, device?.channels ?? devices.reduce((most, item) => Math.max(most, item.channels), 1));
+  return `<option value="-1"${channel < 0 ? ' selected' : ''}>Todos</option>${Array.from({ length: Math.min(32, channels) }, (_, index) => (
+    `<option value="${index}"${index === channel ? ' selected' : ''}>Entrada ${index + 1}</option>`
+  )).join('')}`;
+}
+
 export function createAudioSettingsMarkup(
   audioDevices: readonly AudioOutputDevice[],
   selectedAudioDeviceId: string,
@@ -186,6 +209,7 @@ export function createAudioSettingsMarkup(
   bufferSize: BufferSize,
   sampleRate: SampleRate,
   openedChannelCount?: number,
+  input: AudioInputChoice = { devices: [], deviceId: '', channel: -1 },
 ): string {
   const bufferOptions = BUFFER_SIZES.map((size) =>
     `<option value="${size}"${size === bufferSize ? ' selected' : ''}>${size}</option>`,
@@ -211,13 +235,24 @@ export function createAudioSettingsMarkup(
 
   return `
     <section class="app-settings-panel app-settings-panel--devices" aria-label="Dispositivo de áudio">
+      <label class="app-settings-field app-settings-field--audio-input">
+        <span>Dispositivo de entrada</span>
+        <select data-setting="audio-input">${createAudioInputOptions(input)}</select>
+        <small class="app-settings-field__caption">Voz do Vocoder</small>
+      </label>
+
       <label class="app-settings-field app-settings-field--audio-device">
-        <span>Dispositivo de áudio</span>
+        <span>Dispositivo de saída</span>
         <select data-setting="audio-device">
           <option value=""${selectedAudioDeviceId === '' ? ' selected' : ''}>Padrão</option>
           ${audioDeviceOptions}
         </select>
         <small class="app-settings-field__caption">Em uso: ${selectedAudioDevice ? escapeHtml(selectedAudioDevice.name) : 'saída padrão do sistema'}</small>
+      </label>
+
+      <label class="app-settings-field app-settings-field--audio-input-channel">
+        <span>Canal de entrada</span>
+        <select data-setting="audio-input-channel">${createAudioInputChannelOptions(input)}</select>
       </label>
 
       <label class="app-settings-field app-settings-field--buffer">

@@ -32,6 +32,7 @@ const tests = [
   ['scripts/test-input-keyboard.mjs'],
   ['scripts/test-loading-transition.mjs'],
   ['scripts/test-rotary-expression.mjs'],
+  ['--experimental-strip-types', 'scripts/test-vocoder.mjs'],
 ];
 
 for (const args of tests) {

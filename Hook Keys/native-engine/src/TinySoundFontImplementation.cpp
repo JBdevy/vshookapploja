@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include "hook_keys/Utf8File.hpp"
 
 // LP4/HP4 rodam o mesmo estagio duas vezes (24 dB/oitava); LP2/HP2 usam um.
 // Lowpass some perto do teto (nada a cortar acima); Highpass some perto do piso
@@ -391,7 +392,7 @@ tsf* hook_keys_tsf_open_partial(const char* path, bool warmAttacks, bool streamP
   try {
     using Samples = hook_keys::ProgressiveSamples;
     auto file = std::make_shared<Samples::File>(nullptr);
-    file->handle = std::fopen(path, "rb");
+    file->handle = hook_keys::openUtf8File(path, "rb");
     if (!file->handle) return nullptr;
     tsf_stream stream{file->handle,
       [](void* f, void* dst, unsigned n) { return tsf_stream_stdio_read(static_cast<FILE*>(f), dst, n); },

@@ -9,6 +9,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "hook_keys/Utf8File.hpp"
 
 namespace hook_keys {
 
@@ -38,7 +39,7 @@ public:
     if (utf8Path == nullptr || *utf8Path == '\0' || !(sampleRate >= 8000.0 && sampleRate <= 384000.0)) return false;
     sources &= kAllSources;
     if (sources == 0) return false;
-    file_ = std::fopen(utf8Path, "wb");
+    file_ = openUtf8File(utf8Path, "wb");
     if (file_ == nullptr) return false;
     sampleRate_ = static_cast<std::uint32_t>(std::lround(sampleRate));
     // Oito segundos de folga: o disco pode engasgar sem perder áudio.

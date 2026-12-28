@@ -306,8 +306,9 @@ struct BronzeUserWorkspace: Codable, Equatable, Sendable {
             guard moduleFavorites.count <= 512, Set(moduleFavorites.map(\.id)).count == moduleFavorites.count else { throw BronzeSessionError.invalid }
             for favorite in moduleFavorites {
                 try Self.validateName(favorite.name)
-                guard favorite.name.count <= 40, let key = favorite.module.soundFontKey else { throw BronzeSessionError.invalid }
-                try BronzeSessionStore.validateSoundFontKey(key)
+                guard favorite.name.count <= 40 else { throw BronzeSessionError.invalid }
+                if let key = favorite.module.soundFontKey { try BronzeSessionStore.validateSoundFontKey(key) }
+                else if favorite.module.vocoder == nil { throw BronzeSessionError.invalid }
             }
         }
         if let presetFavorites {
@@ -585,6 +586,11 @@ struct BronzeMIDITarget: Identifiable, Equatable {
             for parameter in BronzeToneParameter.allCases where parameter == .gain
                 ? BronzeToneParameter.moduleHasGain(module) : BronzePlayerLayout.isSampleModule(module) {
                 result.append(Self(id: "tone:\(module):\(parameter.index)", name: prefix + "Filter · " + parameter.rawValue, continuous: true))
+            }
+            if BronzePlayerLayout.isNormal(module) {
+                for parameter in BronzeVocoderParameter.allCases {
+                    result.append(Self(id: "vocoder:\(module):\(parameter.index)", name: prefix + "Vocoder · " + parameter.name, continuous: true))
+                }
             }
             for effect in ["eqOn", "reverbOn", "delayOn", "chorusOn", "wahOn", "phaserOn", "ampOn", "pulseOn"] + (module == 6 ? [] : ["compressorOn", "vibesOn", "arpOn"]) {
                 result.append(Self(id: "\(effect):\(module)", name: prefix + effect))

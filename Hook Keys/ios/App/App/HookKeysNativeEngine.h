@@ -306,6 +306,27 @@ typedef void (^HKHostTempoHandler)(double bpm);
 - (double)stopRecording;
 - (BOOL)isRecording;
 - (double)recordingSeconds;
+// Entrada de voz do Vocoder, num aparelho diferente do da saída (id vazio = padrão do sistema).
+- (NSArray<NSDictionary<NSString *, id> *> *)listAudioInputDevices;
+/// channel -1 soma todas as entradas do aparelho; 0 em diante escolhe uma.
+- (BOOL)setVoiceCapture:(BOOL)enabled deviceId:(NSString *)deviceId channel:(NSInteger)channel
+    NS_SWIFT_NAME(setVoiceCapture(_:deviceId:channel:));
+/// Confere a captura (placa trocada, rota nova) e reabre se ela parou.
+- (BOOL)refreshVoiceCapture;
+/// Lista de entradas aberta na tela de áudio: o iOS só mostra as entradas com a sessão de entrada ligada.
+- (void)setInputBrowsing:(BOOL)enabled NS_SWIFT_NAME(setInputBrowsing(_:));
+/// Isolador de voz do sistema (iOS 16 e macOS 13 em diante): separa a voz de instrumentos e barulho, com ~56 ms de atraso.
+- (BOOL)voiceIsolationAvailable;
+- (BOOL)setVoiceIsolation:(BOOL)enabled NS_SWIFT_NAME(setVoiceIsolation(_:));
+- (float)voiceInputPeak;
+- (BOOL)setVocoder:(NSInteger)moduleIndex bands:(NSInteger)bands carrier:(NSInteger)carrier
+        synthPatch:(NSArray<NSNumber *> *)patch synthHoldMs:(float)holdMs synthOptions:(NSInteger)options
+         voiceGain:(float)voiceGain formant:(float)formant attackMs:(float)attackMs releaseMs:(float)releaseMs
+        consonants:(float)consonants mix:(float)mix gateDb:(float)gateDb ensemble:(float)ensemble
+    NS_SWIFT_NAME(setVocoder(_:bands:carrier:synthPatch:synthHoldMs:synthOptions:voiceGain:formant:attackMs:releaseMs:consonants:mix:gateDb:ensemble:));
+- (void)removeVocoder:(NSInteger)moduleIndex NS_SWIFT_NAME(removeVocoder(_:));
+/// [pico da voz, Gate aberto (0/1), bandas 0…1]; vazio sem Vocoder no módulo.
+- (NSArray<NSNumber *> *)vocoderLevels:(NSInteger)moduleIndex NS_SWIFT_NAME(vocoderLevels(_:));
 // CAM com o microfone ligado: a sessão do iOS passa a aceitar entrada (PlayAndRecord).
 // Desligado, volta ao normal. No Mac não muda nada.
 - (void)setMicrophoneCapture:(BOOL)enabled NS_SWIFT_NAME(setMicrophoneCapture(_:));

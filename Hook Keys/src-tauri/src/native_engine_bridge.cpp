@@ -1,6 +1,7 @@
 #include "desktop_track_decoder.hpp"
 #include "hook_keys/CatSynthModule.hpp"
 #include "hook_keys/NativeEngineRuntime.hpp"
+#include "hook_keys/VoiceCaptureFeed.hpp"
 
 #include <algorithm>
 #include <array>
@@ -320,6 +321,75 @@ int hk_runtime_configure_synth(void* handle, const float* patch, std::size_t pat
   config.holdMs = holdMs;
   config.options = static_cast<unsigned>(options) & 15u;
   return runtime(handle)->setSynthConfig(config) ? 1 : 0;
+}
+
+// Vocoder: `values` = voz, formant, attack, release, consoantes, mix, gate, ensemble (como no Android).
+int hk_runtime_set_vocoder(void* handle, std::size_t moduleIndex, int bands, int carrier, const float* patch,
+                           std::size_t patchLength, float holdMs, int options, const float* values) noexcept {
+  if (!handle || values == nullptr || moduleIndex >= hook_keys::kModuleCount) return 0;
+  hook_keys::VocoderSettings settings;
+  settings.bands = static_cast<std::uint8_t>(bands <= 16 ? 16 : 32);
+  settings.carrier = static_cast<std::uint8_t>(
+      std::clamp(carrier, 0, static_cast<int>(hook_keys::VocoderSettings::carrierCount) - 1));
+  if (patch != nullptr && patchLength == settings.synthPatch.patch.size()) {
+    std::copy_n(patch, patchLength, settings.synthPatch.patch.begin());
+    settings.synthPatch.holdMs = holdMs;
+    settings.synthPatch.options = static_cast<unsigned>(options) & 15u;
+  }
+  settings.voiceGainDb = values[0];
+  settings.formant = values[1];
+  settings.attackMs = values[2];
+  settings.releaseMs = values[3];
+  settings.consonants = values[4];
+  settings.mix = values[5];
+  settings.gateDb = values[6];
+  settings.ensemble = values[7];
+  return runtime(handle)->setVocoder(moduleIndex, settings) ? 1 : 0;
+}
+
+void hk_runtime_remove_vocoder(void* handle, std::size_t moduleIndex) noexcept {
+  if (handle && moduleIndex < hook_keys::kModuleCount) runtime(handle)->removeVocoder(moduleIndex);
+}
+
+// Voz, Gate aberto (1/0) e as bandas em `output` (34 valores). Devolve quantos foram escritos; 0 sem Vocoder.
+std::size_t hk_runtime_vocoder_levels(void* handle, std::size_t moduleIndex, float* output) noexcept {
+  if (!handle || output == nullptr || moduleIndex >= hook_keys::kModuleCount) return 0;
+  static_assert(hook_keys::VocoderModule::kMaximumBands == 32);
+  float voice = 0.0f;
+  bool open = false;
+  const auto used = runtime(handle)->consumeVocoderLevels(
+      moduleIndex, output + 2, hook_keys::VocoderModule::kMaximumBands, voice, open);
+  if (used == 0) return 0;
+  output[0] = voice;
+  output[1] = open ? 1.0f : 0.0f;
+  return used + 2;
+}
+
+// Entrada de voz do Vocoder: do bloco da captura (voice.rs) até o motor, com o isolador no meio.
+void* hk_voice_feed_create() noexcept { return new (std::nothrow) hook_keys::VoiceCaptureFeed(); }
+
+void hk_voice_feed_destroy(void* feed) noexcept { delete static_cast<hook_keys::VoiceCaptureFeed*>(feed); }
+
+int hk_voice_feed_open(void* feed, void* handle, double captureRate, unsigned capturePeriod,
+                       double renderRate, unsigned renderPeriod) noexcept {
+  return feed && handle && static_cast<hook_keys::VoiceCaptureFeed*>(feed)->open(
+      runtime(handle)->voiceInput(), captureRate, capturePeriod, renderRate, renderPeriod) ? 1 : 0;
+}
+
+void hk_voice_feed_close(void* feed) noexcept {
+  if (feed) static_cast<hook_keys::VoiceCaptureFeed*>(feed)->close();
+}
+
+void hk_voice_feed_set_channel(void* feed, int channel) noexcept {
+  if (feed) static_cast<hook_keys::VoiceCaptureFeed*>(feed)->setChannel(channel);
+}
+
+void hk_voice_feed_set_isolation(void* feed, int enabled) noexcept {
+  if (feed) static_cast<hook_keys::VoiceCaptureFeed*>(feed)->setIsolation(enabled != 0);
+}
+
+void hk_voice_feed_deliver(void* feed, const float* interleaved, std::size_t frames, unsigned channels) noexcept {
+  if (feed && interleaved) static_cast<hook_keys::VoiceCaptureFeed*>(feed)->deliver(interleaved, frames, channels);
 }
 
 // Afinação, transposição e Low Cut de cada módulo (mesma conta do iOS e do Android).

@@ -42,6 +42,12 @@ struct BronzeNativeSettingsView: View {
     @State private var showingRecConfig = false
     @AppStorage("bronze.audioBuffer") private var buffer = 256
     @AppStorage("bronze.sampleRate") private var sampleRate = 48000
+    @AppStorage(BronzeVoiceInput.deviceKey) private var inputDevice = ""
+    @AppStorage(BronzeVoiceInput.channelKey) private var inputChannel = -1
+    @State private var inputDevices: [[String: Any]] = []
+    private var chosenInput: [String: Any]? { inputDevices.first { ($0["id"] as? String) == inputDevice } }
+    private var inputName: String { chosenInput?["name"] as? String ?? (inputDevice.isEmpty ? "Padrão do sistema" : "Dispositivo indisponível") }
+    private var inputChannels: Int { min(64, max(1, (chosenInput?["channels"] as? NSNumber)?.intValue ?? 1)) }
     private var session: AVAudioSession { .sharedInstance() }
     private let busNames = ["Playlist", "Pads", "Effects", "Metrônomo", "Módulos"]
 
@@ -60,7 +66,7 @@ struct BronzeNativeSettingsView: View {
                         if !BronzeHost.isAudioUnit {
                             HStack(spacing: 8) {
                                 navigationCard("Dispositivos MIDI", detail: "Teclados e controladores MIDI conectados", height: cardHeight) { page = 1 }
-                                navigationCard("Dispositivo de áudio", detail: "Placa de áudio, buffer e canais de saída", height: cardHeight) { page = 2 }
+                                navigationCard("Dispositivo de áudio", detail: "Entrada, saída, buffer e canais", height: cardHeight) { page = 2 }
                                 if BronzeRecordingSupport.available && account.libraryUnlocked {
                                     navigationCard("Config Rec", detail: "O que entra na gravação do botão REC", height: cardHeight) { showingRecConfig = true }
                                         .accessibilityIdentifier("bronze.settings.rec")
@@ -137,8 +143,17 @@ struct BronzeNativeSettingsView: View {
                             .buttonStyle(BronzeDeckButtonStyle(palette: .grey)).frame(height: controlHeight)
                     }.frame(maxWidth: 760)
                 } else {
+                    BronzeCompactScroll(enabled: compact) {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: compact ? 6 : 16) {
-                        audioField("Dispositivo de áudio", compact: compact) {
+                        audioField("Dispositivo de entrada", compact: compact) {
+                            BronzeStableMenu(title: inputName, choices: inputDevices.compactMap { $0["name"] as? String },
+                                selected: inputDevices.firstIndex { ($0["id"] as? String) == inputDevice } ?? -1) { index in
+                                    guard inputDevices.indices.contains(index), let id = inputDevices[index]["id"] as? String else { return }
+                                    if id != inputDevice { inputDevice = id; inputChannel = -1; model.voiceInputChanged() }
+                                }.frame(height: controlHeight).accessibilityIdentifier("bronze.audio.input")
+                            Text("Voz do Vocoder").font(.bronzeUI(compact ? 8 : 10)).foregroundStyle(.secondary)
+                        }
+                        audioField("Dispositivo de saída", compact: compact) {
                             BronzeStableMenu(title: currentAudioName,
                                 choices: audioDevices.compactMap { $0["name"] as? String },
                                 selected: audioDevices.firstIndex { ($0["id"] as? String) == currentAudioDevice } ?? -1) { index in
@@ -153,6 +168,12 @@ struct BronzeNativeSettingsView: View {
                                     .lineLimit(1).truncationMode(.middle)
                             }
                             #endif
+                        }
+                        audioField("Canal de entrada", compact: compact) {
+                            BronzeStableMenu(title: inputChannel < 0 ? "Todos" : "Entrada \(inputChannel + 1)",
+                                choices: ["Todos"] + (0..<inputChannels).map { "Entrada \($0 + 1)" }, selected: inputChannel + 1) { index in
+                                    inputChannel = index - 1; model.voiceInputChanged()
+                                }.frame(height: controlHeight).accessibilityIdentifier("bronze.audio.inputChannel")
                         }
                         audioField("Buffer Size", compact: compact) {
                             BronzeStableMenu(title: "\(buffer)", choices: ["64", "128", "256", "512"], selected: [64, 128, 256, 512].firstIndex(of: buffer) ?? -1) {
@@ -177,6 +198,7 @@ struct BronzeNativeSettingsView: View {
                             }.frame(height: controlHeight)
                         }
                     }.frame(maxWidth: 760).disabled(bufferBusy)
+                    }
                     if bufferBusy { ProgressView("Ajustando áudio…") }
                     if !audioError.isEmpty { Text(audioError).foregroundStyle(.orange).font(.bronzeUI(11)) }
                 }
@@ -208,6 +230,9 @@ struct BronzeNativeSettingsView: View {
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             if page == 2 && !bufferBusy { refreshAudioStatus() }
         }
+        // O iOS só lista as entradas com a sessão de entrada ligada: fica ligada só com esta página aberta.
+        .onChange(of: page) { page in browseInputs(page == 2) }
+        .onDisappear { browseInputs(false) }
         .onAppear { guard !BronzeHost.isAudioUnit else { return }; refreshAudioStatus(); model.refreshMidiDevices(); deviceSelections = UserDefaults.standard.stringArray(forKey: "bronze.midiDevices") ?? Array(model.midiDevices.prefix(3).map(\.id)) }
         .onChange(of: seamless) { enabled in
             model.engine.setSeamlessPresetSwitching(enabled)
@@ -317,6 +342,13 @@ struct BronzeNativeSettingsView: View {
         // Alto-falante e interfaces trocam a categoria/rota da sessão: o motor reabre o stream.
         resumeAudioRoute()
     }
+    private func browseInputs(_ enabled: Bool) {
+        let engine = model.engine
+        DispatchQueue.global(qos: .userInitiated).async {
+            engine.setInputBrowsing(enabled)
+            DispatchQueue.main.async { if enabled { refreshAudioStatus() } }
+        }
+    }
     private func resumeAudioRoute() {
         guard !bufferBusy else { return }
         bufferBusy = true; audioError = ""
@@ -333,6 +365,7 @@ struct BronzeNativeSettingsView: View {
     }
     private func refreshAudioStatus() {
         audioDevices = model.engine.listAudioOutputDevices()
+        inputDevices = model.engine.listAudioInputDevices()
         currentAudioDevice = model.engine.selectedAudioOutputDeviceId()
         let selected = audioDevices.first { ($0["id"] as? String) == currentAudioDevice }
         activeOutputName = session.currentRoute.outputs.map(\.portName).joined(separator: " · ")
@@ -344,5 +377,16 @@ struct BronzeNativeSettingsView: View {
         effectiveBufferText = frames > 0
             ? String(format: "Em uso: %d amostras · %.2f ms", frames, duration * 1000)
             : "Buffer efetivo indisponível"
+    }
+}
+
+/// Celular: a lista rola quando não cabe na altura; nas telas grandes fica fixa.
+private struct BronzeCompactScroll<Content: View>: View {
+    let enabled: Bool
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        if enabled {
+            ScrollView(showsIndicators: false) { content().frame(maxWidth: .infinity) }.layoutPriority(1)
+        } else { content() }
     }
 }

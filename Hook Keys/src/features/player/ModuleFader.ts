@@ -1,7 +1,7 @@
 import { LongPressGesture } from '../../shared/gestures/LongPressGesture';
 import { DoubleTapTracker } from '../../shared/gestures/DoubleTapTracker';
 import { isDesktopRuntime } from '../../platform/runtime';
-import { FireMeter } from './FireMeter';
+import { FireMeter, firePalette } from './FireMeter';
 
 // Below -60 dB the fader keeps a short tail down to -90 dB, so the last step
 // into silence (-inf) is inaudible.
@@ -141,6 +141,9 @@ export class ModuleFader {
   // Medidor em fogo na cor do timbre do módulo (desenhado num canvas por cima da faixa).
   private fire: FireMeter | null = null;
   private fireTint: string | null = null;
+  // Modo Lite: medidor básico (as barras L/R antigas) no lugar da chama, como no Swift.
+  private lite = false;
+  private mounted = false;
   private clipping = false;
   private activePointerId: number | null = null;
   private pointerStartX = 0;
@@ -187,20 +190,55 @@ export class ModuleFader {
     this.rail.addEventListener('pointercancel', this.handlePointerEnd);
     this.rail.addEventListener('keydown', this.handleKeyDown);
     this.rail.addEventListener('contextmenu', this.handleContextMenu);
+    this.mounted = true;
+    this.syncFire();
+    this.renderValue();
+    this.setMeterLevels(MIN_DB, MIN_DB);
+  }
+
+  /** Modo Lite liga o medidor básico; desligado, volta a chama. */
+  setLite(lite: boolean): void {
+    if (this.lite === lite) return;
+    this.lite = lite;
+    // A pista da esquerda passa a mostrar a soma (ou volta ao L): redesenha na próxima leitura.
+    this.lastLeftMeterScale = -1;
+    this.lastRightMeterScale = -1;
+    if (this.mounted) this.syncFire();
+  }
+
+  /** Lite: a pista básica usa a mesma cor da chama (a do timbre do módulo). */
+  private syncLiteTint(): void {
+    const meter = this.root.querySelector<HTMLElement>('.player-module__meter');
+    if (!meter) return;
+    const tinted = this.lite && this.fireTint !== null;
+    meter.classList.toggle('is-lite-tinted', tinted);
+    if (!tinted) return;
+    const palette = firePalette(this.fireTint);
+    meter.style.setProperty('--lite-meter-tint', palette.outer[1]);
+    meter.style.setProperty('--lite-meter-low', palette.outer[2]);
+    meter.style.setProperty('--lite-meter-lane', palette.lane);
+  }
+
+  private syncFire(): void {
+    this.syncLiteTint();
+    if (this.lite) {
+      this.fire?.destroy();
+      this.fire = null;
+      return;
+    }
     const meter = this.root.querySelector<HTMLElement>('.player-module__meter');
     if (meter && !this.fire) {
       // Um medidor só: soma L+R na largura dos dois (como o Swift).
       this.fire = new FireMeter(meter, true);
       this.fire.setTint(this.fireTint);
     }
-    this.renderValue();
-    this.setMeterLevels(MIN_DB, MIN_DB);
   }
 
   /** Cor da chama do medidor: a cor do timbre (Organ, Synth e vazio: verde). */
   setMeterTint(color: string | null): void {
     this.fireTint = color;
     this.fire?.setTint(color);
+    if (this.mounted) this.syncLiteTint();
   }
 
   destroy(): void {
@@ -213,6 +251,7 @@ export class ModuleFader {
     this.learnGesture.cancel();
     this.doubleTap.reset();
     this.activePointerId = null;
+    this.mounted = false;
     this.fire?.destroy();
     this.fire = null;
   }
@@ -223,7 +262,10 @@ export class ModuleFader {
 
   setMeterLevels(leftDb: number, rightDb: number): void {
     if (!Number.isFinite(leftDb) || !Number.isFinite(rightDb)) return;
-    const left = dbToPosition(leftDb);
+    // Soma em mono (L+R)/2: um sinal no centro mede o mesmo que antes.
+    const mono = dbToPosition(20 * Math.log10(Math.max(1e-9, (10 ** (leftDb / 20) + 10 ** (rightDb / 20)) / 2)));
+    // Lite: uma pista só (a da esquerda, na largura toda) com a soma L+R, como a chama.
+    const left = this.lite ? mono : dbToPosition(leftDb);
     const right = dbToPosition(rightDb);
     // O gradiente permanece na altura total do medidor e apenas a janela
     // visivel sobe. Escalar o gradiente inteiro comprimia amarelo/vermelho na
@@ -237,8 +279,6 @@ export class ModuleFader {
       setMeterWindow(this.rightMeter, this.rightMeterGradient, right);
       this.lastRightMeterScale = right;
     }
-    // Soma em mono (L+R)/2: um sinal no centro mede o mesmo que antes.
-    const mono = dbToPosition(20 * Math.log10(Math.max(1e-9, (10 ** (leftDb / 20) + 10 ** (rightDb / 20)) / 2)));
     this.fire?.setLevels(mono, mono, leftDb > 0, rightDb > 0);
     const clipping = leftDb > 0 || rightDb > 0;
     if (clipping !== this.clipping) {

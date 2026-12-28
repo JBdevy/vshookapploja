@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -143,7 +144,9 @@ extension Color {
 }
 
 struct BronzePerformanceKeyboard: UIViewRepresentable {
-    var midiNotes: Set<Int> = []
+    /// Notas do teclado MIDI. A view assina direto: passando pelo SwiftUI, cada note on/off refazia o
+    /// layout da tela inteira e no iPad antigo travava o RTA e os medidores.
+    var midiNotes: BronzeLiveValue<Set<Int>>? = nil
     /// Notas do teclado: as 88 (A-1 a C7) ou só C1 a C6 com a tela dividida.
     var range: ClosedRange<Int> = BronzePerformanceKeyboardView.fullRange
     /// Bronze B3: teclas de órgão (marfim e pretas) no lugar do neon.
@@ -162,7 +165,7 @@ struct BronzePerformanceKeyboard: UIViewRepresentable {
         view.organStyle = organ
         view.onNote = onNote
         view.noteRange = range
-        view.midiNotes = midiNotes
+        view.follow(midiNotes)
     }
 
     static func dismantleUIView(_ view: BronzePerformanceKeyboardView, coordinator: ()) {
@@ -173,11 +176,26 @@ struct BronzePerformanceKeyboard: UIViewRepresentable {
 /// Teclado da tela em roxo neon. As brancas mostram um degradê que passa devagar por violeta,
 /// magenta e azul (camada animada pelo Core Animation, sem redesenhar nada); por cima, num canvas
 /// transparente, ficam as divisões, as pretas, os nomes e as teclas tocadas.
+extension Notification.Name {
+    /// Config › Modo Lite ligado ou desligado (o valor fica em UserDefaults "bronze.liteMode").
+    static let bronzeLiteModeChanged = Notification.Name("bronze.liteModeChanged")
+}
+
 final class BronzePerformanceKeyboardView: UIView {
     static let fullRange = 21...108
     /// Tela dividida (playlist ou Pads + FX ao lado): cinco oitavas, C1 a C6.
     static let splitRange = 36...96
-    var midiNotes: Set<Int> = [] { didSet { if oldValue != midiNotes { canvas.setNeedsDisplay() } } }
+    /// Cada nota MIDI redesenha só as teclas que mudaram: redesenhar as 88 (sombras e degradês) a cada
+    /// note on/off travava a tela por um instante (teclado acendendo atrasado, RTA do EQ engasgando).
+    var midiNotes: Set<Int> = [] { didSet { if oldValue != midiNotes { invalidate(oldValue.symmetricDifference(midiNotes)) } } }
+    private weak var midiSource: BronzeLiveValue<Set<Int>>?
+    private var midiSubscription: AnyCancellable?
+    func follow(_ source: BronzeLiveValue<Set<Int>>?) {
+        guard source !== midiSource else { return }
+        midiSource = source
+        midiSubscription = source?.$value.sink { [weak self] notes in self?.midiNotes = notes }
+        if source == nil { midiNotes = [] }
+    }
     var noteRange: ClosedRange<Int> = BronzePerformanceKeyboardView.fullRange {
         didSet {
             guard oldValue != noteRange else { return }
@@ -189,15 +207,15 @@ final class BronzePerformanceKeyboardView: UIView {
     var onNote: ((_ note: Int, _ pressed: Bool, _ velocity: Int) -> Void)?
     /// Manuais do Bronze B3: marfim e pretas de órgão, frente reta, sem o degradê neon.
     var organStyle = false {
-        didSet {
-            guard oldValue != organStyle else { return }
-            neon.isHidden = organStyle
-            backgroundColor = Self.color(organStyle ? 0x120a06 : 0x0b0614)
-            layer.cornerRadius = organStyle ? 2 : 6
-            restartNeon()
-            canvas.setNeedsDisplay()
-        }
+        didSet { if oldValue != organStyle { applyStyle() } }
     }
+    /// Modo Lite (Config): o teclado antigo, brancas escuras e pretas claras, sem neon nem sombras.
+    /// Todo teclado segue sozinho a chave salva em Config, inclusive o da CAM.
+    static let liteModeKey = "bronze.liteMode"
+    private var liteStyle = UserDefaults.standard.bool(forKey: BronzePerformanceKeyboardView.liteModeKey) {
+        didSet { if oldValue != liteStyle { applyStyle() } }
+    }
+    private var classicStyle: Bool { liteStyle && !organStyle }
 
     private var firstNote: Int { noteRange.lowerBound }
     private var lastNote: Int { noteRange.upperBound }
@@ -242,6 +260,21 @@ final class BronzePerformanceKeyboardView: UIView {
                                                name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(restartNeon),
                                                name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(liteModeChanged),
+                                               name: .bronzeLiteModeChanged, object: nil)
+        applyStyle()
+    }
+
+    @objc private func liteModeChanged() {
+        liteStyle = UserDefaults.standard.bool(forKey: Self.liteModeKey)
+    }
+
+    private func applyStyle() {
+        neon.isHidden = organStyle || liteStyle
+        backgroundColor = organStyle ? Self.color(0x120a06) : (liteStyle ? .black : Self.color(0x0b0614))
+        layer.cornerRadius = organStyle ? 2 : (liteStyle ? 0 : 6)
+        restartNeon()
+        canvas.setNeedsDisplay()
     }
 
     required init?(coder: NSCoder) {
@@ -264,7 +297,7 @@ final class BronzePerformanceKeyboardView: UIView {
 
     @objc private func restartNeon() {
         neon.removeAnimation(forKey: "drift")
-        guard !organStyle, window != nil, bounds.width > 0, !UIAccessibility.isReduceMotionEnabled else { return }
+        guard !organStyle, !liteStyle, window != nil, bounds.width > 0, !UIAccessibility.isReduceMotionEnabled else { return }
         let drift = CABasicAnimation(keyPath: "transform.translation.x")
         drift.fromValue = 0
         drift.toValue = -bounds.width
@@ -276,6 +309,20 @@ final class BronzePerformanceKeyboardView: UIView {
 
     private func isHeld(_ note: Int) -> Bool { (noteTouchCounts[note] ?? 0) > 0 || midiNotes.contains(note) }
 
+    /// Margem das pretas: a sombra da tecla tocada (desfoque 12) passa da borda.
+    private static let blackKeyMargin: CGFloat = 16
+
+    private func invalidate<Notes: Sequence>(_ notes: Notes) where Notes.Element == Int {
+        for note in notes {
+            if let key = blackRects[note] {
+                canvas.setNeedsDisplay(key.insetBy(dx: -Self.blackKeyMargin, dy: -Self.blackKeyMargin))
+            } else if let key = whiteRects[note] {
+                // A divisão desenhada na borda passa meio ponto para a vizinha.
+                canvas.setNeedsDisplay(key.insetBy(dx: -2, dy: 0))
+            }
+        }
+    }
+
     private func paint(_ context: CGContext) {
         context.setAllowsAntialiasing(true)
         let space = CGColorSpaceCreateDeviceRGB()
@@ -286,10 +333,13 @@ final class BronzePerformanceKeyboardView: UIView {
             context.drawLinearGradient(gradient, start: CGPoint(x: rect.midX, y: rect.minY), end: CGPoint(x: rect.midX, y: rect.maxY), options: [])
             context.restoreGState()
         }
-        if organStyle { paintOrgan(context, vertical: vertical); return }
+        // Só o pedaço invalidado é redesenhado: as teclas fora dele ficam como estão.
+        let dirty = context.boundingBoxOfClipPath
+        if organStyle { paintOrgan(context, dirty: dirty, vertical: vertical); return }
+        if classicStyle { paintClassic(context, dirty: dirty); return }
         let separator = Self.color(0x0b0614, 0.92)
         for note in whiteRects.keys.sorted() {
-            guard let key = whiteRects[note] else { continue }
+            guard let key = whiteRects[note], key.insetBy(dx: -1, dy: 0).intersects(dirty) else { continue }
             let held = isHeld(note)
             // Profundidade: mais escura no fundo, um brilho perto da ponta e a borda da frente.
             vertical([UIColor(white: 0, alpha: 0.42), UIColor(white: 0, alpha: 0.04), UIColor(white: 1, alpha: 0.10), UIColor(white: 0, alpha: 0.38)],
@@ -317,7 +367,7 @@ final class BronzePerformanceKeyboardView: UIView {
         vertical([UIColor(white: 0, alpha: 0.55), UIColor(white: 0, alpha: 0)], [0, 1],
                  in: CGRect(x: 0, y: 0, width: bounds.width, height: min(10, bounds.height * 0.08)))
         for note in blackRects.keys.sorted() {
-            guard let key = blackRects[note] else { continue }
+            guard let key = blackRects[note], key.insetBy(dx: -Self.blackKeyMargin, dy: -Self.blackKeyMargin).intersects(dirty) else { continue }
             let held = isHeld(note)
             let body = key.insetBy(dx: 0.5, dy: 0)
             let path = UIBezierPath(roundedRect: body, byRoundingCorners: [.bottomLeft, .bottomRight], cornerRadii: CGSize(width: 3, height: 3))
@@ -347,11 +397,56 @@ final class BronzePerformanceKeyboardView: UIView {
         }
     }
 
+    /// Modo Lite: o teclado de antes do visual estúdio. Brancas escuras, pretas claras e verde
+    /// na tecla tocada; só degradês simples e contornos, sem sombra nem brilho.
+    private func paintClassic(_ context: CGContext, dirty: CGRect) {
+        let space = CGColorSpaceCreateDeviceRGB()
+        let idle = CGGradient(colorsSpace: space, colors: [UIColor(white: 0.02, alpha: 1), UIColor(white: 0.16, alpha: 1),
+                                                           UIColor(white: 0.025, alpha: 1)].map(\.cgColor) as CFArray, locations: nil)
+        let pressed = CGGradient(colorsSpace: space, colors: [UIColor(red: 0.41, green: 0.97, blue: 0.59, alpha: 1),
+                                                              UIColor(red: 0.08, green: 0.65, blue: 0.29, alpha: 1)].map(\.cgColor) as CFArray, locations: nil)
+        for note in whiteRects.keys.sorted() {
+            guard let key = whiteRects[note], key.insetBy(dx: -1, dy: 0).intersects(dirty) else { continue }
+            let held = isHeld(note)
+            let body = key.insetBy(dx: 0.6, dy: 0.5)
+            context.saveGState()
+            context.clip(to: body)
+            if let gradient = held ? pressed : idle {
+                context.drawLinearGradient(gradient, start: CGPoint(x: key.minX, y: 0), end: CGPoint(x: key.maxX, y: 0), options: [])
+            }
+            context.restoreGState()
+            context.setStrokeColor(UIColor.darkGray.cgColor)
+            context.stroke(body, width: 1)
+            if note % 12 == 0 || note == firstNote || note == lastNote {
+                let pitch = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][note % 12]
+                let name = NSMutableAttributedString(string: "\(pitch)\(note / 12 - 2)", attributes: [
+                    .font: UIFont.monospacedSystemFont(ofSize: 9, weight: .bold),
+                    .foregroundColor: UIColor.lightGray
+                ])
+                let minus = (name.string as NSString).range(of: "-")
+                if minus.location != NSNotFound {
+                    name.addAttribute(.kern, value: -1.6, range: NSRange(location: minus.location - 1, length: 2))
+                }
+                name.draw(at: CGPoint(x: key.minX + 3, y: key.maxY - 17))
+            }
+        }
+        for note in blackRects.keys.sorted() {
+            guard let key = blackRects[note], key.insetBy(dx: -2, dy: -2).intersects(dirty) else { continue }
+            let path = UIBezierPath(roundedRect: key.insetBy(dx: 0.5, dy: 0), byRoundingCorners: [.bottomLeft, .bottomRight],
+                                    cornerRadii: CGSize(width: 2, height: 2))
+            (isHeld(note) ? UIColor(red: 0.34, green: 0.84, blue: 0.47, alpha: 1) : UIColor(white: 0.9, alpha: 1)).setFill()
+            path.fill()
+            UIColor.darkGray.setStroke()
+            path.lineWidth = 0.8
+            path.stroke()
+        }
+    }
+
     /// Teclas de órgão: marfim com a frente reta ("waterfall") e pretas brilhantes; tocada fica laranja fogo como no teclado principal.
-    private func paintOrgan(_ context: CGContext, vertical: ([UIColor], [CGFloat], CGRect) -> Void) {
+    private func paintOrgan(_ context: CGContext, dirty: CGRect, vertical: ([UIColor], [CGFloat], CGRect) -> Void) {
         let separator = Self.color(0x2a1a10, 0.85)
         for note in whiteRects.keys.sorted() {
-            guard let key = whiteRects[note] else { continue }
+            guard let key = whiteRects[note], key.insetBy(dx: -1, dy: 0).intersects(dirty) else { continue }
             let held = isHeld(note)
             let body = key.insetBy(dx: 0.6, dy: 0)
             if held {
@@ -376,7 +471,7 @@ final class BronzePerformanceKeyboardView: UIView {
         vertical([UIColor(white: 0, alpha: 0.6), UIColor(white: 0, alpha: 0)], [0, 1],
                  CGRect(x: 0, y: 0, width: bounds.width, height: min(9, bounds.height * 0.1)))
         for note in blackRects.keys.sorted() {
-            guard let key = blackRects[note] else { continue }
+            guard let key = blackRects[note], key.insetBy(dx: -Self.blackKeyMargin, dy: -Self.blackKeyMargin).intersects(dirty) else { continue }
             let held = isHeld(note)
             let body = key.insetBy(dx: 0.4, dy: 0)
             let path = UIBezierPath(roundedRect: body, byRoundingCorners: [.bottomLeft, .bottomRight], cornerRadii: CGSize(width: 1.5, height: 1.5))
@@ -420,29 +515,32 @@ final class BronzePerformanceKeyboardView: UIView {
     }
 
     private func update(_ touches: Set<UITouch>) {
+        var changed = Set<Int>()
         for touch in touches {
             let identifier = ObjectIdentifier(touch)
             let point = touch.location(in: self)
             let next = note(at: point)
             let previous = touchNotes[identifier]
             guard next != previous else { continue }
-            if let previous { release(previous) }
+            if let previous { release(previous); changed.insert(previous) }
             if let next {
                 touchNotes[identifier] = next
                 press(next, velocity: velocity(for: next, point: point))
+                changed.insert(next)
             } else {
                 touchNotes.removeValue(forKey: identifier)
             }
         }
-        canvas.setNeedsDisplay()
+        invalidate(changed)
     }
 
     private func end(_ touches: Set<UITouch>) {
+        var changed = Set<Int>()
         for touch in touches {
             let identifier = ObjectIdentifier(touch)
-            if let note = touchNotes.removeValue(forKey: identifier) { release(note) }
+            if let note = touchNotes.removeValue(forKey: identifier) { release(note); changed.insert(note) }
         }
-        canvas.setNeedsDisplay()
+        invalidate(changed)
     }
 
     private func press(_ note: Int, velocity: Int) {
@@ -470,6 +568,7 @@ final class BronzePerformanceKeyboardView: UIView {
     }
 
     private func rebuildKeyRects() {
+        let previousWhite = whiteRects, previousBlack = blackRects
         whiteRects.removeAll(keepingCapacity: true)
         blackRects.removeAll(keepingCapacity: true)
         let whiteCount = (firstNote...lastNote).filter { !blackOffsets.contains($0 % 12) }.count
@@ -495,7 +594,8 @@ final class BronzePerformanceKeyboardView: UIView {
                 whiteIndex += 1
             }
         }
-        canvas.setNeedsDisplay()
+        // O SwiftUI refaz o layout a cada atualização da tela: com as teclas no mesmo lugar não há o que redesenhar.
+        if whiteRects != previousWhite || blackRects != previousBlack { canvas.setNeedsDisplay() }
     }
 }
 
@@ -1191,7 +1291,13 @@ struct BronzeEQGraphInput: UIViewRepresentable {
 
     final class InputView: UIView, UIGestureRecognizerDelegate {
         var graph: BronzeEQGraphInput?
-        private var held: UITouch?
+        /// Bolinha presa: o gráfico se redesenha sozinho e a tela só é avisada ao soltar.
+        private var held: UITouch? {
+            didSet {
+                if held != nil, oldValue == nil { BronzeInteraction.begin() }
+                if held == nil, oldValue != nil { BronzeInteraction.end() }
+            }
+        }
         private var modifier: UITouch?
         private var band: Int?
         private var grabOffset = CGPoint.zero
@@ -1211,6 +1317,11 @@ struct BronzeEQGraphInput: UIViewRepresentable {
             addGestureRecognizer(scroll)
         }
         required init?(coder: NSCoder) { nil }
+
+        override func willMove(toWindow window: UIWindow?) {
+            super.willMove(toWindow: window)
+            if window == nil { held = nil; modifier = nil; band = nil; adjustingQ = false }
+        }
 
         private func hitBand(_ point: CGPoint) -> Int? {
             guard let centers = graph?.centers else { return nil }

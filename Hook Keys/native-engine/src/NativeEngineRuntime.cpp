@@ -995,6 +995,11 @@ bool NativeEngineRuntime::setOrganCabinetEnabled(bool enabled) noexcept {
 bool NativeEngineRuntime::setModuleEnvelope(
     std::size_t moduleIndex, float attackMs, float holdMs,
     float decayMs, float releaseMs, float glideMs, float sustainDb) noexcept {
+  if (isSampleModule(moduleIndex)) {
+    std::scoped_lock vocoderLock(vocoderMutex_);
+    moduleEnvelopes_[moduleIndex] = {attackMs, holdMs, decayMs, releaseMs, sustainDb, true};
+    if (auto& vocoder = vocoders_[moduleIndex]) vocoder->setEnvelope(attackMs, holdMs, decayMs, releaseMs, sustainDb);
+  }
   std::scoped_lock lock(configMutex_);
   if (moduleIndex == 7) {
     auto config = controlLayer_->synthConfig;
@@ -1129,6 +1134,42 @@ bool NativeEngineRuntime::chokeDrummer(std::size_t moduleIndex, std::size_t chan
   if (moduleIndex >= kModuleCount) return false;
   auto* bus = activeDrummers_[moduleIndex].load(std::memory_order_acquire);
   return bus != nullptr && bus->choke(channel, key);
+}
+
+bool NativeEngineRuntime::setVocoder(std::size_t moduleIndex, const VocoderSettings& settings) noexcept {
+  if (!isSampleModule(moduleIndex)) return false;
+  std::scoped_lock lock(vocoderMutex_);
+  auto& vocoder = vocoders_[moduleIndex];
+  try {
+    if (!vocoder) {
+      vocoder = std::make_unique<VocoderModule>(sampleRate_, maximumBlockFrames_);
+      const auto& envelope = moduleEnvelopes_[moduleIndex];
+      if (envelope.set) vocoder->setEnvelope(envelope.attackMs, envelope.holdMs, envelope.decayMs, envelope.releaseMs, envelope.sustainDb);
+    }
+  } catch (...) {
+    return false;
+  }
+  vocoder->configure(settings);
+  if (publishedVocoders_[moduleIndex].load(std::memory_order_acquire) == nullptr || !vocoder->receivesNotes()) {
+    vocoder->activate();
+    publishedVocoders_[moduleIndex].store(vocoder.get(), std::memory_order_release);
+  }
+  return true;
+}
+
+void NativeEngineRuntime::removeVocoder(std::size_t moduleIndex) noexcept {
+  if (moduleIndex >= kModuleCount) return;
+  std::scoped_lock lock(vocoderMutex_);
+  if (vocoders_[moduleIndex]) vocoders_[moduleIndex]->retire();
+}
+
+unsigned NativeEngineRuntime::consumeVocoderLevels(std::size_t moduleIndex, float* bands, unsigned count,
+                                                   float& voicePeak, bool& gateOpen) noexcept {
+  voicePeak = 0.0f;
+  gateOpen = false;
+  if (moduleIndex >= kModuleCount || bands == nullptr) return 0;
+  auto* vocoder = publishedVocoders_[moduleIndex].load(std::memory_order_acquire);
+  return vocoder && vocoder->receivesNotes() ? vocoder->consumeLevels(bands, count, voicePeak, gateOpen) : 0;
 }
 
 bool NativeEngineRuntime::setGlobalTranspose(int semitones) noexcept {
@@ -1404,12 +1445,34 @@ void NativeEngineRuntime::renderInterleaved(float* output, std::size_t frames, s
     auxiliarySynths_[index] = bus;
     if (bus) { bus->beginBlock(); drummersActive = true; }
   }
+  // Vocoder: a voz é lida uma vez por bloco e dividida entre os módulos que o usam.
+  // Um módulo tem Drummer ou Vocoder, nunca os dois.
+  bool vocodersActive = false;
+  const bool voiceFits = frames <= voiceBlock_.size();
+  const bool voiceLive = voiceFits && voiceInput_->pull(voiceBlock_.data(), static_cast<unsigned>(frames));
+  if (voiceLive) {
+    float peak = voiceInputPeak_.load(std::memory_order_relaxed);
+    for (std::size_t frame = 0; frame < frames; ++frame) peak = std::max(peak, std::abs(voiceBlock_[frame]));
+    voiceInputPeak_.store(peak, std::memory_order_relaxed);
+  }
+  for (std::size_t index = 0; index < kModuleCount; ++index) {
+    noteReceivers_[index] = nullptr;
+    auto* vocoder = publishedVocoders_[index].load(std::memory_order_acquire);
+    if (vocoder == nullptr || auxiliarySynths_[index] != nullptr || vocoder->silentAfterRetire()) continue;
+    vocoder->setVoice(voiceLive ? voiceBlock_.data() : nullptr, voiceLive ? frames : 0);
+    vocoder->beginBlock();
+    auxiliarySynths_[index] = vocoder;
+    if (vocoder->receivesNotes()) noteReceivers_[index] = vocoder;
+    vocodersActive = true;
+  }
+  renderLayer_->engine->setNoteReceivers(noteReceivers_);
+  for (std::size_t index = 0; index < tailLayerCount_; ++index) tailLayers_[index]->engine->keepNoteReceivers(noteReceivers_);
   for (std::size_t rendered = 0; rendered < frames;) {
     const auto count = std::min(maximumBlockFrames_, frames - rendered);
     auto* destination = output + rendered * channels;
     const bool organHandoff = organHandoffPending_ || organHandoffRemaining_ != 0;
     renderLayer_->engine->setRecordTap(recordModules ? recordModules + rendered * 2 : nullptr);
-    renderLayer_->engine->setAuxiliarySynths(drummersActive ? &auxiliarySynths_ : nullptr);
+    renderLayer_->engine->setAuxiliarySynths(drummersActive || vocodersActive ? &auxiliarySynths_ : nullptr);
     renderLayer_->engine->renderInterleaved(destination, count, channels, &eqSpectrum_,
         organHandoff ? layerScratch_.data() : nullptr, organHandoff ? nullptr : organLastFrame_.data());
     renderLayer_->engine->setAuxiliarySynths(nullptr);

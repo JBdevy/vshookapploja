@@ -132,6 +132,28 @@ void HookKeysEngine::excludeSharedModuleFromTail(std::size_t moduleIndex) noexce
   if (moduleIndex < kModuleCount) tailExcludedModules_[moduleIndex] = true;
 }
 
+void HookKeysEngine::setNoteReceivers(const SynthModules& synths) noexcept {
+  for (std::size_t index = 0; index < kModuleCount; ++index) {
+    if (noteReceivers_[index] == synths[index]) continue;
+    // As teclas presas eram do som anterior: o Vocoder apaga as dele sozinho, o SF2 solta aqui.
+    if (noteReceivers_[index] == nullptr && modules_[index] != nullptr && modules_[index]->hasActiveVoices()) {
+      if (sustainDown_[index]) modules_[index]->controlChange(kSustainController, 0);
+      modules_[index]->allNotesOff();
+    }
+    if (moduleHasActiveNotes(index)) clearActiveNoteState(index);
+    noteReceivers_[index] = synths[index];
+    if (sustainDown_[index] && noteSynth(index) != nullptr) noteSynth(index)->controlChange(kSustainController, 127);
+  }
+}
+
+void HookKeysEngine::keepNoteReceivers(const SynthModules& synths) noexcept {
+  for (std::size_t index = 0; index < kModuleCount; ++index) {
+    if (noteReceivers_[index] == nullptr || noteReceivers_[index] == synths[index]) continue;
+    noteReceivers_[index] = nullptr;
+    clearActiveNoteState(index);
+  }
+}
+
 void HookKeysEngine::retirePedalNoise() noexcept {
   pedalNoiseRetired_ = true;
   for (auto& noise : pedalNoise_) noise.release();
@@ -237,6 +259,8 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
   EngineCommand command;
   while (commands_.tryPop(command)) applyCommand(command);
   pedalNoiseMuted_ = false;
+  if (auxiliary_) for (std::size_t index = 0; index < kModuleCount; ++index)
+    if (auto* auxiliary = (*auxiliary_)[index]) auxiliary->followModuleConfig(configs_[index]);
   std::size_t rendered = 0;
   while (rendered < frames) {
     const auto blockFrames = beginArpeggiatorSlice(std::min(settings_.maximumBlockFrames, frames - rendered));
@@ -268,10 +292,21 @@ void HookKeysEngine::renderInterleaved(float* output, std::size_t frames, std::s
       std::fill_n(scratchLeft_.data(), blockFrames, 0.0f);
       std::fill_n(scratchRight_.data(), blockFrames, 0.0f);
       if (synthLive) synth->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
+      if (auxiliary == nullptr && soundReplaced_[index]) {
+        // Cauda de um preset com o SF2 no Vocoder: sai em 4 ms (os efeitos dele continuam caindo).
+        const float step = 1.0f / (static_cast<float>(settings_.sampleRate) * 0.004f);
+        for (std::size_t frame = 0; frame < blockFrames; ++frame) {
+          replacedGain_[index] = std::max(0.0f, replacedGain_[index] - step);
+          scratchLeft_[frame] *= replacedGain_[index];
+          scratchRight_[frame] *= replacedGain_[index];
+        }
+      }
       if (auxiliary) {
         auxiliary->setSpectrumTap(channelTap, spectrumChannel);
         auxiliary->renderAdd(scratchLeft_.data(), scratchRight_.data(), blockFrames, 1.0f);
         auxiliary->setSpectrumTap(nullptr, -1);
+        soundReplaced_[index] = auxiliary->replacesSound();
+        replacedGain_[index] = 1.0f;
       } else if (channelTap) {
         channelTap->append(nullptr, nullptr, blockFrames);
       }
@@ -521,25 +556,25 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
           }
         }
         if ((inputRouteChanged || octaveChanged || arpChanged) &&
-            modules_[index] != nullptr) {
+            noteSynth(index) != nullptr) {
           // Uma voz iniciada numa oitava não pode sobreviver à troca e perder
           // seu Note Off. Limpa somente este módulo; as demais continuam.
           // Também zera CC64, pois o SF2 pode guardar uma cauda no pedal.
           if (sustainDown_[index]) {
-            modules_[index]->controlChange(kSustainController, 0);
+            noteSynth(index)->controlChange(kSustainController, 0);
             if (feltSynths_[index] != nullptr) feltSynths_[index]->controlChange(kSustainController, 0);
           }
           sustainDown_[index] = false;
           if (moduleHasActiveNotes(index)) {
-            modules_[index]->allNotesOff();
+            noteSynth(index)->allNotesOff();
             if (feltSynths_[index] != nullptr) feltSynths_[index]->allNotesOff();
           }
           clearActiveNoteState(index);
         } else if (configs_[index].sustainInputEnabled &&
-                   !command.moduleConfig.sustainInputEnabled && modules_[index] != nullptr) {
+                   !command.moduleConfig.sustainInputEnabled && noteSynth(index) != nullptr) {
           arpeggiators_[index].releasePedals();
           if (sustainDown_[index]) {
-            modules_[index]->controlChange(kSustainController, 0);
+            noteSynth(index)->controlChange(kSustainController, 0);
             if (feltSynths_[index] != nullptr) feltSynths_[index]->controlChange(kSustainController, 0);
           }
           sustainDown_[index] = false;
@@ -555,13 +590,13 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
         } else if (configs_[index].gainLinear != command.moduleConfig.gainLinear) {
           setModuleGainTarget(index, command.moduleConfig.gainLinear);
         }
-        if (configs_[index].modulationInputEnabled && !command.moduleConfig.modulationInputEnabled && modules_[index] != nullptr) {
-          modules_[index]->controlChange(kModulationController, 0);
+        if (configs_[index].modulationInputEnabled && !command.moduleConfig.modulationInputEnabled && noteSynth(index) != nullptr) {
+          noteSynth(index)->controlChange(kModulationController, 0);
           effects_[index].setModulation(0);
         }
         // PITCH desligado com a roda fora do centro: o módulo volta à afinação normal.
-        if (configs_[index].pitchBendInputEnabled && !command.moduleConfig.pitchBendInputEnabled && modules_[index] != nullptr) {
-          modules_[index]->pitchBend(8192);
+        if (configs_[index].pitchBendInputEnabled && !command.moduleConfig.pitchBendInputEnabled && noteSynth(index) != nullptr) {
+          noteSynth(index)->pitchBend(8192);
           if (feltSynths_[index] != nullptr) feltSynths_[index]->pitchBend(8192);
         }
         if (!command.moduleConfig.effects.compressor.enabled) {
@@ -578,7 +613,7 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
         // Felt desligado solta o que ainda soava (o módulo desligado deixa a cauda terminar).
         if (!command.moduleConfig.felt && feltSynths_[index] != nullptr) feltSynths_[index]->allNotesOff();
         configs_[index] = command.moduleConfig;
-        if (arpChanged && !configs_[index].nativeArpeggiator.enabled && configs_[index].sustainInputEnabled && modules_[index]) {
+        if (arpChanged && !configs_[index].nativeArpeggiator.enabled && configs_[index].sustainInputEnabled && noteSynth(index)) {
           bool down = false;
           for (std::size_t slot = 0; slot < 4; ++slot) {
             if (slot != kKeyboardBroadcastInput && configs_[index].midiInputSlot != kAllMidiInputs &&
@@ -586,7 +621,7 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
             for (std::size_t channel = 0; channel < 16; ++channel) down = down || physicalPedals_[slot * 16 + channel];
           }
           sustainDown_[index] = down;
-          modules_[index]->controlChange(kSustainController, down ? 127 : 0);
+          noteSynth(index)->controlChange(kSustainController, down ? 127 : 0);
           if (feltSynths_[index] != nullptr) feltSynths_[index]->controlChange(kSustainController, down ? 127 : 0);
         }
         // O Organ tem dinâmica fixa de Hammond e não possui Velocity, Glide
@@ -688,7 +723,7 @@ void HookKeysEngine::routeMidi(const MidiMessage& message) noexcept {
       return;
     }
     for (std::size_t index = 0; index < kModuleCount; ++index) {
-      auto* synth = modules_[index];
+      auto* synth = noteSynth(index);
       const auto& config = configs_[index];
       if (synth == nullptr) continue;
       // Módulo desligado (inclusive temporariamente por Solo) fecha a porta
@@ -740,14 +775,14 @@ void HookKeysEngine::routeMidi(const MidiMessage& message) noexcept {
     for (std::size_t index = 0; index < kModuleCount; ++index) {
       const auto& config = configs_[index];
       const auto generatedNotes = config.midiInputSlot != kAllMidiInputs && config.midiInputSlot >= kArpeggiatorInputBase;
-      const auto manuals = modules_[index] == nullptr || generatedNotes ? ModuleSynth::kNoManuals
-          : modules_[index]->manualsForInput(message.inputSlot, config.midiInputSlot);
+      const auto manuals = noteSynth(index) == nullptr || generatedNotes ? ModuleSynth::kNoManuals
+          : noteSynth(index)->manualsForInput(message.inputSlot, config.midiInputSlot);
       const auto acceptsInput = manuals != ModuleSynth::kNoManuals ? manuals != 0
           : config.midiInputSlot == kAllMidiInputs || generatedNotes ||
             message.inputSlot == kKeyboardBroadcastInput ||
             message.inputSlot == config.midiInputSlot;
-      if (modules_[index] != nullptr && config.enabled && config.pitchBendInputEnabled && acceptsInput) {
-        modules_[index]->pitchBend(value);
+      if (noteSynth(index) != nullptr && config.enabled && config.pitchBendInputEnabled && acceptsInput) {
+        noteSynth(index)->pitchBend(value);
         if (feltSynths_[index] != nullptr) feltSynths_[index]->pitchBend(value);
       }
     }
@@ -761,7 +796,7 @@ void HookKeysEngine::routeNoteOn(
   const auto generatedModule = inputSlot >= kArpeggiatorInputBase
       ? static_cast<int>(inputSlot - kArpeggiatorInputBase) : -1;
   for (std::size_t index = 0; index < kModuleCount; ++index) {
-    auto* synth = modules_[index];
+    auto* synth = noteSynth(index);
     const auto& config = configs_[index];
     const auto generatedForDifferentModule = generatedModule >= 0 &&
         index != static_cast<std::size_t>(generatedModule);
@@ -888,7 +923,7 @@ void HookKeysEngine::routeNoteOff(std::uint8_t inputSlot, std::uint8_t sourceNot
     // sustain solto ou pisado (escolha do usuário). As notas geradas pelo
     // arpejador não são teclas físicas.
     if (!generatedNote && configs_[index].releaseNoise &&
-        configs_[index].enabled && modules_[index] != nullptr) {
+        configs_[index].enabled && noteSynth(index) != nullptr) {
       if (releaseNoiseSamplerReady(index)) {
         // SF2: a amostra da nota toca AGORA, na soltura da tecla, e nunca recebe note off
         // (é um disparo único que vai até o fim). O volume do Amp vem do próprio sampler.
@@ -901,20 +936,20 @@ void HookKeysEngine::routeNoteOff(std::uint8_t inputSlot, std::uint8_t sourceNot
       }
     }
     if (configs_[index].felt && feltSynths_[index] != nullptr) feltSynths_[index]->noteOff(static_cast<std::uint8_t>(targetNote));
-    if (modules_[index] != nullptr) {
+    if (noteSynth(index) != nullptr) {
       // Organ: solta a nota só nos manuais que escutam esta entrada.
       const auto generatedConfig = configs_[index].midiInputSlot != kAllMidiInputs &&
           configs_[index].midiInputSlot >= kArpeggiatorInputBase;
       const auto manuals = generatedNote || generatedConfig ? ModuleSynth::kNoManuals
-          : modules_[index]->manualsForInput(inputSlot, configs_[index].midiInputSlot);
-      modules_[index]->setNextNoteManuals(manuals == ModuleSynth::kNoManuals || manuals == 0 ? 0xff : manuals);
+          : noteSynth(index)->manualsForInput(inputSlot, configs_[index].midiInputSlot);
+      noteSynth(index)->setNextNoteManuals(manuals == ModuleSynth::kNoManuals || manuals == 0 ? 0xff : manuals);
       if (generatedNote || (configs_[index].gmDrumHiHatChoke && configs_[index].drumNoteUsesZeroRelease(sourceNote))) {
         // O Gate do arpejador define o comprimento real da nota. Uma soltura
         // curta anti-click evita que envelopes longos acumulem vozes e virem
         // um acorde por baixo da sequência.
-        modules_[index]->stealNote(static_cast<std::uint8_t>(targetNote));
+        noteSynth(index)->stealNote(static_cast<std::uint8_t>(targetNote));
       } else {
-        modules_[index]->noteOff(static_cast<std::uint8_t>(targetNote));
+        noteSynth(index)->noteOff(static_cast<std::uint8_t>(targetNote));
       }
     }
     if (generatedNote || (configs_[index].gmDrumHiHatChoke && configs_[index].drumNoteUsesZeroRelease(sourceNote))) {
@@ -959,7 +994,7 @@ void HookKeysEngine::applyAllNotesOff() noexcept {
   physicalPedals_.fill(false);
   for (std::size_t index = 0; index < kModuleCount; ++index) {
     arpeggiators_[index].reset([](auto, auto) {});
-    if (modules_[index] != nullptr) modules_[index]->allNotesOff();
+    if (noteSynth(index) != nullptr) noteSynth(index)->allNotesOff();
     // Panic deve cortar também as caudas de delay/reverb e estados dos demais
     // processadores, em vez de apenas soltar as teclas.
     if (playerHasModule(index)) effects_[index].reset();
@@ -1021,8 +1056,8 @@ bool HookKeysEngine::stealOldestNote(std::size_t moduleIndex, bool sustainedOnly
     }
     if (!found) continue;
     const auto target = activeNotes_[moduleIndex][oldestInput][oldestSourceNote];
-    if (target >= 0 && modules_[moduleIndex] != nullptr) {
-      modules_[moduleIndex]->stealNote(static_cast<std::uint8_t>(target));
+    if (target >= 0 && noteSynth(moduleIndex) != nullptr) {
+      noteSynth(moduleIndex)->stealNote(static_cast<std::uint8_t>(target));
     }
     activeNotes_[moduleIndex][oldestInput][oldestSourceNote] = -1;
     activeNoteOrders_[moduleIndex][oldestInput][oldestSourceNote] = 0;

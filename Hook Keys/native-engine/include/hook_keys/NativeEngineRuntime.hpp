@@ -2,6 +2,8 @@
 
 #include "hook_keys/CatSynthModule.hpp"
 #include "hook_keys/DrummerBus.hpp"
+#include "hook_keys/LiveVoiceInput.hpp"
+#include "hook_keys/VocoderModule.hpp"
 #include "hook_keys/HookKeysEngine.hpp"
 #include "hook_keys/EqSpectrum.hpp"
 #include "hook_keys/OrganModule.hpp"
@@ -181,6 +183,15 @@ public:
   bool chokeDrummer(std::size_t moduleIndex, std::size_t channel, std::uint8_t key) noexcept;
   // Picos dos 13 canais e do Master (L/R intercalado); falso sem bateria no módulo.
   bool consumeDrummerPeaks(std::size_t moduleIndex, float* destination, std::size_t count) noexcept;
+  // Vocoder no módulo (controle): liga na primeira vez e troca os ajustes nas seguintes.
+  [[nodiscard]] bool setVocoder(std::size_t moduleIndex, const VocoderSettings& settings) noexcept;
+  void removeVocoder(std::size_t moduleIndex) noexcept;
+  // Bandas (0..1), pico da voz e Gate do Vocoder do módulo; 0 sem Vocoder nele.
+  unsigned consumeVocoderLevels(std::size_t moduleIndex, float* bands, unsigned count, float& voicePeak, bool& gateOpen) noexcept;
+  // A captura (outro aparelho, outro relógio) escreve aqui; o motor lê uma vez por bloco.
+  [[nodiscard]] std::shared_ptr<LiveVoiceInput> voiceInput() const noexcept { return voiceInput_; }
+  // Pico da entrada de voz desde a última leitura (tela do dispositivo de entrada).
+  [[nodiscard]] float consumeVoiceInputPeak() noexcept { return voiceInputPeak_.exchange(0.0f, std::memory_order_relaxed); }
   void render(float* left, float* right, std::size_t frames) noexcept;
   void renderInterleaved(float* output, std::size_t frames, std::size_t channels) noexcept;
 
@@ -241,6 +252,16 @@ private:
   std::array<std::unique_ptr<DrummerBus>, kModuleCount> drummers_{};
   std::array<std::atomic<DrummerBus*>, kModuleCount> activeDrummers_{};
   HookKeysEngine::SynthModules auxiliarySynths_{}; // audio thread only
+  // Vocoder: nunca é destruído com o motor no ar; ao sair do módulo ele desce em 20 ms.
+  std::mutex vocoderMutex_;
+  std::array<std::unique_ptr<VocoderModule>, kModuleCount> vocoders_{};
+  std::array<std::atomic<VocoderModule*>, kModuleCount> publishedVocoders_{};
+  struct ModuleEnvelope { float attackMs, holdMs, decayMs, releaseMs, sustainDb; bool set; };
+  std::array<ModuleEnvelope, kModuleCount> moduleEnvelopes_{}; // guarded by vocoderMutex_
+  HookKeysEngine::SynthModules noteReceivers_{}; // audio thread only
+  std::shared_ptr<LiveVoiceInput> voiceInput_ = std::make_shared<LiveVoiceInput>();
+  std::vector<float> voiceBlock_ = std::vector<float>(8192);
+  std::atomic<float> voiceInputPeak_{0.0f};
   struct PresetLayer final {
     std::array<std::unique_ptr<TinySoundFontModule>, kModuleCount> modules{};
     // Felt: um sampler por módulo de piano, com as amostras do SF2 fixo compartilhadas.

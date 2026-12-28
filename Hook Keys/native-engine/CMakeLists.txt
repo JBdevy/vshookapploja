@@ -1,8 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(HookKeysEngine VERSION 0.1.0 LANGUAGES CXX)
+project(HookKeysEngine VERSION 0.1.0 LANGUAGES C CXX)
 
 option(HOOK_KEYS_BUILD_TESTS "Build Hook Keys engine tests" ON)
+# Isolador de voz (RNNoise) e captura do Vocoder: Android, Windows e macOS antigo. Os apps da
+# Apple usam o isolador do sistema e não compilam estes arquivos.
+option(HOOK_KEYS_VOICE_CAPTURE "Build the RNNoise voice isolator" ON)
 
 add_library(hook_keys_engine STATIC
   src/HookKeysEngine.cpp
@@ -38,6 +41,23 @@ else()
   set_source_files_properties(src/TinySoundFontImplementation.cpp PROPERTIES COMPILE_OPTIONS "-w")
 endif()
 
+if(HOOK_KEYS_VOICE_CAPTURE)
+  set(RNNOISE_SOURCES denoise rnn pitch kiss_fft celt_lpc nnet nnet_default parse_lpcnet_weights rnnoise_data rnnoise_tables)
+  list(TRANSFORM RNNOISE_SOURCES PREPEND "third_party/rnnoise/")
+  list(TRANSFORM RNNOISE_SOURCES APPEND ".c")
+  add_library(bronze_rnnoise STATIC ${RNNOISE_SOURCES})
+  target_include_directories(bronze_rnnoise PUBLIC third_party/rnnoise)
+  target_compile_definitions(bronze_rnnoise PRIVATE DISABLE_DEBUG_FLOAT)
+  if(MSVC)
+    target_compile_options(bronze_rnnoise PRIVATE /W0 /std:c11)
+  else()
+    # A rede só acompanha o microfone em tempo real otimizada, mesmo na build Debug.
+    target_compile_options(bronze_rnnoise PRIVATE -w -O3)
+  endif()
+  target_sources(hook_keys_engine PRIVATE src/VoiceCaptureFeed.cpp)
+  target_link_libraries(hook_keys_engine PRIVATE bronze_rnnoise)
+endif()
+
 if(HOOK_KEYS_BUILD_TESTS)
   enable_testing()
   find_package(Threads REQUIRED)
@@ -55,5 +75,8 @@ if(HOOK_KEYS_BUILD_TESTS)
   add_executable(hook_keys_sf2_continuity EXCLUDE_FROM_ALL tests/SoundFontContinuityDiagnostic.cpp)
   target_link_libraries(hook_keys_sf2_continuity PRIVATE hook_keys_engine Threads::Threads)
   add_test(NAME hook_keys_engine_tests COMMAND hook_keys_engine_tests)
-  set_tests_properties(hook_keys_engine_tests PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  add_executable(hook_keys_vocoder_tests tests/VocoderTests.cpp)
+  target_link_libraries(hook_keys_vocoder_tests PRIVATE hook_keys_engine Threads::Threads)
+  add_test(NAME hook_keys_vocoder_tests COMMAND hook_keys_vocoder_tests)
+  set_tests_properties(hook_keys_engine_tests hook_keys_vocoder_tests PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endif()

@@ -1,4 +1,5 @@
 #include "hook_keys/NativeEngineRuntime.hpp"
+#include "hook_keys/VoiceCaptureFeed.hpp"
 #include "AndroidTrackDecoder.hpp"
 #include <lame.h>
 
@@ -28,12 +29,186 @@ namespace {
 constexpr const char* kLogTag = "HookKeysNative";
 constexpr std::size_t kRenderChunkFrames = 512;
 
+// Entrada de voz do Vocoder num stream próprio do AAudio, em outro aparelho se for o caso: a
+// saída não é reaberta. O LiveVoiceInput acerta os dois relógios (como no iPad e no Mac).
+class AndroidVoiceCapture final {
+public:
+  bool open(int deviceId, int channels, std::shared_ptr<hook_keys::LiveVoiceInput> voice,
+            double renderRate, unsigned renderPeriod) noexcept {
+    close();
+    // Uma placa pode recusar a quantidade de canais anunciada: tenta também estéreo e mono.
+    for (const int count : {std::clamp(channels, 1, 32), 2, 1}) {
+      if (openStream(deviceId, count) == AAUDIO_OK) break;
+    }
+    if (stream_ == nullptr) return false;
+    const auto burst = static_cast<unsigned>(std::max(16, AAudioStream_getFramesPerBurst(stream_)));
+    channels_ = static_cast<unsigned>(std::max(1, AAudioStream_getChannelCount(stream_)));
+    failed_.store(false);
+    if (!feed_.open(std::move(voice), AAudioStream_getSampleRate(stream_), burst, renderRate, renderPeriod) ||
+        AAudioStream_requestStart(stream_) != AAUDIO_OK) {
+      close();
+      return false;
+    }
+    return true;
+  }
+  void close() noexcept {
+    if (stream_ != nullptr) {
+      AAudioStream_requestStop(stream_);
+      AAudioStream_close(stream_);
+      stream_ = nullptr;
+    }
+    feed_.close();
+  }
+  [[nodiscard]] bool alive() const noexcept { return stream_ != nullptr && !failed_.load(); }
+  hook_keys::VoiceCaptureFeed& feed() noexcept { return feed_; }
+
+private:
+  aaudio_result_t openStream(int deviceId, int channels) noexcept {
+    AAudioStreamBuilder* builder = nullptr;
+    if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK || builder == nullptr) return AAUDIO_ERROR_INTERNAL;
+    AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_INPUT);
+    AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
+    // Voz ao vivo: sem o cancelamento de eco e o ganho automático das ligações.
+    AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_VOICE_PERFORMANCE);
+    AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
+    AAudioStreamBuilder_setChannelCount(builder, channels);
+    AAudioStreamBuilder_setDeviceId(builder, deviceId);
+    AAudioStreamBuilder_setSampleRate(builder, 48000);
+    AAudioStreamBuilder_setDataCallback(builder, &AndroidVoiceCapture::dataCallback, this);
+    AAudioStreamBuilder_setErrorCallback(builder, &AndroidVoiceCapture::errorCallback, this);
+    const auto result = AAudioStreamBuilder_openStream(builder, &stream_);
+    AAudioStreamBuilder_delete(builder);
+    if (result != AAUDIO_OK) stream_ = nullptr;
+    else if (AAudioStream_getFormat(stream_) != AAUDIO_FORMAT_PCM_FLOAT) {
+      AAudioStream_close(stream_);
+      stream_ = nullptr;
+      return AAUDIO_ERROR_INVALID_FORMAT;
+    }
+    return result;
+  }
+  static aaudio_data_callback_result_t dataCallback(AAudioStream*, void* self, void* data, int32_t frames) noexcept {
+    auto* capture = static_cast<AndroidVoiceCapture*>(self);
+    if (frames > 0) capture->feed_.deliver(static_cast<const float*>(data), static_cast<std::size_t>(frames), capture->channels_);
+    return AAUDIO_CALLBACK_RESULT_CONTINUE;
+  }
+  // Placa desligada ou rota trocada: o app reabre a entrada em até 2 s (refreshVoiceCapture).
+  static void errorCallback(AAudioStream*, void* self, aaudio_result_t error) noexcept {
+    static_cast<AndroidVoiceCapture*>(self)->failed_.store(true);
+    __android_log_print(ANDROID_LOG_WARN, kLogTag, "Voice input stream error: %s", AAudio_convertResultToText(error));
+  }
+
+  AAudioStream* stream_ = nullptr;
+  unsigned channels_ = 1;
+  std::atomic<bool> failed_{false};
+  hook_keys::VoiceCaptureFeed feed_;
+};
+
 class AndroidAudioEngine final {
 public:
   bool start(int requestedBufferFrames, int requestedDeviceId = AAUDIO_UNSPECIFIED,
              int requestedChannels = 2, int requestedSampleRate = 48000,
              bool forceRestart = false,
              bool preserveRuntime = false) noexcept {
+    const bool ready = startOutput(requestedBufferFrames, requestedDeviceId, requestedChannels,
+                                   requestedSampleRate, forceRestart, preserveRuntime);
+    // O motor pode ter sido trocado: a voz precisa chegar no novo.
+    if (ready) static_cast<void>(refreshVoiceCapture());
+    return ready;
+  }
+
+  // ---- Vocoder ---------------------------------------------------------------
+
+  bool setVocoder(std::size_t moduleIndex, const hook_keys::VocoderSettings& settings) noexcept {
+    const auto runtime = currentRuntime();
+    return runtime && runtime->setVocoder(moduleIndex, settings);
+  }
+
+  void removeVocoder(std::size_t moduleIndex) noexcept {
+    if (const auto runtime = currentRuntime()) runtime->removeVocoder(moduleIndex);
+  }
+
+  // Voz, Gate aberto e as bandas; vazio sem Vocoder no módulo.
+  std::vector<float> vocoderLevels(std::size_t moduleIndex) {
+    std::shared_ptr<hook_keys::NativeEngineRuntime> runtime;
+    {
+      std::unique_lock lock(controlMutex_, std::try_to_lock);
+      if (!lock.owns_lock()) return {};
+      runtime = runtime_;
+    }
+    if (!runtime) return {};
+    float voice = 0.0f;
+    bool open = false;
+    std::array<float, hook_keys::VocoderModule::kMaximumBands> bands{};
+    const auto used = runtime->consumeVocoderLevels(moduleIndex, bands.data(), static_cast<unsigned>(bands.size()), voice, open);
+    if (used == 0) return {};
+    std::vector<float> values{voice, open ? 1.0f : 0.0f};
+    values.insert(values.end(), bands.begin(), bands.begin() + used);
+    return values;
+  }
+
+  bool setVoiceCapture(bool enabled, int deviceId, int channels, int channel) noexcept {
+    std::scoped_lock lock(voiceMutex_);
+    const bool sameStream = voiceWanted_ == enabled && voiceDeviceId_ == deviceId && voiceChannels_ == channels;
+    voiceWanted_ = enabled;
+    voiceDeviceId_ = deviceId;
+    voiceChannels_ = channels;
+    voiceCapture_.feed().setChannel(channel);
+    if (!sameStream) closeVoice();
+    return ensureVoice();
+  }
+
+  void setVoiceIsolation(bool enabled) noexcept { voiceCapture_.feed().setIsolation(enabled); }
+
+  bool refreshVoiceCapture() noexcept {
+    std::scoped_lock lock(voiceMutex_);
+    return ensureVoice();
+  }
+
+private:
+  std::shared_ptr<hook_keys::NativeEngineRuntime> currentRuntime() noexcept {
+    std::scoped_lock lock(controlMutex_);
+    return runtime_;
+  }
+
+  void closeVoice() noexcept {
+    voiceCapture_.close();
+    voiceTarget_.reset();
+  }
+
+  // Com voiceMutex_. Deixa a entrada aberta no motor atual, ou fechada se ninguém a usa.
+  bool ensureVoice() noexcept {
+    if (!voiceWanted_) {
+      closeVoice();
+      return true;
+    }
+    std::shared_ptr<hook_keys::LiveVoiceInput> target;
+    double rate = 0.0;
+    unsigned period = 0;
+    {
+      std::scoped_lock lock(controlMutex_);
+      if (runtime_ && stream_ != nullptr) {
+        target = runtime_->voiceInput();
+        rate = sampleRate_;
+        period = static_cast<unsigned>(std::clamp<int>(AAudioStream_getFramesPerBurst(stream_), 96, static_cast<int>(kRenderChunkFrames)));
+      }
+    }
+    if (!target || !(rate > 0.0)) return false;
+    if (voiceCapture_.alive() && voiceTarget_ == target && voiceRate_ == rate) return true;
+    closeVoice();
+    if (!voiceCapture_.open(voiceDeviceId_, voiceChannels_, target, rate, period) &&
+        // Dispositivo escolhido fora do ar: usa a entrada padrão até ele voltar.
+        !(voiceDeviceId_ != AAUDIO_UNSPECIFIED && voiceCapture_.open(AAUDIO_UNSPECIFIED, 1, target, rate, period))) {
+      return false;
+    }
+    voiceTarget_ = std::move(target);
+    voiceRate_ = rate;
+    return true;
+  }
+
+  bool startOutput(int requestedBufferFrames, int requestedDeviceId,
+                   int requestedChannels, int requestedSampleRate,
+                   bool forceRestart, bool preserveRuntime) noexcept {
     std::scoped_lock lock(controlMutex_);
     if (!forceRestart && stream_ != nullptr && runtime_ != nullptr &&
         streamReady_.load(std::memory_order_acquire)) {
@@ -107,6 +282,7 @@ public:
     return true;
   }
 
+public:
   // Estado do stream para o "Diagnóstico da rota" do app.
   std::string diagnostics() noexcept {
     std::scoped_lock lock(controlMutex_);
@@ -129,6 +305,10 @@ public:
   }
 
   void stop() noexcept {
+    {
+      std::scoped_lock voiceLock(voiceMutex_);
+      closeVoice();
+    }
     std::scoped_lock lock(controlMutex_);
     streamReady_.store(false, std::memory_order_release);
     callbackSeen_.store(false, std::memory_order_release);
@@ -908,6 +1088,14 @@ private:
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
   }
 
+  // Ordem das travas: voiceMutex_ antes de controlMutex_.
+  std::mutex voiceMutex_;
+  AndroidVoiceCapture voiceCapture_;
+  std::shared_ptr<hook_keys::LiveVoiceInput> voiceTarget_;
+  double voiceRate_ = 0.0;
+  bool voiceWanted_ = false;
+  int voiceDeviceId_ = AAUDIO_UNSPECIFIED;
+  int voiceChannels_ = 1;
   std::mutex controlMutex_;
   bool liteMode_ = false;
   AAudioStream* stream_ = nullptr;
@@ -1593,6 +1781,63 @@ Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeConfigureModuleModulation(
              static_cast<std::uint8_t>(std::clamp(static_cast<int>(mode), 0, 4)), rateHz, intensity)
              ? JNI_TRUE
              : JNI_FALSE;
+}
+
+// Vocoder: `values` = voz, formant, attack, release, consoantes, mix, gate, ensemble.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetVocoder(
+    JNIEnv* environment, jclass, jint moduleIndex, jint bands, jint carrier, jfloatArray patch, jfloat holdMs,
+    jint options, jfloatArray values) {
+  if (moduleIndex < 0 || values == nullptr || environment->GetArrayLength(values) != 8) return JNI_FALSE;
+  std::array<jfloat, 8> knobs{};
+  environment->GetFloatArrayRegion(values, 0, 8, knobs.data());
+  hook_keys::VocoderSettings settings;
+  settings.bands = static_cast<std::uint8_t>(bands <= 16 ? 16 : 32);
+  settings.carrier = static_cast<std::uint8_t>(std::clamp<jint>(carrier, 0, hook_keys::VocoderSettings::carrierCount - 1));
+  const auto size = static_cast<jsize>(settings.synthPatch.patch.size());
+  if (patch != nullptr && environment->GetArrayLength(patch) == size) {
+    environment->GetFloatArrayRegion(patch, 0, size, settings.synthPatch.patch.data());
+    settings.synthPatch.holdMs = holdMs;
+    settings.synthPatch.options = static_cast<unsigned>(options) & 15u;
+  }
+  settings.voiceGainDb = knobs[0];
+  settings.formant = knobs[1];
+  settings.attackMs = knobs[2];
+  settings.releaseMs = knobs[3];
+  settings.consonants = knobs[4];
+  settings.mix = knobs[5];
+  settings.gateDb = knobs[6];
+  settings.ensemble = knobs[7];
+  return gEngine.setVocoder(static_cast<std::size_t>(moduleIndex), settings) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeRemoveVocoder(JNIEnv*, jclass, jint moduleIndex) {
+  if (moduleIndex >= 0) gEngine.removeVocoder(static_cast<std::size_t>(moduleIndex));
+}
+
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeVocoderLevels(JNIEnv* environment, jclass, jint moduleIndex) {
+  const auto levels = moduleIndex >= 0 ? gEngine.vocoderLevels(static_cast<std::size_t>(moduleIndex)) : std::vector<float>{};
+  auto result = environment->NewFloatArray(static_cast<jsize>(levels.size()));
+  if (result != nullptr) environment->SetFloatArrayRegion(result, 0, static_cast<jsize>(levels.size()), levels.data());
+  return result;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetVoiceCapture(
+    JNIEnv*, jclass, jboolean enabled, jint deviceId, jint channels, jint channel) {
+  return gEngine.setVoiceCapture(enabled == JNI_TRUE, deviceId, channels, channel) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeRefreshVoiceCapture(JNIEnv*, jclass) {
+  return gEngine.refreshVoiceCapture() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_hookdeveloper_hookkeys_BronzeEngine_nativeSetVoiceIsolation(JNIEnv*, jclass, jboolean enabled) {
+  gEngine.setVoiceIsolation(enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

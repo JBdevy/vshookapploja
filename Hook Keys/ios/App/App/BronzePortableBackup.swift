@@ -30,6 +30,7 @@ struct BronzePortableBackup {
                 let effect = kind.webKey
                 for (i, key) in kind.webParameters.enumerated() { keys["fx:\(module):\(kind.rawValue):\(i)"] = prefix + effect + ":" + key }
             }
+            for parameter in BronzeVocoderParameter.allCases { keys["vocoder:\(module):\(parameter.index)"] = prefix + "vocoder:" + parameter.rawValue }
             for key in ["gate", "swing"] { keys["arp:\(module):\(key)"] = prefix + "arpeggiator:" + key }
             keys["arp:\(module):rate"] = prefix + "arpeggiator:rateMs"
             keys["arp:\(module):depth"] = prefix + "arpeggiator:autoFaderDepthDb"
@@ -669,6 +670,7 @@ extension BronzePortableBackup {
             if s.glideAuto == true { synth["glideAuto"] = true }
             settings["synth"] = synth as Object
         }
+        if let vocoder = module.vocoder { settings["vocoder"] = try? json(vocoder) }
         var row: Object = ["enabled": module.enabled, "volumeDb": db(module.fader), "lowNote": p.lowNote,
             "highNote": p.highNote, "octaveShift": p.octave, "modulationInputEnabled": p.modulation,
             "sustainInputEnabled": p.sustain, "settings": settings]
@@ -693,6 +695,9 @@ extension BronzePortableBackup {
                 m.synth = sound
                 m.envelope = sound.envelope
             }
+        }
+        if m.vocoder == nil, BronzePlayerLayout.isNormal(index), let raw = settings["vocoder"] as? Object {
+            m.vocoder = try? Self.decode(BronzeVocoder.self, raw)
         }
         if oldSynth { m.useFactorySynth() }
         m.enabled = row["enabled"] as? Bool ?? false
@@ -818,7 +823,7 @@ extension BronzePortableBackup {
             ws.moduleFavorites = try rows.prefix(512).compactMap { row -> BronzeModuleFavorite? in
                 guard let source = row["module"] as? Object, hasSounds([source]) else { return nil }
                 let module = try module(source, index: 0, keys: soundKeys)
-                guard module.soundFontKey != nil else { return nil }
+                guard module.soundFontKey != nil || module.vocoder != nil else { return nil }
                 var id = favoriteID(row); if !seen.insert(id).inserted { id = UUID(); seen.insert(id) }
                 let name = BronzeUserWorkspace.name(String((row["name"] as? String ?? "").prefix(40)), fallback: "Favorito")
                 return BronzeModuleFavorite(id: id, name: name, module: module)
