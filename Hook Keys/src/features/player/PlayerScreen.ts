@@ -8243,7 +8243,7 @@ export class PlayerScreen {
       eyebrow.textContent = 'Backup restaurado';
       title.textContent = 'Baixar timbres usados?';
     } else if (kind === 'about') {
-      eyebrow.textContent = 'Version 1.0.13';
+      eyebrow.textContent = 'Version 2.0.0';
       title.textContent = 'ReiVs';
       description.textContent = 'Copyright 2026';
     } else if (kind === 'app-settings') {

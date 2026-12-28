@@ -22,3 +22,7 @@ ios/App/DerivedData/
 src-tauri/target/
 src-tauri/gen/
 .apple-build/
+
+# Bronze Keys desktop nativo: build local e Skia compilado
+desktop-native/build/
+desktop-native/third_party/skia/
