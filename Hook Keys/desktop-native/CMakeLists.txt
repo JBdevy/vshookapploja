@@ -97,7 +97,7 @@ if(APPLE)
     # CAM: AVFoundation com ARC (as referências dos objetos do sistema ficam por conta do compilador).
     set_source_files_properties(Source/platform/Camera_mac.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 else()
-    target_sources(BronzeKeysDesktop PRIVATE Source/platform/WindowStyle_win.cpp Source/platform/Camera_win.cpp)
+    target_sources(BronzeKeysDesktop PRIVATE Source/platform/WindowStyle_win.cpp Source/platform/Camera_win.cpp Source/platform/WaveOut_win.cpp)
 endif()
 
 target_include_directories(BronzeKeysDesktop PRIVATE Source ${BRONZE_SKIA_DIR})
@@ -110,6 +110,28 @@ target_compile_definitions(BronzeKeysDesktop PRIVATE
     $<$<PLATFORM_ID:Windows>:JUCE_USE_WINDOWS_MEDIA_FORMAT=1>
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:BronzeKeysDesktop,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:BronzeKeysDesktop,JUCE_VERSION>")
+
+# ASIO (Windows): só os cabeçalhos da Steinberg que o JUCE 8.0.15 distribui; o JUCE 8.0.8 usado aqui ainda
+# os pede de fora. Eles são baixados na configuração e não entram no repositório. A licença deles é a da
+# Steinberg (contrato assinado) ou a GPLv3: ver LICENSE.txt na mesma pasta.
+if(WIN32)
+    option(BRONZE_ASIO "Driver ASIO na lista de drivers de áudio" ON)
+    if(BRONZE_ASIO)
+        set(BRONZE_ASIO_DIR ${CMAKE_BINARY_DIR}/asio)
+        set(BRONZE_ASIO_URL https://raw.githubusercontent.com/juce-framework/JUCE/8.0.15/modules/juce_audio_devices/native/asio)
+        foreach(entry
+                "asio.h=93d2f80d49b4ac9c963514e7c1307ab5111d8104246192233745beb058534ea1"
+                "asiosys.h=f44a1ed0fd7c056ff047aeebc4c05a8c185f0585a24d8debc55c70107777dbef"
+                "iasiodrv.h=86ad4788452c74823653cf57d4bd557c48bb6542d7e6eb7fff80102c705a066d")
+            string(REPLACE "=" ";" entry ${entry})
+            list(GET entry 0 header)
+            list(GET entry 1 hash)
+            file(DOWNLOAD ${BRONZE_ASIO_URL}/${header} ${BRONZE_ASIO_DIR}/${header} EXPECTED_HASH SHA256=${hash} TLS_VERIFY ON)
+        endforeach()
+        target_include_directories(BronzeKeysDesktop PRIVATE ${BRONZE_ASIO_DIR})
+        target_compile_definitions(BronzeKeysDesktop PRIVATE JUCE_ASIO=1)
+    endif()
+endif()
 
 # MP3 · 320 kbps das gravações (My Record › Exportar): o mesmo LAME 3.100 do app do Mac.
 set(BRONZE_LAME_DIR ${HOOK_KEYS_ROOT}/native-engine/third_party/lame)
@@ -145,7 +167,7 @@ if(APPLE)
         "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo")
 elseif(WIN32)
     # CAM: Media Foundation (câmera, H.264 e AAC).
-    target_link_libraries(BronzeKeysDesktop PRIVATE dwmapi mfplat mfreadwrite mf mfuuid ole32 propsys)
+    target_link_libraries(BronzeKeysDesktop PRIVATE dwmapi mfplat mfreadwrite mf mfuuid ole32 propsys winmm)
 endif()
 
 # Ícone do Mac: o mesmo desenho do app da loja (fundo preto) já no formato da barra do macOS, porque

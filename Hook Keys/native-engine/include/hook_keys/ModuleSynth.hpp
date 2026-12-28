@@ -62,6 +62,9 @@ public:
   // A tecla desta nota foi pressionada de novo enquanto o pedal de sustain ainda
   // segurava a nota: nada novo soa, mas a nota volta a ser "tecla pressionada".
   virtual void reholdNote(std::uint8_t /*note*/) noexcept {}
+  // Manuais do Organ em que esta nota está soando sem ter sido solta (tecla ou pedal). É a própria voz
+  // que responde: vale mesmo depois de trocar de preset. O padrão não sabe dizer.
+  virtual std::uint8_t soundingManuals(std::uint8_t /*note*/) const noexcept { return 0; }
   // O pedal de sustain foi pisado: as notas ainda caindo no release ficam presas de onde estão, no volume
   // em que estão, sem tocar de novo. O padrão não faz nada (Organ, Synth e synths de teste).
   virtual void catchReleasingNotes() noexcept {}

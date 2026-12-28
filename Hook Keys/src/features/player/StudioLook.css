@@ -1565,6 +1565,9 @@ html[data-runtime] body .module-envelope-grid.module-envelope-grid--studio.modul
 }
 html[data-runtime] body .module-envelope-grid.module-envelope-grid--studio.module-envelope-grid--organ > .module-envelope-control { grid-column: span 3 !important; }
 html[data-runtime] body .module-envelope-grid.module-envelope-grid--studio.module-envelope-grid--organ > .module-envelope-control:nth-last-child(2) { grid-column: span 4 !important; }
+/* Envelope fixo do Bronze B3: só para ver. */
+html[data-runtime] body .module-envelope-grid--studio > .module-envelope-control.is-locked { opacity: .4 !important; pointer-events: none !important; }
+html[data-runtime] body .module-envelope-grid--studio > .module-envelope-control.is-locked > .module-envelope-knob > bronze-encoder.is-disabled { opacity: 1; }
 html[data-runtime] body .module-envelope-grid.module-envelope-grid--studio.module-envelope-grid--organ > .module-mod-card { grid-column: span 8 !important; }
 html[data-runtime] body .module-envelope-grid--studio > bronze-envelope-display {
   position: relative;

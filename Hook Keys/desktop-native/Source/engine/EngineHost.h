@@ -32,7 +32,12 @@ struct MidiEvent {
 struct AudioOutput {
   std::string id;    // tipo + "\t" + nome do aparelho ("" = saída padrão)
   std::string name;  // o que aparece no menu
-  int channels = 2;
+};
+
+/// Driver de áudio do sistema (no Windows: WASAPI, ASIO, DirectSound e WaveOut; no Mac só o CoreAudio).
+struct AudioDriver {
+  std::string id;    // o tipo do JUCE
+  std::string name;  // o que aparece no menu
 };
 
 struct AudioInput {
@@ -48,12 +53,19 @@ public:
 
   /// Abre a saída de áudio (a salva, ou a padrão do sistema) e cria o motor na taxa dela.
   bool start(int bufferFrames, double sampleRate, const std::string& outputId = {});
-  /// Saídas de áudio de todos os tipos (CoreAudio no Mac; Windows Audio e ASIO no Windows).
+  enum class AudioChange { failed, kept, rebuilt };
+  std::vector<AudioDriver> audioDrivers();
+  [[nodiscard]] std::string currentAudioDriver() const { return devices_.getCurrentAudioDeviceType().toStdString(); }
+  /// Saídas de áudio do driver em uso.
   std::vector<AudioOutput> audioOutputs();
+  /// Painel do próprio driver (ASIO): buffer e taxa da placa costumam ficar nele.
+  [[nodiscard]] bool hasDriverPanel() const;
+  void openDriverPanel();
+  /// A placa mudou de taxa por fora (painel do ASIO, outro programa): refaz o motor na taxa nova.
+  AudioChange followDeviceRate();
   [[nodiscard]] const std::string& currentAudioOutput() const noexcept { return currentOutput_; }
   [[nodiscard]] std::string currentAudioOutputName() const;
   [[nodiscard]] int outputChannels() const;
-  enum class AudioChange { failed, kept, rebuilt };
   /// Troca a saída, o buffer ou a taxa. Com outra taxa o motor é refeito (rebuilt): quem chama
   /// manda a sessão de novo para ele.
   AudioChange configureAudio(const std::string& outputId, int bufferFrames, double sampleRate);
@@ -102,6 +114,7 @@ private:
   bool loadFactoryBanks(hook_keys::NativeEngineRuntime& runtime);
   bool openOutput(const std::string& outputId, int bufferFrames, double sampleRate);
   bool buildRuntime(double sampleRate);
+  AudioChange adoptDeviceRate(double rate);
   void openVoice();
   void changeListenerCallback(juce::ChangeBroadcaster*) override { voiceCheckAt_ = 0; }
   void audioDeviceIOCallbackWithContext(const float* const* input, int inputChannels, float* const* output,
@@ -113,7 +126,11 @@ private:
   std::string resources_;
   std::string lastError_;
   std::string currentOutput_;
-  juce::AudioDeviceManager devices_;
+  /// Os tipos do JUCE e, no Windows, também o WaveOut.
+  struct Devices final : juce::AudioDeviceManager {
+    void createAudioDeviceTypes(juce::OwnedArray<juce::AudioIODeviceType>& types) override;
+  };
+  Devices devices_;
   std::unique_ptr<hook_keys::NativeEngineRuntime> runtime_;
   std::atomic<hook_keys::NativeEngineRuntime*> active_{nullptr};
   double sampleRate_ = 48000;

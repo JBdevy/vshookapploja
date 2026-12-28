@@ -842,11 +842,34 @@ void HookKeysEngine::routeNoteOn(
     const auto targetNote = translatedNote(sourceNote, config.octaveShift,
         static_cast<std::int8_t>(settings_.globalTransposeSemitones + config.transposeSemitones));
     if (generatedModule < 0 && config.sameKeyMode == 1 && sustainDown_[index]) {
-      // Organ: com o pedal de sustain pisado, tocar de novo uma nota que só o pedal segura não soa
-      // nada (as notas não se sobrepõem). A nota volta a ser tecla pressionada.
-      const auto held = activeNoteCounts_[index][inputSlot][sourceNote];
-      if (held > 0 && held == sustainedNoteCounts_[index][inputSlot][sourceNote] &&
-          activeNotes_[index][inputSlot][sourceNote] == static_cast<std::int16_t>(targetNote)) {
+      // Organ: com o pedal de sustain pisado, tocar de novo uma nota que já está soando não soa nada
+      // (as notas não se sobrepõem). A nota volta a ser tecla pressionada.
+      const auto target = static_cast<std::int16_t>(targetNote);
+      const auto sameNote = [&](std::size_t input) {
+        return activeNoteCounts_[index][input][sourceNote] > 0 && activeNotes_[index][input][sourceNote] == target;
+      };
+      // A nota pode estar presa por outro teclado (ou pelo teclado da tela), ou ter começado no preset
+      // anterior: por isso, além da contagem, a própria voz diz se está soando.
+      const auto sounding = synth->soundingManuals(static_cast<std::uint8_t>(targetNote));
+      bool playing = sameNote(inputSlot) || (sounding != 0 && (sounding & manuals) == manuals);
+      for (std::size_t other = 0; other < kArpeggiatorInputBase; ++other) {
+        if (other == inputSlot || !sameNote(other) ||
+            activeNoteCounts_[index][other][sourceNote] != sustainedNoteCounts_[index][other][sourceNote] ||
+            synth->manualsForInput(static_cast<std::uint8_t>(other), config.midiInputSlot) != manuals) continue;
+        // Quem apertou por último passa a ser o dono: é dele que virá o Note Off.
+        playing = true;
+        activeNotes_[index][other][sourceNote] = -1;
+        activeNoteOrders_[index][other][sourceNote] = 0;
+        activeNoteCounts_[index][other][sourceNote] = 0;
+        sustainedNoteCounts_[index][other][sourceNote] = 0;
+      }
+      if (playing) {
+        if (!sameNote(inputSlot)) {
+          activeNotes_[index][inputSlot][sourceNote] = target;
+          activeNoteOrders_[index][inputSlot][sourceNote] = ++activeNoteOrder_;
+          activeNoteCounts_[index][inputSlot][sourceNote] = 1;
+          activeNoteVelocities_[index][inputSlot][sourceNote] = velocity;
+        }
         sustainedNoteCounts_[index][inputSlot][sourceNote] = 0;
         synth->reholdNote(static_cast<std::uint8_t>(targetNote));
         continue;

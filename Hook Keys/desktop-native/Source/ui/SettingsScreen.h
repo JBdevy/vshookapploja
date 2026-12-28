@@ -105,6 +105,7 @@ private:
   Host host_;
   int page_ = 0;
   Modal modal_ = Modal::none;
+  std::vector<AudioDriver> drivers_;
   std::vector<AudioOutput> outputs_;
   std::vector<AudioInput> inputs_;
   juce::Array<juce::MidiDeviceInfo> midiInputs_;

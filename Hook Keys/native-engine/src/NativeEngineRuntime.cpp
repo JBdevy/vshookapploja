@@ -302,7 +302,7 @@ std::unique_ptr<NativeEngineRuntime::PresetLayer> NativeEngineRuntime::createPre
   // módulo 8, como já acontece naturalmente com os módulos sem timbre.
   for (std::size_t index = 0; index < kModuleCount; ++index) {
     layer->configs[index].enabled = false;
-    if (index == 6) layer->configs[index].effects.rotary.dopplerEnabled = false;
+    if (index == 6) layer->configs[index].effects.rotary.organRotor = true;
     layer->configs[index].polyphony = defaultModulePolyphony(index);
     (void)layer->engine->setModuleConfig(index, layer->configs[index]);
   }
@@ -646,7 +646,7 @@ bool NativeEngineRuntime::setModuleEffects(
   if (moduleIndex == 6) {
     effects.cutoff.enabled = false;
     effects.loFi.enabled = false;
-    effects.rotary.dopplerEnabled = false;
+    effects.rotary.organRotor = true;
   }
   effects.tranceGate = controlLayer_->configs[moduleIndex].effects.tranceGate;
   // O Limiter do Gain chega pelo seu próprio comando.
@@ -1015,7 +1015,8 @@ bool NativeEngineRuntime::setModuleEnvelope(
   if (!hasSoundFontSlot(moduleIndex)) return false;
   // A configured release is a duration, including the 300 ms shown by the UI.
   if (moduleIndex == 6) {
-    organModule_->setVolumeEnvelope(attackMs, holdMs, decayMs, releaseMs, sustainDb);
+    organModule_->setVolumeEnvelope(OrganModule::kAttackMs, OrganModule::kHoldMs, OrganModule::kDecayMs,
+                                    OrganModule::kReleaseMs, OrganModule::kSustainDb);
     return true;
   }
   controlLayer_->modules[moduleIndex]->setVolumeEnvelope(

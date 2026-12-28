@@ -275,7 +275,7 @@ final class BronzeBackup {
         JSONObject rotary = session.optJSONObject("organRotary");
         int speed = rotary != null ? rotary.optInt("speed", 1) : session.optBoolean("organRotaryFast", false) ? 2 : 1;
         organ.put("rotary", new JSONObject().put("speed", new String[]{"brake", "slow", "fast"}[Math.max(0, Math.min(2, speed))])
-            .put("slowHz", rotary == null ? 2 : rotary.optDouble("slowHz", 2)).put("fastHz", rotary == null ? 7.75 : rotary.optDouble("fastHz", 7.75))
+            .put("slowHz", rotary == null ? 1.12 : rotary.optDouble("slowHz", 1.12)).put("fastHz", rotary == null ? 7.75 : rotary.optDouble("fastHz", 7.75))
             .put("rampSeconds", rotary == null ? 1.2 : rotary.optDouble("rampSeconds", 1.2))
             .put("depth", (rotary == null ? 1 : rotary.optDouble("depth", 1)) * 100).put("cabinetEnabled", cabinet));
 

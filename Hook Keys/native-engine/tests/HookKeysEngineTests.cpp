@@ -868,6 +868,126 @@ void testOrganSustainedNoteDoesNotOverlap() {
   process(engine);
   expect(count(synth, Event::Type::noteOff) == offsBefore + 1 && count(synth, Event::Type::noteOn) == 1,
       "the re-held key still ends normally when released, so no note gets stuck");
+
+  // A mesma nota vinda de outro teclado, ou repetida sem Note Off, também não soa de novo.
+  expect(engine.enqueueMidi(midi(0xB0, 64, 127, 0)), "pedal down again");
+  expect(engine.enqueueMidi(midi(0x90, 67, 100, 0)), "press on the first keyboard");
+  expect(engine.enqueueMidi(midi(0x90, 67, 100, 0)), "the same Note On twice");
+  expect(engine.enqueueMidi(midi(0x80, 67, 0, 0)), "release it under the pedal");
+  expect(engine.enqueueMidi(midi(0x90, 67, 100, 1)), "press the same note on the second keyboard");
+  process(engine);
+  expect(count(synth, Event::Type::noteOn) == 2 && count(synth, Event::Type::rehold) == 3,
+      "a doubled Note On and a second keyboard never stack a note that already sounds");
+  expect(engine.enqueueMidi(midi(0xB0, 64, 0, 0)), "pedal up with the second keyboard holding the key");
+  process(engine);
+  const auto offsBeforeSecond = count(synth, Event::Type::noteOff);
+  expect(engine.enqueueMidi(midi(0x80, 67, 0, 1)), "release the second keyboard");
+  expect(engine.enqueueMidi(midi(0x90, 67, 100, 0)), "without the pedal the note plays again");
+  process(engine);
+  expect(count(synth, Event::Type::noteOff) == offsBeforeSecond + 1 && count(synth, Event::Type::noteOn) == 3,
+      "the note ends with its last key and plays normally afterwards");
+}
+
+// Pedal pisado e nota soando: tocar a mesma tecla de novo tem que sair idêntico a não ter tocado,
+// venha a repetição do mesmo teclado, de outro, dobrada em dois canais ou depois de trocar de preset.
+// Ao soltar a tecla com Release curto, a caixa e os rotores terminam sozinhos: o motor parava junto
+// com a voz e o resto era cortado a -30 dB (estalo), e ainda saía no começo da nota seguinte.
+void testOrganReleaseDoesNotCutTheCabinet() {
+  for (const bool rotary : {true, false}) {
+    hook_keys::OrganModule organ(48000.0, 64);
+    expect(organ.loadVoice(2, "assets/hook-b3/drawbar-2.sf2"), "load the 8' drawbar for the release test");
+    organ.setManualDrawbarPosition(hook_keys::OrganModule::kUpperManual, 2, 8);
+    organ.setVolumeEnvelope(0.0f, 15000.0f, 25000.0f, 35.0f);
+    hook_keys::HookKeysEngine::SynthModules modules{};
+    modules[6] = &organ;
+    hook_keys::HookKeysEngine engine(modules);
+    hook_keys::ModuleConfig config;
+    config.midiInputSlot = hook_keys::kAllMidiInputs;
+    config.effects.rotary.enabled = rotary;
+    config.effects.rotary.cabinetEnabled = true;
+    config.effects.rotary.mix = 1.0f;
+    expect(engine.setModuleConfig(6, config), "configure the Organ release test");
+    std::vector<float> output;
+    const auto render = [&](int blocks) {
+      std::array<float, 64> left{}, right{};
+      for (int block = 0; block < blocks; ++block) {
+        left.fill(0.0f);
+        right.fill(0.0f);
+        engine.render(left.data(), right.data(), left.size());
+        output.insert(output.end(), left.begin(), left.end());
+      }
+    };
+    expect(engine.enqueueMidi(midi(0x90, 60, 100, 0)), "press the release test note");
+    render(600);
+    const auto released = output.size();
+    expect(engine.enqueueMidi(midi(0x80, 60, 0, 0)), "release the test note");
+    render(1200);
+    float peak = 0.0f;
+    for (std::size_t index = released - 9600; index < released; ++index) peak = std::max(peak, std::abs(output[index]));
+    std::size_t last = output.size() - 1;
+    while (last > released && output[last] == 0.0f) --last;
+    expect(peak > 0.01f && std::abs(output[last]) < peak * 0.0001f, "the cabinet fades out by itself after the key is released");
+    expect(last + 6400 < output.size(), "the Organ still goes idle after the cabinet fades out");
+  }
+}
+
+void testOrganRepeatedKeyUnderPedalChangesNothing() {
+  const auto play = [](int scenario) {
+    hook_keys::OrganModule organ(48000.0, 256);
+    expect(organ.loadVoice(2, "assets/hook-b3/drawbar-2.sf2"), "load the 8' drawbar for the repeated key test");
+    organ.setManualDrawbarPosition(hook_keys::OrganModule::kUpperManual, 2, 8);
+    hook_keys::HookKeysEngine::SynthModules modules{};
+    modules[6] = &organ;
+    // O Organ é o mesmo nos dois presets; a contagem de notas é de cada um.
+    hook_keys::HookKeysEngine first(modules), second(modules);
+    hook_keys::ModuleConfig config;
+    config.midiInputSlot = hook_keys::kAllMidiInputs;
+    config.sameKeyMode = 1;
+    expect(first.setModuleConfig(6, config) && second.setModuleConfig(6, config), "configure the Organ twice");
+    std::vector<float> output;
+    const auto render = [&](hook_keys::HookKeysEngine& engine, int blocks) {
+      std::array<float, 256> left{}, right{};
+      for (int block = 0; block < blocks; ++block) {
+        left.fill(0.0f);
+        right.fill(0.0f);
+        engine.render(left.data(), right.data(), left.size());
+        output.insert(output.end(), left.begin(), left.end());
+      }
+    };
+    expect(first.enqueueMidi(midi(0xB0, 64, 127, 0)) && first.enqueueMidi(midi(0x90, 60, 100, 0)), "pedal and note");
+    render(first, 40);
+    expect(first.enqueueMidi(midi(0x80, 60, 0, 0)), "only the pedal holds the note");
+    render(first, 40);
+    auto& engine = scenario == 4 ? second : first;
+    if (scenario == 4) expect(second.enqueueMidi(midi(0xB0, 64, 127, 0)), "the new preset receives the held pedal");
+    const auto slot = scenario == 2 ? 1 : 0;
+    if (scenario != 0) {
+      for (int press = 0; press < 3; ++press) {
+        expect(engine.enqueueMidi(midi(0x90, 60, 100, slot)), "press the sounding note again");
+        if (scenario == 3) expect(engine.enqueueMidi(midi(0x91, 60, 100, slot)), "the second channel repeats it");
+        render(engine, 10);
+        expect(engine.enqueueMidi(midi(0x80, 60, 0, slot)), "release it");
+        if (scenario == 3) expect(engine.enqueueMidi(midi(0x81, 60, 0, slot)), "release the second channel");
+        render(engine, 10);
+      }
+    } else {
+      render(engine, 60);
+    }
+    expect(engine.enqueueMidi(midi(0xB0, 64, 0, 0)), "pedal up");
+    render(engine, 600);
+    return output;
+  };
+  const auto reference = play(0);
+  float loudest = 0.0f, tail = 0.0f;
+  for (const auto sample : reference) loudest = std::max(loudest, std::abs(sample));
+  for (std::size_t i = reference.size() - 256; i < reference.size(); ++i) tail = std::max(tail, std::abs(reference[i]));
+  expect(loudest > 0.01f && tail < 0.0001f, "the reference note sounds and ends with the pedal");
+  for (int scenario = 1; scenario <= 4; ++scenario) {
+    const auto repeated = play(scenario);
+    float difference = 0.0f;
+    for (std::size_t i = 0; i < reference.size(); ++i) difference = std::max(difference, std::abs(repeated[i] - reference[i]));
+    expect(difference < 0.000001f, "pressing a sounding Organ note again under the pedal changes nothing");
+  }
 }
 
 void testFifoPolyphonySteal() {
@@ -1677,6 +1797,21 @@ void testNativeRuntimeOrganDrawbars() {
   const auto energy = std::accumulate(left.begin(), left.end(), 0.0,
                                       [](double sum, float sample) { return sum + std::abs(sample); });
   expect(energy > 0.001, "a pulled Organ drawbar produces audio through module 7");
+
+  // O envelope do B3 é fixo: um Release de 5 s salvo antes não muda a soltura.
+  expect(runtime.setModuleEnvelope(6, 5000.0f, 0.0f, 0.0f, 5000.0f, 0.0f, -60.0f), "Organ accepts and ignores a saved envelope");
+  expect(runtime.sendMidi(0, 0x90, 64, 127), "play the Organ with a saved envelope");
+  runtime.render(left.data(), right.data(), left.size());
+  const auto fixedEnergy = std::accumulate(left.begin(), left.end(), 0.0,
+                                           [](double sum, float sample) { return sum + std::abs(sample); });
+  expect(fixedEnergy > energy * 0.5, "a saved Organ Attack does not slow the note");
+  expect(runtime.sendMidi(0, 0x80, 60, 0) && runtime.sendMidi(0, 0x80, 64, 0), "release the Organ keys");
+  for (int block = 0; block < 3; ++block) runtime.render(left.data(), right.data(), left.size());
+  const auto releasedEnergy = std::accumulate(left.begin(), left.end(), 0.0,
+                                              [](double sum, float sample) { return sum + std::abs(sample); });
+  expect(releasedEnergy < energy * 0.001, "a saved Organ Release does not stretch the note");
+  expect(runtime.sendMidi(0, 0x90, 60, 127), "hold the Organ note again");
+  runtime.render(left.data(), right.data(), left.size());
 
   hook_keys::ModuleEffectsConfig::TranceGateConfig pulse;
   pulse.enabled = true;
@@ -3722,7 +3857,7 @@ void testOrganCabinetImpulseSelection() {
     hook_keys::ModuleEffectsConfig config;
     config.rotary.cabinetEnabled = true;
     config.rotary.enabled = true;
-    config.rotary.dopplerEnabled = false;
+    config.rotary.organRotor = true;
     // Off (freio) usa o IR do gabinete parado; Slow usa o IR girando.
     config.rotary.speed = rotaryOn ? 1 : 0;
     config.rotary.depth = 0.0f;
@@ -3748,7 +3883,7 @@ void testOrganRotaryOffIsTransparent() {
   effects.prepare(rate, true);
   hook_keys::ModuleEffectsConfig config;
   config.rotary = {true, 2, 0.67f, 6.2f, 1.2f, 1.0f, 1.0f};
-  config.rotary.dopplerEnabled = false;
+  config.rotary.organRotor = true;
   effects.setConfig(config, 120);
   std::array<float, block> left{}, right{};
   std::size_t n = 0;
@@ -3787,7 +3922,7 @@ void testOrganCabinetHasFixedGain() {
     hook_keys::ModuleEffectsConfig config;
     config.rotary.cabinetEnabled = true;
     config.rotary.enabled = true;
-    config.rotary.dopplerEnabled = false;
+    config.rotary.organRotor = true;
     config.rotary.speed = 0;
     config.rotary.depth = 0.0f;
     effects.setConfig(config, 120.0f);
@@ -3919,7 +4054,7 @@ void testOrganRotaryStaysLinearWhenHot() {
     effects.prepare(48000.0, true);
     hook_keys::ModuleEffectsConfig config;
     config.rotary = {true, 2, 0.67f, 6.2f, 1.2f, 0.0f, 1.0f};
-    config.rotary.dopplerEnabled = false;
+    config.rotary.organRotor = true;
     config.rotary.cabinetEnabled = true;
     effects.setConfig(config, 120);
     std::vector<float> left(48000), right(48000);
@@ -4838,7 +4973,7 @@ void testOrganRotaryDirectivity() {
     effects.prepare(rate, true);
     hook_keys::ModuleEffectsConfig config;
     config.rotary = {true, 2, 0.67f, 6.2f, 0.1f, depth, 1.0f};
-    config.rotary.dopplerEnabled = false;
+    config.rotary.organRotor = true;
     effects.setConfig(config, 120);
     std::array<float, block> left{}, right{};
     double lowest = 1.0, highest = 0.0;
@@ -4860,7 +4995,9 @@ void testOrganRotaryDirectivity() {
   const auto bass = sweepDb(200, 1.0f);
   const auto body = sweepDb(800, 1.0f);
   const auto treble = sweepDb(4000, 1.0f);
-  expect(bass > 1.0 && body > bass && treble > body + 1.0,
+  // Nas notas do Fast Rotary o grave varia ~4 dB por volta; do médio para cima, 15 a 20 dB.
+  expect(bass > 2.0 && bass < 7.0, "organ drum moves the bass gently");
+  expect(body > bass + 6.0 && treble > bass + 6.0,
       "organ rotation changes the colour of harmonics more than the bass fundamental");
   expect(sweepDb(4000, 0.0f) < 0.1, "depth zero leaves a steady sustained organ tone");
 }
@@ -4913,14 +5050,14 @@ void testRotarySurvivesEqualizerActivation() {
 // Leslie, não vibrato: a rotação deve soar como giro (volume, brilho e
 // espaço), sem entortar a afinação. Mede o desvio de altura, em cents, de uma
 // senoide grave (vai para o tambor) e de uma aguda (vai para a corneta).
-double rotaryPeakPitchDeviationCents(double frequency, float depth, std::uint8_t speed, bool doppler = true) {
+double rotaryPeakPitchDeviationCents(double frequency, float depth, std::uint8_t speed, bool organ = false) {
   constexpr double sampleRate = 48000.0;
   hook_keys::ModuleEffects effects;
   effects.prepare(sampleRate);
   hook_keys::ModuleEffectsConfig config;
   // Mede o comportamento com os valores de fábrica do OpenB3/Beatrix.
   config.rotary = {true, speed, 0.672f, 7.056f, 1.2f, depth, 1.0f};
-  config.rotary.dopplerEnabled = doppler;
+  config.rotary.organRotor = organ;
   effects.setConfig(config, 120.0f);
   std::vector<float> left(144000), right(144000);
   for (std::size_t index = 0; index < left.size(); ++index) {
@@ -5007,12 +5144,13 @@ void testAutoFaderRidesTheVolume() {
 }
 
 void testRotaryPitchStaysInTune() {
-  for (auto frequency : {220.0, 800.0, 2500.0}) {
-    for (std::uint8_t speed : {1, 2}) {
-      std::cerr << "Organ pitch: " << frequency << " speed " << (int)speed << " cents " << rotaryPeakPitchDeviationCents(frequency, 1.0f, speed, false) << std::endl;
-      expect(rotaryPeakPitchDeviationCents(frequency, 1.0f, speed, false) < 3.0,
-          "Organ rotary keeps pitch stable at full depth in Slow and Fast");
-    }
+  // Organ: igual às notas gravadas do Fast Rotary, onde o tambor balança 16 cents no Fast (6,9 Hz)
+  // e 2 no Slow (0,8 Hz). Depth zero não mexe na afinação.
+  expect(rotaryPeakPitchDeviationCents(150.0, 1.0f, 2, true) > 10.0, "Organ Fast swings the drum pitch");
+  expect(rotaryPeakPitchDeviationCents(150.0, 1.0f, 2, true) < 22.0, "Organ Fast keeps the bass in tune");
+  expect(rotaryPeakPitchDeviationCents(150.0, 1.0f, 1, true) < 4.0, "Organ Slow barely moves the pitch");
+  for (const double frequency : {150.0, 800.0, 2500.0}) {
+    expect(rotaryPeakPitchDeviationCents(frequency, 0.0f, 2, true) < 0.5, "Organ Depth zero keeps the pitch still");
   }
   expect(rotaryPeakPitchDeviationCents(2500.0, 0.7f, 2) > 30.0, "Leslie Fast really swings the horn");
   expect(rotaryPeakPitchDeviationCents(2500.0, 0.7f, 2) < 60.0, "the horn swing stays a Leslie, not a siren");
@@ -6496,6 +6634,8 @@ int main() {
   testGmDrumPerNoteZeroRelease();
   testFifoPolyphonySteal();
   testOrganSustainedNoteDoesNotOverlap();
+  testOrganRepeatedKeyUnderPedalChangesNothing();
+  testOrganReleaseDoesNotCutTheCabinet();
   testOrganTwoManualsFollowTheirDevices();
   testPianoKeyIsMonoOnItself();
   testPianoKeyMonoWithRealSoundFont();

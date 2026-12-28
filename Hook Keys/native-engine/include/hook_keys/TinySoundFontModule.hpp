@@ -86,6 +86,8 @@ public:
   void stealNote(std::uint8_t note) noexcept override;
   void keepNoteStrikes(std::uint8_t note, std::size_t previous) noexcept override;
   void reholdNote(std::uint8_t note) noexcept override;
+  // Há voz desta nota que ainda não entrou no release (tecla pressionada ou presa pelo pedal).
+  bool isNoteSounding(std::uint8_t note) const noexcept;
   void catchReleasingNotes() noexcept override;
   void controlChange(std::uint8_t controller, std::uint8_t value) noexcept override;
   void pitchBend(std::uint16_t value) noexcept override;

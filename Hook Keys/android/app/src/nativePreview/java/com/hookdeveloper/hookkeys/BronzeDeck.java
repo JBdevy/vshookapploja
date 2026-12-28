@@ -86,7 +86,7 @@ final class BronzeDeck {
     /** Organ performance state is global, outside preset slots (iOS session names). */
     final int[] organDrawbars = {8, 8, 8, 0, 0, 0, 0, 0, 0};
     int rotarySpeed = 1;
-    double rotarySlowHz = 2, rotaryFastHz = 7.75, rotaryRampSeconds = 1.2, rotaryDepth = 1;
+    double rotarySlowHz = 1.12, rotaryFastHz = 7.75, rotaryRampSeconds = 1.2, rotaryDepth = 1;
     boolean organCabinet = true;
 
     final double[] busLevels = {1, 1, 1, 1, 1};

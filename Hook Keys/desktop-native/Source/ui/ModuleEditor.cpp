@@ -745,6 +745,12 @@ void ModuleEditor::envelopePage(SkCanvas& c, Ui& ui, const SkRect& r) {
         e.setProperty(juce::Identifier(key), sustain ? -60 + clamp01(n) * 60 : clamp01(n) * maximum);
       });
     };
+    // Bronze B3: envelope fixo no padrão, só para ver.
+    if (index == 6) {
+      card.enabled = false;
+      card.locked = true;
+      card.learn.clear();
+    }
     parameterCard(c, ui, cell, card);
   };
   if (index != 7) {

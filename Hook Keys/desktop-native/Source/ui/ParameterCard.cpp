@@ -44,6 +44,7 @@ void parameterCard(SkCanvas& c, Ui& ui, const SkRect& r, const ParameterCard& ca
     deckButton(c, ui, card.id + ".top", SkRect::MakeXYWH(inner.left(), inner.top(), inner.width(), header), card.topAction, style, card.action);
   } else {
     // Título: LED de 5 com brilho e o nome em caixa alta.
+    if (card.locked) c.saveLayerAlphaf(&inner, 0.4f);
     TextStyle title;
     title.size = labelSize;
     title.tracking = 1.2f;
@@ -58,6 +59,7 @@ void parameterCard(SkCanvas& c, Ui& ui, const SkRect& r, const ParameterCard& ca
     fill(c, SkRRect::MakeOval(led), card.tint);
     title.align = Align::leading;
     text(c, upper, SkRect::MakeXYWH(left + 10, inner.top(), titleWidth + 4, header), title);
+    if (card.locked) c.restore();
   }
   const float spare = std::max(0.0f, inner.height() - header - ring - spacing * 3);
   const SkRect knob = SkRect::MakeXYWH(inner.centerX() - ring / 2, inner.top() + header + spacing + spare / 2 + spacing, ring, ring);

@@ -375,6 +375,10 @@ void TinySoundFontModule::reholdNote(std::uint8_t note) noexcept {
   if (active_ != nullptr && !mono_) tsf_channel_rehold_key(active_, kChannel, note);
 }
 
+bool TinySoundFontModule::isNoteSounding(std::uint8_t note) const noexcept {
+  return active_ != nullptr && tsf_channel_key_sounding(active_, kChannel, note) != 0;
+}
+
 void TinySoundFontModule::catchReleasingNotes() noexcept {
   if (active_ != nullptr && !mono_) tsf_channel_catch_releasing(active_, kChannel);
 }

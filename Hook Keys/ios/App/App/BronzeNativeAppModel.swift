@@ -402,7 +402,7 @@ final class BronzeNativeAppModel: ObservableObject {
     let drummerPedal = BronzeDrummerPedalState()
     /// Última versão salva (Save) de cada kit: o que difere dela aparece com * em amarelo.
     @BronzeModelState var drummerSavedKits: [Int: BronzeDrummerKit] = BronzeDrummerKit.loadSaved(saved: true) { didSet { BronzeDrummerKit.save(drummerSavedKits, saved: true) } }
-    @BronzeModelState private(set) var moduleEnvelopes = (0..<BronzePlayerLayout.moduleCount).map { $0 == 7 ? BronzeSynth().envelope : ModuleEnvelope() } { didSet { scheduleSessionSave() } }
+    @BronzeModelState private(set) var moduleEnvelopes = (0..<BronzePlayerLayout.moduleCount).map { $0 == 7 ? BronzeSynth().envelope : $0 == 6 ? .organ : ModuleEnvelope() } { didSet { scheduleSessionSave() } }
     @BronzeModelState private(set) var moduleEqualizers = Array(repeating: BronzeEqualizer(), count: BronzePlayerLayout.moduleCount) { didSet { scheduleSessionSave() } }
     @BronzeModelState private(set) var moduleReverbs = Array(repeating: BronzeReverb(), count: BronzePlayerLayout.moduleCount)
     @BronzeModelState private(set) var updatingReverb = false
@@ -1733,7 +1733,7 @@ final class BronzeNativeAppModel: ObservableObject {
         moduleIndex: Int,
         normalized rawValue: Double
     ) {
-        guard moduleEnvelopes.indices.contains(moduleIndex), rawValue.isFinite else { return }
+        guard moduleIndex != 6, moduleEnvelopes.indices.contains(moduleIndex), rawValue.isFinite else { return }
         let normalized = min(1, max(0, rawValue))
         var envelope = moduleEnvelopes[moduleIndex]
         switch parameter {
@@ -4379,7 +4379,7 @@ final class BronzeNativeAppModel: ObservableObject {
         moduleSoundFonts = fonts
         moduleEnabled = modules.map(\.enabled)
         moduleFaders = modules.map(\.fader)
-        moduleEnvelopes = modules.map(\.envelope)
+        moduleEnvelopes = modules.enumerated().map { $0.offset == 6 ? .organ : $0.element.envelope }
         moduleEqualizers = modules.map(\.equalizer)
         moduleReverbs = modules.map(\.reverb)
         committedReverbs = moduleReverbs
@@ -4410,7 +4410,7 @@ final class BronzeNativeAppModel: ObservableObject {
         soloModule = solo
         if liteMode && solo == 6 { applyModuleActivation(moduleEnabled, solo: nil) }
         // The B3 generator is shared, so change its envelope only after commit.
-        let envelope = modules[6].envelope
+        let envelope = BronzeEnvelope.organ
         _ = engine.configureModuleEnvelope(6, attackMs: Float(envelope.attackMs), holdMs: Float(envelope.holdMs),
             decayMs: Float(envelope.decayMs), releaseMs: Float(envelope.releaseMs), glideMs: 0,
             sustainDb: Float(envelope.sustainDb))

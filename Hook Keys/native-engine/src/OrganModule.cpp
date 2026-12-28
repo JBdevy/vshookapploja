@@ -199,6 +199,18 @@ void OrganModule::stealNote(std::uint8_t note) noexcept {
   }
 }
 
+std::uint8_t OrganModule::soundingManuals(std::uint8_t note) const noexcept {
+  std::uint8_t manuals = 0;
+  for (std::size_t manual = 0; manual < kManualCount; ++manual) {
+    for (const auto& voice : voices_[manual]) {
+      if (!voice->isNoteSounding(note)) continue;
+      manuals = static_cast<std::uint8_t>(manuals | (1u << manual));
+      break;
+    }
+  }
+  return manuals;
+}
+
 void OrganModule::reholdNote(std::uint8_t note) noexcept {
   const auto manuals = takeNoteManuals();
   if (note >= 128) return;

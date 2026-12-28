@@ -118,7 +118,7 @@ const DEFAULT_ROTARY: ModuleRotarySettings = {
   modulationEnabled: false,
   speed: 'slow',
   // Configuração inicial do Rotary do Bronze B3 (a mesma do BronzeOrganRotary do Swift).
-  slowHz: 2,
+  slowHz: 1.12,
   fastHz: 7.75,
   rampSeconds: 1.2,
   depth: 100,

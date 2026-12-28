@@ -682,7 +682,7 @@ function defineLeslieRotor(): void {
         editor?.querySelector<HTMLInputElement>(`[data-module-effect-control="${key}"]`)?.value, fallback);
       const speed = editor?.querySelector<HTMLElement>('[data-organ-leslie]')?.dataset.speed ?? 'slow';
       return {
-        target: speed === 'fast' ? read('fastHz', 7.75) : speed === 'slow' ? read('slowHz', 2) : 0,
+        target: speed === 'fast' ? read('fastHz', 7.75) : speed === 'slow' ? read('slowHz', 1.12) : 0,
         ramp: read('rampSeconds', 1.2),
         tint: LESLIE_SPEED_COLORS[speed] ?? LESLIE_SPEED_COLORS.slow!,
         cabinet: editor?.querySelector('[data-module-rotary-cabinet]')?.getAttribute('aria-pressed') !== 'false',

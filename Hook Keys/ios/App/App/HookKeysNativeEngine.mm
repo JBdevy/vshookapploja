@@ -1365,7 +1365,7 @@ static std::uint8_t organManualInputSlot(NSInteger value) {
   effects.tranceGate.enabled = false;
   effects.rotary.enabled = true;
   effects.rotary.speed = 1; // Slow
-  effects.rotary.slowHz = 2.0f;
+  effects.rotary.slowHz = 1.12f;
   effects.rotary.fastHz = 7.75f;
   effects.rotary.rampSeconds = 1.2f;
   effects.rotary.depth = 1.0f;
@@ -1375,7 +1375,7 @@ static std::uint8_t organManualInputSlot(NSInteger value) {
   module.effects = effects;
   return runtime->setModuleConfig(6, module) &&
       runtime->setModuleEffects(6, effects) &&
-      runtime->setModuleEnvelope(6, 0.0f, 15000.0f, 25000.0f, 300.0f, 0.0f, 0.0f);
+      runtime->setModuleEnvelope(6, 0.0f, 15000.0f, 25000.0f, 35.0f, 0.0f, 0.0f);
 }
 
 - (BOOL)setOrganRotaryParameters:(NSInteger)speed slowHz:(float)slowHz fastHz:(float)fastHz rampSeconds:(float)rampSeconds depth:(float)depth {

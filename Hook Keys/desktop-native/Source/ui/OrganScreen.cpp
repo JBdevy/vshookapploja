@@ -256,7 +256,7 @@ void OrganScreen::rotor(SkCanvas& c, Ui& ui, const SkRect& r, Color tint) {
 void OrganScreen::rotaryKnob(SkCanvas& c, Ui& ui, const SkRect& r, int which) {
   struct Knob { const char* title; ParamDef definition; Color tint; double multiplier; };
   static const Knob knobs[4] = {
-      {"Slow", ParamDef("Slow", 0.2, 2, 1.2, ParamDef::Unit::hertz), hex(0xffd25a), 1},
+      {"Slow", ParamDef("Slow", 0.2, 2, 1.12, ParamDef::Unit::hertz), hex(0xffd25a), 1},
       {"Fast", ParamDef("Fast", 2, 10, 10, ParamDef::Unit::hertz), hex(0xff8a3c), 1},
       {"Acceleration", ParamDef("Acceleration", 100, 10000, 1200, ParamDef::Unit::milliseconds), hex(0xb18cff), 1000},
       {"Depth", ParamDef("Depth", 0, 1, 1, ParamDef::Unit::percent), hex(0x5ee8c0), 1},

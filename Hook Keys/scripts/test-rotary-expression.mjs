@@ -99,7 +99,7 @@ test('Rotary defaults to OFF/Slow, validates ranges and no longer duplicates Mod
   assert.equal(effects.readModuleRotarySettings(undefined).speed, 'slow');
   assert.equal(effects.readModuleRotarySettings(undefined).modulationEnabled, false);
   // Padrão do BronzeOrganRotary do Swift.
-  assert.equal(effects.readModuleRotarySettings(undefined).slowHz, 2);
+  assert.equal(effects.readModuleRotarySettings(undefined).slowHz, 1.12);
   assert.equal(effects.readModuleRotarySettings(undefined).fastHz, 7.75);
   assert.equal(effects.readModuleRotarySettings(undefined).rampSeconds, 1.2);
   assert.equal(effects.readModuleRotarySettings(undefined).depth, 100);

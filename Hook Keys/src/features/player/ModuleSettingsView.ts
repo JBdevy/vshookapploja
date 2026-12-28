@@ -47,6 +47,9 @@ export const MODULE_ENVELOPE_DEFAULTS: Readonly<Record<ModuleEnvelopeParameter, 
   decayMs: MODULE_ENVELOPE_LIMITS.decayMs,
 };
 
+/** Bronze B3: envelope fixo. Os controles aparecem apagados e o motor ignora outros valores. */
+export const ORGAN_ENVELOPE = { attackMs: 0, holdMs: 15_000, decayMs: 25_000, releaseMs: 35, sustainDb: 0 } as const;
+
 export type ModuleModulationMode = 'user' | 'rotary' | 'lfo' | 'tremolo' | 'pan';
 
 export function readModuleModulationMode(settings: Readonly<Record<string, unknown>>): ModuleModulationMode {
@@ -175,15 +178,15 @@ export function formatModuleSustainDb(value: number): string {
   return value <= MODULE_SUSTAIN_MIN_DB ? '−∞ dB' : `${value.toFixed(1)} dB`;
 }
 
-function createSustainControl(settings: Readonly<Record<string, unknown>>): string {
+function createSustainControl(settings: Readonly<Record<string, unknown>>, locked = false): string {
   const sustain = readModuleSustainDb(settings);
   const progress = (sustain - MODULE_SUSTAIN_MIN_DB) / -MODULE_SUSTAIN_MIN_DB;
   return `
-    <article class="module-envelope-control" style="--studio-tint:#3cd3fe">
+    <article class="module-envelope-control${locked ? ' is-locked' : ''}" style="--studio-tint:#3cd3fe">
       <h3>Sustain</h3>
       ${createParameterKnobMarkup(progress, `
         <input type="range" min="${MODULE_SUSTAIN_MIN_DB}" max="0" step="0.5" value="${sustain}"
-          data-module-sustain aria-label="Sustain do envelope"
+          data-module-sustain aria-label="Sustain do envelope"${locked ? ' disabled' : ''}
           aria-valuetext="${formatModuleSustainDb(sustain)}">
       `)}
       <output data-module-sustain-value>${formatModuleSustainDb(sustain)}</output>
@@ -487,13 +490,14 @@ export function createModuleSettingsPageMarkup(
   if (page === 'arpeggiator') return createArpeggiatorMarkup(settings.arpeggiator);
   if (page === 'trance-gate') return createTranceGateMarkup(settings.tranceGate, bpm);
   const organ = processorReplacement === 'organ';
+  if (organ) settings = { ...settings, ...ORGAN_ENVELOPE };
   // Módulos 1-4: 5 em cima (Attack, Release, Hold, Decay, Sustain) e 5 em
   // baixo (Tuner, Low Cut + Cutoff num cartão largo, Limite Velocity, Gain).
   // Como no Mac: o visor da curva AHDSR em cima, Attack, Hold, Decay, (Sustain) e Release embaixo dele.
   const envelope = (parameter: ModuleEnvelopeParameter) => {
     const control = ENVELOPE_CONTROLS.find((item) => item.parameter === parameter)!;
     return createEnvelopeControl(parameter, control.label, readEnvelopeTime(
-      settings[parameter], MODULE_ENVELOPE_LIMITS[parameter], MODULE_ENVELOPE_DEFAULTS[parameter]));
+      settings[parameter], MODULE_ENVELOPE_LIMITS[parameter], MODULE_ENVELOPE_DEFAULTS[parameter]), organ);
   };
   const display = '<bronze-envelope-display class="module-envelope-display" aria-label="Curva do envelope" role="img"></bronze-envelope-display>';
   if (pitchControls && !organ) {
@@ -517,7 +521,7 @@ export function createModuleSettingsPageMarkup(
     <div class="module-envelope-grid module-envelope-grid--studio${organ ? ' module-envelope-grid--organ' : ''}" aria-label="Envelope do timbre">
       ${display}
       ${envelope('attackMs')}${envelope('holdMs')}${envelope('decayMs')}${envelope('releaseMs')}
-      ${createSustainControl(settings)}
+      ${createSustainControl(settings, organ)}
       ${organ ? createModuleModulationCardMarkup(settings, 'organ') : createCutoffControl(readModuleCutoffFrequency(settings.cutoffHz), readFilterVelocityEnabled(settings), settings)}
       ${organ ? '' : createVelocityLimitCardMarkup(settings)}
       ${organ ? '' : createModuleGainCardMarkup(settings)}
@@ -1026,11 +1030,12 @@ function createEnvelopeControl(
   parameter: ModuleEnvelopeParameter,
   label: string,
   value: number,
+  locked = false,
 ): string {
   const maximum = MODULE_ENVELOPE_LIMITS[parameter];
   const tint = { attackMs: '#ff375f', holdMs: '#31d158', decayMs: '#db33f2', releaseMs: '#ff9230' }[parameter];
   return `
-    <article class="module-envelope-control" style="--studio-tint:${tint}">
+    <article class="module-envelope-control${locked ? ' is-locked' : ''}" style="--studio-tint:${tint}">
       <h3>${label}</h3>
       ${createParameterKnobMarkup(value / maximum, `
         <input
@@ -1039,7 +1044,7 @@ function createEnvelopeControl(
           max="${maximum}"
           step="1"
           value="${value}"
-          data-module-envelope="${parameter}"
+          data-module-envelope="${parameter}"${locked ? ' disabled' : ''}
           aria-label="${label}"
           aria-valuetext="${formatEnvelopeTime(value)}"
         >

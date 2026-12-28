@@ -12,6 +12,8 @@ struct BronzeEnvelope: Codable, Equatable, Sendable {
     var holdMs = 15_000.0
     var decayMs = 25_000.0
     var sustainDb = 0.0
+    /// Bronze B3: envelope fixo. Os controles aparecem apagados e o motor ignora outros valores.
+    static let organ = BronzeEnvelope(attackMs: 0, releaseMs: 35, holdMs: 15_000, decayMs: 25_000, sustainDb: 0)
 
     mutating func selectSound(drum: Bool) {
         if drum {
@@ -1260,7 +1262,7 @@ struct BronzeBankClipboard {
 
 struct BronzeOrganRotary: Codable, Equatable, Sendable {
     var speed = 1
-    var slowHz = 2.0
+    var slowHz = 1.12
     var fastHz = 7.75
     var rampSeconds = 1.2
     var depth = 1.0

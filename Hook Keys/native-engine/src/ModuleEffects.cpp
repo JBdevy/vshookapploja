@@ -207,13 +207,84 @@ StereoImpulse decodeWav(const char* encoded, double targetSampleRate, bool rever
   return output;
 }
 
+// O som da caixa de madeira, que os IRs gravados não têm (99% da energia deles acaba em 5 ms): um
+// corpo grave perto de 130 Hz e reflexões curtas e densas, diferentes em cada lado. Pedido do
+// usuário: "mais som do gabinete".
+constexpr double kCabinetBodyHz = 130.0;
+constexpr double kCabinetBodyDb = 3.0;
+struct CabinetBox final { double lowHz, highHz, decaySeconds, levelDb; };
+constexpr std::array<CabinetBox, 2> kCabinetBox{{
+    {90.0, 350.0, 0.022, -8.0},   // tampos e fundo: ressoam mais tempo
+    {350.0, 1800.0, 0.010, -6.5}, // paredes e venezianas
+}};
+
+// Passa-baixa ou passa-alta de 2ª ordem (Q 0,707), só para moldar o IR na preparação.
+void filterImpulse(std::vector<float>& samples, double hz, bool highPass, double sampleRate) {
+  const auto omega = 2.0 * kPi * std::min(hz, sampleRate * 0.45) / sampleRate;
+  const auto cosine = std::cos(omega), alpha = std::sin(omega) * 0.70710678, a0 = 1.0 + alpha;
+  const auto side = (highPass ? 1.0 + cosine : 1.0 - cosine) * 0.5 / a0;
+  const auto middle = highPass ? -2.0 * side : 2.0 * side;
+  const auto a1 = -2.0 * cosine / a0, a2 = (1.0 - alpha) / a0;
+  double s1 = 0.0, s2 = 0.0;
+  for (auto& sample : samples) {
+    const auto input = static_cast<double>(sample), output = side * input + s1;
+    s1 = middle * input - a1 * output + s2;
+    s2 = side * input - a2 * output;
+    sample = static_cast<float>(output);
+  }
+}
+
+// Sorteios escolhidos entre 21 mil: os que menos desigualam as notas e
+// não tiram volume das agudas.
+constexpr std::array<std::uint32_t, 2> kCabinetSeeds{0x2CCA1791u, 0x80085AF8u};
+
+void addCabinetBox(std::vector<float>& impulse, double sampleRate, std::uint32_t seed) {
+  for (const auto& box : kCabinetBox) {
+    std::vector<float> tail(impulse.size(), 0.0f);
+    // Sorteio numa grade fixa de 16 kHz: a caixa é a mesma em qualquer taxa de áudio.
+    constexpr double gridHz = 16000.0;
+    for (std::size_t step = 0;; ++step) {
+      const auto seconds = static_cast<double>(step) / gridHz;
+      const auto position = seconds * sampleRate;
+      const auto index = static_cast<std::size_t>(position);
+      if (index + 1 >= tail.size()) break;
+      seed ^= seed << 13;
+      seed ^= seed >> 17;
+      seed ^= seed << 5;
+      // A primeira parede fica a uns 25 cm: nada chega antes de 1,5 ms.
+      const auto rise = std::clamp((seconds - 0.0015) / 0.002, 0.0, 1.0);
+      const auto value = (static_cast<double>(seed) / 2147483648.0 - 1.0) * rise * std::exp(-seconds / box.decaySeconds);
+      const auto fraction = position - static_cast<double>(index);
+      tail[index] += static_cast<float>(value * (1.0 - fraction));
+      tail[index + 1] += static_cast<float>(value * fraction);
+    }
+    filterImpulse(tail, box.lowHz, true, sampleRate);
+    filterImpulse(tail, box.highHz, false, sampleRate);
+    // Volume medido dentro da faixa, em relação ao som direto (0 dB).
+    constexpr int points = 48;
+    double power = 0.0;
+    for (int point = 0; point < points; ++point) {
+      const auto hz = box.lowHz * std::pow(box.highHz / box.lowHz, (point + 0.5) / points);
+      const auto step = 2.0 * kPi * hz / sampleRate;
+      double real = 0.0, imaginary = 0.0;
+      for (std::size_t index = 0; index < tail.size(); ++index) {
+        real += tail[index] * std::cos(step * static_cast<double>(index));
+        imaginary += tail[index] * std::sin(step * static_cast<double>(index));
+      }
+      power += (real * real + imaginary * imaginary) / points;
+    }
+    if (power <= 1.0e-20) continue;
+    const auto gain = static_cast<float>(std::pow(10.0, box.levelDb / 20.0) / std::sqrt(power));
+    for (std::size_t index = 0; index < impulse.size(); ++index) impulse[index] += tail[index] * gain;
+  }
+}
+
 // Os IRs da Leslie gravada têm ressonâncias estreitas (+12 dB perto de
 // 1 kHz no "Rotary On") e graves até -10 dB: soavam anasalados, como um efeito
 // a mais por cima do órgão. Aqui a curva é suavizada em 1/3 de oitava, picos e
 // vales abaixo de 4 kHz ficam com 35% (em dB) e acima disso só o abafamento
-// natural continua, sem reforço. O IR volta em fase mínima: a reflexão do gabinete já é feita
-// pelo próprio Rotary.
-std::vector<float> smoothCabinetImpulse(const std::vector<float>& impulse, double sampleRate) {
+// natural continua, sem reforço. O IR volta em fase mínima, e a caixa entra por cima (addCabinetBox).
+std::vector<float> smoothCabinetImpulse(const std::vector<float>& impulse, double sampleRate, std::uint32_t seed) {
   if (impulse.size() < 64) return impulse;
   std::size_t size = 1;
   while (size < impulse.size() * 2) size <<= 1;
@@ -254,6 +325,8 @@ std::vector<float> smoothCabinetImpulse(const std::vector<float>& impulse, doubl
     auto deviation = bin <= kneeBin ? keep * (levelDb[bin] - reference)
                                     : kneeDeviation + std::min(0.0, levelDb[bin] - levelDb[kneeBin]);
     deviation = std::clamp(deviation, -60.0, 4.0);
+    const auto octaves = std::log2(std::max(1.0, static_cast<double>(bin) * binHz) / kCabinetBodyHz);
+    deviation += kCabinetBodyDb * std::exp(-octaves * octaves / 0.72);
     re[bin] = static_cast<float>(deviation * std::log(10.0) / 20.0);
     im[bin] = 0.0f;
   }
@@ -271,6 +344,7 @@ std::vector<float> smoothCabinetImpulse(const std::vector<float>& impulse, doubl
   fft.ifft(buffer.data(), re.data(), im.data());
   const auto length = std::min<std::size_t>(impulse.size(), 8192);
   std::vector<float> result(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(length));
+  addCabinetBox(result, sampleRate, seed);
   const auto fade = length / 8;
   for (std::size_t index = 0; index < fade; ++index) {
     result[length - 1 - index] *= static_cast<float>(index) / static_cast<float>(fade);
@@ -290,8 +364,8 @@ std::shared_ptr<const ImpulseBank> impulseBank(double sampleRate) {
     (*bank)[index] = decodeWav(embedded_ir::kImpulses[index].base64Wav, sampleRate, index < kReverbImpulses);
     if (index >= kReverbImpulses) {
       auto& cabinet = (*bank)[index];
-      cabinet.left = smoothCabinetImpulse(cabinet.left, sampleRate);
-      cabinet.right = smoothCabinetImpulse(cabinet.right, sampleRate);
+      cabinet.left = smoothCabinetImpulse(cabinet.left, sampleRate, kCabinetSeeds[0]);
+      cabinet.right = smoothCabinetImpulse(cabinet.right, sampleRate, kCabinetSeeds[1]);
     }
   }
   cache.emplace(key, bank);
@@ -341,7 +415,7 @@ bool sameRotary(const RotaryConfig& left, const RotaryConfig& right) noexcept {
          left.fastHz == right.fastHz && left.rampSeconds == right.rampSeconds &&
          left.depth == right.depth && left.mix == right.mix &&
          left.modulationEnabled == right.modulationEnabled && left.cabinetEnabled == right.cabinetEnabled &&
-         left.dopplerEnabled == right.dopplerEnabled;
+         left.organRotor == right.organRotor;
 }
 } // namespace
 
@@ -487,7 +561,8 @@ void ModuleEffects::setConfig(ModuleEffectsConfig config, float tempoBpm) noexce
   gateReleaseCoefficient_ = static_cast<float>(1.0 - std::exp(-1.0 / (config.tranceGate.releaseMs * 0.001 * sampleRate_)));
   config_ = config;
   if ((!config_.delay.enabled || config_.delay.mix <= 0.00001f) &&
-      (!config_.reverb.enabled || config_.reverb.mix <= 0.00001f)) {
+      (!config_.reverb.enabled || config_.reverb.mix <= 0.00001f) &&
+      !config_.rotary.enabled && !config_.rotary.cabinetEnabled) {
     effectTailActive_ = false;
     effectTailSilentFrames_ = 0;
   }
@@ -520,7 +595,10 @@ ModuleProcessorLevels ModuleEffects::process(
   }
   const bool hasTailEffect =
       (config_.delay.enabled && config_.delay.mix > 0.00001f) ||
-      (config_.reverb.enabled && config_.reverb.mix > 0.00001f);
+      (config_.reverb.enabled && config_.reverb.mix > 0.00001f) ||
+      // A caixa e os rotores ainda soam uns milissegundos depois da nota: parar
+      // junto com a voz cortava esse resto e estalava ao soltar a tecla.
+      config_.rotary.enabled || config_.rotary.cabinetEnabled;
   if (hasTailInput && hasTailEffect) {
     effectTailActive_ = true;
     effectTailSilentFrames_ = 0;
@@ -1127,16 +1205,64 @@ void ModuleEffects::processTranceGate(float* left, float* right, std::size_t fra
   }
 }
 
+namespace {
+
+// Um caminho do som: distância extra, ângulo (em voltas) e volume conforme o giro:
+// level + cosine*cos(a) + sine*sin(a) + second*cos(2a). toneHz 0 = sem abafamento.
+struct RotorPath final {
+  float distanceCm, turns, level, cosine, sine, second, toneHz;
+};
+template <std::size_t N> struct RotorModel final {
+  float micCm, radiusCm, micTurns, leak, trim;
+  std::array<RotorPath, N> paths;
+};
+
+// Medido nas notas do timbre Fast Rotary (20 s por nota, estéreo): a corneta tem duas bocas
+// opostas a 17,6 cm do eixo, os microfones ficam a 125° um do outro e os reflexos da caixa
+// chegam ~45 cm depois. O tambor balança menos e quase não muda o timbre.
+constexpr RotorModel<5> kOrganHorn{28.56f, 17.565f, 0.34805f, 0.0f, 1.18f, {{
+    {4.05f, 0.0054f, 0.4101f, 0.1848f, 0.0291f, 0.1490f, 0.0f},
+    {3.48f, 0.5028f, 0.6161f, 0.4607f, -0.0448f, 0.0992f, 1126.0f},
+    {46.22f, 0.1264f, 0.2712f, 0.2475f, -0.0822f, -0.1055f, 0.0f},
+    {58.18f, 0.7327f, 0.0751f, 0.3122f, 0.8021f, 0.0574f, 331.0f},
+    {-8.20f, 0.5019f, 0.2218f, 0.0358f, -0.0152f, 0.0233f, 0.0f}}}};
+constexpr RotorModel<3> kOrganDrum{31.50f, 13.372f, -0.24917f, -0.0761f, 1.22f, {{
+    {-5.24f, 0.9610f, 1.0542f, -0.2765f, 0.3622f, -0.0826f, 581.0f},
+    {11.46f, 0.5284f, 0.0650f, -0.1711f, -0.1300f, 0.1081f, 0.0f},
+    {11.93f, 0.1792f, -0.1810f, -0.3527f, -0.3522f, -0.0204f, 1018.0f}}}};
+constexpr float kOrganCrossoverHz = 610.0f;
+// A corneta abafa o agudo. Afinado de ouvido com o usuário: sem corte ficou agudo demais, com 2,3 kHz
+// perdeu brilho demais; este fica no meio.
+constexpr float kOrganHornMouthHz = 4200.0f;
+// Os caminhos do tambor se cancelam em parte de 300 a 600 Hz, onde fica a base das notas altas:
+// sem este reforço elas soavam magras.
+constexpr float kOrganDrumBodyHz = 470.0f;
+constexpr float kOrganDrumBodyDb = 8.0f;
+// Folga para o caminho mais curto não pedir um som que ainda não chegou (0,8 ms).
+constexpr float kOrganBaseCm = 28.0f;
+
+} // namespace
+
 void ModuleEffects::RotarySpeaker::prepare(double nextSampleRate) {
   sampleRate = nextSampleRate;
   // Tabelas de distância baseadas no computeOffsets() do OpenB3/Beatrix.
   const auto samplesPerCm = static_cast<float>(sampleRate) / (kAirSpeedMetersPerSecond * 100.0f);
   micDistanceSamples = kMicDistanceCm * samplesPerCm;
-  // The upper horn radiates its high harmonics more narrowly than its body.
-  // This fixed split changes their levels with angle without retuning the note.
-  hornBodyCoefficient = static_cast<float>(-std::expm1(-2.0 * kPi * 1700.0 / sampleRate));
-  const auto crossover = static_cast<float>(std::tan(kPi * 800.0 / sampleRate));
+  organSamplesPerCm = samplesPerCm;
+  // Butterworth de 3ª ordem (1ª + 2ª com Q 1): parados, grave e agudo somam plano; girando em
+  // velocidades diferentes, a potência também soma plana e o cruzamento não afunda.
+  const auto crossover = static_cast<float>(std::tan(kPi * kOrganCrossoverHz / sampleRate));
   organCrossoverCoefficient = crossover / (1.0f + crossover);
+  organGlide = static_cast<float>(-std::expm1(-static_cast<double>(kOrganControlFrames) / (0.08 * sampleRate)));
+  organCrossover[0].configure({true, EqBandType::highCut, kOrganCrossoverHz, 0.0f, 1.0f, 1}, sampleRate);
+  organCrossover[1].configure({true, EqBandType::lowCut, kOrganCrossoverHz, 0.0f, 1.0f, 1}, sampleRate);
+  organHornMouth.configure({true, EqBandType::highCut, kOrganHornMouthHz, 0.0f, 0.6f, 1}, sampleRate);
+  organDrumBody.configure({true, EqBandType::bell, kOrganDrumBodyHz, kOrganDrumBodyDb, 0.9f, 1}, sampleRate);
+  const auto toneCoefficient = [this](float hz) {
+    return hz <= 0.0f ? 1.0f : static_cast<float>(-std::expm1(-2.0 * kPi * hz / sampleRate));
+  };
+  for (std::size_t path = 0; path < kOrganHornPaths; ++path) organHornTone[path] = toneCoefficient(kOrganHorn.paths[path].toneHz);
+  for (std::size_t path = 0; path < kOrganDrumPaths; ++path) organDrumTone[path] = toneCoefficient(kOrganDrum.paths[path].toneHz);
   hornReflectionSamples = kHornReflectionCm * samplesPerCm;
   drumReflectionSamples = kDrumReflectionCm * samplesPerCm;
   const auto hornRadius = kHornRadiusCm * samplesPerCm;
@@ -1180,7 +1306,7 @@ void ModuleEffects::RotarySpeaker::configure(RotaryConfig next) noexcept {
     return 1.0f - std::exp(-1.0f / (std::max(seconds, 0.001f) * static_cast<float>(sampleRate)));
   };
   const auto rampScale = config.rampSeconds / 1.2f;
-  if (!config.dopplerEnabled) {
+  if (config.organRotor) {
     // At the factory Ramp setting, the organ reaches 95% of a speed change
     // in about 2.4 s at the horn and 6.5 s at the drum (Hammond 122 Gentle).
     // The smaller horn coasts longer when braking than when accelerating.
@@ -1218,7 +1344,14 @@ void ModuleEffects::RotarySpeaker::reset() noexcept {
   for (auto& stage : drumLowPass) stage.reset();
   for (auto& stage : hornHighPass) stage.reset();
   hornTone.fill(0.0f);
-  for (auto& state : organCrossoverState) state.fill(0.0f);
+  for (auto& band : organCrossover) band.reset();
+  organHornMouth.reset();
+  organDrumBody.reset();
+  organCrossoverState.fill(0.0f);
+  for (auto& channel : organHorn) channel.fill({});
+  for (auto& channel : organDrum) channel.fill({});
+  organControlFrame = 0;
+  organPathsReady = false;
 }
 
 float ModuleEffects::RotarySpeaker::displacementAt(
@@ -1245,12 +1378,13 @@ float ModuleEffects::RotarySpeaker::read(const std::vector<float>& buffer, float
 
 void ModuleEffects::RotarySpeaker::process(float* left, float* right, std::size_t frames) noexcept {
   if (!config.enabled || hornBuffers[0].empty() || drumBuffers[0].empty()) return;
+  if (config.organRotor) return processOrgan(left, right, frames);
   const auto targetHz = effectiveSpeed == 0 ? 0.0f : effectiveSpeed == 2 ? config.fastHz : config.slowHz;
   // OpenB3/Beatrix b_whirl: 36/40,32 RPM no Slow e 357,3/423,36 no Fast.
   const auto drumTargetHz = targetHz * (effectiveSpeed == 2 ? (357.3f / 423.36f) : (36.0f / 40.32f));
   const auto hornSlowing = effectiveSpeed == 0 ? hornBrakeSmoothing : hornDecSmoothing;
   const auto depth = config.depth;
-  const auto motionDepth = config.dopplerEnabled ? depth : 0.0f;
+  const auto motionDepth = depth;
   const auto toneScale = static_cast<float>(2.0 * kPi / sampleRate);
   // Microfones a +/-72 graus (0,2 de volta): cada lado ouve a corneta chegar e
   // ir embora em momentos diferentes; o giro aparece no estéreo e ainda soa
@@ -1265,20 +1399,8 @@ void ModuleEffects::RotarySpeaker::process(float* left, float* right, std::size_
   // Vazamento seco do setBfree (leakLevel 0,15): parte do som escapa da caixa
   // sem passar pelo rotor. É ele que segura a afinação com o Doppler real.
   constexpr float leak = 0.15f;
-  // Squared cardioid front^2 has mean 3/8 and variance 17/128 per turn.
-  // Normalize its mean-square gain so deeper motion retains treble energy.
-  const float hornBodyDepth = 1.6f * depth;
-  const float hornEdgeDepth = 2.2f * depth;
-  const float drumDepth = 0.55f * depth;
-  const float bodyGain = 1.0f / std::sqrt(1.0f + (17.0f / 128.0f) * hornBodyDepth * hornBodyDepth);
-  const float edgeGain = 1.0f / std::sqrt(1.0f + (17.0f / 128.0f) * hornEdgeDepth * hornEdgeDepth);
-  const float drumGainAtCenter = 1.0f / std::sqrt(1.0f + 0.5f * drumDepth * drumDepth);
   const bool dryOnly = config.mix <= 0.0f;
-  const float presenceTarget = effectiveSpeed == 0 ? 0.0f : 1.0f;
   for (std::size_t frame = 0; frame < frames; ++frame) {
-    if (!config.dopplerEnabled) {
-      presence += (presenceTarget - presence) * (presenceTarget > presence ? presenceRise : presenceFall);
-    }
     hornHz += (targetHz - hornHz) * (targetHz > hornHz ? hornAccSmoothing : hornSlowing);
     drumHz += (drumTargetHz - drumHz) * (drumTargetHz > drumHz ? drumAccSmoothing : drumDecSmoothing);
     hornPhase += hornHz / sampleRate;
@@ -1290,23 +1412,8 @@ void ModuleEffects::RotarySpeaker::process(float* left, float* right, std::size_
     const std::array<float, 2> dry{left[frame], right[frame]};
     auto drum = dry;
     auto horn = dry;
-    if (config.dopplerEnabled) {
-      for (auto& stage : drumLowPass) stage.process(drum[0], drum[1]);
-      for (auto& stage : hornHighPass) stage.process(horn[0], horn[1]);
-    } else {
-      // Second-order Linkwitz–Riley. The level sum is flat and both rotors
-      // have the same phase at crossover, even as their relative levels vary.
-      for (std::size_t channel = 0; channel < 2; ++channel) {
-        auto& state = organCrossoverState[channel];
-        const float step1 = organCrossoverCoefficient * (dry[channel] - state[0]);
-        const float low1 = state[0] + step1;
-        state[0] = low1 + step1;
-        const float step2 = organCrossoverCoefficient * (low1 - state[1]);
-        drum[channel] = state[1] + step2;
-        state[1] = drum[channel] + step2;
-        horn[channel] = 2.0f * low1 - dry[channel] - drum[channel];
-      }
-    }
+    for (auto& stage : drumLowPass) stage.process(drum[0], drum[1]);
+    for (auto& stage : hornHighPass) stage.process(horn[0], horn[1]);
     for (std::size_t channel = 0; channel < 2; ++channel) {
       drumBuffers[channel][writeIndex] = drum[channel];
       hornBuffers[channel][writeIndex] = horn[channel];
@@ -1321,28 +1428,6 @@ void ModuleEffects::RotarySpeaker::process(float* left, float* right, std::size_
       // 1 = apontando para o microfone, -1 = de costas.
       const auto hornFacing = std::cos(static_cast<float>(2.0 * kPi) * hornTurns);
       const auto drumFacing = std::cos(static_cast<float>(2.0 * kPi) * drumTurns);
-
-      if (!config.dopplerEnabled) {
-        const auto hornFront = 0.5f + 0.5f * hornFacing;
-        const auto hornAway = depth * (1.0f - hornFront * hornFront);
-        const auto drumAway = depth * (0.5f - 0.5f * drumFacing);
-        const float lobe = hornFront * hornFront - 0.375f;
-        auto& body = hornTone[channel];
-        body += hornBodyCoefficient * (horn[channel] - body);
-        const auto directHorn = body * ((1.0f + hornBodyDepth * lobe) * bodyGain)
-            + (horn[channel] - body) * ((1.0f + hornEdgeDepth * lobe) * edgeGain);
-        const auto directDrum = drum[channel] * ((1.0f + drumDepth * drumFacing) * drumGainAtCenter);
-
-        // Fixed early reflections pick up the rear-facing sound at a lower
-        // level. Independent rotor angles keep the stereo and mono sweeps.
-        const auto reflectedHorn = read(hornBuffers[channel], hornReflectionSamples) * (0.075f * hornAway);
-        const auto reflectedDrum = read(drumBuffers[channel], drumReflectionSamples) * (0.045f * drumAway);
-        // Linear: o Organ chega aqui antes do fader e com picos acima de 1
-        // (todos os drawbars). Qualquer saturação neste ponto sujava o som
-        // mesmo com o volume baixo; o limitador do módulo vem depois do fader.
-        wet[channel] = directHorn + directDrum + reflectedHorn + reflectedDrum;
-        continue;
-      }
 
       // Doppler geométrico: o atraso é a distância real até o microfone.
       const auto hornDelay = displacementAt(hornDisplacement, hornTurns, motionDepth);
@@ -1379,12 +1464,136 @@ void ModuleEffects::RotarySpeaker::process(float* left, float* right, std::size_
     if (!dryOnly) {
       // O seco do Mix passa pelo mesmo crossover: Mix parcial não cancela
       // a região de 800 Hz.
-      // No Organ o Off tira o giro aos poucos, junto com a frenagem.
-      const float amount = config.dopplerEnabled ? config.mix : config.mix * presence;
+      const float amount = config.mix;
       left[frame] = reference[0] + (wet[0] - reference[0]) * amount;
       right[frame] = reference[1] + (wet[1] - reference[1]) * amount;
     }
     writeIndex = (writeIndex + 1) % hornBuffers[0].size();
+  }
+}
+
+// Alvo de cada caminho daqui a kOrganControlFrames; entre um alvo e outro a leitura anda em linha
+// reta. Depth (e o freio) encolhem raio, reflexos e variação de volume juntos: em zero sobra só o
+// som direto, parado e sem coloração.
+void ModuleEffects::RotarySpeaker::updateOrganPaths() noexcept {
+  const auto update = [this](const auto& model, auto& channels, double phase) {
+    constexpr auto twoPi = static_cast<float>(2.0 * kPi);
+    for (std::size_t channel = 0; channel < 2; ++channel) {
+      const auto turns = static_cast<float>(phase) - (channel == 0 ? 0.0f : model.micTurns);
+      for (std::size_t index = 0; index < model.paths.size(); ++index) {
+        const auto& source = model.paths[index];
+        const auto angle = twoPi * (turns - source.turns);
+        const auto cosine = std::cos(angle);
+        const auto sine = std::sin(angle);
+        const auto near = model.micCm - model.radiusCm * cosine;
+        const auto side = model.radiusCm * sine;
+        const auto distance = source.distanceCm + std::sqrt(near * near + side * side) - model.micCm;
+        const auto delay = (kOrganBaseCm + organAmount * distance) * organSamplesPerCm;
+        const auto level = model.trim * source.level;
+        const auto swing = model.trim * (source.cosine * cosine + source.sine * sine
+            + source.second * (cosine * cosine - sine * sine));
+        const auto still = index == 0 ? 1.0f : 0.0f;
+        const auto gain = still + organAmount * (level + swing - still);
+        auto& path = channels[channel][index];
+        if (!organPathsReady) {
+          path.delay = delay;
+          path.gain = gain;
+        }
+        constexpr auto step = 1.0f / static_cast<float>(kOrganControlFrames);
+        path.delayStep = (delay - path.delay) * step;
+        path.gainStep = (gain - path.gain) * step;
+      }
+    }
+  };
+  update(kOrganHorn, organHorn, hornPhase);
+  update(kOrganDrum, organDrum, drumPhase);
+  organPathsReady = true;
+}
+
+void ModuleEffects::RotarySpeaker::processOrgan(float* left, float* right, std::size_t frames) noexcept {
+  const auto targetHz = effectiveSpeed == 0 ? 0.0f : effectiveSpeed == 2 ? config.fastHz : config.slowHz;
+  // Na gravação: 6,888 e 6,296 voltas/s no Fast; 0,786 e 0,711 no Slow.
+  const auto drumTargetHz = targetHz * (effectiveSpeed == 2 ? 0.9141f : 0.9052f);
+  const auto hornSlowing = effectiveSpeed == 0 ? hornBrakeSmoothing : hornDecSmoothing;
+  const auto presenceTarget = effectiveSpeed == 0 ? 0.0f : 1.0f;
+  const auto capacity = hornBuffers[0].size();
+  // Leitura cúbica (Hermite): a linear roubaria agudo conforme a posição e somaria chiado ao giro.
+  const auto readSmooth = [this, capacity](const std::vector<float>& buffer, float delay) {
+    const auto whole = static_cast<std::size_t>(delay);
+    const auto fraction = delay - static_cast<float>(whole);
+    const auto at = [&](std::size_t back) {
+      return buffer[writeIndex >= back ? writeIndex - back : writeIndex + capacity - back];
+    };
+    const auto y0 = at(whole - 1), y1 = at(whole), y2 = at(whole + 1), y3 = at(whole + 2);
+    const auto c1 = 0.5f * (y2 - y0);
+    const auto c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+    const auto c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+    return ((c3 * fraction + c2) * fraction + c1) * fraction + y1;
+  };
+  for (std::size_t frame = 0; frame < frames; ++frame) {
+    presence += (presenceTarget - presence) * (presenceTarget > presence ? presenceRise : presenceFall);
+    hornHz += (targetHz - hornHz) * (targetHz > hornHz ? hornAccSmoothing : hornSlowing);
+    drumHz += (drumTargetHz - drumHz) * (drumTargetHz > drumHz ? drumAccSmoothing : drumDecSmoothing);
+    hornPhase += hornHz / sampleRate;
+    drumPhase += drumHz / sampleRate; // O sentido oposto do tambor está em micTurns.
+    if (hornPhase >= 1.0) hornPhase -= 1.0;
+    if (drumPhase >= 1.0) drumPhase -= 1.0;
+    if (organControlFrame == 0) {
+      // Depth muda a distância dos caminhos: em salto, cada passo do knob estalaria.
+      const auto target = config.depth * presence;
+      organAmount = organPathsReady ? organAmount + (target - organAmount) * organGlide : target;
+      updateOrganPaths();
+    }
+    organControlFrame = (organControlFrame + 1) % kOrganControlFrames;
+
+    const std::array<float, 2> dry{left[frame], right[frame]};
+    std::array<float, 2> drum{};
+    std::array<float, 2> horn{};
+    for (std::size_t channel = 0; channel < 2; ++channel) {
+      auto& state = organCrossoverState[channel];
+      const auto step = organCrossoverCoefficient * (dry[channel] - state);
+      drum[channel] = state + step;
+      state = drum[channel] + step;
+      horn[channel] = dry[channel] - drum[channel];
+    }
+    organCrossover[0].process(drum[0], drum[1]);
+    organCrossover[1].process(horn[0], horn[1]);
+    auto muffled = horn;
+    organHornMouth.process(muffled[0], muffled[1]);
+    auto fuller = drum;
+    organDrumBody.process(fuller[0], fuller[1]);
+    // Pela presença, não pelo Depth: baixar o Depth não pode clarear nem emagrecer o som.
+    for (std::size_t channel = 0; channel < 2; ++channel) {
+      horn[channel] += presence * (muffled[channel] - horn[channel]);
+      drum[channel] += presence * (fuller[channel] - drum[channel]);
+    }
+    std::array<float, 2> wet{};
+    for (std::size_t channel = 0; channel < 2; ++channel) {
+      drumBuffers[channel][writeIndex] = drum[channel];
+      hornBuffers[channel][writeIndex] = horn[channel];
+      const auto mix = [&](const std::vector<float>& buffer, auto& paths, const auto& tones) {
+        float sum = 0.0f;
+        for (std::size_t index = 0; index < paths.size(); ++index) {
+          auto& path = paths[index];
+          const auto sample = readSmooth(buffer, path.delay);
+          path.tone += tones[index] * (sample - path.tone);
+          // Parado, o caminho não abafa nada.
+          sum += (sample + organAmount * (path.tone - sample)) * path.gain;
+          path.delay += path.delayStep;
+          path.gain += path.gainStep;
+        }
+        return sum;
+      };
+      // Linear: o Organ chega aqui antes do fader e com picos acima de 1 (todos os drawbars).
+      // Qualquer saturação neste ponto sujava o som mesmo com o volume baixo; o limitador do
+      // módulo vem depois do fader.
+      wet[channel] = mix(hornBuffers[channel], organHorn[channel], organHornTone)
+          + mix(drumBuffers[channel], organDrum[channel], organDrumTone)
+          + readSmooth(drumBuffers[channel], kOrganBaseCm * organSamplesPerCm) * (kOrganDrum.leak * kOrganDrum.trim * organAmount);
+    }
+    left[frame] = dry[0] + (wet[0] - dry[0]) * config.mix;
+    right[frame] = dry[1] + (wet[1] - dry[1]) * config.mix;
+    writeIndex = (writeIndex + 1) % capacity;
   }
 }
 

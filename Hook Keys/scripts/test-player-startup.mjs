@@ -185,8 +185,8 @@ try {
     'o Bronze B3 nasce com as três primeiras drawbars no 8 e as demais no 0');
   assert.equal(factoryModules[6].settings.rotary.depth, 100,
     'o Rotary do Bronze B3 nasce com Depth em 100%');
-  assert.equal(factoryModules[6].settings.rotary.slowHz, 2,
-    'o Rotary do Bronze B3 nasce com Slow em 2 Hz');
+  assert.equal(factoryModules[6].settings.rotary.slowHz, 1.12,
+    'o Rotary do Bronze B3 nasce com Slow em 1,12 Hz');
   assert.equal(factoryModules[6].settings.rotary.fastHz, 7.75,
     'o Rotary do Bronze B3 nasce com Fast em 7,75 Hz');
   assert.equal(factoryModules[6].settings.rotary.rampSeconds, 1.2,
@@ -207,8 +207,8 @@ try {
     'o Bronze B3 nasce com Decay no máximo');
   assert.equal(factoryModules[6].settings.sustainDb, 0,
     'o Bronze B3 nasce com Sustain no máximo');
-  assert.equal(factoryModules[6].settings.releaseMs, 60,
-    'o Bronze B3 nasce com Release em 60 ms');
+  assert.equal(factoryModules[6].settings.releaseMs, 35,
+    'o Bronze B3 nasce com Release em 35 ms');
   assert.equal(factoryModules[6].settings.eqEnabled, false,
     'o Bronze B3 nasce com o EQ desligado');
   assert.equal(factoryModules[6].settings.compressor.enabled, false,

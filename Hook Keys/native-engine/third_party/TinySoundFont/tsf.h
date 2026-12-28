@@ -245,6 +245,8 @@ TSFDEF void tsf_channel_note_off_all(tsf* f, int channel); //end with sustain an
 // Hook Keys: a tecla voltou a ser pressionada enquanto o pedal prendia a nota; as vozes dela deixam de
 // estar "soltas e presas pelo pedal" e só terminam num novo Note Off, sem tocar nada novo.
 TSFDEF void tsf_channel_rehold_key(tsf* f, int channel, int key);
+// Hook Keys: 1 se a tecla tem voz soando que ainda nao entrou no release (pressionada ou presa pelo pedal).
+TSFDEF int tsf_channel_key_sounding(const tsf* f, int channel, int key);
 // Hook Keys: o pedal de sustain foi pisado com notas ainda caindo no release. Elas deixam de cair: seguem
 // de onde estão, no volume em que estão, sem reiniciar a amostra, presas pelo pedal até ele subir.
 TSFDEF void tsf_channel_catch_releasing(tsf* f, int channel);
@@ -2369,6 +2371,15 @@ TSFDEF void tsf_channel_rehold_key(tsf* f, int channel, int key)
 	for (; v != vEnd; v++)
 		if (v->playingPreset != -1 && v->playingChannel == channel && v->playingKey == key &&
 			v->ampenv.segment < TSF_SEGMENT_RELEASE && v->heldSustain) v->heldSustain = 0;
+}
+
+TSFDEF int tsf_channel_key_sounding(const tsf* f, int channel, int key)
+{
+	const struct tsf_voice *v = f->voices, *vEnd = v + f->voiceNum;
+	for (; v != vEnd; v++)
+		if (v->playingPreset != -1 && v->playingChannel == channel && v->playingKey == key &&
+			v->ampenv.segment < TSF_SEGMENT_RELEASE) return 1;
+	return 0;
 }
 
 TSFDEF void tsf_channel_catch_releasing(tsf* f, int channel)

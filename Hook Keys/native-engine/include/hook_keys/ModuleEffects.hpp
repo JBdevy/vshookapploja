@@ -262,9 +262,33 @@ private:
     std::array<float, kDisplacementSize> hornDisplacement{};
     std::array<float, kDisplacementSize> drumDisplacement{};
     float micDistanceSamples = 0.0f;
-    float hornBodyCoefficient = 0.0f;
+
+    // Organ: caminhos do som de cada rotor até os dois microfones, medidos nas notas gravadas do
+    // timbre Fast Rotary (direto, boca oposta da corneta e reflexos da caixa).
+    struct OrganPath final {
+      float delay = 0.0f;       // samples, neste instante
+      float delayStep = 0.0f;
+      float gain = 0.0f;
+      float gainStep = 0.0f;
+      float tone = 0.0f;        // estado do abafamento do caminho
+    };
+    static constexpr std::size_t kOrganHornPaths = 5;
+    static constexpr std::size_t kOrganDrumPaths = 3;
+    static constexpr std::size_t kOrganControlFrames = 16;
+    std::array<std::array<OrganPath, kOrganHornPaths>, 2> organHorn{};
+    std::array<std::array<OrganPath, kOrganDrumPaths>, 2> organDrum{};
+    std::array<float, kOrganHornPaths> organHornTone{};
+    std::array<float, kOrganDrumPaths> organDrumTone{};
     float organCrossoverCoefficient = 0.0f;
-    std::array<std::array<float, 2>, 2> organCrossoverState{};
+    std::array<float, 2> organCrossoverState{};
+    std::array<Biquad, 2> organCrossover{}; // grave, agudo
+    Biquad organHornMouth{}; // a corneta abafa o agudo
+    Biquad organDrumBody{};  // corpo das notas altas
+    std::size_t organControlFrame = 0;
+    bool organPathsReady = false;
+    float organAmount = 1.0f; // Depth x presença do giro
+    float organSamplesPerCm = 0.0f;
+    float organGlide = 1.0f;
     float hornReflectionSamples = 0.0f;
     float drumReflectionSamples = 0.0f;
     std::size_t writeIndex = 0;
@@ -294,6 +318,8 @@ private:
     void setModulation(std::uint8_t value) noexcept;
     void reset() noexcept;
     void process(float* left, float* right, std::size_t frames) noexcept;
+    void processOrgan(float* left, float* right, std::size_t frames) noexcept;
+    void updateOrganPaths() noexcept;
     [[nodiscard]] float read(const std::vector<float>& buffer, float delaySamples) const noexcept;
     // Atraso em samples de um rotor visto em `turns` voltas (0..1), já com o
     // Depth encolhendo o raio em volta da distância do microfone.

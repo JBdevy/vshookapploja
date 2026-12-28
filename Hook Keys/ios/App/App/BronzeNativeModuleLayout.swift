@@ -56,7 +56,7 @@ struct BronzeNativeOrganEditor: View {
                 VStack(spacing: gap) {
                     HStack(spacing: gap) {
                         lesliePanel.frame(width: min(compact ? 250 : 340, controlsWidth * (showsManuals ? 0.4 : 0.36)))
-                        rotaryKnob("Slow", definition: .init("Slow", 0.2, 2, 1.2, .hertz), key: \.slowHz, tint: Color(bronzeHex: 0xffd25a))
+                        rotaryKnob("Slow", definition: .init("Slow", 0.2, 2, 1.12, .hertz), key: \.slowHz, tint: Color(bronzeHex: 0xffd25a))
                         rotaryKnob("Fast", definition: .init("Fast", 2, 10, 10, .hertz), key: \.fastHz, tint: Color(bronzeHex: 0xff8a3c))
                         rotaryKnob("Acceleration", definition: .init("Acceleration", 100, 10000, 1200, .milliseconds), key: \.rampSeconds, tint: Color(bronzeHex: 0xb18cff), multiplier: 1000)
                         rotaryKnob("Depth", definition: .init("Depth", 0, 1, 1, .percent), key: \.depth, tint: Color(bronzeHex: 0x5ee8c0))
@@ -669,6 +669,8 @@ struct BronzeEnvelopeControl: View {
             set: { model.setEnvelopeValue(parameter, moduleIndex: index, normalized: $0) }), tint: color, border: color,
             definition: parameter == .sustain ? .init(parameter.rawValue, -60, 0, 0, .decibels) : .init(parameter.rawValue, 0, parameter == .attack || parameter == .hold ? 15000 : 25000, 0, .milliseconds), expanded: expanded)
             .modifier(BronzeConfigLearn(model: model, target: "env:\(index):\(BronzeNativeAppModel.EnvelopeParameter.allCases.firstIndex(of: parameter) ?? 0)"))
+            // Bronze B3: envelope fixo no padrão, só para ver.
+            .allowsHitTesting(index != 6).opacity(index == 6 ? 0.4 : 1)
     }
 }
 

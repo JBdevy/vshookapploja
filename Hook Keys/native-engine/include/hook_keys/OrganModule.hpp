@@ -31,6 +31,13 @@ public:
   // no registro de fábrica (888000000) o B3 saía uns 8 dB acima de um timbre e o acorde chegava
   // a 0 dBFS. -8 dB fixos o deixam no volume de um timbre; puxar mais drawbars continua somando.
   static constexpr float kDrawbarTrim = 0.39810717f;
+  // Envelope fixo do Bronze B3 (pedido do usuário): as telas mostram os controles apagados e o motor
+  // ignora qualquer outro valor, inclusive o de sessões, presets e backups antigos.
+  static constexpr float kAttackMs = 0.0f;
+  static constexpr float kHoldMs = 15000.0f;
+  static constexpr float kDecayMs = 25000.0f;
+  static constexpr float kReleaseMs = 35.0f;
+  static constexpr float kSustainDb = 0.0f;
   static constexpr std::size_t kManualCount = 2;
   static constexpr std::size_t kUpperManual = 0;
   static constexpr std::size_t kLowerManual = 1;
@@ -66,6 +73,8 @@ public:
 
   std::uint8_t manualsForInput(std::uint8_t inputSlot, std::uint8_t moduleInputSlot) const noexcept override;
   void setNextNoteManuals(std::uint8_t manuals) noexcept override { nextManuals_ = manuals & kBothManuals; }
+
+  std::uint8_t soundingManuals(std::uint8_t note) const noexcept override;
 
   void beginBlock() noexcept override;
   void noteOn(std::uint8_t note, std::uint8_t velocity) noexcept override;

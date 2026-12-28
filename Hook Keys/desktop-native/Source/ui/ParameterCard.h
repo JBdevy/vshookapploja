@@ -24,6 +24,7 @@ struct ParameterCard {
   double origin = 0;
   std::function<void(double)> change;
   bool enabled = true;
+  bool locked = false;    // valor fixo: o nome também fica apagado (use com enabled = false)
   bool plain = false;     // sem a placa de fundo (já está dentro de outra)
   bool expanded = false;  // nome maior e anel de até 260 (painel do Synth)
   /// Botão no topo no lugar do nome (o "Auto" do Glide do Synth): cinza desligado, roxo ligado.

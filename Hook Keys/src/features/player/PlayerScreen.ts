@@ -162,6 +162,7 @@ import {
   readModuleModulationRate,
   type ModuleEqBand,
   type ModuleEnvelopeParameter,
+  ORGAN_ENVELOPE,
   type ModuleModulationMode,
   type ModuleSettingsPage,
   renderVelocityRangeCard,
@@ -5706,7 +5707,8 @@ export class PlayerScreen {
   }
 
   private setSharedEnvelopeValue(module: ModulePresetState, number: number, key: ModuleEnvelopeParameter | 'sustainDb', value: number): void {
-    module.settings[key] = value;
+    // Bronze B3: envelope fixo.
+    module.settings[key] = number === 7 ? ORGAN_ENVELOPE[key] : value;
     if (number !== 8) return;
     const sound = readSynthSettings(module.settings.synth);
     setSynthEnvelopeValue(sound, key, value);
@@ -17011,6 +17013,7 @@ export class PlayerScreen {
               const organRotary = readModuleRotarySettings(restoredSettings.rotary);
               organRotary.modulationEnabled = readModuleModulationMode(restoredSettings) === 'rotary';
               restoredSettings.rotary = organRotary;
+              Object.assign(restoredSettings, ORGAN_ENVELOPE);
             }
             // Somente o antigo Reverb de fábrica vira Room. Configurações que o
             // usuário já personalizou continuam exatamente como estavam.

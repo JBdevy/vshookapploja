@@ -184,6 +184,7 @@ void SettingsScreen::back() {
 }
 
 void SettingsScreen::refreshAudio() {
+  drivers_ = engine_.audioDrivers();
   outputs_ = engine_.audioOutputs();
   inputs_ = engine_.audioInputs();
 }
@@ -206,7 +207,9 @@ float SettingsScreen::contentHeight(float width) const {
     return kCardHeight * 4 + kControlHeight + 8 * 4 +
            (model_.backupMessage.empty() ? 0.0f : std::min(38.0f, textHeight(model_.backupMessage, 12, width)) + 4);
   if (page_ == 1) return fieldHeight(false) * 2 + 24;
-  float height = fieldHeight(true) * 2 + fieldHeight(false) * 3 + 16 * 4;
+  // Com a linha do driver (Windows) as saídas vão em três colunas, para caber na mesma altura.
+  float height = drivers_.size() > 1 ? fieldHeight(true) * 3 + fieldHeight(false) * 2 + 16 * 4
+                                     : fieldHeight(true) * 2 + fieldHeight(false) * 3 + 16 * 4;
   if (!audioError_.empty()) height += 18 + lineHeight(11);
   return height;
 }
@@ -597,7 +600,6 @@ void SettingsScreen::audioPage(SkCanvas& c, Ui& ui, const SkRect& r) {
   const int rate = devicePrefs::sampleRate(settings_);
   const std::string currentName = engine_.currentAudioOutputName();
   const std::string currentType = engine_.devices().getCurrentAudioDeviceType().toStdString();
-  float y = r.top();
   auto caption = [&](const SkRect& content, const std::string& value) {
     TextStyle style;
     style.size = 10;
@@ -608,7 +610,35 @@ void SettingsScreen::audioPage(SkCanvas& c, Ui& ui, const SkRect& r) {
   };
 
   // Linha 1: a entrada (voz do Vocoder) e a saída; linha 2: o canal da entrada e o buffer.
+  // No Windows: driver e saída; entrada e canal; buffer e Sample Rate.
   const float first = fieldHeight(true);
+  const bool withDriver = drivers_.size() > 1;
+  const auto cellAt = [&](int row, int side) {
+    return SkRect::MakeXYWH(r.left() + static_cast<float>(side) * (column + 12), r.top() + static_cast<float>(row) * (first + 16), column, first);
+  };
+  if (withDriver) {
+    const SkRect content = fieldFrame(c, cellAt(0, 0), "Driver de \xC3\xA1udio");
+    std::vector<std::string> names;
+    int selected = -1;
+    for (std::size_t i = 0; i < drivers_.size(); ++i) {
+      names.push_back(drivers_[i].name);
+      if (drivers_[i].id == currentType) selected = static_cast<int>(i);
+    }
+    const bool panel = engine_.hasDriverPanel();
+    const float panelWidth = panel ? 104.0f : 0.0f;
+    stableMenu(c, ui, "settings.driver", SkRect::MakeXYWH(content.left(), content.top(), content.width() - (panel ? panelWidth + 8 : 0), kControlHeight),
+               selected >= 0 ? names[static_cast<std::size_t>(selected)] : "Indispon\xC3\xADvel", names, selected, [this, buffer, rate, selected](int index) {
+                 if (index < 0 || index >= static_cast<int>(drivers_.size()) || index == selected) return;
+                 changeAudio(drivers_[static_cast<std::size_t>(index)].id + "\t", buffer, rate);
+               });
+    if (panel) {
+      DeckStyle grey;
+      grey.palette = Palette::grey;
+      deckButton(c, ui, "settings.driverPanel", SkRect::MakeXYWH(content.right() - panelWidth, content.top(), panelWidth, kControlHeight), "Painel", grey,
+                 [this] { engine_.openDriverPanel(); refreshAudio(); });
+    }
+    caption(content, currentType == "ASIO" ? "O Painel abre os ajustes da placa" : "ASIO: o menor atraso, com o driver da placa instalado");
+  }
   const std::string input = devicePrefs::audioInput(settings_);
   const int channel = devicePrefs::audioInputChannel(settings_);
   int chosen = -1;
@@ -618,7 +648,7 @@ void SettingsScreen::audioPage(SkCanvas& c, Ui& ui, const SkRect& r) {
     if (inputs_[i].id == input) chosen = static_cast<int>(i);
   }
   {
-    const SkRect content = fieldFrame(c, SkRect::MakeXYWH(r.left(), y, column, first), "Dispositivo de entrada");
+    const SkRect content = fieldFrame(c, withDriver ? cellAt(1, 0) : cellAt(0, 0), "Dispositivo de entrada");
     stableMenu(c, ui, "settings.input", SkRect::MakeXYWH(content.left(), content.top(), content.width(), kControlHeight),
                chosen >= 0 ? inputNames[static_cast<std::size_t>(chosen)] : "Dispositivo indispon\xC3\xADvel", inputNames, chosen, [this, input](int index) {
                  if (index < 0 || index >= static_cast<int>(inputs_.size())) return;
@@ -628,7 +658,7 @@ void SettingsScreen::audioPage(SkCanvas& c, Ui& ui, const SkRect& r) {
     caption(content, "Voz do Vocoder");
   }
   {
-    const SkRect content = fieldFrame(c, SkRect::MakeXYWH(r.left() + column + 12, y, column, first), "Dispositivo de sa\xC3\xAD" "da");
+    const SkRect content = fieldFrame(c, cellAt(0, 1), "Dispositivo de sa\xC3\xAD" "da");
     std::vector<std::string> names;
     int selected = -1;
     for (std::size_t i = 0; i < outputs_.size(); ++i) {
@@ -641,9 +671,8 @@ void SettingsScreen::audioPage(SkCanvas& c, Ui& ui, const SkRect& r) {
                });
     caption(content, "Em uso: " + (currentName.empty() ? std::string("sa\xC3\xAD" "da padr\xC3\xA3o do sistema") : currentName));
   }
-  y += first + 16;
   {
-    const SkRect content = fieldFrame(c, SkRect::MakeXYWH(r.left(), y, column, first), "Canal de entrada");
+    const SkRect content = fieldFrame(c, withDriver ? cellAt(1, 1) : cellAt(1, 0), "Canal de entrada");
     std::vector<std::string> channels{"Todos"};
     const int count = chosen >= 0 ? inputs_[static_cast<std::size_t>(chosen)].channels : 1;
     for (int i = 0; i < count; ++i) channels.push_back("Entrada " + std::to_string(i + 1));
@@ -652,7 +681,7 @@ void SettingsScreen::audioPage(SkCanvas& c, Ui& ui, const SkRect& r) {
                [this, input](int index) { changeInput(input, index - 1); });
   }
   {
-    const SkRect content = fieldFrame(c, SkRect::MakeXYWH(r.left() + column + 12, y, column, first), "Buffer Size");
+    const SkRect content = fieldFrame(c, withDriver ? cellAt(2, 0) : cellAt(1, 1), "Buffer Size");
     static const int sizes[] = {64, 128, 256, 512};
     int selected = -1;
     for (int i = 0; i < 4; ++i) if (sizes[i] == buffer) selected = i;
@@ -665,20 +694,28 @@ void SettingsScreen::audioPage(SkCanvas& c, Ui& ui, const SkRect& r) {
     else std::snprintf(detail, sizeof detail, "Buffer efetivo indispon\xC3\xADvel");
     caption(content, detail);
   }
-  y += first + 16;
+  const float y = r.top() + static_cast<float>(withDriver ? 3 : 2) * (first + 16);
 
   // Saídas de cada parte e a taxa de amostragem: ForEach([4, 0, 1, 2, 3]) e Sample Rate.
   const float height = fieldHeight(false);
   const auto options = routes(engine_.outputChannels());
   const int order[] = {4, 0, 1, 2, 3, -1};
   for (int i = 0; i < 6; ++i) {
-    const SkRect cell = SkRect::MakeXYWH(r.left() + static_cast<float>(i % 2) * (column + 12), y + static_cast<float>(i / 2) * (height + 16), column, height);
+    const int columns = withDriver ? 3 : 2;
+    const float cellWidth = (r.width() - 12 * static_cast<float>(columns - 1)) / static_cast<float>(columns);
+    const SkRect cell = SkRect::MakeXYWH(r.left() + static_cast<float>(i % columns) * (cellWidth + 12), y + static_cast<float>(i / columns) * (height + 16),
+                                         cellWidth, height);
     const int bus = order[i];
     if (bus < 0) {
-      const SkRect content = fieldFrame(c, cell, "Sample Rate");
+      const SkRect content = fieldFrame(c, withDriver ? cellAt(2, 1) : cell, "Sample Rate");
       stableMenu(c, ui, "settings.rate", SkRect::MakeXYWH(content.left(), content.top(), content.width(), kControlHeight),
                  rate == 44100 ? "44.100 Hz" : "48.000 Hz", {"44.100 Hz", "48.000 Hz"}, rate == 44100 ? 0 : 1,
                  [this, buffer](int index) { changeAudio(devicePrefs::audioOutput(settings_), buffer, index == 0 ? 44100 : 48000); });
+      if (withDriver) {
+        char inUse[48];
+        std::snprintf(inUse, sizeof inUse, "Em uso: %.0f Hz", engine_.sampleRate());
+        caption(content, inUse);
+      }
       continue;
     }
     const SkRect content = fieldFrame(c, cell, std::string("Sa\xC3\xAD" "das - ") + kBusNames[bus]);
@@ -777,7 +814,7 @@ void SettingsScreen::changeAudio(const std::string& output, int buffer, int rate
     audioError_ = engine_.lastError();
   } else {
     audioError_.clear();
-    devicePrefs::setAudio(settings_, output, buffer, rate);
+    devicePrefs::setAudio(settings_, engine_.currentAudioOutput(), buffer, rate);
     if (result == EngineHost::AudioChange::rebuilt) model_.engineRebuilt();
   }
   refreshAudio();

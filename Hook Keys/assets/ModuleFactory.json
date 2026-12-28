@@ -461,7 +461,7 @@
       },
       "envelope": {
         "attackMs": 0,
-        "releaseMs": 60,
+        "releaseMs": 35,
         "sustainDb": 0,
         "holdMs": 15000,
         "decayMs": 25000
@@ -636,7 +636,7 @@
       "noVelocitySensitivity": true,
       "decayMs": 25000,
       "attackMs": 0,
-      "releaseMs": 60,
+      "releaseMs": 35,
       "voiceMode": "poly",
       "glideMs": 0,
       "glideSync": false,
@@ -678,7 +678,7 @@
         "enabled": true,
         "fastHz": 7.75,
         "speed": "slow",
-        "slowHz": 2.0,
+        "slowHz": 1.12,
         "depth": 100,
         "cabinetEnabled": true,
         "rampSeconds": 1.2
@@ -826,7 +826,7 @@
       "cabinet": true,
       "rotary": {
         "speed": 1,
-        "slowHz": 2.0,
+        "slowHz": 1.12,
         "fastHz": 7.75,
         "rampSeconds": 1.2,
         "depth": 1.0

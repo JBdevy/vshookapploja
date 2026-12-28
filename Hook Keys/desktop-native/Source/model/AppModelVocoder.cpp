@@ -213,6 +213,8 @@ void AppModel::setVocoderScreen(std::optional<int> module) {
 }
 
 bool AppModel::pollVocoder(double elapsed) {
+  // Taxa trocada no painel da placa (ASIO): o motor novo recebe a sessão inteira.
+  if (engine_.followDeviceRate() == EngineHost::AudioChange::rebuilt) engineRebuilt();
   engine_.refreshVoice();
   // Permissão dada ou tirada nos Ajustes com a tela do Vocoder aberta.
   const double t = juce::Time::getMillisecondCounterHiRes();

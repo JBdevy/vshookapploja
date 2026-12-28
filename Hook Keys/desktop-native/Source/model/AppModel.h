@@ -155,7 +155,7 @@ public:
   bool feltAvailable(int index) const;
   // MARK: Organ (Bronze B3)
   /// BronzeOrganRotary: velocidade (0 parado, 1 lento, 2 rápido), Slow/Fast em Hz, aceleração e profundidade.
-  struct OrganRotary { int speed = 1; double slowHz = 2.0, fastHz = 7.75, rampSeconds = 1.2, depth = 1.0; };
+  struct OrganRotary { int speed = 1; double slowHz = 1.12, fastHz = 7.75, rampSeconds = 1.2, depth = 1.0; };
   OrganRotary organRotary() const;
   bool organRotaryFast() const { return organRotary().speed == 2; }
   void setOrganRotary(const OrganRotary& value);

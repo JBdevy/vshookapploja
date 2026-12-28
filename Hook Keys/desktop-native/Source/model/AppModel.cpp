@@ -379,7 +379,7 @@ AppModel::OrganRotary AppModel::organRotary() const {
     return v.isDouble() || v.isInt() || v.isInt64() ? static_cast<double>(v) : fallback;
   };
   value.speed = static_cast<int>(read("speed", 1));
-  value.slowHz = read("slowHz", 2.0);
+  value.slowHz = read("slowHz", 1.12);
   value.fastHz = read("fastHz", 7.75);
   value.rampSeconds = read("rampSeconds", 1.2);
   value.depth = read("depth", 1.0);
@@ -594,7 +594,7 @@ void AppModel::applyOrganFactoryDefaults() {
   effects.tranceGate.enabled = false;
   effects.rotary.enabled = true;
   effects.rotary.speed = 1;
-  effects.rotary.slowHz = 2.0f;
+  effects.rotary.slowHz = 1.12f;
   effects.rotary.fastHz = 7.75f;
   effects.rotary.rampSeconds = 1.2f;
   effects.rotary.depth = 1.0f;
@@ -604,7 +604,7 @@ void AppModel::applyOrganFactoryDefaults() {
   module.effects = effects;
   (void)runtime->setModuleConfig(6, module);
   (void)runtime->setModuleEffects(6, effects);
-  (void)runtime->setModuleEnvelope(6, 0.0f, 15000.0f, 25000.0f, 300.0f, 0.0f, 0.0f);
+  (void)runtime->setModuleEnvelope(6, 0.0f, 15000.0f, 25000.0f, 35.0f, 0.0f, 0.0f);
 }
 
 bool AppModel::sendPerformance(int index) {
@@ -852,8 +852,20 @@ const char* AppModel::partKey(Part part) {
   return "";
 }
 
+/// BronzeEnvelope.organ: o envelope do Bronze B3 é fixo (os controles aparecem apagados).
+static juce::var organEnvelope() {
+  auto* envelope = new juce::DynamicObject();
+  envelope->setProperty("attackMs", 0.0);
+  envelope->setProperty("releaseMs", 35.0);
+  envelope->setProperty("holdMs", 15000.0);
+  envelope->setProperty("decayMs", 25000.0);
+  envelope->setProperty("sustainDb", 0.0);
+  return juce::var(envelope);
+}
+
 juce::var AppModel::modulePart(int index, Part part) const {
   if (index < 0 || index >= layout::moduleCount) return {};
+  if (index == 6 && part == Part::envelope) return organEnvelope();
   auto* self = const_cast<AppModel*>(this);
   auto value = self->moduleVar(index).getProperty(partKey(part), juce::var());
   if (!value.isObject()) value = factoryModule(index).getProperty(partKey(part), juce::var());
@@ -873,6 +885,10 @@ void AppModel::editModulePart(int index, Part part, const std::function<void(juc
   if (runtime == nullptr) return;
   auto& module = objectOf(moduleVar(index));
   const char* key = partKey(part);
+  if (index == 6 && part == Part::envelope) {
+    module.setProperty(key, organEnvelope());
+    return;
+  }
   if (!module.getProperty(key).isObject()) {
     auto initial = factoryModule(index).getProperty(key, juce::var());
     module.setProperty(key, initial.isObject() ? deepCopy(initial) : juce::var(new juce::DynamicObject()));

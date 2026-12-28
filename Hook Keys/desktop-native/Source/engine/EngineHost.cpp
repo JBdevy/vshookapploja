@@ -1,5 +1,9 @@
 #include "engine/EngineHost.h"
 
+#if JUCE_WINDOWS
+#include "platform/WaveOut_win.h"
+#endif
+
 #include <algorithm>
 #include <chrono>
 
@@ -61,21 +65,38 @@ std::pair<juce::String, juce::String> splitOutput(const std::string& id) {
   return {text.substring(0, tab), text.substring(tab + 1)};
 }
 
-/// Tipos de saída que aparecem na lista: o principal do sistema e o ASIO (Windows).
-bool listedType(const juce::String& type) {
-#if JUCE_WINDOWS
-  return type == "Windows Audio" || type == "ASIO";
-#else
-  juce::ignoreUnused(type);
-  return true;
-#endif
+/// Nome do driver no menu.
+std::string driverTitle(const juce::String& type) {
+  if (type == "Windows Audio") return "WASAPI";
+  if (type == "Windows Audio (Low Latency Mode)") return "WASAPI \xc2\xb7 baixa lat\xc3\xaancia";
+  if (type == "Windows Audio (Exclusive Mode)") return "WASAPI \xc2\xb7 exclusivo";
+  return type.toStdString();
 }
 
 }  // namespace
 
+void EngineHost::Devices::createAudioDeviceTypes(juce::OwnedArray<juce::AudioIODeviceType>& types) {
+  juce::AudioDeviceManager::createAudioDeviceTypes(types);
+#if JUCE_WINDOWS
+  types.add(createWaveOutDeviceType().release());
+#endif
+}
+
 bool EngineHost::openOutput(const std::string& outputId, int bufferFrames, double requestedSampleRate) {
   auto [type, name] = splitOutput(outputId);
-  if (type.isNotEmpty() && devices_.getCurrentAudioDeviceType() != type) devices_.setCurrentAudioDeviceType(type, true);
+  const auto& types = devices_.getAvailableDeviceTypes();
+  // Sem escolha: o driver principal do sistema (o primeiro da lista), não o último que foi tentado.
+  if (type.isEmpty() && !types.isEmpty()) type = types.getFirst()->getTypeName();
+  juce::AudioIODeviceType* driver = nullptr;
+  for (auto* candidate : types) if (candidate->getTypeName() == type) driver = candidate;
+  if (driver != nullptr) driver->scanForDevices();
+  // Driver sem aparelho (ASIO sem placa instalada): o som que está tocando não é interrompido.
+  if (driver == nullptr || driver->getDeviceNames(false).isEmpty()) {
+    lastError_ = "Nenhum dispositivo de sa\xc3\xad" "da no driver " + driverTitle(type);
+    return false;
+  }
+  const bool chosenDriver = name.isEmpty() && !outputId.empty();
+  if (devices_.getCurrentAudioDeviceType() != type) devices_.setCurrentAudioDeviceType(type, true);
   juce::AudioDeviceManager::AudioDeviceSetup setup;
   devices_.getAudioDeviceSetup(setup);
   if (name.isEmpty()) {
@@ -92,13 +113,16 @@ bool EngineHost::openOutput(const std::string& outputId, int bufferFrames, doubl
   setup.inputChannels.clear();
   setup.useDefaultOutputChannels = true;
   setup.bufferSize = std::clamp(bufferFrames, 64, 1024);
+  // O DirectSound do JUCE dispara com blocos muito pequenos (64 rodava 7 vezes mais rápido que o normal).
+  if (type == "DirectSound") setup.bufferSize = std::max(256, setup.bufferSize);
   setup.sampleRate = std::abs(requestedSampleRate - 44100.0) < 1 ? 44100.0 : 48000.0;
   const auto error = devices_.setAudioDeviceSetup(setup, true);
   if (error.isNotEmpty() || devices_.getCurrentAudioDevice() == nullptr) {
     lastError_ = error.isNotEmpty() ? error.toStdString() : "nenhuma saída de áudio disponível";
     return false;
   }
-  currentOutput_ = outputId;
+  // Trocou só o driver: guarda também o aparelho que abriu.
+  currentOutput_ = chosenDriver ? (type + "\t" + name).toStdString() : outputId;
   return true;
 }
 
@@ -130,27 +154,46 @@ bool EngineHost::start(int bufferFrames, double requestedSampleRate, const std::
   return true;
 }
 
+std::vector<AudioDriver> EngineHost::audioDrivers() {
+  std::vector<AudioDriver> drivers;
+  for (auto* type : devices_.getAvailableDeviceTypes()) drivers.push_back({type->getTypeName().toStdString(), driverTitle(type->getTypeName())});
+  return drivers;
+}
+
 std::vector<AudioOutput> EngineHost::audioOutputs() {
   std::vector<AudioOutput> outputs;
-  int listedTypes = 0;
-  for (auto* type : devices_.getAvailableDeviceTypes()) if (listedType(type->getTypeName())) ++listedTypes;
-  for (auto* type : devices_.getAvailableDeviceTypes()) {
-    if (!listedType(type->getTypeName())) continue;
-    type->scanForDevices();
-    for (const auto& name : type->getDeviceNames(false)) {
-      AudioOutput output;
-      output.id = (type->getTypeName() + "\t" + name).toStdString();
-      output.name = (listedTypes > 1 && type->getTypeName() == "ASIO" ? name + " \xc2\xb7 ASIO" : name).toStdString();
-      if (auto* current = devices_.getCurrentAudioDevice();
-          current != nullptr && current->getName() == name && devices_.getCurrentAudioDeviceType() == type->getTypeName()) {
-        output.channels = std::max(1, current->getOutputChannelNames().size());
-      } else if (std::unique_ptr<juce::AudioIODevice> probe{type->createDevice(name, {})}) {
-        output.channels = std::max(1, probe->getOutputChannelNames().size());
-      }
-      outputs.push_back(std::move(output));
-    }
+  auto* type = devices_.getCurrentDeviceTypeObject();
+  if (type == nullptr) return outputs;
+  type->scanForDevices();
+  for (const auto& name : type->getDeviceNames(false)) {
+    AudioOutput output;
+    output.id = (type->getTypeName() + "\t" + name).toStdString();
+    output.name = name.toStdString();
+    outputs.push_back(std::move(output));
   }
   return outputs;
+}
+
+bool EngineHost::hasDriverPanel() const {
+  auto* device = devices_.getCurrentAudioDevice();
+  return device != nullptr && device->hasControlPanel();
+}
+
+void EngineHost::openDriverPanel() {
+  auto* device = devices_.getCurrentAudioDevice();
+  if (device == nullptr || !device->hasControlPanel()) return;
+  // true = algo pode ter mudado no painel: a placa reabre com o que ficou nele.
+  if (device->showControlPanel()) {
+    devices_.closeAudioDevice();
+    devices_.restartLastAudioDevice();
+  }
+}
+
+EngineHost::AudioChange EngineHost::followDeviceRate() {
+  auto* device = devices_.getCurrentAudioDevice();
+  if (runtime_ == nullptr || device == nullptr || !device->isOpen()) return AudioChange::kept;
+  const double rate = device->getCurrentSampleRate();
+  return rate > 0 && std::abs(rate - sampleRate_) >= 1 ? adoptDeviceRate(rate) : AudioChange::kept;
 }
 
 std::string EngineHost::currentAudioOutputName() const {
@@ -182,6 +225,11 @@ EngineHost::AudioChange EngineHost::configureAudio(const std::string& outputId, 
     openVoice();
     return AudioChange::kept;
   }
+  return adoptDeviceRate(rate);
+}
+
+EngineHost::AudioChange EngineHost::adoptDeviceRate(double rate) {
+  voice_.close();
   // O motor nasce numa taxa só: com outra, ele é refeito (sem o callback no meio).
   devices_.removeAudioCallback(this);
   active_.store(nullptr, std::memory_order_release);
