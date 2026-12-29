@@ -628,6 +628,73 @@ void testPatternGeneratorRouting() {
          "touch keyboard still broadcasts to ordinary modules");
 }
 
+// Os teclados de dentro das telas do B3 e do Synth tocam só o módulo deles, em qualquer dispositivo.
+void testModuleScreenKeyboardsPlayOnlyTheirModule() {
+  using namespace hook_keys;
+  std::array<RecordingSynth, kModuleCount> synths;
+  HookKeysEngine::SynthModules modules{};
+  for (std::size_t index = 0; index < synths.size(); ++index) modules[index] = &synths[index];
+  // No heap: as tabelas de notas do motor não cabem na pilha do teste.
+  const auto engineOwner = std::make_unique<HookKeysEngine>(modules);
+  auto& engine = *engineOwner;
+  const auto count = [&](std::size_t index, Event::Type type) {
+    return std::count_if(synths[index].events.begin(), synths[index].events.end(),
+        [&](const Event& event) { return event.type == type; });
+  };
+  for (const std::uint8_t device : {kAllMidiInputs, std::uint8_t{0}, std::uint8_t{2}}) {
+    for (std::size_t index = 0; index < kModuleCount; ++index) {
+      ModuleConfig config;
+      config.midiInputSlot = device;
+      expect(engine.setModuleConfig(index, config), "configure every module on the same device");
+    }
+    process(engine);
+    for (const auto input : {kOrganUpperScreenInput, kOrganLowerScreenInput, kSynthScreenInput}) {
+      const auto owner = static_cast<std::size_t>(screenInputModule(input));
+      for (auto& synth : synths) synth.events.clear();
+      expect(engine.enqueueMidi(midi(0x90, 60, 100, input)), "press a key of the module screen keyboard");
+      process(engine);
+      expect(engine.enqueueMidi(midi(0x80, 60, 0, input)), "release it");
+      process(engine);
+      for (std::size_t index = 0; index < kModuleCount; ++index) {
+        const auto expected = index == owner ? 1 : 0;
+        expect(count(index, Event::Type::noteOn) == expected && count(index, Event::Type::noteOff) == expected,
+            "a module screen keyboard plays and releases only its own module");
+      }
+    }
+    for (auto& synth : synths) synth.events.clear();
+    expect(engine.enqueueMidi(midi(0x90, 62, 100, kKeyboardBroadcastInput)), "general keyboard");
+    expect(engine.enqueueMidi(midi(0x80, 62, 0, kKeyboardBroadcastInput)), "release the general keyboard");
+    process(engine);
+    for (std::size_t index = 0; index < kModuleCount; ++index)
+      expect(count(index, Event::Type::noteOn) == 1, "the general keyboard still plays every module");
+  }
+
+  // Arpeggiator do Synth: a tecla da tela alimenta o arpejo dele, e o pedal a segura.
+  ModuleConfig arpeggiated;
+  arpeggiated.midiInputSlot = kAllMidiInputs;
+  arpeggiated.nativeArpeggiator.enabled = true;
+  expect(engine.setModuleConfig(kSynthModule, arpeggiated), "arpeggiate the Synth");
+  expect(engine.setModuleConfig(0, arpeggiated), "arpeggiate module 1 as well");
+  process(engine);
+  for (auto& synth : synths) synth.events.clear();
+  const auto run = [&] { for (int block = 0; block < 400; ++block) process(engine); };
+  expect(engine.enqueueMidi(midi(0x90, 64, 100, kSynthScreenInput)), "hold a Synth screen key");
+  run();
+  expect(count(kSynthModule, Event::Type::noteOn) > 1, "the Synth arpeggiator plays the screen key");
+  expect(count(0, Event::Type::noteOn) == 0, "the arpeggiator of another module stays silent");
+  expect(engine.enqueueMidi(midi(0xb0, 64, 127, 0)), "press the pedal");
+  expect(engine.enqueueMidi(midi(0x80, 64, 0, kSynthScreenInput)), "release the key under the pedal");
+  run();
+  for (auto& synth : synths) synth.events.clear();
+  run();
+  expect(count(kSynthModule, Event::Type::noteOn) > 0, "the pedal keeps the screen key in the arpeggio");
+  expect(engine.enqueueMidi(midi(0xb0, 64, 0, 0)), "release the pedal");
+  run();
+  for (auto& synth : synths) synth.events.clear();
+  run();
+  expect(count(kSynthModule, Event::Type::noteOn) == 0, "the arpeggio stops with the pedal");
+}
+
 void testMonoVoiceSteal() {
   RecordingSynth mono;
   hook_keys::HookKeysEngine::SynthModules monoModules{};
@@ -799,6 +866,14 @@ void testOrganTwoManualsFollowTheirDevices() {
          organ.manualsForInput(2, hook_keys::kAllMidiInputs) == 0 &&
          organ.manualsForInput(hook_keys::kKeyboardBroadcastInput, 0) == 0b11,
       "each manual listens only to its device; the screen keyboard broadcast reaches both");
+  expect(organ.manualsForInput(hook_keys::kOrganUpperScreenInput, 2) == 0b01 &&
+         organ.manualsForInput(hook_keys::kOrganLowerScreenInput, 2) == 0b10,
+      "with separate devices each screen manual plays only itself");
+  organ.setManualInputs(hook_keys::OrganModule::kModuleInput, hook_keys::OrganModule::kModuleInput);
+  expect(organ.manualsForInput(hook_keys::kOrganUpperScreenInput, 2) == 0b11 &&
+         organ.manualsForInput(hook_keys::kOrganLowerScreenInput, 2) == 0b11,
+      "on the same device the screen manuals sound together, like the physical keyboard");
+  organ.setManualInputs(0, 1);
 
   hook_keys::HookKeysEngine::SynthModules modules{};
   modules[6] = &organ;
@@ -939,7 +1014,11 @@ void testOrganRepeatedKeyUnderPedalChangesNothing() {
     hook_keys::HookKeysEngine::SynthModules modules{};
     modules[6] = &organ;
     // O Organ é o mesmo nos dois presets; a contagem de notas é de cada um.
-    hook_keys::HookKeysEngine first(modules), second(modules);
+    // No heap: as tabelas de notas dos dois motores não cabem na pilha do teste.
+    const auto firstOwner = std::make_unique<hook_keys::HookKeysEngine>(modules);
+    const auto secondOwner = std::make_unique<hook_keys::HookKeysEngine>(modules);
+    auto& first = *firstOwner;
+    auto& second = *secondOwner;
     hook_keys::ModuleConfig config;
     config.midiInputSlot = hook_keys::kAllMidiInputs;
     config.sameKeyMode = 1;
@@ -6637,6 +6716,7 @@ int main() {
   testOrganRepeatedKeyUnderPedalChangesNothing();
   testOrganReleaseDoesNotCutTheCabinet();
   testOrganTwoManualsFollowTheirDevices();
+  testModuleScreenKeyboardsPlayOnlyTheirModule();
   testPianoKeyIsMonoOnItself();
   testPianoKeyMonoWithRealSoundFont();
   testSustainPedalCatchesNotesStillReleasing();

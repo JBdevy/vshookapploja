@@ -195,7 +195,7 @@ void SynthScreen::editor(SkCanvas& c, Ui& ui, const SkRect& r) {
     alert.buttons.push_back({"Restaurar", AlertButton::Role::destructive, [this, index] { model_.resetSynthPreset(index); }});
     if (host_.openAlert) host_.openAlert(alert);
   });
-  // Teclado do Synth: cinco oitavas (C1 a C6), toca como o teclado da tela.
+  // Teclado do Synth: cinco oitavas (C1 a C6), toca só o Synth.
   const SkRect keys = SkRect::MakeLTRB(r.left(), r.bottom() - keyboard, r.right(), r.bottom());
   if (host_.keyboard) host_.keyboard(c, ui, keys, 36, 96);
   stroke(c, rounded(keys, 6), opacity(hex(0xc04dff), 0.45f), 1);

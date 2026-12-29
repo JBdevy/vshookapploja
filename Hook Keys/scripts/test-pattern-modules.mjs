@@ -154,7 +154,10 @@ test('arpeggiator receives the whole chord immediately and the pedal sustains it
     'enabled arpeggiator must receive only its generated note stream');
   const android = readFileSync(new URL('../android/app/src/main/java/com/hookdeveloper/hookkeys/HookKeysNativePlugin.java', import.meta.url), 'utf8');
   assert.match(android, /ROUTABLE_MIDI_INPUT_COUNT = 4 \+ MODULE_COUNT/);
-  assert.match(android, /Math\.min\(ROUTABLE_MIDI_INPUT_COUNT - 1, call\.getInt\("inputSlot"/);
+  assert.match(android, /LAST_MIDI_INPUT = 16;/);
+  assert.match(android, /Math\.min\(LAST_MIDI_INPUT, call\.getInt\("inputSlot"/);
+  assert.match(player, /MODULE_SCREEN_INPUT = \{ organUpper: 14, organLower: 15, synth: 16 \}/,
+    'B3 and Synth screen keyboards use their own engine inputs, heard only by their module');
   const ios = readFileSync(new URL('../ios/App/App/HookKeysNativeEngine.mm', import.meta.url), 'utf8');
   assert.match(ios, /kRoutableMidiInputCount - 1/,
     'mobile bridges preserve every independent arpeggiator slot instead of collapsing modules together');

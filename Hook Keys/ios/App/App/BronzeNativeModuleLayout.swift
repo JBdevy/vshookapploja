@@ -50,6 +50,10 @@ struct BronzeNativeOrganEditor: View {
     private var photoSide: CGFloat { showsManuals ? rotaryHeight + gap + consoleHeight : 0 }
     private var controlsWidth: CGFloat { max(1, size.width - pad * 2 - (showsManuals ? photoSide + gap : 0)) }
 
+    /// iPad de 1024 a 1080 pt: com a foto do lado, o cabeçalho dos drawbars no tamanho cheio (~660 pt) não
+    /// cabe e empurrava a tela toda para fora das duas laterais.
+    private var tightHeader: Bool { showsManuals && controlsWidth < 690 }
+
     var body: some View {
         VStack(spacing: gap) {
             HStack(spacing: gap) {
@@ -150,7 +154,7 @@ struct BronzeNativeOrganEditor: View {
             VStack(spacing: compact ? 2 : 6) {
                 HStack(spacing: 5) {
                     Circle().fill(tint).frame(width: 5, height: 5).shadow(color: tint, radius: 3)
-                    Text(title.uppercased()).font(.bronzeUI(compact ? 8 : 10)).tracking(1.2)
+                    Text(title.uppercased()).font(.bronzeUI(compact ? 8 : tightHeader ? 9 : 10)).tracking(tightHeader ? 0.2 : 1.2)
                         .foregroundStyle(.white.opacity(0.6)).lineLimit(1).minimumScaleFactor(0.6)
                 }.frame(height: header)
                 Spacer(minLength: 0)
@@ -213,7 +217,7 @@ struct BronzeNativeOrganEditor: View {
 
     private func organKeys(midiNotes: BronzeLiveValue<Set<Int>>?, lower: Bool) -> some View {
         BronzePerformanceKeyboard(midiNotes: midiNotes, range: BronzePerformanceKeyboardView.splitRange, organ: true) { note, pressed, velocity in
-            model.setOrganManualNote(lower: lower, note: note, pressed: pressed, velocity: velocity)
+            model.setModuleScreenNote(lower ? .organLower : .organUpper, note: note, pressed: pressed, velocity: velocity)
         }.accessibilityLabel(lower ? "Manual inferior do órgão" : "Manual superior do órgão")
     }
 
@@ -231,24 +235,24 @@ struct BronzeNativeOrganEditor: View {
         let amber = Color(bronzeHex: 0xffb45c)
         return VStack(spacing: compact ? 4 : 10) {
             // UPPER/LOWER no centro do cabeçalho: os dois lados ocupam a mesma largura.
-            HStack(spacing: 8) {
-                HStack(spacing: 8) {
+            HStack(spacing: tightHeader ? 6 : 8) {
+                HStack(spacing: tightHeader ? 6 : 8) {
                     Circle().fill(amber).frame(width: 6, height: 6).shadow(color: amber, radius: 4)
-                    Text("DRAWBARS").font(.bronzeUI(compact ? 9 : 11)).tracking(1.6).foregroundStyle(.white.opacity(0.65))
+                    Text("DRAWBARS").font(.bronzeUI(compact ? 9 : tightHeader ? 10 : 11)).tracking(tightHeader ? 1 : 1.6).foregroundStyle(.white.opacity(0.65))
                         .fixedSize()
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if showsManuals {
-                    HStack(spacing: compact ? 4 : 8) {
+                    HStack(spacing: compact || tightHeader ? 4 : 8) {
                         manualTab("UPPER", lower: false)
                         manualTab("LOWER", lower: true)
                     }
                 }
-                HStack(spacing: compact ? 6 : 10) {
+                HStack(spacing: compact || tightHeader ? 6 : 10) {
                     if showsManuals { mapKeyboardButton.fixedSize() }
-                    Text(registration).tracking(compact ? 1 : 2).bronzeLiveSlot { BronzeLiveContent(source: model.dragTick) { _ in Text(registration).tracking(compact ? 1 : 2) } }
-                        .font(.system(size: compact ? 11 : 15, weight: .semibold, design: .monospaced))
+                    Text(registration).tracking(compact || tightHeader ? 1 : 2).bronzeLiveSlot { BronzeLiveContent(source: model.dragTick) { _ in Text(registration).tracking(compact || tightHeader ? 1 : 2) } }
+                        .font(.system(size: compact ? 11 : tightHeader ? 13 : 15, weight: .semibold, design: .monospaced))
                         .foregroundStyle(amber).shadow(color: amber.opacity(0.6), radius: 4)
-                        .padding(.horizontal, compact ? 8 : 12).frame(height: compact ? 20 : 28)
+                        .padding(.horizontal, compact || tightHeader ? 8 : 12).frame(height: compact ? 20 : 28)
                         .background(Capsule().fill(Color.black.opacity(0.55)))
                         .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 1))
                         .fixedSize()
@@ -278,7 +282,7 @@ struct BronzeNativeOrganEditor: View {
                 Text(name).font(.bronzeUI(compact ? 9 : 12)).tracking(1.4)
                     .foregroundStyle(selected ? .white : .white.opacity(0.5))
             }
-            .frame(width: compact ? 72 : 112, height: compact ? 20 : 28)
+            .frame(width: compact ? 72 : tightHeader ? 84 : 112, height: compact ? 20 : 28)
             .background(Capsule().fill(selected ? amber.opacity(0.2) : Color.white.opacity(0.05)))
             .overlay(Capsule().stroke(selected ? amber.opacity(0.7) : Color.white.opacity(0.1), lineWidth: 1))
             .contentShape(Capsule())
@@ -291,10 +295,10 @@ struct BronzeNativeOrganEditor: View {
         return Button { mappingKeyboard = true } label: {
             HStack(spacing: 6) {
                 Image(systemName: "pianokeys").font(.system(size: compact ? 9 : 12, weight: .bold))
-                Text("Map Keyboard").font(.bronzeUI(compact ? 9 : 11))
+                Text("Map Keyboard").font(.bronzeUI(compact ? 9 : tightHeader ? 10 : 11))
             }
             .foregroundStyle(.white.opacity(0.85))
-            .padding(.horizontal, compact ? 8 : 12).frame(height: compact ? 20 : 28)
+            .padding(.horizontal, compact || tightHeader ? 8 : 12).frame(height: compact ? 20 : 28)
             .background(Capsule().fill(tint.opacity(0.12)))
             .overlay(Capsule().stroke(tint.opacity(0.55), lineWidth: 1))
             .contentShape(Capsule())

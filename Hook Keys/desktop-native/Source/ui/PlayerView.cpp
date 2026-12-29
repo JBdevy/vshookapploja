@@ -160,19 +160,19 @@ PlayerView::PlayerView(AppModel& model, EngineHost& engine, juce::PropertiesFile
                      [this] { redrawAll(); },
                      [this](SkCanvas& c, Ui& ui, const SkRect& r, int first, int last) { keyboard(c, ui, r, first, last); },
                      [this] {
-                       if (mouseNote_) { model_.setKeyboardNote(*mouseNote_, false, 0); mouseNote_.reset(); }
+                       releaseMouseNote();
                      }}),
       prompt_(*this, [this] { redrawAll(); }),
       synthScreen_(model, *this, [this] { redrawAll(); },
                    {[this] {
-                      if (mouseNote_) { model_.setKeyboardNote(*mouseNote_, false, 0); mouseNote_.reset(); }
+                      releaseMouseNote();
                       showingSynth_ = false;
                       focus_.reset();
                       redrawAll();
                     },
                     [this](AlertOverlay alert) { alert_ = std::move(alert); redrawAll(); },
                     [this](std::shared_ptr<KnobFocus> focus) { openKnob(std::move(focus)); },
-                    [this](SkCanvas& c, Ui& ui, const SkRect& r, int first, int last) { keyboard(c, ui, r, first, last); }}),
+                    [this](SkCanvas& c, Ui& ui, const SkRect& r, int first, int last) { keyboard(c, ui, r, first, last, true); }}),
       organScreen_(model, {[this] {
                              showingOrgan_ = false;
                              focus_.reset();
@@ -205,7 +205,7 @@ PlayerView::PlayerView(AppModel& model, EngineHost& engine, juce::PropertiesFile
 
 PlayerView::~PlayerView() {
   setLearnHandler({});
-  if (mouseNote_) model_.setKeyboardNote(*mouseNote_, false, 0);
+  releaseMouseNote();
   organScreen_.releaseNotes();
 }
 
@@ -219,7 +219,7 @@ std::string PlayerView::midiSlotName(int slot) const {
 }
 
 void PlayerView::setKeyboardShown(bool shown) {
-  if (!shown && mouseNote_) { model_.setKeyboardNote(*mouseNote_, false, 0); mouseNote_.reset(); }
+  if (!shown) releaseMouseNote();
   showingKeyboard_ = shown;
   settings_.setValue("bronze.showKeyboard", shown);
 }
@@ -1736,7 +1736,14 @@ bool PlayerView::fastKeyboardFrame(SkCanvas& c, double time, const SkRect& r, co
   return true;
 }
 
-void PlayerView::keyboard(SkCanvas& c, Ui& ui, const SkRect& r, int first, int last) {
+void PlayerView::releaseMouseNote() {
+  if (!mouseNote_) return;
+  if (mouseNoteOnSynth_) model_.setSynthKeyboardNote(*mouseNote_, false, 0);
+  else model_.setKeyboardNote(*mouseNote_, false, 0);
+  mouseNote_.reset();
+}
+
+void PlayerView::keyboard(SkCanvas& c, Ui& ui, const SkRect& r, int first, int last, bool synthOnly) {
   static const std::set<int> blackOffsets{1, 3, 6, 8, 10};
   auto isBlack = [](int note) { return blackOffsets.count(note % 12) > 0; };
   int whiteCount = 0;
@@ -1805,19 +1812,22 @@ void PlayerView::keyboard(SkCanvas& c, Ui& ui, const SkRect& r, int first, int l
     for (const auto& entry : whites) if (entry.second.contains(point.x(), point.y())) return entry;
     return std::nullopt;
   };
-  ui.drag("keyboard", r, [this, noteAt](const DragInfo& info) {
+  ui.drag("keyboard", r, [this, noteAt, synthOnly](const DragInfo& info) {
     if (info.phase == DragPhase::ended) {
-      if (mouseNote_) { model_.setKeyboardNote(*mouseNote_, false, 0); mouseNote_.reset(); }
+      releaseMouseNote();
       return;
     }
     const auto hit = noteAt(info.location);
     const std::optional<int> next = hit ? std::optional<int>(hit->first) : std::nullopt;
     if (next == mouseNote_) return;
-    if (mouseNote_) model_.setKeyboardNote(*mouseNote_, false, 0);
+    releaseMouseNote();
     mouseNote_ = next;
     if (hit) {
       const float ratio = std::min(1.0f, std::max(0.0f, (info.location.y() - hit->second.top()) / std::max(1.0f, hit->second.height())));
-      model_.setKeyboardNote(hit->first, true, std::min(127, std::max(1, static_cast<int>(std::lround(1 + ratio * 126)))));
+      const int velocity = std::min(127, std::max(1, static_cast<int>(std::lround(1 + ratio * 126))));
+      mouseNoteOnSynth_ = synthOnly;
+      if (synthOnly) model_.setSynthKeyboardNote(hit->first, true, velocity);
+      else model_.setKeyboardNote(hit->first, true, velocity);
     }
   });
 }

@@ -313,13 +313,51 @@ void OrganScreen::drawbarConsole(SkCanvas& c, Ui& ui, const SkRect& r) {
   const SkRect inner = inset(editor::effectSurface(c, r, amber, 0x2a2116), 12);
   const auto positions = model_.organDrawbars(editingLower_);
   // Cabeçalho: DRAWBARS à esquerda, UPPER/LOWER no centro, Map Keyboard e o registro à direita.
+  // Janela estreita (o mesmo tightHeader do iPad): tudo menor, e as abas saem do centro se o lado
+  // direito precisar do lugar, para nada ficar um em cima do outro.
   const SkRect header = SkRect::MakeXYWH(inner.left(), inner.top(), inner.width(), 28);
+  const bool tight = inner.width() < 666;
+  const float edge = tight ? 8 : 12;
+  const float registrationSize = tight ? 13 : 15, registrationTracking = tight ? 1 : 2;
+  const float mapSize = tight ? 10 : 11;
+  // O registro "88 8000 000" no mostrador âmbar.
+  std::string digits;
+  for (int i = 0; i < 9; ++i) {
+    if (i == 2 || i == 6) digits += ' ';
+    digits += static_cast<char>('0' + positions[static_cast<std::size_t>(i)]);
+  }
+  float registrationWidth = 0;
+  {
+    FaceScope mono(Face::monoSemibold);
+    registrationWidth = edge * 2 + textWidth(digits, registrationSize, registrationTracking);
+    const SkRect display = SkRect::MakeXYWH(header.right() - registrationWidth, header.top(), registrationWidth, 28);
+    fill(c, capsule(display), black(0.55f));
+    stroke(c, capsule(display), white(0.08f), 1);
+    TextStyle style;
+    style.size = registrationSize;
+    style.tracking = registrationTracking;
+    style.color = amber;
+    style.shadowColor = opacity(amber, 0.6f);
+    style.shadowRadius = 4;
+    text(c, digits, display.makeInset(edge, 0), style);
+  }
+  const Color tint = hex(0x5ec8ff);
+  const float mapWidth = edge + 14 + 6 + textWidth("Map Keyboard", mapSize) + edge;
+  const SkRect map = SkRect::MakeXYWH(header.right() - registrationWidth - (tight ? 6 : 10) - mapWidth, header.top(), mapWidth, 28);
+  fill(c, capsule(map), opacity(tint, 0.12f));
+  stroke(c, capsule(map), opacity(tint, 0.55f), 1);
+  drawIcon(c, Icon::pianokeys, {map.left() + edge + 7, map.centerY()}, 12, white(0.85f));
+  label(c, "Map Keyboard", map.left() + edge + 14 + 6, map, mapSize, 0, white(0.85f));
+  ui.tap("organ.mapKeyboard", map, [this] { mappingKeyboard_ = true; });
+
   glowDot(c, {inner.left() + 3, header.centerY()}, 6, amber, 4);
-  label(c, "DRAWBARS", inner.left() + 14, header, 11, 1.6f, white(0.65f));
+  label(c, "DRAWBARS", inner.left() + 14, header, tight ? 10 : 11, tight ? 1.0f : 1.6f, white(0.65f));
+  const float tabWidth = tight ? 84 : 112, tabGap = tight ? 4 : 8;
+  const float tabsLeft = std::min(header.centerX() - tabWidth - tabGap / 2, map.left() - 8 - tabWidth * 2 - tabGap);
   for (int tab = 0; tab < 2; ++tab) {
     const bool lower = tab == 1;
     const bool selected = editingLower_ == lower;
-    const SkRect button = SkRect::MakeXYWH(header.centerX() - 116 + static_cast<float>(tab) * 120, header.top(), 112, 28);
+    const SkRect button = SkRect::MakeXYWH(tabsLeft + static_cast<float>(tab) * (tabWidth + tabGap), header.top(), tabWidth, 28);
     const SkRRect shape = capsule(button);
     fill(c, shape, selected ? opacity(amber, 0.2f) : white(0.05f));
     stroke(c, shape, selected ? opacity(amber, 0.7f) : white(0.1f), 1);
@@ -329,37 +367,6 @@ void OrganScreen::drawbarConsole(SkCanvas& c, Ui& ui, const SkRect& r) {
     glowDot(c, {x + 3, button.centerY()}, 6, selected ? amber : white(0.18f), selected ? 3 : 0);
     label(c, name, x + 12, button, 12, 1.4f, selected ? white() : white(0.5f));
     ui.tap(std::string("organ.manualTab.") + name, button, [this, lower] { editingLower_ = lower; });
-  }
-  {
-    // O registro "88 8000 000" no mostrador âmbar.
-    std::string digits;
-    for (int i = 0; i < 9; ++i) {
-      if (i == 2 || i == 6) digits += ' ';
-      digits += static_cast<char>('0' + positions[static_cast<std::size_t>(i)]);
-    }
-    float registrationWidth = 0;
-    {
-      FaceScope mono(Face::monoSemibold);
-      registrationWidth = 24 + textWidth(digits, 15, 2);
-      const SkRect display = SkRect::MakeXYWH(header.right() - registrationWidth, header.top(), registrationWidth, 28);
-      fill(c, capsule(display), black(0.55f));
-      stroke(c, capsule(display), white(0.08f), 1);
-      TextStyle style;
-      style.size = 15;
-      style.tracking = 2;
-      style.color = amber;
-      style.shadowColor = opacity(amber, 0.6f);
-      style.shadowRadius = 4;
-      text(c, digits, display.makeInset(12, 0), style);
-    }
-    const Color tint = hex(0x5ec8ff);
-    const float mapWidth = 12 + 14 + 6 + textWidth("Map Keyboard", 11) + 12;
-    const SkRect map = SkRect::MakeXYWH(header.right() - registrationWidth - 10 - mapWidth, header.top(), mapWidth, 28);
-    fill(c, capsule(map), opacity(tint, 0.12f));
-    stroke(c, capsule(map), opacity(tint, 0.55f), 1);
-    drawIcon(c, Icon::pianokeys, {map.left() + 12 + 7, map.centerY()}, 12, white(0.85f));
-    label(c, "Map Keyboard", map.left() + 12 + 14 + 6, map, 11, 0, white(0.85f));
-    ui.tap("organ.mapKeyboard", map, [this] { mappingKeyboard_ = true; });
   }
   // HStack(spacing: 8) com os nove drawbars.
   const float top = header.bottom() + 10;

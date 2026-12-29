@@ -170,7 +170,9 @@ public:
   void setOrganManualInputs(int upper, int lower);
   /// Manuais do B3 na tela: cada um toca como o dispositivo dele.
   void setOrganManualNote(bool lower, int note, bool pressed, int velocity);
-  void releaseOrganManualNotes();
+  /// O teclado de dentro da tela do Synth: toca só o Synth.
+  void setSynthKeyboardNote(int note, bool pressed, int velocity);
+  void releaseModuleScreenNotes();
   // MARK: Bronze Synth (módulo 7)
   /// BronzeCatSynthCatalog (CatSynth.json): presets de fábrica, cores, os 34 controles e as seções.
   struct SynthCatalog {
@@ -730,6 +732,7 @@ private:
   void applyMetronome(bool restart);
   void applyOrganFactoryDefaults();
   void applyOrganManualInputs();
+  void setModuleScreenNote(std::uint8_t input, int note, bool pressed, int velocity);
   // Pads - Efects
   juce::Array<juce::var>& fxBanksArray();
   juce::var fxBanksValue() const;
@@ -847,7 +850,8 @@ private:
 
   std::set<int> touchNotes_;
   std::map<int, int> keyboardNoteRoutes_;
-  std::map<int, int> organScreenNotes_;  // (128 no Lower) + nota -> entrada por onde a nota saiu
+  // Teclados de dentro das telas do B3 e do Synth: (entrada própria do motor, nota).
+  std::set<std::pair<std::uint8_t, int>> moduleScreenNotes_;
   std::optional<int> modulationRoute_;   // entrada da roda de modulação da tela fora do zero
   // Pads - Efects
   std::optional<int> activePad_;

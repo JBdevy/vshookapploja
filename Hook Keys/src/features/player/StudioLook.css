@@ -8784,12 +8784,12 @@ html[data-runtime] body .player-modal .cat-synth .cat-presets button[data-synth-
  * bolinha 6, texto 12 com tracking 1.4; Map Keyboard em cápsula ciano (0x5ec8ff 12% / 55%). */
 html[data-runtime] body .b3-console__head {
   display: grid !important;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) !important;
+  grid-template-columns: minmax(min-content, 1fr) auto minmax(min-content, 1fr) !important;
 }
 html[data-runtime] body .b3-console__side {
   display: flex !important;
   align-items: center !important;
-  min-width: 0 !important;
+  min-width: min-content !important;
   gap: calc(8 * var(--pt)) !important;
 }
 html[data-runtime] body .b3-console__side--end {
@@ -8871,6 +8871,15 @@ html[data-runtime] body .b3-map-keyboard > svg {
 }
 html[data-runtime] body .b3-editor.is-compact .b3-manual-tab { width: calc(72 * var(--pt)) !important; height: calc(20 * var(--pt)) !important; font-size: calc(9 * var(--pt)) !important; }
 html[data-runtime] body .b3-editor.is-compact .b3-map-keyboard { height: calc(20 * var(--pt)) !important; padding: 0 calc(8 * var(--pt)) !important; font-size: calc(9 * var(--pt)) !important; }
+/* Tela quase quadrada (tablet 4:3): o cabeçalho cheio não cabe ao lado da foto; o tightHeader do Swift. */
+@media (max-aspect-ratio: 7/5) {
+  html[data-runtime] body .b3-editor.has-manuals:not(.is-compact) .b3-console__head { gap: calc(6 * var(--pt)) !important; }
+  html[data-runtime] body .b3-editor.has-manuals:not(.is-compact) .b3-console__side--end { gap: calc(6 * var(--pt)) !important; }
+  html[data-runtime] body .b3-editor.has-manuals:not(.is-compact) .b3-manual-tabs { gap: calc(4 * var(--pt)) !important; }
+  html[data-runtime] body .b3-editor.has-manuals:not(.is-compact) .b3-manual-tab { width: calc(84 * var(--pt)) !important; }
+  html[data-runtime] body .b3-editor.has-manuals:not(.is-compact) .b3-map-keyboard { padding: 0 calc(8 * var(--pt)) !important; font-size: calc(10 * var(--pt)) !important; }
+  html[data-runtime] body .b3-editor.has-manuals:not(.is-compact) .b3-registration { padding: 0 calc(8 * var(--pt)) !important; font-size: calc(13 * var(--pt)) !important; letter-spacing: calc(1 * var(--pt)) !important; }
+}
 
 /* Map Keyboard (BronzeEditDialog 320): duas linhas "Dispositivo do UPPER/LOWER" com VStack 4, padding 6,
  * fundo do campo de configuração e o BronzeStableMenu de 44 pt (branco 17%, cantos 6, texto 12 no meio). */

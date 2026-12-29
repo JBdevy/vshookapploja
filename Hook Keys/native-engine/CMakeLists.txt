@@ -73,7 +73,9 @@ if(HOOK_KEYS_BUILD_TESTS)
     # Cada teste cria um HookKeysEngine inteiro na pilha (nunca acontece no app
     # real: lá ele mora num unique_ptr). Com mais slots de entrada gerados por
     # módulo o objeto cresceu e passou a estourar a pilha padrão de 1 MB.
-    target_link_options(hook_keys_engine_tests PRIVATE /STACK:8388608)
+    target_link_options(hook_keys_engine_tests PRIVATE /STACK:33554432)
+  elseif(APPLE)
+    target_link_options(hook_keys_engine_tests PRIVATE -Wl,-stack_size,0x2000000)
   endif()
   # Manual diagnostic: takes local SF2 paths, never opens an audio device.
   add_executable(hook_keys_sf2_continuity EXCLUDE_FROM_ALL tests/SoundFontContinuityDiagnostic.cpp)

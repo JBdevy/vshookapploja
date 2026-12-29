@@ -56,12 +56,31 @@ inline constexpr std::uint8_t kKeyboardBroadcastInput = 3;
 // do módulo 0 (compatibilidade); os demais vêm em sequência a partir dele.
 inline constexpr std::uint8_t kArpeggiatorInputBase = 4;
 inline constexpr std::uint8_t kArpeggiatorInput = kArpeggiatorInputBase;
-inline constexpr std::size_t kRoutableMidiInputCount = kArpeggiatorInputBase + kModuleCount;
+// Teclados de dentro das telas do Bronze B3 (dois manuais) e do Bronze Synth: cada um tem a sua
+// entrada e toca SÓ o módulo dono dela, sem passar pelo caminho do teclado geral nem do MIDI.
+inline constexpr std::uint8_t kModuleScreenInputBase = kArpeggiatorInputBase + kModuleCount;
+inline constexpr std::uint8_t kOrganUpperScreenInput = kModuleScreenInputBase;
+inline constexpr std::uint8_t kOrganLowerScreenInput = kModuleScreenInputBase + 1;
+inline constexpr std::uint8_t kSynthScreenInput = kModuleScreenInputBase + 2;
+inline constexpr std::size_t kRoutableMidiInputCount = kModuleScreenInputBase + 3;
+// O Swift, o Java e o TypeScript usam estes números escritos direto.
+static_assert(kOrganUpperScreenInput == 14 && kOrganLowerScreenInput == 15 && kSynthScreenInput == 16);
 inline constexpr std::uint8_t kAllMidiInputs = 0xff;
 inline constexpr std::uint8_t kMidiNoteCount = 128;
 
 inline constexpr std::uint8_t arpeggiatorInputForModule(std::size_t moduleIndex) noexcept {
   return static_cast<std::uint8_t>(kArpeggiatorInputBase + moduleIndex);
+}
+
+// Entrada gerada pelo Arpeggiator de um módulo (não é tecla de ninguém).
+inline constexpr bool isArpeggiatorInput(std::uint8_t inputSlot) noexcept {
+  return inputSlot >= kArpeggiatorInputBase && inputSlot < kModuleScreenInputBase;
+}
+
+// O módulo dono do teclado da tela, ou -1 para as outras entradas.
+inline constexpr int screenInputModule(std::uint8_t inputSlot) noexcept {
+  return inputSlot == kOrganUpperScreenInput || inputSlot == kOrganLowerScreenInput ? static_cast<int>(kOrganModule)
+      : inputSlot == kSynthScreenInput ? static_cast<int>(kSynthModule) : -1;
 }
 
 struct MidiMessage final {

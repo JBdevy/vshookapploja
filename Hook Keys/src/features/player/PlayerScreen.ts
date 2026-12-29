@@ -792,6 +792,8 @@ interface AccountControls {
 
 // Storage width stays compatible with saved Organ and Synth module IDs.
 const MODULE_COUNT = moduleCount;
+// Entradas do motor dos teclados das telas do B3 e do Synth (EngineTypes.hpp): só o módulo dono escuta.
+const MODULE_SCREEN_INPUT = { organUpper: 14, organLower: 15, synth: 16 } as const;
 // 0..2 are physical devices, 3 is the on-screen keyboard and 4..11 are
 // generated arpeggiator inputs. 0xff is the engine's explicit "all physical
 // inputs plus the on-screen keyboard" route for a module with no device set.
@@ -15541,7 +15543,7 @@ export class PlayerScreen {
     }
   }
 
-  /** Nota de um teclado da tela (o principal ou os das telas do B3 e do Synth). */
+  /** Nota do teclado geral da tela (o do Player e o da CAM). */
   private readonly screenKeyboardNote = (noteNumber: number, pressed: boolean, velocity: number): string | null => {
     const inputId = this.keyboardMidiRouter?.note(noteNumber, pressed, velocity) ?? null;
     this.updatePerformanceNoteDisplay(`touch:${noteNumber}`, noteNumber, pressed);
@@ -15556,26 +15558,29 @@ export class PlayerScreen {
     for (const root of modal.querySelectorAll<HTMLElement>('[data-editor-keyboard]')) {
       const manual = root.dataset.organManual;
       const controller = new PerformanceKeyboardController(root, () => {},
-        manual ? this.organManualNote(manual === 'lower') : this.screenKeyboardNote);
+        manual ? this.moduleScreenNote(MODULE_SCREEN_INPUT[manual === 'lower' ? 'organLower' : 'organUpper'], 7)
+          : this.moduleScreenNote(MODULE_SCREEN_INPUT.synth, 8));
       controller.mount();
       this.editorKeyboards.push({ controller, midi: root.hasAttribute('data-editor-keyboard-midi') });
     }
   }
 
-  /** Manual do B3 na tela: toca pelo dispositivo escolhido no Map Keyboard; no Padrão, como o teclado da tela. */
-  private organManualNote(lower: boolean): (noteNumber: number, pressed: boolean, velocity: number) => string | null {
-    const held = new Map<number, number>();
+  /**
+   * Teclados de dentro das telas do B3 e do Synth: cada um tem a sua entrada no motor, que só o módulo
+   * dono escuta. Não passam pelo caminho do teclado geral.
+   */
+  private moduleScreenNote(slot: number, moduleNumber: number): (noteNumber: number, pressed: boolean, velocity: number) => string | null {
+    const held = new Map<number, string | null>();
     return (noteNumber, pressed, velocity) => {
-      const settings = readOrganSettings(this.getActivePresetState()?.modules[6]?.settings.organ);
-      const input = lower ? settings.lowerInput : settings.upperInput;
-      const slot = pressed ? (input >= 0 && input <= 2 ? input : -1) : held.get(noteNumber) ?? -1;
-      if (pressed) held.set(noteNumber, slot);
+      const inputId = pressed
+        ? this.getActivePresetState()?.modules[moduleNumber - 1]?.midiInputId ?? null
+        : held.get(noteNumber) ?? null;
+      if (pressed) held.set(noteNumber, inputId);
       else held.delete(noteNumber);
-      if (slot < 0) return this.screenKeyboardNote(noteNumber, pressed, velocity);
       this.sendNativeMidi(slot, pressed ? 0x90 : 0x80, noteNumber, pressed ? velocity : 0);
-      const inputId = this.selectedMidiInputIds[slot] ?? null;
-      this.updatePerformanceNoteDisplay(`touch:${noteNumber}`, noteNumber, pressed);
-      this.patternPlayback.handleInput({ inputId, noteNumber, pressed, velocity });
+      this.updatePerformanceNoteDisplay(`touch:${slot}:${noteNumber}`, noteNumber, pressed);
+      this.patternPlayback.handleInput({ inputId, noteNumber, pressed, velocity }, moduleNumber);
+      if (pressed) this.learnNoteRangeFrom(noteNumber, inputId);
       return inputId;
     };
   }

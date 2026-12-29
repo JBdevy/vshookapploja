@@ -68,10 +68,22 @@ void OrganModule::setManualInputs(std::uint8_t upperInput, std::uint8_t lowerInp
 }
 
 std::uint8_t OrganModule::manualsForInput(std::uint8_t inputSlot, std::uint8_t moduleInputSlot) const noexcept {
+  const auto inputOf = [&](std::size_t manual) {
+    const auto slot = manualInput_[manual].load(std::memory_order_acquire);
+    return slot == kModuleInput ? moduleInputSlot : slot;
+  };
+  if (screenInputModule(inputSlot) == static_cast<int>(kOrganModule)) {
+    // Manual tocado na tela do B3: soa o próprio e, como no teclado físico, o outro quando os dois
+    // estão no mesmo dispositivo (de fábrica o Lower acompanha o Upper).
+    const auto touched = inputSlot == kOrganLowerScreenInput ? kLowerManual : kUpperManual;
+    const auto other = touched == kLowerManual ? kUpperManual : kLowerManual;
+    const auto otherInput = inputOf(other);
+    return otherInput == inputOf(touched) || otherInput == kAllMidiInputs
+        ? kBothManuals : static_cast<std::uint8_t>(1u << touched);
+  }
   std::uint8_t manuals = 0;
   for (std::size_t manual = 0; manual < kManualCount; ++manual) {
-    auto slot = manualInput_[manual].load(std::memory_order_acquire);
-    if (slot == kModuleInput) slot = moduleInputSlot;
+    const auto slot = inputOf(manual);
     if (slot == kAllMidiInputs || inputSlot == kKeyboardBroadcastInput || slot == inputSlot) {
       manuals = static_cast<std::uint8_t>(manuals | (1u << manual));
     }

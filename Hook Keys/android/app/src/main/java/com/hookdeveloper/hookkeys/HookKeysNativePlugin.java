@@ -70,6 +70,8 @@ public class HookKeysNativePlugin extends Plugin {
     private static final int MIDI_SLOT_COUNT = 3;
     private static final int MODULE_COUNT = 8;
     private static final int ROUTABLE_MIDI_INPUT_COUNT = 4 + MODULE_COUNT;
+    // Última entrada do motor: os teclados das telas do B3 (14 e 15) e do Synth (16), em EngineTypes.hpp.
+    private static final int LAST_MIDI_INPUT = 16;
     private static final int ALL_MIDI_INPUTS = 0xff;
 
     static {
@@ -1615,7 +1617,7 @@ public class HookKeysNativePlugin extends Plugin {
     @PluginMethod
     public void sendMidi(PluginCall call) {
         boolean ok = BronzeEngine.nativeSendMidi(
-            Math.max(0, Math.min(ROUTABLE_MIDI_INPUT_COUNT - 1, call.getInt("inputSlot", 0))),
+            Math.max(0, Math.min(LAST_MIDI_INPUT, call.getInt("inputSlot", 0))),
             call.getInt("status", 0),
             call.getInt("data1", 0),
             call.getInt("data2", 0),

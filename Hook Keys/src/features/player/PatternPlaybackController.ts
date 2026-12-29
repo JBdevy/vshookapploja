@@ -75,8 +75,13 @@ export class PatternPlaybackController {
   ) {}
 
   // Um evento de teclado/MIDI alcança todos os módulos: cada um decide, pelo
-  // próprio midiInputId e Arpeggiator, se aquela nota é dele.
-  handleInput(input: PatternInput): void {
+  // próprio midiInputId e Arpeggiator, se aquela nota é dele. O teclado de dentro
+  // da tela do Synth passa onlyModule: a nota é só daquele módulo.
+  handleInput(input: PatternInput, onlyModule?: number): void {
+    if (onlyModule !== undefined) {
+      this.handleModuleInput(onlyModule, input);
+      return;
+    }
     for (let moduleNumber = 1; moduleNumber <= MODULE_COUNT; moduleNumber += 1) {
       this.handleModuleInput(moduleNumber, input);
     }

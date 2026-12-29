@@ -2315,25 +2315,26 @@ final class BronzeNativeAppModel: ObservableObject {
         }
         heldKeyboardNotes.removeAll()
         keyboardNoteRoutes.removeAll()
-        for (key, slot) in organScreenNotes {
-            _ = engine.sendMidi(fromSlot: slot, status: 0x80, data1: key % 128, data2: 0, timestamp: 0)
+        for held in moduleScreenNotes {
+            _ = engine.sendMidi(fromSlot: held / 128, status: 0x80, data1: held % 128, data2: 0, timestamp: 0)
         }
-        organScreenNotes.removeAll()
+        moduleScreenNotes.removeAll()
     }
 
-    /// Manuais do B3 na tela: cada um toca como o dispositivo dele (Map Keyboard).
-    private var organScreenNotes: [Int: Int] = [:]
-    func setOrganManualNote(lower: Bool, note: Int, pressed: Bool, velocity: Int) {
+    /// Teclados de dentro das telas do B3 e do Synth: entradas próprias do motor (EngineTypes.hpp),
+    /// que só o módulo dono escuta. Não passam pelo caminho do teclado geral.
+    enum ModuleScreenKeyboard: Int { case organUpper = 14, organLower = 15, synth = 16 }
+    /// entrada * 128 + nota
+    private var moduleScreenNotes = Set<Int>()
+    func setModuleScreenNote(_ keyboard: ModuleScreenKeyboard, note: Int, pressed: Bool, velocity: Int) {
         guard (0...127).contains(note) else { return }
-        let key = (lower ? 128 : 0) + note
+        let key = keyboard.rawValue * 128 + note
         if pressed {
             acceptRangeNote(note)
-            guard organScreenNotes[key] == nil else { return }
-            let slot = organManualSlot(lower: lower)
-            organScreenNotes[key] = slot
-            _ = engine.sendMidi(fromSlot: slot, status: 0x90, data1: note, data2: min(127, max(1, velocity)), timestamp: 0)
-        } else if let slot = organScreenNotes.removeValue(forKey: key) {
-            _ = engine.sendMidi(fromSlot: slot, status: 0x80, data1: note, data2: 0, timestamp: 0)
+            guard moduleScreenNotes.insert(key).inserted else { return }
+            _ = engine.sendMidi(fromSlot: keyboard.rawValue, status: 0x90, data1: note, data2: min(127, max(1, velocity)), timestamp: 0)
+        } else if moduleScreenNotes.remove(key) != nil {
+            _ = engine.sendMidi(fromSlot: keyboard.rawValue, status: 0x80, data1: note, data2: 0, timestamp: 0)
         }
     }
 
@@ -2973,12 +2974,6 @@ final class BronzeNativeAppModel: ObservableObject {
         organUpperInput = (-2...2).contains(upper) ? upper : -2
         organLowerInput = (-2...2).contains(lower) ? lower : -2
         _ = engine.setOrganManualInputs(upper: organUpperInput, lower: organLowerInput)
-    }
-
-    /// Slot de onde sai a nota do manual tocado na tela: o dispositivo dele, ou o do teclado da tela.
-    func organManualSlot(lower: Bool) -> Int {
-        let input = lower ? organLowerInput : organUpperInput
-        return (0...2).contains(input) ? input : keyboardInputSlot
     }
 
     private func applyOrganManuals(_ session: BronzeNativeSession) {

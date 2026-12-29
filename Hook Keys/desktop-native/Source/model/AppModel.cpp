@@ -271,7 +271,7 @@ void AppModel::start() {
 
 void AppModel::engineRebuilt() {
   keyboardNoteRoutes_.clear();
-  organScreenNotes_.clear();
+  moduleScreenNotes_.clear();
   // Motor novo: nenhum SF2 nem efeito carregado ainda, nenhum pad tocando.
   for (auto& key : loadedKeys_) key.clear();
   ++engineGeneration_;
@@ -481,26 +481,30 @@ void AppModel::applyOrganManualInputs() {
 
 void AppModel::setOrganManualNote(bool lower, int note, bool pressed, int velocity) {
   if (note < 0 || note > 127) return;
-  const int key = (lower ? 128 : 0) + note;
+  setModuleScreenNote(lower ? hook_keys::kOrganLowerScreenInput : hook_keys::kOrganUpperScreenInput, note, pressed, velocity);
+}
+
+void AppModel::setSynthKeyboardNote(int note, bool pressed, int velocity) {
+  if (note < 0 || note > 127) return;
+  setModuleScreenNote(hook_keys::kSynthScreenInput, note, pressed, velocity);
+  notify();
+}
+
+void AppModel::setModuleScreenNote(std::uint8_t input, int note, bool pressed, int velocity) {
+  const std::pair<std::uint8_t, int> key{input, note};
   if (pressed) {
     acceptRangeNote(note);
-    if (organScreenNotes_.count(key) > 0) return;
-    // organManualSlot: o dispositivo do manual, ou o do teclado da tela.
-    const int input = organManualInput(lower);
-    const int slot = input >= 0 && input <= 2 ? input : keyboardInputSlot();
-    organScreenNotes_[key] = slot;
-    (void)engine_.sendMidi(static_cast<std::uint8_t>(slot), 0x90, static_cast<std::uint8_t>(note), static_cast<std::uint8_t>(std::clamp(velocity, 1, 127)));
-  } else if (auto found = organScreenNotes_.find(key); found != organScreenNotes_.end()) {
-    const int slot = found->second;
-    organScreenNotes_.erase(found);
-    (void)engine_.sendMidi(static_cast<std::uint8_t>(slot), 0x80, static_cast<std::uint8_t>(note), 0);
+    if (!moduleScreenNotes_.insert(key).second) return;
+    (void)engine_.sendMidi(input, 0x90, static_cast<std::uint8_t>(note), static_cast<std::uint8_t>(std::clamp(velocity, 1, 127)));
+  } else if (moduleScreenNotes_.erase(key) > 0) {
+    (void)engine_.sendMidi(input, 0x80, static_cast<std::uint8_t>(note), 0);
   }
 }
 
-void AppModel::releaseOrganManualNotes() {
-  const auto sounding = organScreenNotes_;
-  organScreenNotes_.clear();
-  for (const auto& [key, slot] : sounding) (void)engine_.sendMidi(static_cast<std::uint8_t>(slot), 0x80, static_cast<std::uint8_t>(key % 128), 0);
+void AppModel::releaseModuleScreenNotes() {
+  const auto sounding = moduleScreenNotes_;
+  moduleScreenNotes_.clear();
+  for (const auto& [input, note] : sounding) (void)engine_.sendMidi(input, 0x80, static_cast<std::uint8_t>(note), 0);
 }
 
 bool AppModel::liteMode() const { return boolOf(session_, "liteMode", false); }
@@ -1130,7 +1134,7 @@ void AppModel::panic() {
   }
   keyboardNoteRoutes_.clear();
   touchNotes_.clear();
-  releaseOrganManualNotes();
+  releaseModuleScreenNotes();
   endEffectTouches();
   if (auto* runtime = engine_.runtime()) runtime->stopAllNotes();
   activePad_.reset();

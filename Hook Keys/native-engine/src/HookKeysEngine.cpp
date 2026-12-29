@@ -550,8 +550,11 @@ void HookKeysEngine::applyCommand(const EngineCommand& command) noexcept {
             for (std::uint8_t slot = 0; slot < 4; ++slot) {
               if (slot != kKeyboardBroadcastInput && command.moduleConfig.midiInputSlot != kAllMidiInputs &&
                   command.moduleConfig.midiInputSlot != slot) continue;
-              for (std::uint8_t channel = 0; channel < 16; ++channel)
-                arpeggiators_[index].sustain(slot, channel, physicalPedals_[slot * 16 + channel]);
+              for (std::uint8_t channel = 0; channel < 16; ++channel) {
+                const bool pressed = physicalPedals_[slot * 16 + channel];
+                arpeggiators_[index].sustain(slot, channel, pressed);
+                if (pressed) arpeggiators_[index].sustain(NativeArpeggiator::kScreenInput, 0, true);
+              }
             }
           }
         }
@@ -706,6 +709,22 @@ void HookKeysEngine::routeMidi(const MidiMessage& message) noexcept {
         arpeggiators_[index].note(message.inputSlot, message.status & 15, message.data1, 0);
       } else if (type == kControlChange && message.data1 == kSustainController && accepts && config.sustainInputEnabled) {
         arpeggiators_[index].sustain(message.inputSlot, message.status & 15, message.data2 >= 64);
+        // O pedal do teclado também segura as teclas tocadas na tela do módulo.
+        arpeggiators_[index].sustain(NativeArpeggiator::kScreenInput, 0, message.data2 >= 64);
+      }
+    }
+  }
+  if (const auto screenModule = screenInputModule(message.inputSlot); screenModule >= 0) {
+    // Teclado da tela do Synth com o Arpeggiator ligado: as teclas alimentam só o dele.
+    const auto index = static_cast<std::size_t>(screenModule);
+    const auto& config = configs_[index];
+    if (config.nativeArpeggiator.enabled) {
+      if (type == kNoteOff || (type == kNoteOn && message.data2 == 0)) {
+        arpeggiators_[index].note(NativeArpeggiator::kScreenInput, 0, message.data1, 0);
+      } else if (type == kNoteOn && config.enabled && message.data1 >= config.lowNote &&
+          message.data1 <= config.highNote && message.data2 <= config.velocityIgnoreAbove &&
+          message.data2 >= config.velocityIgnoreBelow) {
+        arpeggiators_[index].note(NativeArpeggiator::kScreenInput, 0, message.data1, message.data2);
       }
     }
   }
@@ -793,9 +812,12 @@ void HookKeysEngine::routeNoteOn(
     std::uint8_t inputSlot, std::uint8_t sourceNote, std::uint8_t velocity) noexcept {
   // Cada módulo escuta seu próprio slot gerado (base + índice do módulo): a
   // frase do Arpeggiator de um módulo nunca soa em outro.
-  const auto generatedModule = inputSlot >= kArpeggiatorInputBase
+  const auto generatedModule = isArpeggiatorInput(inputSlot)
       ? static_cast<int>(inputSlot - kArpeggiatorInputBase) : -1;
+  // Teclado da tela do B3 ou do Synth: só o módulo dono escuta, qualquer que seja o dispositivo dele.
+  const auto screenModule = screenInputModule(inputSlot);
   for (std::size_t index = 0; index < kModuleCount; ++index) {
+    if (screenModule >= 0 && index != static_cast<std::size_t>(screenModule)) continue;
     auto* synth = noteSynth(index);
     const auto& config = configs_[index];
     const auto generatedForDifferentModule = generatedModule >= 0 &&
@@ -806,8 +828,8 @@ void HookKeysEngine::routeNoteOn(
     const auto manuals = synth == nullptr || generatedModule >= 0 || generatedConfig
         ? ModuleSynth::kNoManuals : synth->manualsForInput(inputSlot, config.midiInputSlot);
     const auto regularInputMismatch = generatedModule < 0 && (manuals != ModuleSynth::kNoManuals ? manuals == 0 : (
-        (inputSlot == kKeyboardBroadcastInput && generatedConfig) ||
-        (inputSlot != kKeyboardBroadcastInput && config.midiInputSlot != kAllMidiInputs &&
+        ((inputSlot == kKeyboardBroadcastInput || screenModule >= 0) && generatedConfig) ||
+        (inputSlot != kKeyboardBroadcastInput && screenModule < 0 && config.midiInputSlot != kAllMidiInputs &&
          inputSlot != config.midiInputSlot)));
     // Limite Velocity reads the raw key: above the top or below the floor the key plays nothing here.
     if (velocity > config.velocityIgnoreAbove || velocity < config.velocityIgnoreBelow) continue;
@@ -852,8 +874,8 @@ void HookKeysEngine::routeNoteOn(
       // anterior: por isso, além da contagem, a própria voz diz se está soando.
       const auto sounding = synth->soundingManuals(static_cast<std::uint8_t>(targetNote));
       bool playing = sameNote(inputSlot) || (sounding != 0 && (sounding & manuals) == manuals);
-      for (std::size_t other = 0; other < kArpeggiatorInputBase; ++other) {
-        if (other == inputSlot || !sameNote(other) ||
+      for (std::size_t other = 0; other < kRoutableMidiInputCount; ++other) {
+        if (other == inputSlot || isArpeggiatorInput(static_cast<std::uint8_t>(other)) || !sameNote(other) ||
             activeNoteCounts_[index][other][sourceNote] != sustainedNoteCounts_[index][other][sourceNote] ||
             synth->manualsForInput(static_cast<std::uint8_t>(other), config.midiInputSlot) != manuals) continue;
         // Quem apertou por último passa a ser o dono: é dele que virá o Note Off.
@@ -938,7 +960,7 @@ static float releaseNoiseAmp(const ModuleConfig& config, std::uint8_t velocity) 
 }
 
 void HookKeysEngine::routeNoteOff(std::uint8_t inputSlot, std::uint8_t sourceNote) noexcept {
-  const auto generatedNote = inputSlot >= kArpeggiatorInputBase;
+  const auto generatedNote = isArpeggiatorInput(inputSlot);
   for (std::size_t index = 0; index < kModuleCount; ++index) {
     const auto targetNote = activeNotes_[index][inputSlot][sourceNote];
     if (targetNote < 0) continue;

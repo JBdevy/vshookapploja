@@ -36,9 +36,13 @@ struct NativeArpeggiatorConfig final {
 // allocations. Sustain holds source keys; CC64 never reaches generated voices.
 class NativeArpeggiator final {
 public:
+  // As quatro entradas do teclado (MIDI 1 a 3 e a geral) e a do teclado da tela do próprio módulo.
+  static constexpr std::uint8_t kScreenInput = 4;
+  static constexpr std::size_t kInputs = 5;
+
   void note(std::uint8_t input, std::uint8_t channel, std::uint8_t key,
       std::uint8_t velocity) noexcept {
-    if (input >= 4 || channel >= 16 || key >= 128) return;
+    if (input >= kInputs || channel >= 16 || key >= 128) return;
     const auto source = input * 16u + channel;
     auto& state = notes_[source][key];
     if (velocity) {
@@ -51,7 +55,7 @@ public:
   }
 
   void sustain(std::uint8_t input, std::uint8_t channel, bool down) noexcept {
-    if (input >= 4 || channel >= 16) return;
+    if (input >= kInputs || channel >= 16) return;
     const auto source = input * 16u + channel;
     pedal_[source] = down;
     if (!down) {
@@ -156,8 +160,8 @@ private:
     for (const auto velocity : velocities_) if (velocity) ++count_;
     if (wasEmpty && count_) resetClock();
   }
-  std::array<std::array<std::uint8_t, 128>, 64> notes_{};
-  std::array<bool, 64> pedal_{};
+  std::array<std::array<std::uint8_t, 128>, kInputs * 16> notes_{};
+  std::array<bool, kInputs * 16> pedal_{};
   std::array<std::uint8_t, 128> velocities_{};
   std::array<std::uint64_t, 128> orders_{};
   std::size_t count_ = 0;

@@ -1661,10 +1661,10 @@ struct BronzeNativeSynthEditor: View {
                         .buttonStyle(BronzeDeckButtonStyle(palette: .grey, size: compact ? 12 : 15))
                         .frame(width: 135, height: height)
                 }
-                // Teclado do Synth: cinco oitavas (C1 a C6), toca como o teclado da tela. Só iPad e Mac: no celular não cabe.
+                // Teclado do Synth: cinco oitavas (C1 a C6), toca só o Synth. Só iPad e Mac: no celular não cabe.
                 if BronzePlayerLayout.runsOnIPad || BronzePlayerLayout.runsOnMac {
                     BronzePerformanceKeyboard(midiNotes: model.midiKeyboardNotes, range: BronzePerformanceKeyboardView.splitRange) { note, pressed, velocity in
-                        model.setKeyboardNote(note, pressed: pressed, velocity: velocity)
+                        model.setModuleScreenNote(.synth, note: note, pressed: pressed, velocity: velocity)
                     }
                     .frame(height: min(130, max(96, geometry.size.height * 0.17)))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(bronzeHex: 0xc04dff).opacity(0.45), lineWidth: 1).allowsHitTesting(false))

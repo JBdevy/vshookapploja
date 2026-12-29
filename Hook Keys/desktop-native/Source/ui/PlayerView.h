@@ -64,7 +64,9 @@ private:
   void preset(SkCanvas& c, Ui& ui, int index, const SkRect& r);
   void performanceKeyboard(SkCanvas& c, Ui& ui, const SkRect& r);
   void expressionWheel(SkCanvas& c, Ui& ui, const SkRect& r, bool pitch);
-  void keyboard(SkCanvas& c, Ui& ui, const SkRect& r, int first, int last);
+  /// synthOnly: o teclado de dentro da tela do Synth, que toca só o Synth.
+  void keyboard(SkCanvas& c, Ui& ui, const SkRect& r, int first, int last, bool synthOnly = false);
+  void releaseMouseNote();
   using KeyList = std::vector<std::pair<int, SkRect>>;
   /// Neon + teclas (cobre todo o retângulo do teclado); o quadro da animação chama só isto.
   void drawKeyboardLayer(SkCanvas& c, double time, const SkRect& r, const KeyList& whites, const KeyList& blacks, int first, int last);
@@ -106,6 +108,7 @@ private:
 
   // Teclado da tela
   std::optional<int> mouseNote_;
+  bool mouseNoteOnSynth_ = false;  // a nota do mouse saiu do teclado da tela do Synth
   sk_sp<SkImage> keyboardKeys_;
   SkIRect keyboardKeysRect_{};
   std::set<int> keyboardKeysHeld_;
