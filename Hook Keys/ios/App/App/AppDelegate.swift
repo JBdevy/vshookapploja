@@ -1,5 +1,8 @@
 import UIKit
 import SwiftUI
+#if !targetEnvironment(macCatalyst)
+import CoreMotion
+#endif
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -56,6 +59,9 @@ final class BronzeSceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
+        #if !targetEnvironment(macCatalyst)
+        BronzeLandscapeSides.shared.stop()
+        #endif
         NotificationCenter.default.post(name: .bronzeKeysReleaseTouches, object: nil)
     }
 
@@ -71,6 +77,8 @@ final class BronzeSceneDelegate: UIResponder, UIWindowSceneDelegate {
         #endif
         #if !targetEnvironment(macCatalyst)
         NotificationCenter.default.post(name: .bronzeKeysForeground, object: nil)
+        (window as? BronzeScaledWindow)?.refit()
+        BronzeLandscapeSides.shared.start()
         #endif
         #if targetEnvironment(macCatalyst)
         if #available(macCatalyst 16.0, *), !appliedLaunchSize, let windowScene = scene as? UIWindowScene {
@@ -218,9 +226,24 @@ final class BronzeScaledWindow: UIWindow {
     /// Menor área em que a tela do Mac cabe inteira.
     private static let designSize = CGSize(width: 1330, height: 760)
 
+    private var geometry: NSKeyValueObservation?
+
     override init(windowScene: UIWindowScene) {
         super.init(windowScene: windowScene)
         fit()
+        // O iPhone abre em pé e só depois deita: a medida é refeita sempre que a cena muda, não só no layout.
+        if #available(iOS 16.0, *) {
+            geometry = windowScene.observe(\.effectiveGeometry) { [weak self] _, _ in
+                DispatchQueue.main.async { self?.refit() }
+            }
+        }
+    }
+
+    /// Mede de novo agora e mais algumas vezes, até o giro terminar.
+    func refit() {
+        for delay in [0, 0.1, 0.3, 0.6, 1.2] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.fit() }
+        }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -231,7 +254,14 @@ final class BronzeScaledWindow: UIWindow {
     }
 
     private func fit() {
-        guard let area = windowScene?.coordinateSpace.bounds, area.width > 0, area.height > 0 else { return }
+        guard let scene = windowScene, var area = Optional(scene.coordinateSpace.bounds), area.width > 0, area.height > 0 else { return }
+        let orientation: UIInterfaceOrientation
+        if #available(iOS 26.0, *) { orientation = scene.effectiveGeometry.interfaceOrientation }
+        else { orientation = scene.interfaceOrientation }
+        // A posição da tela pode mudar antes do tamanho: vale a posição.
+        if orientation != .unknown, orientation.isLandscape != (area.width > area.height) {
+            area = CGRect(x: 0, y: 0, width: area.height, height: area.width)
+        }
         // Em pé (câmera e janelas com teclado no iPhone) as telas continuam no tamanho normal.
         let scale = area.width > area.height ? min(1, area.width / Self.designSize.width, area.height / Self.designSize.height) : 1
         BronzePlayerLayout.windowScale = scale
@@ -242,3 +272,39 @@ final class BronzeScaledWindow: UIWindow {
         if abs(center.x - middle.x) > 0.5 || abs(center.y - middle.y) > 0.5 { center = middle }
     }
 }
+
+#if !targetEnvironment(macCatalyst)
+/// Deitado, a tela vira para os dois lados mesmo com a rotação do aparelho bloqueada (pedido).
+@MainActor final class BronzeLandscapeSides {
+    static let shared = BronzeLandscapeSides()
+    private let motion = CMMotionManager()
+    private var candidate: UIInterfaceOrientation = .unknown
+    private var count = 0
+
+    func start() {
+        guard motion.isAccelerometerAvailable, !motion.isAccelerometerActive else { return }
+        motion.accelerometerUpdateInterval = 0.2
+        motion.startAccelerometerUpdates(to: .main) { [weak self] data, _ in
+            guard let force = data?.acceleration else { return }
+            MainActor.assumeIsolated { self?.update(x: force.x, y: force.y) }
+        }
+    }
+
+    func stop() { motion.stopAccelerometerUpdates(); count = 0 }
+
+    private func update(x: Double, y: Double) {
+        guard abs(x) > 0.5, abs(x) > abs(y), !BronzePortraitRequest.active, !BronzeCameraRotation.open else { count = 0; return }
+        let side: UIInterfaceOrientation = x < 0 ? .landscapeRight : .landscapeLeft
+        count = side == candidate ? count + 1 : 1
+        candidate = side
+        // Meio segundo no mesmo lado; depois, uma nova tentativa por segundo.
+        guard count >= 3, (count - 3) % 5 == 0,
+              #available(iOS 16.0, *), let scene = BronzeNativeHostingController.current?.viewIfLoaded?.window?.windowScene else { return }
+        let current: UIInterfaceOrientation
+        if #available(iOS 26.0, *) { current = scene.effectiveGeometry.interfaceOrientation }
+        else { current = scene.interfaceOrientation }
+        guard current.isLandscape, current != side else { return }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: side == .landscapeRight ? .landscapeRight : .landscapeLeft)) { _ in }
+    }
+}
+#endif

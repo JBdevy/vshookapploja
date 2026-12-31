@@ -165,7 +165,10 @@ final class BronzeNativeHostingController: UIHostingController<BronzeNativeRootV
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
-        coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.updatePhoneLandscapeLayout() }
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            self?.updatePhoneLandscapeLayout()
+            self?.view.window?.setNeedsLayout() // No iPhone, a janela reduzida mede a tela de novo.
+        }
     }
 
     private func updatePhoneLandscapeLayout() {
