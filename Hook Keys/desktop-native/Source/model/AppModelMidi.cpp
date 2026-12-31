@@ -289,8 +289,8 @@ std::string AppModel::midiTargetName(const std::string& target) const {
   const auto parts = split(target);
   const std::string& kind = parts[0];
   const auto index = parts.size() > 1 ? number(parts[1]) : std::nullopt;
-  if (target == "tempo:-") return "BPM \xE2\x88\x92" "0,5";
-  if (target == "tempo:+") return "BPM +0,5";
+  if (target == "tempo:-") return "BPM \xE2\x88\x92" "1";
+  if (target == "tempo:+") return "BPM +1";
   if (target == "tap") return "Tap Tempo";
   if (target == "click") return "Metr\xC3\xB4nomo ON/OFF";
   if (target == "transport") return "Play / Stop";
@@ -604,7 +604,7 @@ void AppModel::applyMappedControl(const std::string& target, double n) {
   const auto parts = split(target);
   const std::string& kind = parts[0];
   const int module = parts.size() > 1 ? number(parts[1]).value_or(0) : 0;
-  if (kind == "tempo") setTempo(tempo_ + (parts.size() > 1 && parts[1] == "+" ? 0.5 : -0.5));
+  if (kind == "tempo") setTempo(tempo_ + (parts.size() > 1 && parts[1] == "+" ? 1 : -1));
   else if (kind == "tap") tapTempo();
   else if (kind == "click") toggleMetronome();
   else if (kind == "transport") toggleLoopPlayback();
@@ -956,7 +956,7 @@ std::string AppModel::mappedControlText(const std::string& target, double raw) c
     if (parameter != 0) return percent(n);
     // Com Sync o Tempo segue o BPM (o knob não muda nada).
     if (module >= 0 && module < layout::moduleCount && static_cast<bool>(modulePart(module, Part::delay).getProperty("sync", false)))
-      return format("%.1f BPM", tempo_);
+      return format("%.0f BPM", tempo_);
     return timeText(std::pow(2000.0, n));
   }
   if (kind == "vocoder" && parameter >= 0 && parameter < Vocoder::parameterCount)

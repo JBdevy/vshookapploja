@@ -1261,9 +1261,9 @@ struct BronzeCameraStage: View {
     private var phone: Bool { !onMac && !BronzePlayerLayout.runsOnIPad }
 
     /// Medidas das barras (a view da câmera usa para pôr o display e o teclado fora delas).
-    static func topBarHeight(onMac: Bool, phone: Bool) -> CGFloat { (onMac ? 40 : (phone ? 32 : 38)) + 12 }
+    static func topBarHeight(onMac: Bool, phone: Bool) -> CGFloat { (onMac ? 40 : (phone ? 44 : 38)) + 12 }
     static func topBarMargin(phone: Bool) -> CGFloat { phone ? 6 : 12 }
-    static func shutterSize(onMac: Bool, phone: Bool) -> CGFloat { onMac ? 54 : (phone ? 44 : 52) }
+    static func shutterSize(onMac: Bool, phone: Bool) -> CGFloat { onMac ? 54 : (phone ? 62 : 52) }
     static func bottomBarHeight(onMac: Bool, phone: Bool) -> CGFloat { shutterSize(onMac: onMac, phone: phone) + 14 }
 
     var body: some View {
@@ -1301,12 +1301,7 @@ struct BronzeCameraStage: View {
         .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
             Button("OK", role: .cancel) {}
         }
-        .sheet(item: $video, onDismiss: { discard() }) { item in
-            BronzeNativeDocumentExport(url: item.url) {
-                try? FileManager.default.removeItem(at: item.url.deletingLastPathComponent())
-                video = nil
-            }
-        }
+        .background(BronzeNativeDocumentExport(url: video?.url) { discard() })
     }
 
     private var stage: some View {
@@ -1332,13 +1327,16 @@ struct BronzeCameraStage: View {
         }
     }
 
-    private var uiSize: CGFloat { onMac ? 14 : (phone ? 10 : 12) }
-    private var barHeight: CGFloat { onMac ? 40 : (phone ? 32 : 38) }
-    private var radius: CGFloat { onMac ? 10 : 8 }
+    private var uiSize: CGFloat { onMac ? 14 : (phone ? 13 : 12) }
+    private var barHeight: CGFloat { onMac ? 40 : (phone ? 44 : 38) }
+    private var radius: CGFloat { onMac || phone ? 10 : 8 }
+    /// Celular com o menu da entrada do microfone: os botões de cima estreitam para caber em pé.
+    private var tight: Bool { phone && model.recordingAvailable && camera.microphone && camera.microphoneInputs.count > 1 }
+    private var topSize: CGFloat { tight ? 11.5 : uiSize }
     private var busy: Bool { camera.recording || camera.finishing }
 
     private var topBar: some View {
-        HStack(spacing: phone ? 5 : 8) { micToggle; micInputMenu; keyboardToggle; chordsToggle; qualityMenu }
+        HStack(spacing: phone ? (tight ? 4 : 6) : 8) { micToggle; micInputMenu; keyboardToggle; chordsToggle; qualityMenu }
             .frame(height: barHeight)
             .padding(6)
             .background(RoundedRectangle(cornerRadius: radius + 6, style: .continuous).fill(Color.black.opacity(0.55)))
@@ -1347,7 +1345,7 @@ struct BronzeCameraStage: View {
     /// Barra de baixo, como um app de câmera: o REC redondo no meio.
     private var bottomBar: some View {
         let shutter = Self.shutterSize(onMac: onMac, phone: phone)
-        let clockWidth: CGFloat = onMac ? 64 : (phone ? 46 : 56)
+        let clockWidth: CGFloat = onMac ? 64 : 56
         return ZStack {
             HStack(spacing: phone ? 6 : 10) {
                 closeButton
@@ -1402,7 +1400,7 @@ struct BronzeCameraStage: View {
                 Image(systemName: camera.microphone ? "mic.fill" : "mic.slash.fill").font(.system(size: uiSize + 3, weight: .semibold))
             }
             .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0x3ee07a), active: camera.microphone, size: uiSize, radius: radius, idleTint: true))
-            .frame(width: onMac ? 48 : (phone ? 40 : 46))
+            .frame(width: onMac ? 48 : (phone ? (tight ? 42 : 50) : 46))
             .disabled(busy)
             .accessibilityLabel(camera.microphone ? "Desligar o microfone" : "Ligar o microfone")
             .accessibilityIdentifier("bronze.camera.mic")
@@ -1420,7 +1418,7 @@ struct BronzeCameraStage: View {
                 }.pickerStyle(.inline)
             } label: {
                 chip(Image(systemName: "chevron.down"), text: current.map { $0.builtIn ? (onMac ? "Mac" : "Aparelho") : "Placa" } ?? "Entrada",
-                     size: uiSize, height: barHeight, radius: radius)
+                     size: topSize, height: barHeight, radius: radius)
             }
             .menuIndicator(.hidden).disabled(busy)
             .accessibilityLabel("Entrada do microfone")
@@ -1430,15 +1428,15 @@ struct BronzeCameraStage: View {
 
     private var keyboardToggle: some View {
         Button("Keyboard") { showKeyboard.toggle() }
-            .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0xc04dff), active: showKeyboard, size: uiSize, radius: radius, idleTint: true))
-            .frame(width: onMac ? 104 : (phone ? 76 : 96))
+            .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0xc04dff), active: showKeyboard, size: topSize, radius: radius, idleTint: true))
+            .frame(width: onMac ? 104 : (phone ? (tight ? 78 : 98) : 96))
             .accessibilityLabel(showKeyboard ? "Ocultar teclado" : "Mostrar teclado")
     }
 
     private var chordsToggle: some View {
         Button("Acordes") { showChords.toggle() }
-            .buttonStyle(BronzeGlassButtonStyle(tint: Color.bronzeLight, active: showChords, size: uiSize, radius: radius, idleTint: true))
-            .frame(width: onMac ? 96 : (phone ? 70 : 88))
+            .buttonStyle(BronzeGlassButtonStyle(tint: Color.bronzeLight, active: showChords, size: topSize, radius: radius, idleTint: true))
+            .frame(width: onMac ? 96 : (phone ? (tight ? 72 : 90) : 88))
             .accessibilityLabel(showChords ? "Ocultar display de acordes" : "Mostrar display de acordes")
     }
 
@@ -1461,7 +1459,7 @@ struct BronzeCameraStage: View {
                 ForEach(camera.qualities, id: \.self) { quality in Text(quality.rawValue).tag(quality) }
             }.pickerStyle(.inline)
         } label: {
-            chip(nil, text: camera.quality.rawValue, size: uiSize, height: barHeight, radius: radius)
+            chip(nil, text: camera.quality.rawValue, size: topSize, height: barHeight, radius: radius)
         }
         .menuIndicator(.hidden).disabled(busy || camera.qualities.isEmpty)
         .accessibilityLabel("Qualidade da gravação")
@@ -1501,7 +1499,7 @@ struct BronzeCameraStage: View {
         }
         .foregroundStyle(.white.opacity(0.9))
         .padding(.horizontal, 10)
-        .frame(minWidth: onMac ? 52 : (phone ? 40 : 48))
+        .frame(minWidth: onMac ? 52 : (phone ? 50 : 48))
         .frame(height: height)
         .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Color.white.opacity(0.08)))
         .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 1))

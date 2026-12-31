@@ -1434,6 +1434,9 @@ void NativeEngineRuntime::renderInterleaved(float* output, std::size_t frames, s
   organWasSuspended_ = organSuspended;
   // Rec: cada fonte escolhida soma aqui o seu L/R antes da rota de saída.
   const auto recordSources = frames <= kRecordBlockFrames ? recorder_.activeSources() : 0u;
+  // REC com o metrônomo ligado: o tempo 1 cai no primeiro bloco gravado.
+  if (recordSources != 0 && !recordingSeen_) metronomeResetRequested_.store(true, std::memory_order_release);
+  recordingSeen_ = recordSources != 0;
   float* recordModules = (recordSources & StereoRecorder::kModules) ? recordModules_.data() : nullptr;
   if (recordSources != 0) {
     std::fill_n(recordMix_.data(), frames * 2, 0.0f);

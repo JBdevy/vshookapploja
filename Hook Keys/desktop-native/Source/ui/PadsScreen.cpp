@@ -1,3 +1,4 @@
+#include "platform/PickedFiles.h"
 #include "ui/PadsScreen.h"
 
 #include "ui/Widgets.h"
@@ -595,10 +596,11 @@ void PadsScreen::chooseEffect() {
   chooser_ = std::make_unique<juce::FileChooser>("Escolher FX", juce::File::getSpecialLocation(juce::File::userHomeDirectory),
                                                  "*.mp3;*.wav;*.wave;*.m4a;*.aif;*.aiff;*.caf;*.flac;*.aac;*.ogg;*.opus");
   chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, bank, index](const juce::FileChooser& chooser) {
-    const auto file = chooser.getResult();
-    if (file == juce::File()) return;
-    model_.importFX(file, bank, index);
-    if (host_.redraw) host_.redraw();
+    openPicked(chooser, [this, bank, index](juce::Array<juce::File> files) {
+      if (files.isEmpty()) return;
+      model_.importFX(files.getFirst(), bank, index);
+      if (host_.redraw) host_.redraw();
+    });
   });
 }
 

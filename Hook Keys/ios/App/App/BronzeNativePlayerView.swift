@@ -17,17 +17,19 @@ extension Font {
 
 extension BronzePlayerLayout {
     static let runsOnMac = ProcessInfo.processInfo.isMacCatalystApp || ProcessInfo.processInfo.isiOSAppOnMac
+    /// As medidas da tela do Mac (no iPhone a janela inteira é reduzida para caber, veja `BronzeScaledWindow`).
+    static let desktopLook = runsOnMac || scaledDesktop
     @MainActor static var runsOnIPad: Bool { !runsOnMac && UIDevice.current.userInterfaceIdiom == .pad }
     /// Celular (iPhone) com a tela baixa: os espaços entre os controles diminuem.
-    @MainActor static func compactPhone(_ compact: Bool) -> Bool { compact && !runsOnMac && !runsOnIPad }
+    @MainActor static func compactPhone(_ compact: Bool) -> Bool { compact && !desktopLook && !runsOnIPad }
 
     static func performanceButtonFontSize(_ size: CGFloat) -> CGFloat {
-        runsOnMac ? size + 6 : size
+        desktopLook ? size + 6 : size
     }
 
     /// Painel de baixo do player (presets ou teclado).
     static func presetPanelHeight(compact: Bool, height: CGFloat) -> CGFloat {
-        if runsOnMac { return min(210, max(96, height * 0.23)) }
+        if desktopLook { return min(210, max(96, height * 0.23)) }
         return compact ? 106 : min(172, height * 0.21)
     }
 
@@ -210,7 +212,7 @@ private struct BronzeHeaderPanel: ViewModifier {
 
     func body(content: Content) -> some View {
         // Mesmo fundo dos painéis do player, com o brilho e a borda fina do visual de estúdio.
-        if BronzePlayerLayout.runsOnMac {
+        if BronzePlayerLayout.desktopLook {
             content
                 .environment(\.bronzeButtonRadius, 12)
                 .padding(.horizontal, 10)
@@ -295,7 +297,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
     // dos módulos (faixa, Oct/Trs, HLD/MOD) e compactam o cabeçalho.
     private var compressForPlaylist: Bool { splitPlaylist || splitPads }
     private var sidebarOpen: Bool { splitPlaylist || splitPads }
-    private var padsSidebarAvailable: Bool { BronzePlayerLayout.runsOnMac || BronzePlayerLayout.runsOnIPad }
+    private var padsSidebarAvailable: Bool { BronzePlayerLayout.desktopLook || BronzePlayerLayout.runsOnIPad }
     private func toggleSplitPlaylist() { splitPads = false; splitPlaylist.toggle() }
     private func togglePadsSidebar() {
         guard padsSidebarAvailable else { return }
@@ -318,6 +320,8 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 .padding(.trailing, margins?.trailing ?? 0)
                 .ignoresSafeArea(.container, edges: margins == nil ? .bottom : [.horizontal, .bottom])
         }
+        // Janela reduzida: a margem da câmera fica maior que a área segura e precisa da cor do fundo também.
+        .background { if BronzePlayerLayout.scaledDesktop { BronzeAppearanceBackground().ignoresSafeArea() } }
         // O teclado na tela (campos de nome nos modais) não pode redimensionar
         // a interface que fica por trás.
         .ignoresSafeArea(.keyboard)
@@ -356,7 +360,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
         .sheet(isPresented: $showTempo) {
             BronzeNativeModal(title: "BPM") {
                 VStack(spacing: 12) {
-                    TextField("BPM", text: $tempoText).keyboardType(.decimalPad).textFieldStyle(BronzeNativeFieldStyle())
+                    TextField("BPM", text: $tempoText).keyboardType(.numberPad).textFieldStyle(BronzeNativeFieldStyle())
                     Text("60 a 300 BPM").font(.bronzeUI(12))
                     HStack {
                         Button("Learn CC · Tap Tempo") { learnTapTempo = true }
@@ -381,7 +385,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
 
     private var editedTempo: Double? {
         guard let value = Double(tempoText.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: ",", with: ".")), (60...300).contains(value) else { return nil }
+            .replacingOccurrences(of: ",", with: "."))?.rounded(), (60...300).contains(value) else { return nil }
         return value
     }
 
@@ -510,27 +514,28 @@ struct BronzeNativePlayerView<Pads: View>: View {
     }
 
     private func transportHeight(compact: Bool, height: CGFloat) -> CGFloat {
-        if BronzePlayerLayout.runsOnMac { return min(68, max(56, height * 0.08)) }
+        if BronzePlayerLayout.desktopLook { return min(68, max(56, height * 0.08)) }
         return compact ? 32 : 47
     }
 
     private func mixerHeaderHeight(compact: Bool, height: CGFloat) -> CGFloat {
-        if BronzePlayerLayout.runsOnMac { return min(84, max(68, height * 0.095)) }
+        if BronzePlayerLayout.scaledDesktop { return 86 }
+        if BronzePlayerLayout.desktopLook { return min(84, max(68, height * 0.095)) }
         return compact ? 44 : 62
     }
 
     private func transportControlFont(compact: Bool) -> CGFloat {
-        if BronzePlayerLayout.runsOnMac { return compact ? 14 : 17 }
+        if BronzePlayerLayout.desktopLook { return compact ? 14 : 17 }
         return compact ? 7 : 9
     }
 
     private func transportButtonWidth(compact: Bool, width: CGFloat) -> CGFloat {
-        if BronzePlayerLayout.runsOnMac { return min(88, max(48, width * 0.054)) }
+        if BronzePlayerLayout.desktopLook { return min(88, max(48, width * 0.054)) }
         return compact ? 35 : 48
     }
 
     private func transport(compact: Bool, width: CGFloat) -> some View {
-        let onMac = BronzePlayerLayout.runsOnMac
+        let onMac = BronzePlayerLayout.desktopLook
         let onIPad = BronzePlayerLayout.runsOnIPad
         let buttonWidth = transportButtonWidth(compact: compact, width: width)
         let logoWidth: CGFloat = onMac ? 40 : (compact ? 23 : 32)
@@ -588,7 +593,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
     }
 
     @ViewBuilder private func transportMedia(compact: Bool) -> some View {
-        let onMac = BronzePlayerLayout.runsOnMac
+        let onMac = BronzePlayerLayout.desktopLook
         let musicFont: CGFloat = onMac ? 17 : (compact ? 8 : 10)
         let shape = RoundedRectangle(cornerRadius: onMac ? 13 : 8, style: .continuous)
         // No celular Play e REC têm o mesmo tamanho dos botões OCT/TRS do transporte.
@@ -668,27 +673,27 @@ struct BronzeNativePlayerView<Pads: View>: View {
         }
     }
 
-    private var transportTimeSignature: some View {
+    private func transportTimeSignature(_ zoom: CGFloat) -> some View {
         HStack(spacing: 0) {
-            signatureMenu("Numerador", value: model.timeSignatureNumerator, choices: 1...16) {
+            signatureMenu("Numerador", value: model.timeSignatureNumerator, choices: 1...16, zoom: zoom) {
                 model.setTimeSignature(numerator: $0, denominator: model.timeSignatureDenominator)
             }
-            Text("/").font(.bronzeUI(14)).foregroundStyle(.secondary).padding(.top, 14)
+            Text("/").font(.bronzeUI(14 * zoom)).foregroundStyle(.secondary).padding(.top, 14 * zoom)
                 .accessibilityHidden(true)
-            signatureMenu("Denominador", value: model.timeSignatureDenominator, choices: 1...16) {
+            signatureMenu("Denominador", value: model.timeSignatureDenominator, choices: 1...16, zoom: zoom) {
                 model.setTimeSignature(numerator: model.timeSignatureNumerator, denominator: $0)
             }
         }
         .overlay(alignment: .top) {
-            Text("Compasso").font(.bronzeUI(12)).foregroundStyle(Color.bronzeLight)
-                .padding(.top, 3).allowsHitTesting(false).accessibilityHidden(true)
+            Text("Compasso").font(.bronzeUI(12 * zoom)).foregroundStyle(Color.bronzeLight)
+                .padding(.top, 3 * zoom).allowsHitTesting(false).accessibilityHidden(true)
         }
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
             .fill(LinearGradient(colors: [Color.white.opacity(0.075), Color.white.opacity(0.02)], startPoint: .top, endPoint: .bottom)))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.09), lineWidth: 1).allowsHitTesting(false))
     }
 
-    private func signatureMenu<Choices: RandomAccessCollection>(_ name: String, value: Int, choices: Choices,
+    private func signatureMenu<Choices: RandomAccessCollection>(_ name: String, value: Int, choices: Choices, zoom: CGFloat,
                                                                  select: @escaping (Int) -> Void) -> some View where Choices.Element == Int {
         Menu {
             Picker(name, selection: Binding(get: { value }, set: select)) {
@@ -696,10 +701,10 @@ struct BronzeNativePlayerView<Pads: View>: View {
             }.pickerStyle(.inline)
         } label: {
             HStack(spacing: 4) {
-                Text(verbatim: "\(value)").font(.bronzeUI(16)).monospacedDigit()
-                Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold))
+                Text(verbatim: "\(value)").font(.bronzeUI(16 * zoom)).monospacedDigit()
+                Image(systemName: "chevron.down").font(.system(size: 7 * zoom, weight: .bold))
             }
-            .padding(.top, 14)
+            .padding(.top, 14 * zoom)
             .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
         }
         .menuIndicator(.hidden).buttonStyle(.plain).foregroundStyle(.white)
@@ -720,8 +725,8 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 }
                 .padding(.horizontal, 5)
         }
-        .font(.bronzeUI(BronzePlayerLayout.runsOnMac ? 11 : (compact ? 7 : 9)))
-        .frame(width: BronzePlayerLayout.runsOnMac ? 37 : (compact ? 34 : 49))
+        .font(.bronzeUI(BronzePlayerLayout.desktopLook ? 11 : (compact ? 7 : 9)))
+        .frame(width: BronzePlayerLayout.desktopLook ? 37 : (compact ? 34 : 49))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(title == "CPU" ? "bronze.cpu" : "bronze.memory")
     }
@@ -736,7 +741,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
         return Button("\(octave ? "OCT" : "TRS") \(direction < 0 ? "−" : "+")\(value * direction > 0 ? "\(abs(value))" : "")") {
             model.shiftGlobalPitch(octave: octave ? direction : 0, transpose: octave ? 0 : direction)
         }.buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0x3ee07a), active: value * direction > 0, size: transportControlFont(compact: compact),
-                                             radius: BronzePlayerLayout.runsOnMac ? 12 : 8))
+                                             radius: BronzePlayerLayout.desktopLook ? 12 : 8))
     }
 
     private func pitchMenuButton(compact: Bool) -> some View {
@@ -794,17 +799,17 @@ struct BronzeNativePlayerView<Pads: View>: View {
         }
     }
 
-    private func stereoButton(compact: Bool, buttonWidth: CGFloat) -> some View {
+    private func stereoButton(compact: Bool, buttonWidth: CGFloat, zoom: CGFloat) -> some View {
         Button(model.mixer.mono ? "MONO" : "STEREO") { model.toggleGlobalMono() }
-            .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0x3ee07a), active: model.mixer.mono, size: transportControlFont(compact: compact),
-                                                radius: BronzePlayerLayout.runsOnMac ? 12 : 8))
-            .frame(width: buttonWidth)
+            .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0x3ee07a), active: model.mixer.mono, size: transportControlFont(compact: compact) * zoom,
+                                                radius: BronzePlayerLayout.desktopLook ? 12 : 8))
+            .frame(width: buttonWidth * zoom)
     }
 
-    private var settingsButton: some View {
+    private func settingsButton(_ zoom: CGFloat) -> some View {
         Button(action: openSettings) { Image(systemName: "gearshape") }
             .accessibilityLabel("Settings do aplicativo")
-            .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0xffa040), size: 17, radius: BronzePlayerLayout.runsOnMac ? 12 : 8, idleTint: true))
+            .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0xffa040), size: 17 * zoom, radius: BronzePlayerLayout.desktopLook ? 12 : 8, idleTint: true))
     }
 
     private func keyboardTap() { showingKeyboard.toggle() }
@@ -816,12 +821,22 @@ struct BronzeNativePlayerView<Pads: View>: View {
         model.page = showingPads ? .pads : .modules
     }
 
+    /// iPhone com a tela do Mac: os botões da barra de cima crescem até 40%, no que couber ao lado dos volumes.
+    private func headerZoom(width: CGFloat, spacing: CGFloat, signature: CGFloat, stereo: CGFloat) -> CGFloat {
+        guard BronzePlayerLayout.scaledDesktop else { return 1 }
+        let buttons = (compressForPlaylist ? 52 : 150 + stereo) + signature + 48 * 4 + 78 + 12
+        let room = width - 32 - 340 - spacing * (compressForPlaylist ? 8 : 9)
+        return min(1.4, max(1, room / buttons))
+    }
+
     private func mixerHeader(compact: Bool, width: CGFloat, height: CGFloat) -> some View {
-        let onMac = BronzePlayerLayout.runsOnMac
-        let controlHeight = onMac ? BronzeHeaderPanel.controlHeight : height - (compact ? 6 : 10)
+        let onMac = BronzePlayerLayout.desktopLook
         let controlSpacing: CGFloat = compact || compressForPlaylist ? 5 : (onMac ? min(12, width * 0.006) : 8)
         let signatureWidth: CGFloat = onMac ? min(164, max(116, width * 0.088))
             : (compact ? 88 : min(144, max(110, width * 0.125)))
+        let stereoWidth = transportButtonWidth(compact: compact, width: width)
+        let zoom = headerZoom(width: width, spacing: controlSpacing, signature: signatureWidth, stereo: stereoWidth)
+        let controlHeight = onMac ? BronzeHeaderPanel.controlHeight * zoom : height - (compact ? 6 : 10)
         #if targetEnvironment(macCatalyst)
         let dialSide = min(57, max(35, min(height * 0.59, width * 0.043)))
         #else
@@ -830,18 +845,18 @@ struct BronzeNativePlayerView<Pads: View>: View {
         return HStack(spacing: onMac ? 0 : controlSpacing) {
             Button(compressForPlaylist ? "FX" : showingPads ? "Módulos" : "Pads - Efects") { togglePadsPage() }
                 .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0xffa040), active: showingPads,
-                                                    size: onMac ? 17 : (compressForPlaylist ? (compact ? 15 : 20) : BronzePlayerLayout.performanceButtonFontSize(compact ? 10 : 13)),
+                                                    size: onMac ? 17 * zoom : (compressForPlaylist ? (compact ? 15 : 20) : BronzePlayerLayout.performanceButtonFontSize(compact ? 10 : 13)),
                                                     radius: onMac ? 12 : 8, idleTint: true))
                 // Toque longo (clique direito no Mac) abre o mapeamento MIDI do SOLO dos módulos.
                 .bronzeTapHold(tap: { togglePadsPage() }, hold: { showSoloLearn = true })
-                .frame(width: compressForPlaylist ? (compact ? 36 : 52) : onMac ? 150 : (compact ? 90 : 132), height: controlHeight)
+                .frame(width: compressForPlaylist ? (compact ? 36 : 52 * zoom) : onMac ? 150 * zoom : (compact ? 90 : 132), height: controlHeight)
                 .accessibilityLabel(showingPads ? "Voltar aos módulos" : "Abrir Pads e Effects")
                 .accessibilityAction(named: "Mapear SOLO dos módulos") { showSoloLearn = true }
                 .accessibilityIdentifier("bronze.pads.toggle")
                 .fullScreenCover(isPresented: $showSoloLearn) { Group { BronzeModuleSoloLearnDialog(model: model) }.bronzePhoneMargins() }
             if onMac { Spacer(minLength: controlSpacing) }
             if !compressForPlaylist {
-                stereoButton(compact: compact, buttonWidth: transportButtonWidth(compact: compact, width: width))
+                stereoButton(compact: compact, buttonWidth: stereoWidth, zoom: zoom)
                     .frame(height: controlHeight)
                 if onMac { Spacer(minLength: controlSpacing) }
             }
@@ -859,31 +874,31 @@ struct BronzeNativePlayerView<Pads: View>: View {
                     }
                 }.frame(maxWidth: .infinity)
             }
-            transportTimeSignature
-                .frame(width: signatureWidth, height: controlHeight)
+            transportTimeSignature(zoom)
+                .frame(width: signatureWidth * zoom, height: controlHeight)
             if onMac { Spacer(minLength: controlSpacing) }
             Button { requestMetronome() } label: { Image(systemName: "metronome") }
                 .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: model.metronomeEnabled ? 0x3ee07a : 0x24b8ff), active: model.metronomeEnabled,
-                                                    size: 22, radius: onMac ? 12 : 8, idleTint: true))
+                                                    size: 22 * zoom, radius: onMac ? 12 : 8, idleTint: true))
                 .frame(width: onMac ? controlHeight : (compact ? 36 : 52), height: controlHeight)
                 .bronzeTapHold(tap: { requestMetronome() }, hold: { showClick = true })
                 .saturation(model.loopPlaylistSelected || (model.loopPlaying && model.selectedLoop?.isLoop == true) ? 0 : 1)
                 .accessibilityIdentifier("bronze.metronome").accessibilityValue(model.metronomeEnabled ? "Ligado" : "Desligado")
             if onMac { Spacer(minLength: controlSpacing) }
-            HStack(spacing: 4) {
-                Button("−") { model.setTempo(model.tempo - 0.5) }.buttonStyle(BronzeGlassButtonStyle(size: 18, radius: onMac ? 12 : 8)).frame(width: onMac ? controlHeight : (compact ? 25 : 34))
+            HStack(spacing: 4 * zoom) {
+                Button("−") { model.setTempo(model.tempo - 1) }.buttonStyle(BronzeGlassButtonStyle(size: 18 * zoom, radius: onMac ? 12 : 8)).frame(width: onMac ? controlHeight : (compact ? 25 : 34))
                 Button { model.tapTempo() } label: {
                     VStack(spacing: 0) {
-                        Text(String(format: model.tempo.truncatingRemainder(dividingBy: 1) == 0 ? "%.0f" : "%.1f", model.tempo))
-                            .font(.bronzeUI(onMac ? 25 : (compact ? 19 : 26))).monospacedDigit()
+                        Text(String(format: "%.0f", model.tempo))
+                            .font(.bronzeUI(onMac ? 25 * zoom : (compact ? 19 : 26))).monospacedDigit()
                             .foregroundStyle(Color(bronzeHex: 0xffb45c)).shadow(color: Color(bronzeHex: 0xff8a1f).opacity(0.7), radius: 4)
-                        Text("BPM").font(.bronzeUI(9)).tracking(1.2).foregroundStyle(.white.opacity(0.55))
+                        Text("BPM").font(.bronzeUI(9 * zoom)).tracking(1.2).foregroundStyle(.white.opacity(0.55))
                     }
                 }.buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0xffa040), size: 12, radius: onMac ? 12 : 8, idleTint: true))
-                    .frame(width: compact ? 57 : 78).accessibilityLabel("Tap tempo")
-                    .bronzeTapHold(tap: { model.tapTempo() }, hold: { tempoText = String(format: "%.1f", model.tempo); showTempo = true })
-                Button("+") { model.setTempo(model.tempo + 0.5) }.buttonStyle(BronzeGlassButtonStyle(size: 18, radius: onMac ? 12 : 8)).frame(width: onMac ? controlHeight : (compact ? 25 : 34))
-                settingsButton.frame(width: onMac ? controlHeight : (compact ? 30 : 40))
+                    .frame(width: compact ? 57 : 78 * zoom).accessibilityLabel("Tap tempo")
+                    .bronzeTapHold(tap: { model.tapTempo() }, hold: { tempoText = String(format: "%.0f", model.tempo); showTempo = true })
+                Button("+") { model.setTempo(model.tempo + 1) }.buttonStyle(BronzeGlassButtonStyle(size: 18 * zoom, radius: onMac ? 12 : 8)).frame(width: onMac ? controlHeight : (compact ? 25 : 34))
+                settingsButton(zoom).frame(width: onMac ? controlHeight : (compact ? 30 : 40))
             }.frame(height: controlHeight)
         }.padding(.horizontal, onMac ? 0 : 8).modifier(BronzeHeaderPanel())
     }
@@ -895,13 +910,13 @@ struct BronzeNativePlayerView<Pads: View>: View {
     }
 
     @ViewBuilder private func mixerBus(_ bus: Int, compact: Bool, dialSide: CGFloat) -> some View {
-        let title = Text(busNames[bus]).font(.bronzeUI(BronzePlayerLayout.runsOnMac ? 12 : (compact ? 8 : 10))).foregroundStyle(.white)
+        let title = Text(busNames[bus]).font(.bronzeUI(BronzePlayerLayout.desktopLook ? 12 : (compact ? 8 : 10))).foregroundStyle(.white)
             .lineLimit(1).minimumScaleFactor(0.85)
         let decibels = { (level: Double) in level <= 0 ? "−∞ dB" : String(format: "%.1f dB", -90 + level * 90) }
         let value = Text("-90.0 dB").bronzeLiveSlot {
             BronzeLiveContent(source: model.liveMixerLevels[bus]) { Text(decibels($0)) }
         }
-            .font(.bronzeUI(BronzePlayerLayout.runsOnMac ? 10 : (compact ? 5 : 8))).foregroundStyle(Color(bronzeHex: busColors[bus])).lineLimit(1)
+            .font(.bronzeUI(BronzePlayerLayout.desktopLook ? 10 : (compact ? 5 : 8))).foregroundStyle(Color(bronzeHex: busColors[bus])).lineLimit(1)
         let controls = HStack(spacing: compact ? 2 : 4) {
             Color.clear.overlay {
                 BronzeLiveContent(source: model.liveMixerLevels[bus]) { level in
@@ -932,10 +947,10 @@ struct BronzeNativePlayerView<Pads: View>: View {
         let soundShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         let headerFont = BronzePlayerLayout.performanceButtonFontSize(compact ? 9 : 12)
         let basePairSpacing: CGFloat = compact ? 4 : 9
-        let pairSpacing = BronzePlayerLayout.runsOnMac || BronzePlayerLayout.runsOnIPad ? 2 * basePairSpacing + 1 : basePairSpacing
+        let pairSpacing = BronzePlayerLayout.desktopLook || BronzePlayerLayout.runsOnIPad ? 2 * basePairSpacing + 1 : basePairSpacing
         // iPhone: sem o número do módulo; o espaço dele (texto + espaçamento) vai metade para o Settings
         // e metade para o botão da biblioteca, que ficam mais altos.
-        let phone = !BronzePlayerLayout.runsOnMac && !BronzePlayerLayout.runsOnIPad
+        let phone = !BronzePlayerLayout.desktopLook && !BronzePlayerLayout.runsOnIPad
         let numberRoom: CGFloat = phone ? (compact ? 8 : 12) : 0
         return VStack(spacing: compact ? 3 : 6) {
             if !phone {
@@ -959,10 +974,10 @@ struct BronzeNativePlayerView<Pads: View>: View {
                     Group { BronzeModuleFavoriteDialog(model: model, moduleIndex: index) }.bronzePhoneMargins()
                 }
             Text(sound).font(.bronzeUI(empty ? 24 : BronzePlayerLayout.performanceButtonFontSize(compact ? 10 : 12)))
-                .lineLimit(BronzePlayerLayout.runsOnMac ? 2 : 1).multilineTextAlignment(.center)
-                .minimumScaleFactor(BronzePlayerLayout.runsOnMac ? 0.8 : 0.6)
+                .lineLimit(BronzePlayerLayout.desktopLook ? 2 : 1).multilineTextAlignment(.center)
+                .minimumScaleFactor(BronzePlayerLayout.desktopLook && !BronzePlayerLayout.scaledDesktop ? 0.8 : 0.6)
                 .foregroundStyle(empty ? soundAccent : Color.white)
-                .padding(.leading, empty ? 0 : (compact ? 7 : 9)).padding(.trailing, BronzePlayerLayout.runsOnMac ? 4 : 2)
+                .padding(.leading, empty ? 0 : (compact ? 7 : 9)).padding(.trailing, BronzePlayerLayout.desktopLook ? 4 : 2)
                 .frame(maxWidth: .infinity).frame(height: (compact ? 26 : 37) + numberRoom)
                 .background {
                     // Visual estúdio: vidro escuro tingido na cor do timbre, com o LED dele na lateral
@@ -1030,13 +1045,13 @@ struct BronzeNativePlayerView<Pads: View>: View {
             .padding(.horizontal, compact ? 5 : 10)
             .padding(.top, compact ? 5 : 10)
             .padding(.bottom, BronzePlayerLayout.compactPhone(compact) ? 2 : (compact ? 5 : 10))
-            .frame(maxWidth: BronzePlayerLayout.runsOnMac ? 212 : .infinity)
+            .frame(maxWidth: BronzePlayerLayout.desktopLook ? 212 : .infinity)
             .background { BronzeModulePanelFill(radius: compact ? 10 : 14) }
             .saturation(available && (model.soloModule == nil || model.soloModule == index) ? 1 : 0)
             .opacity(available ? 1 : 0.58)
             .disabled(!available)
             .allowsHitTesting(available)
-            .padding(.horizontal, BronzePlayerLayout.runsOnMac ? 10 : 0)
+            .padding(.horizontal, BronzePlayerLayout.desktopLook ? 10 : 0)
             .frame(minWidth: 0, maxWidth: .infinity)
     }
 
@@ -1326,7 +1341,7 @@ struct BronzeTransportSeekBar: View {
     @State private var dragRatio: Double?
 
     var body: some View {
-        let onMac = BronzePlayerLayout.runsOnMac
+        let onMac = BronzePlayerLayout.desktopLook
         let knob: CGFloat = onMac ? 12 : (compact ? 8 : 10)
         let track: CGFloat = onMac ? 4 : (compact ? 2 : 3)
         let pink = Color(bronzeHex: 0xff4fd8)
@@ -1567,7 +1582,15 @@ struct BronzeModuleFader: View {
     /// Modo Lite: medidor básico, na mesma cor, no lugar da chama animada.
     var lite = false
     @State private var dragStart: Double?
+    /// Posição desenhada enquanto o dedo arrasta: só o fader se redesenha, a tela espera soltar.
+    @State private var live: Double?
+    @GestureState private var touching = false
+    private func finishDrag() {
+        live = nil
+        if dragStart != nil { dragStart = nil; BronzeInteraction.end() }
+    }
     private var displayValue: String {
+        let value = live ?? value
         guard value > 0 else { return "−∞ dB" }
         let db = BronzeModuleGain.decibels(value)
         return String(format: db >= 0.05 ? "+%.1f dB" : "%.1f dB", abs(db) < 0.05 ? 0 : db)
@@ -1595,7 +1618,7 @@ struct BronzeModuleFader: View {
                                 .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(BronzeAppearance.shade(appearance.fader, -0.45), lineWidth: 0.8))
                                 .overlay(Capsule().fill(Color(bronzeHex: 0xff6a00)).frame(width: min(12, max(0, handleWidth - 4)), height: 3))
                                 .frame(width: handleWidth, height: handleHeight)
-                                .offset(y: (1 - value / BronzeModuleGain.maximumValue) * travel)
+                                .offset(y: (1 - (live ?? value) / BronzeModuleGain.maximumValue) * travel)
                         }.frame(width: laneWidth).frame(maxHeight: .infinity)
                         // Um medidor só: soma L+R na largura dos dois.
                         Group {
@@ -1607,17 +1630,21 @@ struct BronzeModuleFader: View {
                         }.frame(width: meterWidth)
                     }
                 }.frame(width: width).frame(maxWidth: .infinity).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: dragOnly ? 6 : 0).onChanged { gesture in
+                    .gesture(DragGesture(minimumDistance: dragOnly ? 6 : 0).updating($touching) { _, active, _ in active = true }.onChanged { gesture in
                         if dragOnly {
                             let start = dragStart ?? value
-                            if dragStart == nil { dragStart = start }
+                            if dragStart == nil { dragStart = start; BronzeInteraction.begin() }
                             let moved = -gesture.translation.height / travel * BronzeModuleGain.maximumValue
-                            value = min(BronzeModuleGain.maximumValue, max(0, start + moved))
+                            let next = min(BronzeModuleGain.maximumValue, max(0, start + moved))
+                            live = next
+                            BronzeInteraction.write { value = next }
                         } else {
                             let position = min(1, max(0, 1 - (gesture.location.y - handleHeight / 2) / travel))
                             value = position * BronzeModuleGain.maximumValue
                         }
-                    }.onEnded { _ in dragStart = nil })
+                    }.onEnded { _ in finishDrag() })
+                    .onChange(of: touching) { active in if !active { finishDrag() } }
+                    .onDisappear { finishDrag() }
                     .overlay(alignment: .bottomLeading) {
                         if let number {
                             // Centro do espaço livre à esquerda da alça.
@@ -1627,7 +1654,9 @@ struct BronzeModuleFader: View {
                         }
                     }
             }
-            Text(displayValue)
+            Group {
+                if dragOnly { Text("+88.8 dB").bronzeLiveSlot { Text(displayValue).fixedSize() } } else { Text(displayValue) }
+            }
                 .font(.bronzeUI(8)).foregroundStyle(Color(bronzeHex: 0xd7dce5))
                 .padding(.horizontal, 5).padding(.vertical, 3).background(.black).clipShape(RoundedRectangle(cornerRadius: 4))
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(.gray.opacity(0.4)))
@@ -1693,7 +1722,7 @@ private struct BronzeRecSlot: View {
         // Sem biblioteca desbloqueada a câmera abre sem o REC. Abre pelo UIKit para poder girar sem refazer o player.
         Button("CAM") { BronzeCameraPresenter.open(model: model) }
             .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0x27b9ff), active: false, size: size,
-                                                radius: BronzePlayerLayout.runsOnMac ? 10 : 7, filled: true, idleTint: true))
+                                                radius: BronzePlayerLayout.desktopLook ? 10 : 7, filled: true, idleTint: true))
             .disabled(model.recording)
             .frame(width: width)
             .accessibilityIdentifier("bronze.transport.cam")
@@ -1716,7 +1745,7 @@ private struct BronzeRecButton: View {
             let phase = context.date.timeIntervalSinceReferenceDate * 2 * Double.pi / 0.7
             Button("REC") { tap() }
                 .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: 0xff4d5e), active: model.recording, size: size,
-                                                    radius: BronzePlayerLayout.runsOnMac ? 10 : 7, filled: true, idleTint: true))
+                                                    radius: BronzePlayerLayout.desktopLook ? 10 : 7, filled: true, idleTint: true))
                 .opacity(model.recording ? 0.6 + 0.4 * cos(phase) : 1)
                 .disabled(!canTap)
         }

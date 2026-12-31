@@ -100,7 +100,7 @@ struct BronzeNativeRootView: View {
         .fullScreenCover(isPresented: $smokeLearn) { Group { BronzeMIDILearnDialog(model: model, target: "env:0:0") }.bronzePhoneMargins() }
         #endif
         .fullScreenCover(item: $libraryTarget) { target in Group {
-            BronzeNativeSoundFontLibrary(model: model, account: account, moduleIndex: target.id)
+            BronzeNativeSoundFontLibrary(model: model, account: account, moduleIndex: target.id).bronzePhoneZoom(1.35, needed: 540)
         }.bronzePhoneMargins() }
         .fullScreenCover(item: $presetTarget) { target in Group {
             BronzeNativePresetEditor(model: model, index: target.id)
@@ -164,11 +164,11 @@ struct BronzeNativeRootView: View {
             if modulePage == .synth {
                 BronzeNativeModal(title: BronzeSynth.displayName, scrollable: false) { BronzeNativeSynthEditor(model: model) }
             } else {
-                moduleEditor.environment(\.bronzeConfigurationBorders, true)
+                moduleEditor.environment(\.bronzeConfigurationBorders, true).bronzePhoneZoom(1.1, needed: 680)
             }
         }.bronzePhoneMargins() }
         .fullScreenCover(isPresented: $showDrummer) { Group {
-            if BronzePlayerLayout.runsOnMac || BronzePlayerLayout.runsOnIPad {
+            if BronzePlayerLayout.desktopLook || BronzePlayerLayout.runsOnIPad {
                 BronzeDrummerEditor(model: model, moduleIndex: model.selectedModule)
             } else {
                 BronzeDrummerPhoneFit { BronzeDrummerEditor(model: model, moduleIndex: model.selectedModule) }
@@ -195,8 +195,8 @@ struct BronzeNativeRootView: View {
                 // Organ (Bronze B3) sem Config: o dispositivo de cada manual fica no Map Keyboard.
                 if model.selectedModule != 6 {
                     Button("Config") { showModuleIO = true }
-                        .buttonStyle(BronzeConfigTabStyle(palette: .green, selected: false))
-                        .frame(minWidth: compact ? 74 : 96, maxWidth: .infinity, maxHeight: .infinity)
+                        .buttonStyle(BronzeConfigTabStyle(palette: .green, selected: false, size: Self.tabText))
+                        .frame(minWidth: Self.tabWidth(compact), maxWidth: .infinity, maxHeight: .infinity)
                         .id("module-config")
                 }
                 if model.isVocoder(model.selectedModule) {
@@ -216,7 +216,7 @@ struct BronzeNativeRootView: View {
                 moduleTab("Delay", page: .delay, color: .purple, compact: compact)
                 if model.selectedModule != 6 { moduleTab("Arpeggiator", page: .arpeggiator, color: .pink, compact: compact) }
                 moduleTab("Pulse", page: .pulse, color: .red, compact: compact)
-            }.frame(height: (compact ? 28 : 34) + 6)
+            }.frame(height: (BronzePlayerLayout.scaledDesktop ? 60 : compact ? 28 : 34) + 6)
             GeometryReader { workspace in
             Group {
             switch modulePage {
@@ -291,10 +291,14 @@ struct BronzeNativeRootView: View {
             }
     }
 
+    // Barra de abas: no iPhone os botões são do tamanho do dedo e a barra rola de lado.
+    private static let tabText: CGFloat = BronzePlayerLayout.scaledDesktop ? 17 : 10
+    private static func tabWidth(_ compact: Bool) -> CGFloat { BronzePlayerLayout.scaledDesktop ? 136 : compact ? 74 : 96 }
+
     private func moduleTab(_ label: String, page: ModulePage, color: BronzeDeckPalette, compact: Bool) -> some View {
         Button(label) { modulePage = page }
-            .buttonStyle(BronzeConfigTabStyle(palette: color, selected: modulePage == page))
-            .frame(minWidth: compact ? 74 : 96, maxWidth: .infinity, maxHeight: .infinity)
+            .buttonStyle(BronzeConfigTabStyle(palette: color, selected: modulePage == page, size: Self.tabText))
+            .frame(minWidth: Self.tabWidth(compact), maxWidth: .infinity, maxHeight: .infinity)
             .id(String(describing: page))
     }
 
@@ -559,9 +563,8 @@ struct BronzeNativeRootView: View {
                     hold: { fxTarget = LibraryTarget(id: index) })
             } else {
                 // Performance: holding a gate pad must never open a mapping window.
-                face.gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { _ in model.triggerEffect(index, pressed: true) }
-                    .onEnded { _ in model.triggerEffect(index, pressed: false) })
+                face.overlay(BronzeInstantTouch(press: { model.triggerEffect(index, pressed: true) },
+                                                release: { model.triggerEffect(index, pressed: false) }))
                     .accessibilityAction { model.triggerEffect(index, pressed: true); model.triggerEffect(index, pressed: false) }
             }
         }.accessibilityAddTraits(.isButton).accessibilityLabel(pad.name)
@@ -570,7 +573,7 @@ struct BronzeNativeRootView: View {
     }
 
     private func effectVolume(_ index: Int, compact: Bool) -> some View {
-        let thick = BronzePlayerLayout.runsOnMac && !compact
+        let thick = BronzePlayerLayout.desktopLook && !compact
         let bank = model.workspace.fxBank
         let pad = model.workspace.fxBanks[bank].pads[index]
         return BronzeLEDFader(value: Binding(get: { (model.workspace.fxBanks[model.workspace.fxBank].pads[index].gainDb + 36) / 36 },
@@ -910,9 +913,8 @@ struct BronzePadsFXSidebar: View {
             if editMode {
                 face.bronzeTapHold(tap: { editTarget = EffectTarget(id: index) }, hold: { editTarget = EffectTarget(id: index) })
             } else {
-                face.gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { _ in model.triggerEffect(index, pressed: true) }
-                    .onEnded { _ in model.triggerEffect(index, pressed: false) })
+                face.overlay(BronzeInstantTouch(press: { model.triggerEffect(index, pressed: true) },
+                                                release: { model.triggerEffect(index, pressed: false) }))
                     .accessibilityAction { model.triggerEffect(index, pressed: true); model.triggerEffect(index, pressed: false) }
             }
         }.accessibilityAddTraits(.isButton).accessibilityLabel(pad.name)
@@ -1470,7 +1472,7 @@ struct BronzeNativeArpeggiatorEditor: View {
                     Button(["Up", "Down", "Up/Down", "Ordem", "Random"][mode]) { edit { $0.mode = mode } }
                         .buttonStyle(BronzeDeckButtonStyle(palette: arp.mode == mode ? .green : .dark, selected: arp.mode == mode, size: BronzePlayerLayout.performanceButtonFontSize(10)))
                 }
-            }.frame(height: BronzePlayerLayout.runsOnMac ? max(40, size.height * 0.12) : size.height < 240 ? 24 : 36)
+            }.frame(height: BronzePlayerLayout.desktopLook ? max(40, size.height * 0.12) : size.height < 240 ? 24 : 36)
             if arp.sync {
                 VStack(spacing: 3) {
                     ForEach(0..<2, id: \.self) { row in
@@ -1482,13 +1484,13 @@ struct BronzeNativeArpeggiatorEditor: View {
                             }
                         }
                     }
-                }.frame(height: BronzePlayerLayout.runsOnMac ? max(84, size.height * 0.26) : size.height < 240 ? 44 : 72)
+                }.frame(height: BronzePlayerLayout.desktopLook ? max(84, size.height * 0.26) : size.height < 240 ? 44 : 72)
                     .contextMenu { Button("Rate livre") { edit { $0.sync = false } } }
             } else {
                 HStack {
                     BronzeParameterCard(title: "Rate", text: String(format: "%.0f ms", arp.rateMs), value: Binding(get: { (arp.rateMs - 20) / 1980 }, set: { n in edit { $0.rateMs = 20 + n * 1980 } }), tint: .pink, step: 1.0 / 1980).modifier(BronzeConfigLearn(model: model, target: "arp:\(moduleIndex):rate"))
                     Button("Sync") { edit { $0.sync = true } }.buttonStyle(BronzeDeckButtonStyle(palette: .grey)).frame(width: 80)
-                }.frame(height: BronzePlayerLayout.runsOnMac ? max(84, size.height * 0.26) : size.height < 240 ? 44 : 72)
+                }.frame(height: BronzePlayerLayout.desktopLook ? max(84, size.height * 0.26) : size.height < 240 ? 44 : 72)
             }
             HStack(spacing: 3) { ForEach(0..<16, id: \.self) { _ in Capsule().fill(Color.purple.opacity(0.3)) } }.frame(height: 3).padding(.vertical, 3)
             GeometryReader { g in
@@ -1557,7 +1559,7 @@ struct BronzeNativePulseEditor: View {
                     BronzeParameterCard(title: "Rate", text: pulse.sync ? String(format: "%.0f BPM", model.tempo) : String(format: "%.0f ms", pulse.rateMs), value: Binding(
                         get: { (pulse.rateMs - 20) / 1980 }, set: { n in edit { $0.rateMs = 20 + n * 1980 } }), tint: .green, step: 1.0 / 1980).modifier(BronzeConfigLearn(model: model, target: "pulse:\(moduleIndex):rate")).disabled(pulse.sync)
                 }.frame(maxWidth: .infinity)
-            }.frame(height: BronzePlayerLayout.runsOnMac ? max(86, size.height * 0.26) : size.height < 250 ? 56 : 88)
+            }.frame(height: BronzePlayerLayout.desktopLook ? max(86, size.height * 0.26) : size.height < 250 ? 56 : 88)
             VStack(spacing: 3) {
                 ForEach(0..<2, id: \.self) { row in
                     HStack(spacing: 3) {
@@ -1569,7 +1571,7 @@ struct BronzeNativePulseEditor: View {
                         }
                     }
                 }
-            }.frame(height: BronzePlayerLayout.runsOnMac ? max(78, size.height * 0.24) : size.height < 250 ? 38 : 62)
+            }.frame(height: BronzePlayerLayout.desktopLook ? max(78, size.height * 0.24) : size.height < 250 ? 38 : 62)
             HStack(spacing: 2) {
                 ForEach(Array(BronzePulseParameter.allCases.enumerated()), id: \.element.id) { offset, parameter in
                     BronzeParameterCard(title: parameter.definition.name, text: parameter.definition.text(pulse[parameter]), value: Binding(
@@ -1662,7 +1664,7 @@ struct BronzeNativeSynthEditor: View {
                         .frame(width: 135, height: height)
                 }
                 // Teclado do Synth: cinco oitavas (C1 a C6), toca só o Synth. Só iPad e Mac: no celular não cabe.
-                if BronzePlayerLayout.runsOnIPad || BronzePlayerLayout.runsOnMac {
+                if BronzePlayerLayout.runsOnIPad || BronzePlayerLayout.desktopLook {
                     BronzePerformanceKeyboard(midiNotes: model.midiKeyboardNotes, range: BronzePerformanceKeyboardView.splitRange) { note, pressed, velocity in
                         model.setModuleScreenNote(.synth, note: note, pressed: pressed, velocity: velocity)
                     }
@@ -1875,12 +1877,6 @@ struct BronzeNativeEqualizerEditor: View {
         var next = channel.wrappedValue; edit(&next.bands[index]); channel.wrappedValue = next
     }
     private let bandColors: [Color] = [.green, .cyan, .pink, .red, .purple]
-    @State private var slidingQ = false
-    private func slidingQuality(_ active: Bool) {
-        guard active != slidingQ else { return }
-        slidingQ = active
-        if active { BronzeInteraction.begin() } else { BronzeInteraction.end() }
-    }
     var body: some View {
         VStack(spacing: 6) {
             Color.clear.overlay { BronzeLiveContent(source: model.dragTick) { _ in bandPad } }.frame(maxHeight: .infinity)
@@ -1888,7 +1884,6 @@ struct BronzeNativeEqualizerEditor: View {
                 ForEach(0..<5, id: \.self) { index in readout(index) }
             }.frame(height: contentSize.height < 270 ? 68 : 94)
         }.modifier(BronzeEffectSurface(tint: .cyan, fill: 0x12343d))
-            .onDisappear { slidingQuality(false) }
     }
     private func readout(_ index: Int) -> some View {
         let band = equalizer.bands[index]
@@ -1918,11 +1913,8 @@ struct BronzeNativeEqualizerEditor: View {
                 } else {
                     Text("Q").font(.bronzeUI(8))
                     Color.clear.overlay { BronzeLiveContent(source: model.dragTick) { _ in
-                        HStack(spacing: 2) {
-                            Slider(value: Binding(get: { equalizer.bands[index].normalized(.quality) }, set: { value in
-                                BronzeInteraction.write { editBand(index) { $0.setNormalized(.quality, value) } }
-                            }), onEditingChanged: slidingQuality).tint(bandColors[index]).accessibilityLabel("Fator Q da banda \(index + 1)")
-                            Text(equalizer.bands[index].text(.quality)).font(.bronzeUI(9)).frame(width: 26)
+                        BronzeEQQualityFader(band: equalizer.bands[index], tint: bandColors[index], label: "Fator Q da banda \(index + 1)") { value in
+                            editBand(index) { $0.setNormalized(.quality, value) }
                         }
                     } }
                 }
@@ -2027,70 +2019,208 @@ struct BronzeNativeEqualizerEditor: View {
     }
 }
 
-private struct BronzeEQSpectrum: View {
+/// Fator Q de uma banda. A posição durante o arraste é dele: o controle do sistema recebia de volta o valor
+/// atrasado da tela e ficava indo e voltando embaixo do dedo.
+private struct BronzeEQQualityFader: View {
+    let band: BronzeEQBand
+    let tint: Color
+    let label: String
+    let change: (Double) -> Void
+    @State private var start: Double?
+    @State private var live: Double?
+    @GestureState private var touching = false
+    private func finish() {
+        live = nil
+        if start != nil { start = nil; BronzeInteraction.end() }
+    }
+    private var shown: BronzeEQBand {
+        guard let live else { return band }
+        var next = band
+        next.setNormalized(.quality, live)
+        return next
+    }
+    var body: some View {
+        let position = min(1, max(0, live ?? band.normalized(.quality)))
+        HStack(spacing: 2) {
+            GeometryReader { area in
+                let thumb = min(20, area.size.height)
+                let travel = max(1, area.size.width - thumb)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.16)).frame(height: 4)
+                    Capsule().fill(tint).frame(width: thumb / 2 + travel * position, height: 4)
+                    Circle().fill(.white).frame(width: thumb, height: thumb).offset(x: travel * position)
+                }
+                .frame(width: area.size.width, height: area.size.height)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 2).updating($touching) { _, active, _ in active = true }.onChanged { gesture in
+                    if start == nil { start = band.normalized(.quality); BronzeInteraction.begin() }
+                    let next = min(1, max(0, (start ?? 0) + gesture.translation.width / travel))
+                    live = next
+                    BronzeInteraction.write { change(next) }
+                }.onEnded { _ in finish() })
+                .onChange(of: touching) { active in if !active { finish() } }
+            }
+            Text(shown.text(.quality)).font(.bronzeUI(9)).frame(width: 26)
+        }
+        .onDisappear { finish() }
+        .accessibilityElement(children: .ignore).accessibilityLabel(label).accessibilityValue(shown.text(.quality))
+        .accessibilityAdjustableAction { direction in
+            change(min(1, max(0, band.normalized(.quality) + (direction == .increment ? 0.02 : -0.02))))
+        }
+    }
+}
+
+/// RTA do gráfico do EQ em camadas próprias. Antes era um Canvas assíncrono e, com os medidores do Bronze
+/// Drummer na mesma tela, às vezes ele mostrava por um instante o desenho dos medidores.
+private struct BronzeEQSpectrum: UIViewRepresentable {
     let engine: HookKeysNativeEngine
     let moduleIndex: Int
     var drummerChannel: Int? = nil
-    @State private var levels: [Float] = []
+    func makeUIView(context: Context) -> BronzeEQSpectrumView { BronzeEQSpectrumView(frame: .zero) }
+    func updateUIView(_ view: BronzeEQSpectrumView, context: Context) {
+        view.follow(engine, moduleIndex: moduleIndex, drummerChannel: drummerChannel ?? -1)
+    }
+    static func dismantleUIView(_ view: BronzeEQSpectrumView, coordinator: ()) { view.stop() }
+}
 
-    var body: some View {
-        let frame = levels
-        return Canvas(rendersAsynchronously: true) { context, size in
-            let bins = frame.count / 2
-            guard bins > 1, size.width > 0, size.height > 0 else { return }
-            let outputColor = Color(bronzeHex: 0x69ed91)
-            let stroke = StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round)
-            for trace in [1, 0] {
-                let offset = trace * bins
-                guard frame[offset..<(offset + bins)].contains(where: { $0 > 0.1 / 102 }) else { continue }
-                let step = size.width / CGFloat(bins - 1)
-                func y(_ i: Int) -> CGFloat { size.height * (1 - CGFloat(frame[offset + i])) }
-                func tangent(_ i: Int) -> CGFloat {
-                    if i == 0 { return y(1) - y(0) }
-                    if i == bins - 1 { return y(i) - y(i - 1) }
-                    let left = y(i) - y(i - 1), right = y(i + 1) - y(i)
-                    return left * right > 0 ? 2 * left * right / (left + right) : 0
-                }
-                var line = Path()
-                var previousY = y(0), previousTangent = tangent(0)
-                line.move(to: CGPoint(x: 0, y: previousY))
-                for i in 1..<bins {
-                    let x = CGFloat(i) * step, currentY = y(i), currentTangent = tangent(i)
-                    line.addCurve(to: CGPoint(x: x, y: currentY),
-                                  control1: CGPoint(x: x - 2 * step / 3, y: previousY + previousTangent / 3),
-                                  control2: CGPoint(x: x - step / 3, y: currentY - currentTangent / 3))
-                    previousY = currentY
-                    previousTangent = currentTangent
-                }
-                if trace == 1 {
-                    var fill = line
-                    fill.addLine(to: CGPoint(x: size.width, y: size.height))
-                    fill.addLine(to: CGPoint(x: 0, y: size.height))
-                    fill.closeSubpath()
-                    context.fill(fill, with: .color(outputColor.opacity(0.12)))
-                }
-                context.stroke(line, with: .color(trace == 1 ? outputColor.opacity(0.75) : .white.opacity(0.38)), style: stroke)
-            }
+private final class BronzeEQSpectrumView: UIView {
+    private let fill = CAShapeLayer(), output = CAShapeLayer(), input = CAShapeLayer()
+    private var levels: [Float] = []
+    private var source: (module: Int, channel: Int)?
+    private var task: Task<Void, Never>?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        clipsToBounds = true
+        let green = UIColor(red: 0x69 / 255, green: 0xed / 255, blue: 0x91 / 255, alpha: 1)
+        fill.fillColor = green.withAlphaComponent(0.12).cgColor
+        for (line, color) in [(output, green.withAlphaComponent(0.75)), (input, UIColor(white: 1, alpha: 0.38))] {
+            line.fillColor = nil
+            line.strokeColor = color.cgColor
+            line.lineWidth = 1
+            line.lineCap = .round
+            line.lineJoin = .round
         }
-        .task(id: "\(moduleIndex)-\(drummerChannel ?? -1)") {
-            levels = []
+        for item in [fill, output, input] {
+            item.actions = ["path": NSNull(), "position": NSNull(), "bounds": NSNull(), "hidden": NSNull()]
+            layer.addSublayer(item)
+        }
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for item in [fill, output, input] { item.frame = bounds }
+        draw()
+    }
+
+    func stop() { task?.cancel(); task = nil; source = nil }
+
+    func follow(_ engine: HookKeysNativeEngine, moduleIndex: Int, drummerChannel: Int) {
+        if let source, source.module == moduleIndex, source.channel == drummerChannel { return }
+        source = (moduleIndex, drummerChannel)
+        task?.cancel()
+        levels = []
+        draw()
+        task = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 if BronzeHost.inBackground {
                     do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
                     continue
                 }
                 let start = DispatchTime.now().uptimeNanoseconds
-                let next = await Task.detached(priority: .userInitiated) { [engine, moduleIndex, drummerChannel] in
-                    engine.eqSpectrum(moduleIndex, drummerChannel: drummerChannel ?? -1)
+                let next = await Task.detached(priority: .userInitiated) {
+                    engine.eqSpectrum(moduleIndex, drummerChannel: drummerChannel)
                         .withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
                 }.value
-                if Task.isCancelled { return }
-                if !next.isEmpty && next != levels { levels = next }
+                guard !Task.isCancelled, let self else { return }
+                if !next.isEmpty && next != self.levels { self.levels = next; self.draw() }
                 let elapsed = DispatchTime.now().uptimeNanoseconds - start
                 if elapsed < 33_333_333 {
                     do { try await Task.sleep(nanoseconds: 33_333_333 - elapsed) } catch { return }
                 }
             }
+        }
+    }
+
+    private func draw() {
+        let size = bounds.size, bins = levels.count / 2
+        guard bins > 1, size.width > 0, size.height > 0 else {
+            for item in [fill, output, input] { item.path = nil }
+            return
+        }
+        for trace in 0...1 {
+            let line = curve(offset: trace * bins, bins: bins, size: size)
+            if trace == 0 { input.path = line; continue }
+            output.path = line
+            guard let line, let area = line.mutableCopy() else { fill.path = nil; continue }
+            area.addLine(to: CGPoint(x: size.width, y: size.height))
+            area.addLine(to: CGPoint(x: 0, y: size.height))
+            area.closeSubpath()
+            fill.path = area
+        }
+    }
+
+    private func curve(offset: Int, bins: Int, size: CGSize) -> CGPath? {
+        guard levels[offset..<(offset + bins)].contains(where: { $0 > 0.1 / 102 }) else { return nil }
+        let step = size.width / CGFloat(bins - 1)
+        func y(_ i: Int) -> CGFloat { size.height * (1 - CGFloat(levels[offset + i])) }
+        func tangent(_ i: Int) -> CGFloat {
+            if i == 0 { return y(1) - y(0) }
+            if i == bins - 1 { return y(i) - y(i - 1) }
+            let left = y(i) - y(i - 1), right = y(i + 1) - y(i)
+            return left * right > 0 ? 2 * left * right / (left + right) : 0
+        }
+        let line = CGMutablePath()
+        var previousY = y(0), previousTangent = tangent(0)
+        line.move(to: CGPoint(x: 0, y: previousY))
+        for i in 1..<bins {
+            let x = CGFloat(i) * step, currentY = y(i), currentTangent = tangent(i)
+            line.addCurve(to: CGPoint(x: x, y: currentY),
+                          control1: CGPoint(x: x - 2 * step / 3, y: previousY + previousTangent / 3),
+                          control2: CGPoint(x: x - step / 3, y: currentY - currentTangent / 3))
+            previousY = currentY
+            previousTangent = currentTangent
+        }
+        return line
+    }
+}
+
+/// Toque dos efeitos direto no UIKit: o som sai no instante em que o dedo encosta, sem esperar a tela
+/// decidir se é um toque ou um arraste.
+struct BronzeInstantTouch: UIViewRepresentable {
+    let press: () -> Void
+    let release: () -> Void
+    func makeUIView(context: Context) -> TouchView { TouchView() }
+    func updateUIView(_ view: TouchView, context: Context) {
+        view.press = press
+        view.release = release
+        view.isUserInteractionEnabled = context.environment.isEnabled
+    }
+    static func dismantleUIView(_ view: TouchView, coordinator: ()) { view.finish() }
+
+    final class TouchView: UIView {
+        var press: () -> Void = {}
+        var release: () -> Void = {}
+        private var touch: UITouch?
+        init() {
+            super.init(frame: .zero)
+            backgroundColor = .clear
+            isAccessibilityElement = false
+        }
+        required init?(coder: NSCoder) { nil }
+        func finish() { if touch != nil { touch = nil; release() } }
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard touch == nil, let first = touches.first else { return }
+            touch = first
+            press()
+        }
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { if let touch, touches.contains(touch) { finish() } }
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { if let touch, touches.contains(touch) { finish() } }
+        override func willMove(toWindow window: UIWindow?) {
+            super.willMove(toWindow: window)
+            if window == nil { finish() }
         }
     }
 }

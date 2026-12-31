@@ -22,6 +22,8 @@
 
 #include <juce_data_structures/juce_data_structures.h>
 
+#include <algorithm>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -37,10 +39,15 @@ public:
   PlayerView(AppModel& model, EngineHost& engine, juce::PropertiesFile& settings, sk_sp<SkImage> brand,
              sk_sp<SkImage> libraryBackground);
   ~PlayerView() override;
+  /// Botão voltar do Android: fecha o menu, o aviso ou a tela que está por cima.
+  void goBack();
   void setOrganPhoto(sk_sp<SkImage> image) { organScreen_.setPhoto(std::move(image)); }
 
 protected:
   void render(SkCanvas& c, Ui& ui, SkSize size) override;
+#if JUCE_ANDROID
+  float zoom() const override;
+#endif
   bool keyDown(const juce::KeyPress& key) override;
 
 private:
@@ -51,6 +58,8 @@ private:
   void transportUsage(SkCanvas& c, const SkRect& r, const char* title, std::optional<int> percent);
   void mixerHeader(SkCanvas& c, Ui& ui, const SkRect& area, float width);
   void mixerBus(SkCanvas& c, Ui& ui, int bus, const SkRect& r, float dialSide);
+  /// Botões da barra de cima maiores no celular (1 no computador).
+  float headerScale_ = 1;
   void timeSignature(SkCanvas& c, Ui& ui, const SkRect& r);
   void tempoControls(SkCanvas& c, Ui& ui, const SkRect& r);
 
@@ -66,7 +75,8 @@ private:
   void expressionWheel(SkCanvas& c, Ui& ui, const SkRect& r, bool pitch);
   /// synthOnly: o teclado de dentro da tela do Synth, que toca só o Synth.
   void keyboard(SkCanvas& c, Ui& ui, const SkRect& r, int first, int last, bool synthOnly = false);
-  void releaseMouseNote();
+  void releaseFingerNote(int source);
+  void releaseFingerNotes();
   using KeyList = std::vector<std::pair<int, SkRect>>;
   /// Neon + teclas (cobre todo o retângulo do teclado); o quadro da animação chama só isto.
   void drawKeyboardLayer(SkCanvas& c, double time, const SkRect& r, const KeyList& whites, const KeyList& blacks, int first, int last);
@@ -107,8 +117,12 @@ private:
   bool choosingPasteTarget_ = false;
 
   // Teclado da tela
-  std::optional<int> mouseNote_;
-  bool mouseNoteOnSynth_ = false;  // a nota do mouse saiu do teclado da tela do Synth
+  /// Nota embaixo de cada dedo (o mouse é o 0).
+  struct FingerNote { int note; bool synth; };  // synth: saiu do teclado da tela do Synth
+  std::map<int, FingerNote> fingerNotes_;
+  bool fingerOn(int note) const {
+    return std::any_of(fingerNotes_.begin(), fingerNotes_.end(), [note](const auto& finger) { return finger.second.note == note; });
+  }
   sk_sp<SkImage> keyboardKeys_;
   SkIRect keyboardKeysRect_{};
   std::set<int> keyboardKeysHeld_;

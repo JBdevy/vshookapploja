@@ -35,6 +35,8 @@ juce::Font alertFont() {
     return juce::Typeface::Ptr();
   }();
   auto options = typeface != nullptr ? juce::FontOptions(typeface) : juce::FontOptions();
+#elif JUCE_ANDROID
+  auto options = juce::FontOptions(juce::Font::getDefaultSansSerifFontName(), 13.0f, juce::Font::plain);
 #else
   auto options = juce::FontOptions("Segoe UI", 13.0f, juce::Font::plain);
 #endif
@@ -162,6 +164,10 @@ void TextField::draw(SkCanvas& c, const SkRect& box) {
     return;
   }
   if (visible_ && !field_.isVisible()) field_.setVisible(true);
+  if (scale_ != scale) {
+    scale_ = scale;
+    if (!alert) field_.applyFontToAllText(fieldFont().withPointHeight((number ? 24 : textSize_ > 0 ? textSize_ : kFieldText) * scale));
+  }
   const auto bounds = juce::Rectangle<float>((box.left() + padding) * scale, box.top() * scale,
                                              (box.width() - 2 * padding) * scale, box.height() * scale)
                           .toNearestInt();

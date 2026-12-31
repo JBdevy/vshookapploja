@@ -12,10 +12,17 @@
 #include "include/core/SkRegion.h"
 
 #include <functional>
+#include <map>
+#include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace bk {
+
+#if JUCE_ANDROID
+class SkiaGL;
+#endif
 
 enum class DragPhase { began, changed, ended };
 
@@ -25,6 +32,7 @@ struct DragInfo {
   SkPoint translation;  // location - start
   DragPhase phase;
   SkRect rect;          // área do controle
+  int source = 0;       // qual dedo (na tela de toque vários controles são arrastados juntos); o mouse é o 0
 };
 
 struct Gesture {
@@ -64,7 +72,7 @@ public:
   void drag(const std::string& id, const SkRect& rect, std::function<void(const DragInfo&)> drag, float minimumDistance = 0);
   /// Área que só bloqueia os cliques do que está embaixo (fundo de um modal).
   void block(const SkRect& rect, std::function<void()> tap = {});
-  bool pressed(const std::string& id) const { return !pressedId.empty() && pressedId == id; }
+  bool pressed(const std::string& id) const { return pressedIds.count(id) > 0; }
   /// Pede outro quadro para esta área (animações: medidores, neon, contorno arco-íris).
   void animate(const SkRect& rect, int every = 1, float outset = 4, std::function<void(SkCanvas&, const Ui&)> redraw = {}) {
     animated.push_back({rect, every, outset, std::move(redraw)});
@@ -83,7 +91,7 @@ public:
   std::vector<Animation> animated;
   struct LiveArea { SkRect rect; std::function<bool()> changed; };
   std::vector<LiveArea> live;
-  std::string pressedId;
+  std::set<std::string> pressedIds;  // um por dedo
   /// Onde foi o último clique (pontos): menus de contexto abrem ali.
   SkPoint pointer{};
   double now = 0;
@@ -98,8 +106,15 @@ public:
   SkiaView();
   ~SkiaView() override;
 
-  /// Pontos do Swift → pixels lógicos do componente. O Catalyst desenha o app do iPad a 77%.
+  /// Pontos do Swift → pixels lógicos do componente. O Catalyst desenha o app do iPad a 77%; no Android o
+  /// valor é escolhido na abertura, pelo tamanho da tela.
+#if JUCE_ANDROID
+  static inline float kUiScale = 1.0f;
+  /// A escala do player, com a tela do Mac inteira; `zoom()` amplia algumas telas em cima dela.
+  static inline float kBaseScale = 1.0f;
+#else
   static constexpr float kUiScale = 0.77f;
+#endif
   SkSize logicalSize() const { return {getWidth() / kUiScale, getHeight() / kUiScale}; }
   void requestRedraw() { redrawAll(); }
   /// Redesenha a janela toda (o modelo mudou).
@@ -108,6 +123,12 @@ public:
   void repaintLive();
 
 protected:
+#if JUCE_ANDROID
+  /// Quanto a tela aberta agora fica maior que o player, para os botões caberem no dedo.
+  virtual float zoom() const { return 1.0f; }
+#endif
+  /// Toca o Voltar/Fechar da tela que está por cima (botão voltar do Android).
+  void tapBackButton();
   virtual void render(SkCanvas& canvas, Ui& ui, SkSize size) = 0;
   /// Teclado do computador (atalhos); devolve true se usou a tecla.
   virtual bool keyDown(const juce::KeyPress&) { return false; }
@@ -126,6 +147,12 @@ private:
   juce::Rectangle<int> componentArea(const SkRect& rect, float outset) const;
   void repaintLogical(const SkRect& rect, float outset = 4);
   void present(juce::Graphics& g, const std::vector<juce::Rectangle<int>>& rects, float pixelScale);
+#if JUCE_ANDROID
+  /// Grava o que mudou e manda para a placa de vídeo (uma vez por quadro da tela).
+  void recordFrame();
+  void resized() override { redrawAll(); }
+  std::unique_ptr<SkiaGL> gl_;
+#endif
 
   SkBitmap backing_;
   float backingScale_ = 0;
@@ -133,14 +160,18 @@ private:
   std::vector<std::pair<juce::Rectangle<int>, std::size_t>> fastPending_;  // área + índice em ui_.animated
   bool fullPending_ = true;
   Ui ui_;
-  Region active_;
-  bool hasActive_ = false;
-  bool dragging_ = false;
+  /// Um dedo (ou o mouse) apertado.
+  struct Touch {
+    Region region;
+    bool dragging = false;
+    bool held = false;    // o segurar parado já disparou
+    bool inside = true;
+    SkPoint down{}, last{};
+    double downTime = 0;  // ms (Time::getMillisecondCounterHiRes)
+  };
+  std::map<int, Touch> touches_;
+  void updatePressed();
   unsigned frame_ = 0;
-  SkPoint downPoint_{};
-  SkPoint lastPoint_{};
-  double downTime_ = 0;  // ms (Time::getMillisecondCounterHiRes)
-  bool held_ = false;    // o segurar parado já disparou
 };
 
 } // namespace bk

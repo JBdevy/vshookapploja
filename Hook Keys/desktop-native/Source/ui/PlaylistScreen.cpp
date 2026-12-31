@@ -1,3 +1,4 @@
+#include "platform/PickedFiles.h"
 #include "ui/PlaylistScreen.h"
 
 #include "include/core/SkPathBuilder.h"
@@ -23,7 +24,7 @@ constexpr std::uint32_t kListTints[] = {0x5ee8c0, 0xff8a5c, 0xb18cff, 0x7fd8ff, 
 constexpr float kGap = 10;
 constexpr float kTileHeight = 56;
 constexpr float kTileFont = 13;
-constexpr float kPlayGap = 5;
+constexpr float kHeaderHeight = 38;
 constexpr float kGridSpacing = 7;
 constexpr float kSetHeight = 44;
 
@@ -393,7 +394,7 @@ void PlaylistScreen::render(SkCanvas& c, Ui& ui, SkSize size) {
   showError();
   const bool busy = model_.importingMedia() || model_.loadingLoop();
   const SkRect area = inset(full, 12);
-  header(c, SkRect::MakeXYWH(area.left(), area.top(), area.width(), 30));
+  header(c, ui, SkRect::MakeXYWH(area.left(), area.top(), area.width(), kHeaderHeight));
   const SkRect bar = SkRect::MakeLTRB(area.left(), area.bottom() - 50, area.right(), area.bottom());
   float bottom = bar.top() - kGap;
   if (busy) {
@@ -408,7 +409,7 @@ void PlaylistScreen::render(SkCanvas& c, Ui& ui, SkSize size) {
     text(c, "Adicionando m\xC3\xBAsicas\xE2\x80\xA6", SkRect::MakeXYWH(progress.left(), progress.bottom() - label, progress.width(), label), style);
     bottom = progress.top() - kGap;
   }
-  const SkRect body = SkRect::MakeLTRB(area.left(), area.top() + 30 + kGap, area.right(), bottom);
+  const SkRect body = SkRect::MakeLTRB(area.left(), area.top() + kHeaderHeight + kGap, area.right(), bottom);
   const SkRect sets = SkRect::MakeXYWH(body.left(), body.top(), 214, body.height());
   const SkRect tracks = SkRect::MakeLTRB(sets.right() + kGap, body.top(), body.right(), body.bottom());
   if (busy) c.saveLayerAlphaf(&body, 0.5f);
@@ -423,8 +424,8 @@ void PlaylistScreen::render(SkCanvas& c, Ui& ui, SkSize size) {
   else nameField_.hide();
 }
 
-void PlaylistScreen::header(SkCanvas& c, const SkRect& r) {
-  // HStack(spacing: 10) { título PLAYLIST; Spacer; cápsula do set aberto }
+void PlaylistScreen::header(SkCanvas& c, Ui& ui, const SkRect& r) {
+  // HStack(spacing: 10) { título PLAYLIST; Spacer; Play da música escolhida; cápsula do set aberto }
   sectionTitle(c, r.left(), r.centerY(), "Playlist", neon(), 15);
   const auto lists = model_.playlists();
   const std::string id = model_.selectedPlaylistID();
@@ -438,6 +439,7 @@ void PlaylistScreen::header(SkCanvas& c, const SkRect& r) {
   const float countWidth = count.empty() ? 0 : textWidth(count, 12);
   const float width = 10 + iconWidth + 6 + nameWidth + (count.empty() ? 0 : 6 + countWidth) + 10;
   const SkRect pill = SkRect::MakeXYWH(r.right() - width, r.centerY() - 14, width, 28);
+  playButton(c, ui, SkRect::MakeXYWH(pill.left() - 10 - 92, r.top(), 92, r.height()));
   fill(c, capsule(pill), opacity(tint, 0.12f));
   stroke(c, capsule(pill), opacity(tint, 0.45f), 1);
   float x = pill.left() + 10;
@@ -498,15 +500,15 @@ void PlaylistScreen::setColumn(SkCanvas& c, Ui& ui, const SkRect& r) {
   c.restore();
 }
 
-void PlaylistScreen::playButton(SkCanvas& c, Ui& ui, const std::string& id, const SkRect& r, bool selected, bool enabled, std::function<void()> tap) {
-  // Play/Stop de cada música: o mesmo vidro verde/vermelho do Play do transporte.
-  const bool playing = selected && model_.loopPlaying();
+void PlaylistScreen::playButton(SkCanvas& c, Ui& ui, const SkRect& r) {
+  // Um Play só, em cima, para a música escolhida: o mesmo vidro verde/vermelho do Play do transporte.
+  const bool playing = model_.loopPlaying();
   GlassStyle style;
   style.tint = hex(playing ? 0xff4d5e : 0x3ee07a);
   style.active = true;
   style.size = 16;
   style.radius = 9;
-  glassButton(c, ui, id, r, {}, style, std::move(tap), {}, enabled && !model_.loadingLoop(), playing ? Icon::stop : Icon::play);
+  glassButton(c, ui, "playlist.play", r, {}, style, [this] { model_.toggleLoopPlayback(); }, {}, model_.selectedTrackID() && !model_.loadingLoop(), playing ? Icon::stop : Icon::play);
 }
 
 void PlaylistScreen::trackGrid(SkCanvas& c, Ui& ui, const SkRect& r) {
@@ -542,16 +544,11 @@ void PlaylistScreen::trackGrid(SkCanvas& c, Ui& ui, const SkRect& r) {
     const SkRect slot = SkRect::MakeXYWH(inner.left() + static_cast<float>(column) * (cell + kGridSpacing),
                                          inner.top() - scroll + static_cast<float>(row) * (kTileHeight + kGridSpacing), cell, kTileHeight);
     if (slot.bottom() < r.top() || slot.top() > r.bottom()) continue;
-    const SkRect play = SkRect::MakeXYWH(slot.left(), slot.top(), kTileHeight, kTileHeight);
-    const SkRect tile = SkRect::MakeLTRB(play.right() + kPlayGap, slot.top(), slot.right(), slot.bottom());
+    const SkRect tile = slot;
     if (index < tracks.size()) {
       const auto& track = tracks[index];
       const bool selected = model_.selectedTrackID() && *model_.selectedTrackID() == track.id;
       const std::string trackID = track.id;
-      playButton(c, ui, "playlist.play." + trackID, play, selected, true, [this, selected, trackID] {
-        if (selected) model_.toggleLoopPlayback();
-        else model_.selectUserTrack(trackID, true);
-      });
       TileLook look;
       look.number = static_cast<int>(index) + 1;
       look.tint = tint;
@@ -572,9 +569,8 @@ void PlaylistScreen::trackGrid(SkCanvas& c, Ui& ui, const SkRect& r) {
         menu = [this, track, &ui] { trackMenu(track, ui.pointer); };
       ui.tap(tileID, tile, [this, trackID] { model_.selectUserTrack(trackID); }, menu);
     } else {
-      // Loop do R2 ainda não baixado: o Play apagado e o botão de baixar (cadeado sem a biblioteca).
+      // Loop do R2 ainda não baixado: o botão de baixar (cadeado sem a biblioteca).
       const auto& item = pending[index - tracks.size()];
-      playButton(c, ui, "playlist.play.pending." + item.key, play, false, false, {});
       pendingLoopTile(c, ui, model_, tile, item, 2, "playlist.loop." + item.key);
     }
   }
@@ -676,9 +672,10 @@ void PlaylistScreen::chooseTracks() {
   chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles |
                             juce::FileBrowserComponent::canSelectMultipleItems,
                         [this, target](const juce::FileChooser& chooser) {
-                          const auto files = chooser.getResults();
-                          if (!files.isEmpty()) model_.importTracks(files, target);
-                          if (host_.redraw) host_.redraw();
+                          openPicked(chooser, [this, target](juce::Array<juce::File> files) {
+                            if (!files.isEmpty()) model_.importTracks(files, target);
+                            if (host_.redraw) host_.redraw();
+                          });
                         });
 }
 

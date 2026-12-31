@@ -126,16 +126,37 @@ jobs:
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0' \
             'ndk;27.2.12479018' 'cmake;3.22.1'
 
-      - name: Instalar dependencias e compilar interface
+      # O JUCE compila uma ferramenta própria (juceaide) para o Linux do runner.
+      - name: Instalar bibliotecas do JUCE no runner
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxcomposite-dev \
+            libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev
+
+      - name: Testes, leitura dos dados do app antigo e versao
         run: |
           npm ci
           npm run test:release
-          npm run build
-          npx cap sync android
+          npm run typecheck
+          npm run build:android-migration
           node scripts/set-native-version.mjs \
             --platform android \
             --version-name '${{ needs.metadata.outputs.version_name }}' \
             --build-number '${{ needs.metadata.outputs.build_number }}'
+
+      - name: Restaurar Skia do Android
+        id: skia-android
+        uses: actions/cache@v4
+        with:
+          path: Hook Keys/desktop-native/third_party/skia
+          key: skia-android-arm64-${{ hashFiles('Hook Keys/scripts/skia-apple.revision', 'Hook Keys/scripts/build-skia-android.sh') }}
+
+      - name: Compilar Skia do Android
+        if: steps.skia-android.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          BRONZE_SKIA_JOBS: "4"
+        run: bash scripts/build-skia-android.sh arm64-v8a
 
       - name: Preparar assinatura Android
         shell: bash
@@ -212,8 +233,8 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
           set -euo pipefail
-          chmod +x android/gradlew
-          cd android
+          chmod +x android-native/gradlew
+          cd android-native
           ./gradlew --no-daemon assembleRelease bundleRelease \
             -Pandroid.injected.signing.store.file="$HOOK_KEYS_STORE_FILE" \
             -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
@@ -225,8 +246,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APK='android/app/build/outputs/apk/release/app-release.apk'
-          AAB='android/app/build/outputs/bundle/release/app-release.aab'
+          APK='android-native/app/build/outputs/apk/release/app-release.apk'
+          AAB='android-native/app/build/outputs/bundle/release/app-release.aab'
           test -s "$APK"
           test -s "$AAB"
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print | sort -V | tail -n 1)"

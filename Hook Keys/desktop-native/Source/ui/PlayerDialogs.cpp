@@ -1,3 +1,4 @@
+#include "platform/PickedFiles.h"
 #include "ui/PlayerDialogs.h"
 
 #include "ui/Widgets.h"
@@ -183,7 +184,7 @@ void PlayerDialogs::closeBankEditor() {
 void PlayerDialogs::openTempo() {
   tempo_ = true;
   char value[16];
-  std::snprintf(value, sizeof value, "%.1f", model_.tempo());
+  std::snprintf(value, sizeof value, "%.0f", model_.tempo());
   field_.show(value, "BPM", 0, false);
   field_.onReturn = nullptr;
   field_.onEscape = [this] { closeTempo(); };
@@ -370,11 +371,7 @@ float PlayerDialogs::transferControls(SkCanvas& c, Ui& ui, const SkRect& row, st
   deckButton(c, ui, "transfer.export", SkRect::MakeXYWH(row.left(), row.top(), width, row.height()), isBank ? "Exportar banco" : "Export preset", grey,
              [this, isBank, index] {
                model_.presetTransferMessage.clear();
-               // Mac, iPad e o desktop guardam os 10 módulos: o aviso dos celulares vem antes.
-               if (host_.openAlert)
-                 host_.openAlert({isBank ? "Exportar banco" : "Exportar preset", AppModel::kExportNotice,
-                                  {{"Cancelar", AlertButton::Role::cancel, {}},
-                                   {"Exportar", AlertButton::Role::normal, [this, isBank, index] { model_.exportPresetTransfer(isBank, index); }}}});
+               model_.exportPresetTransfer(isBank, index);
              }, {}, enabled);
   deckButton(c, ui, "transfer.import", SkRect::MakeXYWH(row.left() + width + 8, row.top(), width, row.height()), isBank ? "Importar banco" : "Import preset", grey,
              [this, isBank, index] {
@@ -383,8 +380,9 @@ float PlayerDialogs::transferControls(SkCanvas& c, Ui& ui, const SkRect& row, st
                                                                        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.zip;*.ZIP");
                transferChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                                              [this, isBank, index](const juce::FileChooser& chooser) {
-                 const auto file = chooser.getResult();
-                 juce::MessageManager::callAsync([this, isBank, index, file] {
+                 openPicked(chooser, [this, isBank, index](juce::Array<juce::File> files) {
+                   const auto file = files.getFirst();
+                   juce::MessageManager::callAsync([this, isBank, index, file] {
                    transferChooser_.reset();
                    if (file != juce::File()) {
                      if (const auto answer = model_.inspectPresetTransfer(file, isBank, index)) {
@@ -400,6 +398,7 @@ float PlayerDialogs::transferControls(SkCanvas& c, Ui& ui, const SkRect& row, st
                      }
                    }
                    if (host_.redraw) host_.redraw();
+                   });
                  });
                });
                if (host_.redraw) host_.redraw();
@@ -742,7 +741,7 @@ void PlayerDialogs::tempoSheet(SkCanvas& c, Ui& ui, const SkRect& sheet) {
   std::optional<double> value;
   if (!typed.empty()) {
     char* end = nullptr;
-    const double parsed = std::strtod(typed.c_str(), &end);
+    const double parsed = std::round(std::strtod(typed.c_str(), &end));
     if (end != nullptr && *end == '\0' && parsed >= 60 && parsed <= 300) value = parsed;
   }
   DeckStyle green;

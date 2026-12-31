@@ -1,0 +1,71 @@
+// Bronze Keys nativo no Android: o mesmo código do Windows e do macOS legacy (desktop-native, JUCE + Skia),
+// sem WebView. Antes de compilar: bash scripts/build-skia-android.sh
+plugins { id 'com.android.application' }
+
+def root = file('../..')
+def staged = layout.buildDirectory.dir('bronzeAssets')
+
+android {
+    namespace 'com.hookdeveloper.hookkeys.nativo'
+    compileSdk 36
+    ndkVersion '27.2.12479018'
+    defaultConfig {
+        applicationId 'com.hookdeveloper.hookkeys'
+        manifestPlaceholders = [appLabel: 'Bronze Keys']
+        minSdk 30
+        targetSdk 36
+        versionCode 185
+        versionName "2.0.1"
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild {
+            cmake {
+                targets 'BronzeKeysDesktop'
+                // Sempre otimizado: sem isso o som falha no aparelho.
+                arguments '-DANDROID_STL=c++_shared', '-DCMAKE_BUILD_TYPE=Release',
+                    '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path file('../../desktop-native/CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+    buildTypes {
+        // Teste pelo cabo: instala ao lado do app oficial.
+        debug {
+            applicationIdSuffix '.nativo'
+            manifestPlaceholders = [appLabel: 'Bronze Keys Nativo']
+        }
+        release { minifyEnabled false }
+    }
+    sourceSets { main.assets.srcDirs = ['src/main/assets', staged.get().asFile] }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// Os mesmos recursos que o CMake põe ao lado do app no Windows e no Mac.
+def stageAssets = tasks.register('stageAssets', Sync) {
+    into staged.map { it.dir('resources') }
+    from(new File(root, 'native-engine/assets')) { include 'hook-b3/**', 'pads/**', 'felt/**' }
+    from(new File(root, 'ios/App/App/BronzeDrummer')) { into 'BronzeDrummer' }
+    from(new File(root, 'ios/App/App/BronzeLoops')) { into 'BronzeLoops' }
+    from(new File(root, 'public/assets/fx/fx-1')) { into 'fx-1' }
+    from(new File(root, 'assets')) { include 'ModuleFactory.json', 'InstrumentCatalog.json', 'CatSynth.json' }
+    from(new File(root, 'ios/App/App/Fonts/JetBrainsMono-ExtraBold.ttf'))
+    from(new File(root, 'ios/App/App/Assets.xcassets/BronzeBrand.imageset/brand.png'))
+    from(new File(root, 'ios/App/App/Assets.xcassets/BronzeLibraryBackgroundMac.imageset/library-mac.jpg')) { rename { 'library-background.jpg' } }
+    from(new File(root, 'ios/App/App/Assets.xcassets/BronzeB3Organ.imageset/organ.jpg'))
+    exclude '**/.DS_Store'
+    includeEmptyDirs = false
+    // A lista que o app usa para copiar tudo para o disco na primeira abertura (o motor lê SF2 de arquivos).
+    doLast {
+        def lines = []
+        fileTree(destinationDir).visit { d -> if (!d.directory && d.path != 'files.txt') lines << "${d.file.length()}\t${d.relativePath.pathString}" }
+        new File(destinationDir, 'files.txt').setText(lines.sort().join('\n') + '\n', 'UTF-8')
+    }
+}
+tasks.named('preBuild') { dependsOn stageAssets }

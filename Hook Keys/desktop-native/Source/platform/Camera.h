@@ -18,6 +18,13 @@ namespace bk::cam {
 /// Relógio do sistema em segundos: o mesmo dos quadros da câmera, do teclado gravado e do áudio.
 double hostSeconds();
 
+/// Trabalha nas linhas de 0 a `rows` em faixas `work(primeira, última + 1)`: no celular, em vários núcleos ao mesmo tempo.
+#if JUCE_ANDROID
+void parallelRows(int rows, const std::function<void(int, int)>& work);
+#else
+inline void parallelRows(int rows, const std::function<void(int, int)>& work) { work(0, rows); }
+#endif
+
 enum class Access { unknown, granted, denied };
 /// Permissão da câmera e do microfone (Mac: privacidade do sistema; Windows: a negação aparece ao abrir).
 Access cameraAccess();
@@ -75,5 +82,17 @@ bool mux(const juce::File& video, const std::function<int(float* interleaved, in
 
 /// Entrada de áudio do aparelho (o microfone do Mac ou do PC) e não de uma placa.
 bool builtInAudioInput(const juce::String& deviceName);
+
+#if JUCE_ANDROID
+/// A página deste app nos Ajustes do Android (permissões do microfone e da câmera).
+void openAppSettings();
+/// Lê para que lado a tela está virada (a imagem da câmera sai de pé); thread principal.
+void updateScreenTurn();
+/// O app é sempre deitado; com o CAM aberto a tela gira com o celular, e gravando fica travada.
+enum class ScreenRotation { landscape, free, locked };
+void setScreenRotation(ScreenRotation rotation);
+/// Põe o vídeo na Galeria (pasta Bronze Keys). Demora: chame fora da thread principal.
+bool saveToGallery(const juce::File& file);
+#endif
 
 }  // namespace bk::cam

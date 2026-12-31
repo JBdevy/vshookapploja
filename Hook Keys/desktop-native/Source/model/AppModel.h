@@ -554,6 +554,8 @@ public:
   const drummer::Kit* drummerKit(int index) const;
   /// Muda o kit: grava quando a mão para e manda ao motor o que mudou.
   void editDrummerKit(int index, const std::function<void(drummer::Kit&)>& change);
+  /// Um canal só: volume, Pan, envelope e efeitos vão ao motor sem refazer os mapas e as outras peças.
+  void editDrummerChannel(int index, int channel, const std::function<void(drummer::Channel&)>& change);
   /// Coloca o Bronze Drummer no módulo: o último kit salvo dele, ou o Bronze Kit de fábrica.
   void selectBronzeDrummer(int index);
   bool drummerHasChanges(int index) const;
@@ -616,10 +618,6 @@ public:
   /// takeReadyExport() entrega o arquivo para o painel Salvar, como o fileExporter do Mac.
   void exportBackup(const juce::var& computerState);
   /// Export preset / Exportar banco: os presets com todos os ajustes e os SF2 do usuário, sem MIDI.
-  /// BronzePortableBackup.exportNotice: Mac, iPad e desktop salvam os 10 módulos.
-  static constexpr const char* kExportNotice =
-      "O arquivo salva os 10 m\xC3\xB3" "dulos. Nos celulares (iPhone e Android), os m\xC3\xB3" "dulos 5, 6, 7 e 8 n\xC3\xA3o ser\xC3\xA3o lidos: "
-      "eles usam s\xC3\xB3 os m\xC3\xB3" "dulos 1 a 4, o Organ e o Synth.";
   void exportPresetTransfer(bool bank, int index);
   struct ReadyExport {
     enum class Kind { backup, transfer, recording };
@@ -632,6 +630,8 @@ public:
   /// O texto do "Importar backup?"; nullopt quando o arquivo não serve (backupMessage explica).
   std::optional<std::string> inspectBackup(const juce::File& source);
   void importBackup(const juce::File& source);
+  /// Android: os dados do app antigo que a abertura deixou na pasta `migration` (depois do start()).
+  void adoptMigration();
   /// O texto do "Importar preset?"/"Importar banco?" e se dá para importar; nullopt quando o arquivo não serve.
   std::optional<std::pair<std::string, bool>> inspectPresetTransfer(const juce::File& source, bool bank, int index);
   void importPresetTransfer(const juce::File& source, bool bank, int index);
@@ -660,6 +660,9 @@ private:
   std::map<int, drummer::Kit> drummerKits_, drummerSavedKits_;
   std::vector<drummer::Preset> drummerPresets_;
   double drummerSaveAt_ = 0;
+  /// Resposta do drummerHasChanges já calculada (comparar dois kits inteiros a cada quadro pesava no arraste).
+  struct DrummerChanges { bool dirty = false, value = false; };
+  mutable std::map<int, DrummerChanges> drummerChanges_;
   std::optional<int> drummerScreen_;
   std::array<std::array<double, 2>, 14> drummerLevels_{};
   DrummerHit drummerHit_;
@@ -678,7 +681,7 @@ private:
   void pruneDrummerKits();
   void refreshDrummerRealtime();
   void syncDrummerEngine();
-  void syncDrummer(int module, const drummer::Kit& kit);
+  void syncDrummer(int module, const drummer::Kit& kit, int only = -1);
   void pollDrummer();
   void receiveDrummerMidi(int type, int channel, int data1, int data2);
   juce::File drummerFile(const char* name) const;
@@ -781,6 +784,9 @@ private:
   static juce::var trackVar(const Track& track);
   void setLibraryTracks(const std::vector<Track>& tracks);
   void ensureMyRecord();
+  void pollMigration();
+  enum class Migration { none, waiting, importing };
+  Migration migration_ = Migration::none;
   void ensureLoops();
   void preparePlaylists();
   void editPlaylistSidebar(const std::function<void(juce::DynamicObject&)>& change);

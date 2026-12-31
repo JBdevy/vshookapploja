@@ -26,10 +26,6 @@ constexpr const char* kTransferFormat = "bronze-keys-presets";
 constexpr const char* kLoopsPlaylistID = "00000000-0000-0000-0000-000000000003";
 constexpr std::uint64_t kMaxBackupBytes = 32ull * 1024 * 1024 * 1024;
 
-const std::string kExportNotice =
-    "O arquivo salva os 10 m\xC3\xB3" "dulos. Nos celulares (iPhone e Android), os m\xC3\xB3" "dulos 5, 6, 7 e 8 n\xC3\xA3o ser\xC3\xA3o lidos: eles usam s\xC3\xB3 os "
-    "m\xC3\xB3" "dulos 1 a 4, o Organ e o Synth.";
-
 Var object() { return Var(new juce::DynamicObject()); }
 Var list() { return Var(juce::Array<Var>()); }
 Var clone(const Var& value) {
@@ -215,7 +211,6 @@ struct PortableArchive {
     const auto rows = banks.getProperty("A", Var()).getProperty("presets", Var());
     return rows.isArray() ? rows : list();
   }
-  bool usesExtraModules() const { return false; }  // o desktop lê os 10 módulos
 };
 
 bool validModulesCount(const Var& row) {
@@ -1701,7 +1696,7 @@ juce::var AppModel::restoredBackupSession(BackupWork& work, std::vector<std::str
     if (const auto click = flag(state, "loopClickEnabled")) put(result, "loopClickEnabled", *click);
     const auto metronome = state.getProperty("metronome", Var());
     if (metronome.isObject()) {
-      if (const auto bpm = number(metronome, "bpm")) put(result, "tempo", std::clamp(*bpm, 60.0, 300.0));
+      if (const auto bpm = number(metronome, "bpm")) put(result, "tempo", std::clamp(std::round(*bpm), 60.0, 300.0));
       if (const auto sound = integer(metronome, "clickSound")) put(result, "clickSound", *sound);
       if (const auto numerator = integer(metronome, "timeSignatureNumerator")) put(result, "numerator", std::clamp(*numerator, 1, 16));
       if (const auto denominator = integer(metronome, "timeSignatureDenominator")) put(result, "denominator", std::clamp(*denominator, 1, 16));
@@ -1825,7 +1820,7 @@ void AppModel::adoptImportedSession(const juce::var& session) {
   activePreset_ = isNumber(active) ? std::optional<int>(static_cast<int>(active)) : std::nullopt;
   const auto solo = session_.getProperty("soloModule", Var());
   solo_ = isNumber(solo) ? std::optional<int>(static_cast<int>(solo)) : std::nullopt;
-  tempo_ = std::clamp(static_cast<double>(session_.getProperty("tempo", 120.0)), 60.0, 300.0);
+  tempo_ = std::clamp(std::round(static_cast<double>(session_.getProperty("tempo", 120.0))), 60.0, 300.0);
   numerator_ = std::clamp(static_cast<int>(session_.getProperty("numerator", 4)), 1, 16);
   denominator_ = std::clamp(static_cast<int>(session_.getProperty("denominator", 4)), 1, 16);
   preparePlaylists();

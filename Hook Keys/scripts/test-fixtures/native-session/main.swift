@@ -59,9 +59,9 @@ let factorySynth = BronzeModuleSettings.factory(7)
 expect(!factorySynth.reverb.enabled && factorySynth.pulse?.enabled != true
        && !BronzeModuleSnapshot.defaults[7].reverb.enabled && BronzeModuleSnapshot.defaults[7].pulse?.enabled != true,
        "the Bronze Synth factory settings and new presets start with Reverb and Pulse off")
-expect(BronzeModulePerformance.initial(0).pedalNoiseDb == nil && BronzeModulePerformance.pedalNoiseDefaultDb == -21
-       && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[13] == -21 + 60,
-       "Pedal Noise starts at -21 dB")
+expect(BronzeModulePerformance.initial(0).pedalNoiseDb == nil && BronzeModulePerformance.pedalNoiseDefaultDb == -26
+       && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[13] == -26 + 60,
+       "Pedal Noise starts at -26 dB")
 expect(BronzeModulePerformance.initial(0).noSensDepth == nil && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true).count == 33
        && BronzeModulePerformance.initial(0).engineVelocityValues(pedalNoise: true)[14] == 50
        && BronzeModulePerformance.initial(6).velocityDepth == 0
@@ -958,12 +958,12 @@ expect(backToPlain.tone?.velocityEnabled == true, "leaving Felt Grand Bz restore
 // O volume de Pedal Noise, Release Noise e Felt não muda ao trocar de timbre; o ON/OFF dos quatro segue o
 // resto do Settings e volta ao padrão do timbre novo (ligado).
 var noisy = BronzeModulePerformance.initial(0)
-noisy.pedalNoise = false; noisy.pedalNoiseDb = -3; noisy.releaseNoise = false; noisy.releaseNoiseDb = -9; noisy.felt = false; noisy.feltDb = -1; noisy.rePedaling = false
+noisy.pedalNoise = false; noisy.pedalNoiseDb = -3; noisy.releaseNoise = false; noisy.releaseNoiseDb = -9; noisy.felt = false; noisy.feltDb = -1; noisy.rePedaling = true
 let noisyOnPlain = BronzeModuleSnapshot(performance: noisy).selectingLibrarySound(key: "plain.sf2", sound: plainPremium, previousSound: nil, moduleIndex: 0)
 let noisyOnFelt = noisyOnPlain.selectingLibrarySound(key: "felt.sf2", sound: feltGrand, previousSound: plainPremium, moduleIndex: 0)
 for kept in [noisyOnPlain.performance, noisyOnFelt.performance] {
     expect(kept?.pedalNoiseOn == true && kept?.pedalNoiseDb == -3 && kept?.releaseNoiseOn == true && kept?.releaseNoiseDb == -9
-           && kept?.feltOn == true && kept?.feltDb == -1 && kept?.rePedalingOn == true,
+           && kept?.feltOn == true && kept?.feltDb == -1 && kept?.rePedalingOn == false,
            "changing the timbre keeps the noise volumes and turns the four switches back to the default (on)")
 }
 expect(premiumSounds.filter { $0.section == "Especiales" && $0.name != "Felt Grand Bz" }.allSatisfy { $0.nativeDefaults(moduleIndex: 0).tone?.velocityEnabled == false },
@@ -988,9 +988,14 @@ rangeModule.setVelocityRange(low: 0, high: 127)
 expect(rangeModule.velocityIgnoreBelow == nil, "no floor is not saved")
 // Re-pedaling: ligado por padrão (31º valor), desligado só quando o usuário desliga, e trocar de timbre não mexe.
 var rePedalModule = BronzeModulePerformance.initial(0)
-expect(rePedalModule.rePedalingOn && rePedalModule.engineVelocityValues(pedalNoise: false)[30] == 1, "re-pedaling comes on by default")
-rePedalModule.rePedaling = false
-expect(!rePedalModule.rePedalingOn && rePedalModule.engineVelocityValues(pedalNoise: false)[30] == 0, "re-pedaling off is the 31st value")
+expect(!rePedalModule.rePedalingOn && rePedalModule.engineVelocityValues(pedalNoise: false)[30] == 0, "re-pedaling comes off by default")
+rePedalModule.rePedaling = true
+expect(rePedalModule.rePedalingOn && rePedalModule.engineVelocityValues(pedalNoise: false)[30] == 1, "re-pedaling on is the 31st value")
+var tunedModule = BronzeModulePerformance.initial(0)
+tunedModule.setTuning(-2.6)
+expect(tunedModule.tuningValue == -3 && BronzeModulePerformance.tuningText(tunedModule.tuningValue) == "-3 st", "Tuner only stops on whole semitones")
+tunedModule.tuning = 1.37
+expect(tunedModule.tuningValue == 1, "a saved fractional Tuner opens on the nearest semitone")
 print("NATIVE_CATALOG_DEFAULTS_OK")
 
 // Velocity editor memories remain optional for older sessions and validate independently.

@@ -25,6 +25,14 @@
 
 namespace bk {
 
+/// A ordem das cores de uma juce::Image ARGB: no Android o vermelho vem antes do azul.
+#if JUCE_ANDROID
+constexpr SkColorType kJuceColorType = kRGBA_8888_SkColorType;
+#else
+constexpr SkColorType kJuceColorType = kBGRA_8888_SkColorType;
+#endif
+
+
 using Color = SkColor4f;
 
 /// Espaço em que a tela é desenhada: o Display P3 com a curva do sRGB, como o Catalyst. As cores

@@ -132,18 +132,18 @@ bool sendPerformance(Runtime& runtime, int index, const juce::var& p, const Modu
     return static_cast<float>(std::min(12L, std::lround(number(p, key, fallback))));
   };
   config.pedalNoise = context.pedalNoise && flag(p, "pedalNoise", true);
-  config.pedalNoiseDb = noiseDb("pedalNoiseDb", -21);
+  config.pedalNoiseDb = noiseDb("pedalNoiseDb", -26);
   config.releaseNoise = context.releaseNoise && flag(p, "releaseNoise", true);
   config.releaseNoiseDb = noiseDb("releaseNoiseDb", -33);
   config.felt = context.felt && flag(p, "felt", true);
   config.feltDb = noiseDb("feltDb", -14);
   // Só o módulo Organ usa o modo 1; todos os timbres usam o modo 2.
   config.sameKeyMode = index == 6 ? 1 : 2;
-  config.rePedaling = flag(p, "rePedaling", true);
+  config.rePedaling = flag(p, "rePedaling", false);
   config.pitchBendInputEnabled = flag(p, "pitchBend", true);
   const auto slot = static_cast<std::size_t>(index);
   if (!runtime.setModulePerformance(slot, config)) return false;
-  if (!runtime.setModulePitch(slot, static_cast<float>(number(p, "tuning", 0)), integer(p, "transpose", 0),
+  if (!runtime.setModulePitch(slot, static_cast<float>(std::round(number(p, "tuning", 0))), integer(p, "transpose", 0),
                               static_cast<float>(number(p, "lowCutHz", 20)))) return false;
   if (index == 6 || index == 7) return true;
   return runtime.setModuleModulationMode(slot, static_cast<std::uint8_t>(std::clamp(integer(p, "modulationMode", 1), 0, 4)),

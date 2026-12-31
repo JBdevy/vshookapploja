@@ -5,6 +5,10 @@
 
 #include <vector>
 
+#if JUCE_ANDROID
+#include <juce_gui_basics/juce_gui_basics.h>
+#endif
+
 namespace juce { class Component; }
 
 namespace bk {
@@ -17,5 +21,10 @@ void setTitleBarColor(juce::Component& window, unsigned int rgb);
 /// do tamanho da barra); vazio tira. No Windows a legenda é do sistema e fica só a cor.
 void setTitleBarPicture(juce::Component& window, const std::vector<unsigned char>& bgra, int width, int height);
 
+
+#if JUCE_ANDROID
+/// O furo da câmera, em pixels, para o lado em que o aparelho está agora (o JUCE às vezes devolve zero).
+juce::BorderSize<int> cameraCutout();
+#endif
 
 }  // namespace bk

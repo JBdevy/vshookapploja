@@ -203,6 +203,8 @@ void AppModel::pollRecording() {
 void AppModel::saveRecording(const std::string& key, const std::string& name) {
   if (!recordingToName_ || *recordingToName_ != key) return;
   const auto fallback = nextRecordingName();
+  // `key` pode ser a própria recordingToName_: guarda uma cópia antes de limpar.
+  const auto saved = key;
   recordingToName_.reset();
   ensureMyRecord();
   auto* records = playlistObject(myRecordPlaylistID);
@@ -213,7 +215,7 @@ void AppModel::saveRecording(const std::string& key, const std::string& name) {
     tracks = records->getProperty("tracks");
   }
   tracks.getArray()->add(trackVar({juce::Uuid().toDashedString().toUpperCase().toStdString(),
-                                   cleanName(utf8(name).substring(0, 80).toStdString(), fallback), key}));
+                                   cleanName(utf8(name).substring(0, 80).toStdString(), fallback), saved}));
   saveNow();
   notify();
 }

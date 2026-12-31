@@ -17,6 +17,9 @@
 #include <CoreText/CoreText.h>
 #elif defined(_WIN32)
 #include "include/ports/SkTypeface_win.h"
+#elif defined(__ANDROID__)
+#include "include/ports/SkFontMgr_android_ndk.h"
+#include "include/ports/SkFontScanner_FreeType.h"
 #endif
 
 #include <algorithm>
@@ -46,6 +49,8 @@ SkFontMgr& fontManager() {
     gFontManager = SkFontMgr_New_CoreText(nullptr);
 #elif defined(_WIN32)
     gFontManager = SkFontMgr_New_DirectWrite();
+#elif defined(__ANDROID__)
+    gFontManager = SkFontMgr_New_AndroidNDK(false, SkFontScanner_Make_FreeType());
 #endif
   }
   return *gFontManager;

@@ -1201,8 +1201,8 @@ test('segurar o Keyboard abre Pads + FX no lugar da playlist (desktop, tablet, i
   assert.match(css, /\.pads-split-panel \.performance-grid--notes \{[\s\S]*?repeat\(6, minmax\(0, 1fr\)\) !important;[\s\S]*?repeat\(2, minmax\(0, 1fr\)\) !important;/);
   assert.match(css, /\.pads-split-panel \.performance-grid--effects \{[\s\S]*?repeat\(4, minmax\(0, 1fr\)\) !important;[\s\S]*?repeat\(3, minmax\(0, 1fr\)\) !important;/);
   assert.match(css, /\.pads-split-panel \.performance-effect-volume,/);
-  // Swift: só iPad e Mac; tocar no Keyboard fecha.
-  assert.match(nativeView, /private var padsSidebarAvailable: Bool \{ BronzePlayerLayout\.runsOnMac \|\| BronzePlayerLayout\.runsOnIPad \}/);
+  // Swift: iPad, Mac e o iPhone com a tela do Mac; tocar no Keyboard fecha.
+  assert.ok(nativeView.includes('private var padsSidebarAvailable: Bool { BronzePlayerLayout.desktopLook || BronzePlayerLayout.runsOnIPad }'));
   assert.match(nativeView, /private func keyboardTap\(\) \{ showingKeyboard\.toggle\(\) \}/);
   assert.match(nativeView, /if splitPads \{ splitPads = false; return \}/);
   // Os botões de efeito acendem ao toque e enquanto tocam, também na lateral.

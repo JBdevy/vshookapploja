@@ -28,11 +28,12 @@ enum BronzeKeyboard {
     }
 
     /// E-mail e senha (login) precisam de @ e ponto: ficam com o teclado do sistema.
-    /// No iPhone, a tela de desbloquear a biblioteca (a que gira para a vertical) também usa o do sistema (pedido).
+    /// A tela de desbloquear a biblioteca usa sempre o do sistema, no iPhone e no iPad (pedido); o CPF é o único
+    /// campo com numbersAndPunctuation.
     @MainActor static func wants(_ traits: UITextInputTraits) -> Bool {
         if BronzePortraitRequest.active { return false }
         if traits.isSecureTextEntry == true { return false }
-        if let type = traits.keyboardType, type == .emailAddress || type == .URL { return false }
+        if let type = traits.keyboardType, type == .emailAddress || type == .URL || type == .numbersAndPunctuation { return false }
         if let content = traits.textContentType ?? nil,
            [.emailAddress, .username, .password, .newPassword, .URL].contains(content) { return false }
         return true
@@ -89,6 +90,9 @@ final class BronzeKeyboardView: UIInputView {
 
     private weak var target: (UIResponder & UITextInput)?
     private var shifted = false
+    /// Dois toques no Shift travam a maiúscula até tocar nele de novo, como no teclado do iPhone.
+    private var capsLocked = false
+    private var lastShiftTap: TimeInterval = 0
     private var deleteTimer: Timer?
     private var letterButtons: [(UIButton, String)] = []
     private weak var shiftButton: UIButton?
@@ -237,11 +241,14 @@ final class BronzeKeyboardView: UIInputView {
         switch key {
         case .character(let text):
             target.insertText(shifted ? text.uppercased() : text)
-            if shifted { setShift(false) }
+            if shifted, !capsLocked { setShift(false) }
         case .space:
             target.insertText(" ")
         case .shift:
-            setShift(!shifted)
+            let now = ProcessInfo.processInfo.systemUptime
+            if capsLocked { setShift(false); lastShiftTap = 0 }
+            else if now - lastShiftTap < 0.4 { setShift(true, locked: true); lastShiftTap = 0 }
+            else { setShift(!shifted); lastShiftTap = now }
         case .blank:
             break
         case .delete:
@@ -259,12 +266,14 @@ final class BronzeKeyboardView: UIInputView {
         }
     }
 
-    private func setShift(_ on: Bool) {
+    private func setShift(_ on: Bool, locked: Bool = false) {
         shifted = on
+        capsLocked = locked
         for (button, text) in letterButtons { button.setTitle(on ? text.uppercased() : text, for: .normal) }
         shiftButton?.backgroundColor = on ? .white : Self.specialColor
         shiftButton?.tintColor = on ? .black : .white
-        shiftButton?.setImage(UIImage(systemName: on ? "shift.fill" : "shift"), for: .normal)
+        shiftButton?.setImage(UIImage(systemName: locked ? "capslock.fill" : on ? "shift.fill" : "shift"), for: .normal)
+        shiftButton?.accessibilityValue = locked ? "Travada" : on ? "Ligada" : "Desligada"
     }
 
     private func startDeleteRepeat() {

@@ -379,6 +379,7 @@ private:
   std::atomic<std::uint8_t> metronomeDenominator_{4};
   std::atomic<bool> metronomeResetRequested_{false};
   bool metronomeWasEnabled_ = false;
+  bool recordingSeen_ = false;
   double metronomeFramesUntilBeat_ = 0.0;
   std::size_t metronomeBeatIndex_ = 0;
   std::size_t metronomeClickFrame_ = 0;

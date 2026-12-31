@@ -56,7 +56,7 @@ struct BronzeNativeSettingsView: View {
             let compact = g.size.height < 500
             let controlHeight: CGFloat = compact ? 30 : 48
             let cardHeight: CGFloat = compact ? 56 : 76
-            VStack(spacing: compact ? 8 : 18) {
+            VStack(spacing: compact ? 8 : BronzePlayerLayout.scaledDesktop ? 6 : 18) {
                 Text(page == 0 ? "Settings" : page == 1 ? "Dispositivos MIDI" : "Dispositivo de áudio")
                     .font(.bronzeUI(compact ? 20 : 30)).foregroundStyle(Color.bronzeLight)
                 Spacer(minLength: 0)
@@ -70,7 +70,7 @@ struct BronzeNativeSettingsView: View {
                                 if BronzeRecordingSupport.available && account.libraryUnlocked {
                                     navigationCard("Config Rec", detail: "O que entra na gravação do botão REC", height: cardHeight) { showingRecConfig = true }
                                         .accessibilityIdentifier("bronze.settings.rec")
-                                        .fullScreenCover(isPresented: $showingRecConfig) { recConfig }
+                                        .fullScreenCover(isPresented: $showingRecConfig) { recConfig.bronzePhoneZoom(1.36, needed: 550) }
                                 }
                             }
                         }
@@ -98,33 +98,30 @@ struct BronzeNativeSettingsView: View {
                             .fullScreenCover(isPresented: $showingLibraryUnlock) { BronzeLibraryUnlockView(account: account) }
                         }
                         HStack(spacing: 8) {
-                            // iPhone e celular: fundo fixo em preto, sem a opção Background.
-                            if BronzePlayerLayout.tenModules {
                             navigationCard("Background", detail: "Cor do fundo da interface", height: cardHeight) { showingBackgroundColor = true }
                                 .accessibilityIdentifier("bronze.settings.background")
                                 .fullScreenCover(isPresented: $showingBackgroundColor) {
                                     Group { BronzeColorChoiceDialog(title: "Background", detail: "Cor do fundo da interface, atrás dos módulos.",
                                         choices: BronzeAppearance.backgroundChoices, defaultHex: BronzeAppearance.defaultBackground,
-                                        hex: $appearance.background) }.bronzePhoneMargins()
+                                        hex: $appearance.background) }.bronzePhoneZoom(1.36, needed: 550).bronzePhoneMargins()
                                 }
-                            }
                             navigationCard("Background Módulos", detail: "Cor do fundo dos módulos", height: cardHeight) { showingModuleColor = true }
                                 .accessibilityIdentifier("bronze.settings.modules")
                                 .fullScreenCover(isPresented: $showingModuleColor) {
                                     Group { BronzeColorChoiceDialog(title: "Background Módulos", detail: "Cor do fundo dos cartões dos módulos.",
                                         choices: BronzeAppearance.moduleChoices, defaultHex: BronzeAppearance.defaultModules,
-                                        hex: $appearance.modules) }.bronzePhoneMargins()
+                                        hex: $appearance.modules) }.bronzePhoneZoom(1.36, needed: 550).bronzePhoneMargins()
                                 }
                             navigationCard("Fader", detail: "Cor da alça dos faders de volume", height: cardHeight) { showingFaderColor = true }
                                 .accessibilityIdentifier("bronze.settings.fader")
                                 .fullScreenCover(isPresented: $showingFaderColor) {
                                     Group { BronzeColorChoiceDialog(title: "Fader", detail: "Cor da alça dos faders de volume dos módulos.",
                                         choices: BronzeAppearance.faderChoices, defaultHex: BronzeAppearance.defaultFader,
-                                        hex: $appearance.fader) }.bronzePhoneMargins()
+                                        hex: $appearance.fader) }.bronzePhoneZoom(1.36, needed: 550).bronzePhoneMargins()
                                 }
                             navigationCard("View", detail: "Botões que aparecem nos módulos", height: cardHeight) { showingModuleView = true }
                                 .accessibilityIdentifier("bronze.settings.view")
-                                .fullScreenCover(isPresented: $showingModuleView) { BronzeModuleViewDialog().bronzePhoneMargins() }
+                                .fullScreenCover(isPresented: $showingModuleView) { BronzeModuleViewDialog().bronzePhoneZoom(1.36, needed: 550).bronzePhoneMargins() }
                         }
                         BronzeBackupControls(model: model, account: account, height: controlHeight)
                     }.frame(maxWidth: 1000)
@@ -143,7 +140,7 @@ struct BronzeNativeSettingsView: View {
                             .buttonStyle(BronzeDeckButtonStyle(palette: .grey)).frame(height: controlHeight)
                     }.frame(maxWidth: 760)
                 } else {
-                    BronzeCompactScroll(enabled: compact) {
+                    BronzeCompactScroll(enabled: compact || BronzePlayerLayout.scaledDesktop) {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: compact ? 6 : 16) {
                         audioField("Dispositivo de entrada", compact: compact) {
                             BronzeStableMenu(title: inputName, choices: inputDevices.compactMap { $0["name"] as? String },
@@ -214,7 +211,7 @@ struct BronzeNativeSettingsView: View {
                 Button("Voltar") { if page == 0 { dismiss() } else { page = 0 } }
                     .accessibilityIdentifier("bronze.settings.back").buttonStyle(BronzeConfigActionStyle(kind: .back)).frame(height: compact ? 36 : 50)
             }.padding(12).frame(width: g.size.width, height: g.size.height)
-        }.background(BronzeScreenBackground()).preferredColorScheme(.dark).environment(\.bronzeConfigurationBorders, true)
+        }.bronzePhoneZoom(1.36, needed: 550).background(BronzeScreenBackground()).preferredColorScheme(.dark).environment(\.bronzeConfigurationBorders, true)
         .sheet(isPresented: $showingBluetoothMIDI, onDismiss: { model.refreshMidiDevices() }) {
             NavigationView {
                 BluetoothMIDISetup().navigationTitle("MIDI Bluetooth").navigationBarTitleDisplayMode(.inline)

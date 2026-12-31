@@ -40,6 +40,11 @@ if (platform === 'android') {
     [/versionCode\s+\d+/, `versionCode ${buildNumber}`, 'versionCode'],
     [/versionName\s+"[^"]+"/, `versionName "${versionName}"`, 'versionName'],
   ]);
+  // O app da loja é o nativo; o antigo (WebView) fica só para consulta.
+  await updateFile('android-native/app/build.gradle', [
+    [/versionCode\s+\d+/, `versionCode ${buildNumber}`, 'versionCode'],
+    [/versionName\s+"[^"]+"/, `versionName "${versionName}"`, 'versionName'],
+  ]);
 } else {
   await updateFile('ios/App/App.xcodeproj/project.pbxproj', [
     [/CURRENT_PROJECT_VERSION = [^;]+;/g, `CURRENT_PROJECT_VERSION = ${buildNumber};`, 'CURRENT_PROJECT_VERSION'],

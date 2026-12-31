@@ -17,10 +17,10 @@ extern "C" {
 #import <UIKit/UIKit.h>
 #endif
 
-// iPhone mostra 4 módulos + Organ + Synth; iPad e Mac mostram os 10.
+// iPhone, iPad e Mac mostram os 10 módulos.
 static void HKChooseModuleSet(void) {
 #if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
-  hook_keys::setTenModulePlayer(UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone);
+  hook_keys::setTenModulePlayer(true);
 #endif
 }
 

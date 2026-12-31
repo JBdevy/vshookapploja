@@ -11,6 +11,7 @@
 #include <cmath>
 #include <deque>
 #include <regex>
+#include <utility>
 
 namespace bk {
 
@@ -298,6 +299,7 @@ juce::File AppModel::drummerPackFolder() const { return juce::File(dataDirectory
 void AppModel::loadDrummer() {
   drummer::loadCatalog(juce::File(resources_).getChildFile("BronzeDrummer"));
   if (!drummerEngine_) drummerEngine_ = std::make_shared<DrummerEngine>(engine_);
+  drummerChanges_.clear();
   drummerKits_ = drummer::kitTableFrom(drummerFile("drummer-kits.json").loadFileAsString().toStdString());
   drummerSavedKits_ = drummer::kitTableFrom(drummerFile("drummer-saved-kits.json").loadFileAsString().toStdString());
   const auto presetsFile = drummerFile("drummer-presets.json");
@@ -357,6 +359,7 @@ bool AppModel::restoreDrummer(const juce::var& state) {
     any = true;
   }
   if (!any) return false;
+  drummerChanges_.clear();
   drummerKits_ = drummer::kitTableFrom(drummerFile("drummer-kits.json").loadFileAsString().toStdString());
   drummerSavedKits_ = drummer::kitTableFrom(drummerFile("drummer-saved-kits.json").loadFileAsString().toStdString());
   drummerPresets_ = drummer::presetListFrom(drummerFile("drummer-presets.json").loadFileAsString().toStdString());
@@ -385,7 +388,27 @@ void AppModel::editDrummerKit(int index, const std::function<void(drummer::Kit&)
   change(it->second);
   // Grava os kits só quando a mão para (arrastar uma banda do EQ não grava o JSON a cada quadro).
   drummerSaveAt_ = now() + 0.4;
+  drummerChanges_[index].dirty = true;
   syncDrummerEngine();
+  notify();
+}
+
+void AppModel::editDrummerChannel(int index, int channel, const std::function<void(drummer::Channel&)>& change) {
+  auto it = drummerKits_.find(index);
+  if (it == drummerKits_.end()) return;
+  const auto before = std::as_const(it->second).at(channel);
+  change(it->second.at(channel));
+  drummerSaveAt_ = now() + 0.4;
+  drummerChanges_[index].dirty = true;
+  const auto after = std::as_const(it->second).at(channel);
+  const bool soundOnly = before.name == after.name && before.category == after.category && before.extraFamily == after.extraFamily &&
+                         before.size == after.size && before.piece == after.piece && before.pieceKey == after.pieceKey &&
+                         before.enabled == after.enabled && before.mappings == after.mappings;
+  if (soundOnly && channel != drummer::Kit::hihatPedalIndex && drummerEngine_ && engine_.runtime() != nullptr && isDrummer(index) &&
+      drummerEngine_->enabled.count(index) > 0)
+    syncDrummer(index, it->second, channel);
+  else
+    syncDrummerEngine();
   notify();
 }
 
@@ -398,6 +421,7 @@ void AppModel::selectBronzeDrummer(int index) {
   auto saved = drummerSavedKits_.find(index);
   const auto kit = saved != drummerSavedKits_.end() ? saved->second : drummer::presets::firstOpenKit();
   drummerKits_[index] = kit;
+  drummerChanges_.erase(index);
   if (saved == drummerSavedKits_.end()) {
     drummerSavedKits_[index] = kit;
     saveDrummerKits(true);
@@ -411,19 +435,27 @@ bool AppModel::drummerHasChanges(int index) const {
   auto kit = drummerKits_.find(index);
   if (kit == drummerKits_.end()) return false;
   auto saved = drummerSavedKits_.find(index);
-  return saved == drummerSavedKits_.end() || !drummer::sameKit(kit->second, saved->second);
+  if (saved == drummerSavedKits_.end()) return true;
+  const auto known = drummerChanges_.find(index);
+  // Arrastando um controle com o kit já alterado, a comparação espera a mão parar.
+  if (known != drummerChanges_.end() && (!known->second.dirty || (known->second.value && drummerSaveAt_ > 0))) return known->second.value;
+  const bool changed = !drummer::sameKit(kit->second, saved->second);
+  drummerChanges_[index] = {false, changed};
+  return changed;
 }
 
 void AppModel::saveDrummer(int index) {
   auto kit = drummerKits_.find(index);
   if (kit == drummerKits_.end()) return;
   drummerSavedKits_[index] = kit->second;
+  drummerChanges_.erase(index);
   saveDrummerKits(true);
   notify();
 }
 
 void AppModel::removeDrummerKit(int index) {
   if (drummerKits_.erase(index) == 0) return;
+  drummerChanges_.erase(index);
   saveDrummerKits(false);
   syncDrummerEngine();
 }
@@ -675,7 +707,7 @@ void AppModel::syncDrummerEngine() {
   for (int module : active) syncDrummer(module, drummerKits_.at(module));
 }
 
-void AppModel::syncDrummer(int module, const drummer::Kit& kit) {
+void AppModel::syncDrummer(int module, const drummer::Kit& kit, int only) {
   auto& cache = *drummerEngine_;
   auto* runtime = engine_.runtime();
   std::vector<DrummerWorker::Job> work;
@@ -701,6 +733,7 @@ void AppModel::syncDrummer(int module, const drummer::Kit& kit) {
     const bool master = index == count;
     const auto& channel = master ? kit.master : kit.channels[static_cast<std::size_t>(index)];
     const auto target = static_cast<std::size_t>(master ? drummer::Kit::masterIndex : index);
+    if (only >= 0 && only != static_cast<int>(target)) continue;
     const int id = module * 100 + static_cast<int>(target);
     if (!master) {
       // Peça: a chave do R2 e se o arquivo já está no computador (o pacote pode chegar depois).
@@ -798,6 +831,7 @@ void AppModel::pollDrummer() {
   if (drummerSaveAt_ > 0 && now() >= drummerSaveAt_) {
     drummerSaveAt_ = 0;
     saveDrummerKits(false);
+    notify();  // o nome do kit confere de novo se ainda há mudança sem salvar
   }
   // Batidas e pedal que vieram pelo caminho rápido do MIDI.
   auto played = engine_.drummer().take();

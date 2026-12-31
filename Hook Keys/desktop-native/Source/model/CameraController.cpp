@@ -184,6 +184,8 @@ public:
     type_.reset(juce::AudioIODeviceType::createAudioIODeviceType_CoreAudio());
 #elif JUCE_WINDOWS
     type_.reset(juce::AudioIODeviceType::createAudioIODeviceType_WASAPI(juce::WASAPIDeviceMode::shared));
+#elif JUCE_ANDROID
+    type_.reset(juce::AudioIODeviceType::createAudioIODeviceType_Oboe());
 #endif
     if (type_) {
       type_->scanForDevices();
@@ -207,6 +209,8 @@ public:
       const bool builtIn = cam::builtInAudioInput(name);
 #if JUCE_MAC
       const juce::String shown = builtIn ? juce::String::fromUTF8("Microfone do Mac") : name;
+#elif JUCE_ANDROID
+      const juce::String shown = builtIn ? juce::String::fromUTF8("Microfone do aparelho") : name;
 #else
       const juce::String shown = builtIn ? juce::String::fromUTF8("Microfone do PC") : name;
 #endif
@@ -532,6 +536,7 @@ void CameraController::selectFilter(const std::string& name) {
 float CameraController::longSide() const { return longSideOf(quality_); }
 
 void CameraController::useDevice(int index, const std::string& wanted) {
+  lastFrame_ = cam::hostSeconds();
   post([this, index, wanted] {
     if (!capture_) return;
     // Só as qualidades que esta câmera tem; se a escolhida não existir, fica a maior abaixo dela.
@@ -639,6 +644,15 @@ void CameraController::releaseMicrophoneInputs() {
 
 // MARK: quadros
 
+bool CameraController::stalled() const {
+  return started_ && access_ == Access::granted && !finishing_ && lastFrame_ > 0 && cam::hostSeconds() - lastFrame_ > 2.5;
+}
+
+void CameraController::reopen() {
+  lastFrame_ = cam::hostSeconds();
+  useDevice(cameraIndex_, quality_);
+}
+
 sk_sp<SkImage> CameraController::latestFrame(bool* mirrored) {
   std::lock_guard<std::mutex> lock(previewMutex_);
   if (mirrored != nullptr) *mirrored = previewMirrored_;
@@ -696,6 +710,7 @@ void CameraController::drawCamera(SkCanvas& c, const sk_sp<SkImage>& image, bool
 }
 
 void CameraController::deliver(const cam::Frame& frame) {
+  lastFrame_ = cam::hostSeconds();
   const SkImageInfo info = SkImageInfo::Make(frame.width, frame.height, kBGRA_8888_SkColorType, kOpaque_SkAlphaType, SkColorSpace::MakeSRGB());
   const SkPixmap pixmap(info, frame.pixels, static_cast<std::size_t>(frame.stride));
   // Prévia: uma cópia do quadro (no 4K, pela metade: a tela não precisa de mais).
@@ -729,19 +744,26 @@ void CameraController::deliver(const cam::Frame& frame) {
   std::ptrdiff_t stride = 0;
   if (!writer_->begin(&pixels, &stride)) return;
   const SkImageInfo target = SkImageInfo::Make(renderWidth_, renderHeight_, kBGRA_8888_SkColorType, kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
-  if (auto surface = SkSurfaces::WrapPixels(target, pixels, static_cast<std::size_t>(stride))) {
+  const SkRect area = SkRect::MakeWH(static_cast<float>(renderWidth_), static_cast<float>(renderHeight_));
+  // Sem cópia: o quadro da câmera vale até o fim desta chamada.
+  const auto image = SkImages::RasterFromPixmap(pixmap, nullptr, nullptr);
+  const auto overlays = overlaysAt(frame.time);
+  const auto& filter = *activeFilter_.load();
+  // No celular o quadro é montado em faixas, vários núcleos ao mesmo tempo.
+  cam::parallelRows(renderHeight_, [&](int first, int last) {
+    const auto surface = SkSurfaces::WrapPixels(target.makeWH(renderWidth_, last - first), pixels + first * stride, static_cast<std::size_t>(stride));
+    if (!surface) return;
     SkCanvas& c = *surface->getCanvas();
-    const SkRect area = SkRect::MakeWH(static_cast<float>(renderWidth_), static_cast<float>(renderHeight_));
-    // Sem cópia: o quadro da câmera vale até o fim desta chamada.
-    drawCamera(c, SkImages::RasterFromPixmap(pixmap, nullptr, nullptr), frame.mirrored, *activeFilter_.load(), area);
+    c.translate(0, -static_cast<float>(first));
+    drawCamera(c, image, frame.mirrored, filter, area);
     // Por cima, o teclado e o display de quando o quadro foi filmado.
     const float k = static_cast<float>(renderWidth_) / std::max(1.0f, stage_.width());
-    for (const auto& overlay : overlaysAt(frame.time)) {
+    for (const auto& overlay : overlays) {
       if (!overlay.image) continue;
       const SkRect placed = SkRect::MakeXYWH(overlay.frame.left() * k, overlay.frame.top() * k, overlay.frame.width() * k, overlay.frame.height() * k);
       c.drawImageRect(overlay.image, placed, SkSamplingOptions(SkFilterMode::kLinear));
     }
-  }
+  });
   if (writer_->commit(seconds)) {
     lastSeconds_ = seconds;
     ++frames_;

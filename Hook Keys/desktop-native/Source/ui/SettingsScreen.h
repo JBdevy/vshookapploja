@@ -63,6 +63,8 @@ public:
   void render(SkCanvas& c, Ui& ui, SkSize size);
   /// Um BronzeEditDialog aberto por cima (a tela sai de baixo e sobra o fundo da janela escurecido).
   bool coverOpen() const { return modal_ == Modal::rec; }
+  /// Altura (pontos) de que a página aberta precisa: no celular ela decide o quanto a tela pode crescer.
+  float neededHeight() const;
   /// Voltar: fecha a janela de cor/View; das páginas de MIDI e áudio volta para a principal; da principal fecha.
   void back();
 

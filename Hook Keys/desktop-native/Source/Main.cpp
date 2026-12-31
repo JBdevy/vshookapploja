@@ -20,6 +20,9 @@ namespace {
 juce::File resourcesDirectory() {
 #if JUCE_MAC
   return juce::File::getSpecialLocation(juce::File::currentApplicationFile).getChildFile("Contents/Resources");
+#elif JUCE_ANDROID
+  // O StartActivity copia os recursos do pacote para cá antes de abrir o app.
+  return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("files/resources");
 #else
   return juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory().getChildFile("resources");
 #endif
@@ -30,12 +33,14 @@ juce::File dataDirectory() {
   auto base = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
 #if JUCE_MAC
   base = base.getChildFile("Application Support");
+#elif JUCE_ANDROID
+  return base.getChildFile("files/native");
 #endif
   return base.getChildFile("Bronze Keys").getChildFile("native");
 }
 
-/// O Skia daqui não tem decodificador de PNG: o JUCE abre a imagem e os pixels (BGRA
-/// pré-multiplicado, o mesmo formato) viram um SkImage.
+/// O Skia daqui não tem decodificador de PNG: o JUCE abre a imagem e os pixels (ARGB
+/// pré-multiplicado, na ordem do aparelho) viram um SkImage.
 sk_sp<SkImage> loadImage(const juce::File& file, int maxWidth = 0) {
   auto picture = juce::ImageFileFormat::loadFrom(file);
   if (!picture.isValid()) return nullptr;
@@ -45,10 +50,58 @@ sk_sp<SkImage> loadImage(const juce::File& file, int maxWidth = 0) {
   }
   picture = picture.convertedToFormat(juce::Image::ARGB);
   const juce::Image::BitmapData data(picture, juce::Image::BitmapData::readOnly);
-  const auto info = SkImageInfo::Make(picture.getWidth(), picture.getHeight(), kBGRA_8888_SkColorType, kPremul_SkAlphaType);
+  const auto info = SkImageInfo::Make(picture.getWidth(), picture.getHeight(), bk::kJuceColorType, kPremul_SkAlphaType);
   return SkImages::RasterFromPixmapCopy(SkPixmap(info, data.data, static_cast<std::size_t>(data.lineStride)));
 }
 
+#if JUCE_ANDROID
+/// A tela inteira do aparelho, sem barras.
+class MainWindow final : public juce::Component, private juce::Timer {
+public:
+  MainWindow(const juce::String& name, juce::Component* content, juce::PropertiesFile&) : content_(content) {
+    setName(name);
+    setOpaque(false);
+    addAndMakeVisible(*content_);
+    setBounds(screenArea());
+    addToDesktop(0);
+    juce::Desktop::getInstance().setKioskModeComponent(this, false);
+    setVisible(true);
+    // As barras do sistema somem depois de abrir e a câmera troca de lado quando o aparelho vira: confere a área.
+    startTimer(200);
+  }
+  ~MainWindow() override {
+    stopTimer();
+    if (juce::Desktop::getInstance().getKioskModeComponent() == this) juce::Desktop::getInstance().setKioskModeComponent(nullptr, false);
+  }
+  void resized() override {
+    fit();
+    content_->setBounds(getLocalBounds());
+  }
+
+private:
+  void timerCallback() override {
+    // O getDisplays() só entrega const; o objeto do Desktop não é.
+    const_cast<juce::Displays&>(juce::Desktop::getInstance().getDisplays()).refresh();
+    const auto area = screenArea();
+    if (!area.isEmpty() && area != getBounds()) setBounds(area);
+  }
+  /// A tela toda, com margem só do lado da câmera.
+  static juce::Rectangle<int> screenArea() {
+    const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+    if (display == nullptr) return {};
+    const auto camera = bk::cameraCutout();
+    const auto points = [display](int pixels) { return static_cast<int>(std::ceil(pixels / display->scale)); };
+    return display->totalArea.withTrimmedLeft(points(camera.getLeft())).withTrimmedRight(points(camera.getRight()))
+        .withTrimmedTop(points(camera.getTop())).withTrimmedBottom(points(camera.getBottom()));
+  }
+  /// A mesma tela do Mac em todo aparelho: a escala faz caber na altura e na largura.
+  void fit() {
+    if (getWidth() <= 0 || getHeight() <= 0) return;
+    bk::SkiaView::kBaseScale = std::min(1.0f, std::min(static_cast<float>(getWidth()) / 1330.0f, static_cast<float>(getHeight()) / 760.0f));
+  }
+  std::unique_ptr<juce::Component> content_;
+};
+#else
 class MainWindow final : public juce::DocumentWindow {
 public:
   MainWindow(const juce::String& name, juce::Component* content, juce::PropertiesFile& settings)
@@ -92,6 +145,7 @@ private:
 
   juce::PropertiesFile& settings_;
 };
+#endif
 
 class Ticker final : public juce::Timer {
 public:
@@ -122,6 +176,10 @@ public:
     options.filenameSuffix = ".settings";
     settings_ = std::make_unique<juce::PropertiesFile>(data.getChildFile("ui.settings"), options);
 
+#if JUCE_ANDROID
+    // Celular e tablet mostram os mesmos 10 módulos do Mac.
+    hook_keys::setTenModulePlayer(true);
+#endif
     engine_ = std::make_unique<bk::EngineHost>(resources.getFullPathName().toStdString());
     // A placa, o buffer, a taxa e as entradas MIDI escolhidas no Settings deste computador.
     const bool audio = engine_->start(bk::devicePrefs::bufferFrames(*settings_), bk::devicePrefs::sampleRate(*settings_),
@@ -133,6 +191,7 @@ public:
 
     auto* view = new bk::PlayerView(*model_, *engine_, *settings_, loadImage(resources.getChildFile("brand.png")),
                                     loadImage(resources.getChildFile("library-background.jpg"), 2560));
+    view_ = view;
     view->setOrganPhoto(loadImage(resources.getChildFile("organ.jpg")));
     model_->changed = [view] {
       view->presentReadyExport();
@@ -147,6 +206,10 @@ public:
       view->redrawAll();
     };
     window_ = std::make_unique<MainWindow>("Bronze Keys", view, *settings_);
+#if JUCE_ANDROID
+    model_->adoptMigration();
+    bk::appearancePrefs::save(*settings_, *model_);
+#endif
     view->grabKeyboardFocus();
     ticker_ = std::make_unique<Ticker>(*model_);
 
@@ -169,6 +232,11 @@ public:
   }
 
   void systemRequestedQuit() override { quit(); }
+  /// Botão voltar do Android: fecha o que está aberto por cima; no player não faz nada (não derruba o som no palco).
+  bool backButtonPressed() override {
+    if (view_ != nullptr) view_->goBack();
+    return true;
+  }
   void anotherInstanceStarted(const juce::String&) override {
     if (window_) window_->toFront(true);
   }
@@ -178,6 +246,7 @@ private:
   std::unique_ptr<bk::EngineHost> engine_;
   std::unique_ptr<bk::AppModel> model_;
   std::unique_ptr<MainWindow> window_;
+  juce::Component::SafePointer<bk::PlayerView> view_;
   std::unique_ptr<Ticker> ticker_;
 };
 

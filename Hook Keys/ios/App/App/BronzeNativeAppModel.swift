@@ -387,7 +387,7 @@ final class BronzeNativeAppModel: ObservableObject {
     let vocoderLevels = BronzeLiveValue(BronzeVocoderLevels())
     /// Módulos com o Bronze Drummer (iPad e Mac). Por enquanto só a interface: o som das peças vem depois.
     @BronzeModelState var drummerKits: [Int: BronzeDrummerKit] = BronzeDrummerKit.loadSaved() {
-        didSet { scheduleDrummerSave(); syncDrummerEngine() }
+        didSet { scheduleDrummerSave(); syncDrummerEngine(previous: oldValue) }
     }
     /// O que já foi mandado ao motor de cada Bronze Drummer (peças, mix, envelope e efeitos).
     let drummerEngine = BronzeDrummerEngineCache()
@@ -430,7 +430,6 @@ final class BronzeNativeAppModel: ObservableObject {
     private var activePadBank = 0
     private var pressedEffects = Set<Int>()
     @BronzeModelState var activePad: Int?
-    @BronzeModelState var activeEffect: Int?
     @BronzeModelState var organDrawbars = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] { didSet { scheduleSessionSave() } }
     /// Bronze B3 de dois manuais: drawbars do Lower (vêm todos fechados) e o dispositivo de cada manual
     /// (Map Keyboard): -2 = o do módulo (padrão), -1 = todos os dispositivos ativos, 0..2 = MIDI 1 a 3.
@@ -868,7 +867,7 @@ final class BronzeNativeAppModel: ObservableObject {
         engine.onHostTempo = { [weak self] bpm in
             guard let self else { return }
             self.hostTempo = bpm
-            if self.engineState == .ready { self.setTempo(bpm) }
+            if self.engineState == .ready { self.setTempo(bpm, exact: true) }
         }
         // O catálogo pode chegar depois da sessão: só então se sabe quais
         // módulos têm piano e podem tocar o Pedal Noise.
@@ -1759,9 +1758,11 @@ final class BronzeNativeAppModel: ObservableObject {
         moduleEnvelopes[moduleIndex] = envelope
     }
 
-    func setTempo(_ value: Double) {
+    /// O BPM do app é sempre inteiro (botões, Tap Tempo, digitado e sessões antigas).
+    /// `exact`: só o andamento que vem do DAW no Audio Unit, para não sair do tempo do projeto.
+    func setTempo(_ value: Double, exact: Bool = false) {
         guard value.isFinite, !loadingLoop else { return }
-        tempo = min(300, max(60, value))
+        tempo = min(300, max(60, exact ? value : value.rounded()))
         _ = engine.setTempo(Float(tempo))
         refreshPulseClock()
         if let selectedLoop, selectedLoop.isLoop {
@@ -2928,7 +2929,7 @@ final class BronzeNativeAppModel: ObservableObject {
         if pressed {
             guard !pressedEffects.contains(index) else { return }
             let mode = workspace.fxBanks[workspace.fxBank].pads[index].mode(bank: workspace.fxBank)
-            let active = engine.effectActivity()[workspace.fxBank * 12 + index].boolValue
+            let active = mode == 1 && engine.effectActivity()[workspace.fxBank * 12 + index].boolValue
             guard engine.triggerEffect(bankIndex: workspace.fxBank, itemIndex: index, enabled: mode != 1 || !active,
                 gainDb: Float(workspace.fxBanks[workspace.fxBank].pads[index].gainDb)) else {
                 controlError = "Não foi possível tocar o efeito."
@@ -2936,14 +2937,12 @@ final class BronzeNativeAppModel: ObservableObject {
             }
             pressedEffects.insert(index)
             effectPressed[index].update(true)
-            activeEffect = index
         } else {
             if workspace.fxBanks[workspace.fxBank].pads[index].mode(bank: workspace.fxBank) == 2 {
                 _ = engine.triggerEffect(bankIndex: workspace.fxBank, itemIndex: index, enabled: false, gainDb: 0)
             }
             pressedEffects.remove(index)
             effectPressed[index].update(false)
-            if activeEffect == index { activeEffect = pressedEffects.sorted().last }
         }
     }
 
@@ -2953,7 +2952,6 @@ final class BronzeNativeAppModel: ObservableObject {
         }
         pressedEffects.removeAll()
         effectPressed.forEach { $0.update(false) }
-        activeEffect = nil
     }
 
     func setOrganDrawbar(_ index: Int, normalized: Double) {
@@ -3259,7 +3257,7 @@ final class BronzeNativeAppModel: ObservableObject {
                     self.organCabinetEnabled = session.organCabinetEnabled
                     self.setOrganRotary(session.organRotary ?? BronzeOrganRotary(speed: session.organRotaryFast ? 2 : 1))
                     _ = engine.setOrganCabinetEnabled(session.organCabinetEnabled)
-                    self.setTempo(self.hostTempo ?? session.tempo)
+                    self.setTempo(self.hostTempo ?? session.tempo, exact: self.hostTempo != nil)
                     self.selectMetronomeClick(session.clickSound)
                     self.setMetronomeOptions(accent: session.metronomeAccent ?? false, doubleTime: session.metronomeDoubleTime ?? false)
                     self.setLoopClickEnabled(session.loopClickEnabled ?? true)
@@ -3441,14 +3439,13 @@ final class BronzeNativeAppModel: ObservableObject {
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         let plan = try await planPresetTransfer(source, target: target)
         let name = plan.rows.first?["name"] as? String ?? "Preset"
-        let extra = !BronzePlayerLayout.tenModules && plan.archive.usesExtraModules ? BronzePortableBackup.extraModulesNotice : ""
         switch target {
         case .preset(let index):
             if let reason = plan.reasons.first ?? nil { return ("O preset \"\(name)\" não foi carregado: \(reason).", false) }
             var text = "Substituir o preset \(index % 16 + 1) do banco \(presetBankName(index / 16)) pelo preset \"\(name)\"?"
             text += " Os mapeamentos MIDI deste preset continuam como estão."
             if !plan.downloads.isEmpty { text += " Timbres a baixar: " + plan.downloads.prefix(6).map(\.name).joined(separator: ", ") + "." }
-            return (text + extra, true)
+            return (text, true)
         case .bank(let bank):
             if plan.reasons.allSatisfy({ $0 != nil }) {
                 return ("Nenhum preset deste banco foi carregado: " + plan.refused.joined(separator: "; ") + ".", false)
@@ -3458,7 +3455,7 @@ final class BronzeNativeAppModel: ObservableObject {
             text += " Os mapeamentos MIDI deste banco continuam como estão."
             if !plan.downloads.isEmpty { text += " Timbres a baixar: " + plan.downloads.prefix(6).map(\.name).joined(separator: ", ") + (plan.downloads.count > 6 ? "…" : ".") }
             if !plan.refused.isEmpty { text += " Não serão carregados (\(plan.refused.count)): " + plan.refused.joined(separator: "; ") + "." }
-            return (text + extra, true)
+            return (text, true)
         }
     }
 
@@ -3584,18 +3581,17 @@ final class BronzeNativeAppModel: ObservableObject {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         let previous = sessionSnapshot()
-        let (missing, usesExtra) = try await Task.detached(priority: .utility) {
+        let missing = try await Task.detached(priority: .utility) {
             let backup = try BronzePortableBackup(url: source)
             let installed = backup.installedKeys(in: previous, store: try .applicationStore())
-            return (backup.soundIDs.filter { $0.hasPrefix("fixed:") && installed[$0] == nil }.sorted(), backup.usesExtraModules)
+            return backup.soundIDs.filter { $0.hasPrefix("fixed:") && installed[$0] == nil }.sorted()
         }.value
-        let extra = !BronzePlayerLayout.tenModules && usesExtra ? BronzePortableBackup.extraModulesNotice : ""
-        if missing.isEmpty { return "Importar os bancos, os presets e os efeitos deste arquivo?" + extra }
+        if missing.isEmpty { return "Importar os bancos, os presets e os efeitos deste arquivo?" }
         if account.categories.isEmpty { await account.loadCatalog() }
         let catalog = account.categories.flatMap(\.sounds)
         let names = missing.prefix(6).map { ref in catalog.first { "fixed:" + $0.id == ref }?.name ?? String(ref.dropFirst(6)) }
         return "Os timbres que faltam serão baixados da biblioteca (\(missing.count)): " + names.joined(separator: ", ")
-            + (missing.count > names.count ? "…" : ".") + " Se faltar espaço, as posições dos presets que dependem deles serão preservadas." + extra
+            + (missing.count > names.count ? "…" : ".") + " Se faltar espaço, as posições dos presets que dependem deles serão preservadas."
     }
 
     func importBackup(_ source: URL, account: BronzeNativeAccount) {
@@ -4151,7 +4147,7 @@ final class BronzeNativeAppModel: ObservableObject {
         let module = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
         let parameter = parts.count > 2 ? Int(parts[2]) ?? 0 : 0
         switch parts[0] {
-        case "tempo": setTempo(tempo + (parts[1] == "+" ? 0.5 : -0.5))
+        case "tempo": setTempo(tempo + (parts[1] == "+" ? 1 : -1))
         case "tap": tapTempo()
         case "click": toggleMetronome()
         case "transport": toggleLoopPlayback()

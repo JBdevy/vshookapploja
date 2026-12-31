@@ -813,9 +813,9 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     // Volume do Pedal Noise em dB (nil = 0 dB, a gravação como está).
     var pedalNoiseDb: Double?
     static let pedalNoiseRange = -40.0...12.0
-    /// Volume padrão enquanto o módulo não guarda um próprio (nil): Pedal Noise -21 dB,
+    /// Volume padrão enquanto o módulo não guarda um próprio (nil): Pedal Noise -26 dB,
     /// Release Noise -33 dB e Felt -14 dB.
-    static let pedalNoiseDefaultDb = -21.0
+    static let pedalNoiseDefaultDb = -26.0
     static let releaseNoiseDefaultDb = -33.0
     static let feltDefaultDb = -14.0
     // Release Noise: o barulho do abafador a cada note off, no volume que o
@@ -825,13 +825,13 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     // Felt: ligado/desligado e volume (mesma faixa e padrão dos ruídos).
     var felt: Bool?
     var feltDb: Double?
-    /// Re-pedaling: o pedal pisado prende a nota que ainda cai no release. Vem ligado (nil); só desligado fica salvo.
+    /// Re-pedaling: o pedal pisado prende a nota que ainda cai no release. Vem desligado (nil); só ligado fica salvo.
     var rePedaling: Bool?
-    var rePedalingOn: Bool { rePedaling != false }
+    var rePedalingOn: Bool { rePedaling == true }
     /// PITCH do módulo (segurar o MOD): vem ligado (nil); só o desligado fica salvo.
     var pitchBend: Bool?
     var pitchBendOn: Bool { pitchBend != false }
-    /// Pedal Noise, Release Noise e Felt seguem a mesma regra do Re-Pedaling: vêm ligados (nil) e só o
+    /// Pedal Noise, Release Noise e Felt vêm ligados (nil) e só o
     /// desligado fica salvo. O timbre novo e o Reset voltam ao padrão (ligado).
     var pedalNoiseOn: Bool { pedalNoise != false }
     var releaseNoiseOn: Bool { releaseNoise != false }
@@ -871,7 +871,7 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     var velocityCeiling = 127
     // Trs (Oct+/Oct- segurados): transposição em semitons, -12...12. nil = 0.
     var transpose: Int?
-    // Tuner: afinação do timbre em semitons, -12...12, sem mudar a nota. nil = 0.
+    // Tuner: afinação do timbre em semitons inteiros, -12...12, sem mudar a nota. nil = 0.
     var tuning: Double?
     // Low Cut do módulo em Hz (passa-altas 12 dB/oitava); nil = 20 Hz, desligado.
     var lowCutHz: Double?
@@ -879,9 +879,9 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     static let tuningDefinition = BronzeProcessorParameter("Tuner", -12, 12, 0, .semitones)
     static let lowCutDefinition = BronzeProcessorParameter("Low Cut", 20, 1000, 20, .frequency)
     static func lowCutText(_ hz: Double) -> String { hz <= 20.5 ? "Off" : lowCutDefinition.text(hz) }
-    static func tuningText(_ semitones: Double) -> String { abs(semitones) < 0.005 ? "0 st" : String(format: "%+.2f st", semitones) }
+    static func tuningText(_ semitones: Double) -> String { abs(semitones) < 0.5 ? "0 st" : String(format: "%+.0f st", semitones) }
     var transposeValue: Int { transpose ?? 0 }
-    var tuningValue: Double { tuning ?? 0 }
+    var tuningValue: Double { (tuning ?? 0).rounded() }
     var lowCut: Double { lowCutHz ?? 20 }
     mutating func setTranspose(_ semitones: Int) {
         let value = min(Self.transposeRange.upperBound, max(Self.transposeRange.lowerBound, semitones))
@@ -889,7 +889,7 @@ struct BronzeModulePerformance: Codable, Equatable, Sendable {
     }
     mutating func setTuning(_ semitones: Double) {
         guard semitones.isFinite else { return }
-        let value = (min(12, max(-12, semitones)) * 100).rounded() / 100
+        let value = min(12, max(-12, semitones)).rounded()
         tuning = value == 0 ? nil : value
     }
     mutating func setLowCut(_ hz: Double) {
@@ -1276,27 +1276,24 @@ struct BronzeOrganRotary: Codable, Equatable, Sendable {
 enum BronzePlayerLayout {
     static let mobile = true
     // Posições do motor: 0-5, 8 e 9 são timbres (SF2), 6 é o Organ e 7 o Synth.
-    // Mac e iPad mostram 8 módulos normais + Organ (9) + Synth (10); o iPhone e
-    // o celular Android mostram 4 + Organ + Synth. Sessão, presets e backup
-    // guardam as 10 posições em todos.
+    // Todos mostram 8 módulos normais + Organ (9) + Synth (10).
     static let moduleCount = 10
-    static let tenModules: Bool = {
-        #if targetEnvironment(macCatalyst)
-        return true
-        #elseif canImport(UIKit)
-        return UIDevice.current.userInterfaceIdiom != .phone
+    /// A tela do Mac reduzida para caber no iPhone (o iPad continua com o visual dele).
+    static let scaledDesktop: Bool = {
+        #if canImport(UIKit) && !targetEnvironment(macCatalyst)
+        return UIDevice.current.userInterfaceIdiom == .phone
         #else
         return false
         #endif
     }()
-    static let moduleIDs = tenModules ? [0, 1, 2, 3, 4, 5, 8, 9, 6, 7] : [0, 1, 2, 3, 6, 7]
+    /// Redução da janela agora (1 = tamanho normal); quem mede em pontos da tela divide por ela.
+    static var windowScale: CGFloat = 1
+    static let moduleIDs = [0, 1, 2, 3, 4, 5, 8, 9, 6, 7]
     static let normalModuleIDs = moduleIDs.filter { $0 != 6 && $0 != 7 }
-    /// Módulo normal visível neste aparelho (Mac e iPad: 8, iPhone: 4).
+    /// Módulo normal (8 em todos os aparelhos).
     static func isNormal(_ index: Int) -> Bool { normalModuleIDs.contains(index) }
     /// Posição de timbre SF2, visível ou não.
     static func isSampleModule(_ index: Int) -> Bool { (0..<moduleCount).contains(index) && index != 6 && index != 7 }
-    /// Módulos que o celular não lê (5 a 8 na tela de 10 módulos).
-    static let macOnlyModuleIDs = [4, 5, 8, 9]
     static let bankCount = 4
     static let slotsPerBank = 16
     static let columns = slotsPerBank / 2

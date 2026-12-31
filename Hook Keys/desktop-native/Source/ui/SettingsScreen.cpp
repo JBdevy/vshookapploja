@@ -1,3 +1,4 @@
+#include "platform/PickedFiles.h"
 #include "ui/SettingsScreen.h"
 
 #include "model/CameraController.h"
@@ -13,6 +14,11 @@ namespace {
 
 constexpr float kControlHeight = 48;  // compact ? 30 : 48 (no Mac nunca é compacto)
 constexpr float kCardHeight = 76;
+#if JUCE_ANDROID
+constexpr float kGap = 6;  // no celular a tela é ampliada e o espaço fica para os botões
+#else
+constexpr float kGap = 18;
+#endif
 const char* const kBusNames[] = {"Playlist", "Pads", "Effects", "Metr\xC3\xB4nomo", "M\xC3\xB3" "dulos"};
 const char* const kCompatibility[] = {"Desligado", "Modo 1 \xC2\xB7 CC 91", "Modo PC Sy", "Modo Learn Note"};
 
@@ -214,6 +220,12 @@ float SettingsScreen::contentHeight(float width) const {
   return height;
 }
 
+float SettingsScreen::neededHeight() const {
+  if (modal_ != Modal::none) return 550;
+  const bool privacy = page_ == 0;
+  return 24 + lineHeight(30) + contentHeight(page_ == 0 ? 1000 : 760) + 50 + kGap * (privacy ? 5 : 4) + (privacy ? lineHeight(14) : 0);
+}
+
 // MARK: tela
 
 void SettingsScreen::render(SkCanvas& c, Ui& ui, SkSize size) {
@@ -238,7 +250,7 @@ void SettingsScreen::render(SkCanvas& c, Ui& ui, SkSize size) {
   const float titleHeight = lineHeight(30);
   const bool privacy = page_ == 0;
   const float privacyHeight = privacy ? lineHeight(14) : 0;
-  const float gaps = 18.0f * (privacy ? 5 : 4);
+  const float gaps = kGap * (privacy ? 5 : 4);
   const float width = std::min(page_ == 0 ? 1000.0f : 760.0f, area.width());
   const float content = contentHeight(width);
   const float spare = std::max(0.0f, area.height() - titleHeight - content - privacyHeight - 50 - gaps);
@@ -249,14 +261,14 @@ void SettingsScreen::render(SkCanvas& c, Ui& ui, SkSize size) {
   text(c, page_ == 0 ? "Settings" : page_ == 1 ? "Dispositivos MIDI" : "Dispositivo de \xC3\xA1udio",
        SkRect::MakeXYWH(area.left(), area.top(), area.width(), titleHeight), title);
 
-  const float top = area.top() + titleHeight + 18 + spare / 2 + 18;
+  const float top = area.top() + titleHeight + kGap + spare / 2 + kGap;
   const SkRect body = SkRect::MakeXYWH(area.centerX() - width / 2, top, width, content);
   if (page_ == 0) mainPage(c, ui, body);
   else if (page_ == 1) midiPage(c, ui, body);
   else audioPage(c, ui, body);
 
   if (privacy) {
-    const SkRect link = SkRect::MakeXYWH(area.left(), body.bottom() + 18 + spare / 2 + 18, area.width(), privacyHeight);
+    const SkRect link = SkRect::MakeXYWH(area.left(), body.bottom() + kGap + spare / 2 + kGap, area.width(), privacyHeight);
     TextStyle style;
     style.size = 14;
     style.color = hex(0x79ba57);
@@ -345,17 +357,15 @@ void SettingsScreen::mainPage(SkCanvas& c, Ui& ui, const SkRect& r) {
   const bool backupEnabled = !model_.backupBusy() && !chooser_ && model_.persistenceAvailable() && !model_.downloadStatus();
   deckButton(c, ui, "settings.export", backup[0], "Exportar backup", grey, [this] {
     model_.backupMessage.clear();
-    // Mac, iPad e o desktop salvam os 10 módulos; os celulares leem só os módulos 1-4, o Organ e o Synth.
-    host_.openAlert({"Exportar backup", AppModel::kExportNotice,
-                     {{"Cancelar", AlertButton::Role::cancel, {}},
-                      {"Exportar", AlertButton::Role::normal, [this] { model_.exportBackup(appearancePrefs::backupState(settings_)); }}}});
+    model_.exportBackup(appearancePrefs::backupState(settings_));
   }, {}, backupEnabled);
   deckButton(c, ui, "settings.import", backup[1], "Importar backup", grey, [this] {
     model_.backupMessage.clear();
     chooser_ = std::make_unique<juce::FileChooser>("Importar backup", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.zip;*.ZIP");
     chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this](const juce::FileChooser& chooser) {
-      const auto file = chooser.getResult();
-      juce::MessageManager::callAsync([this, file] {
+      openPicked(chooser, [this](juce::Array<juce::File> files) {
+        const auto file = files.getFirst();
+        juce::MessageManager::callAsync([this, file] {
         chooser_.reset();
         if (file != juce::File()) {
           if (const auto explanation = model_.inspectBackup(file))
@@ -364,6 +374,7 @@ void SettingsScreen::mainPage(SkCanvas& c, Ui& ui, const SkRect& r) {
                               {"Importar", AlertButton::Role::normal, [this, file] { model_.importBackup(file); }}}});
         }
         if (host_.redraw) host_.redraw();
+        });
       });
     });
   }, {}, backupEnabled);

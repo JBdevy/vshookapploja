@@ -845,7 +845,7 @@ void AppModel::loadLoopCatalog() {
     CatalogLoop item;
     item.key = stringOf(file, "key");
     item.name = stringOf(file, "name");
-    item.size = static_cast<std::int64_t>(file.getProperty("size", 0));
+    item.size = static_cast<juce::int64>(file.getProperty("size", 0));
     if (!item.key.empty() && !item.name.empty()) loopCatalog_.push_back(item);
   }
 }

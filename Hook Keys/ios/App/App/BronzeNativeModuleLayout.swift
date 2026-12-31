@@ -34,7 +34,7 @@ struct BronzeNativeOrganEditor: View {
     private var pad: CGFloat { compact ? 6 : 10 }
     private var gap: CGFloat { compact ? 6 : 10 }
     /// Os dois manuais (superior e inferior) e a foto do órgão: só iPad e Mac; no celular não cabem.
-    private var showsManuals: Bool { BronzePlayerLayout.runsOnIPad || BronzePlayerLayout.runsOnMac }
+    private var showsManuals: Bool { BronzePlayerLayout.runsOnIPad || BronzePlayerLayout.desktopLook }
     private var rotaryHeight: CGFloat { compact ? 84 : min(150, max(112, size.height * 0.19)) }
     private var manualsHeight: CGFloat { showsManuals ? max(220, (size.height - pad * 2) * 0.42) : 0 }
     /// O editor fica dentro de um BronzeFittedEditor (altura fixa): o console dos drawbars ocupa o que sobra.
@@ -601,7 +601,7 @@ struct BronzeModuleEnvelopeGrid: View {
                         BronzeParameterCard(title: "Tuner", text: BronzeModulePerformance.tuningText(config.tuningValue), value: Binding(
                             get: { (config.tuningValue + 12) / 24 },
                             set: { n in var v = config; v.setTuning(n * 24 - 12); model.setPerformance(v, moduleIndex: index) }),
-                            tint: .yellow, border: .yellow, definition: BronzeModulePerformance.tuningDefinition, step: 1.0 / 2400)
+                            tint: .yellow, border: .yellow, definition: BronzeModulePerformance.tuningDefinition, step: 1.0 / 24)
                             .frame(width: width).accessibilityIdentifier("bronze.module.\(index).tuner")
                     } else if index != 7 { envelope(.sustain, color: .cyan).frame(width: width) }
                     if index == 6 {
@@ -624,7 +624,7 @@ struct BronzeModuleEnvelopeGrid: View {
                         // Limite Velocity: slider vertical com topo e piso; fora da faixa a tecla não toca.
                         // No celular o cartão não cabe: vira um botão que abre o fader num cartão flutuante.
                         Group {
-                            if BronzePlayerLayout.runsOnIPad || BronzePlayerLayout.runsOnMac {
+                            if BronzePlayerLayout.runsOnIPad || BronzePlayerLayout.desktopLook {
                                 BronzeVelocityRangeCard(low: config.velocityFloor, high: config.velocityIgnoreAbove, change: setVelocityRange)
                             } else {
                                 BronzeVelocityLimitButton(low: config.velocityFloor, high: config.velocityIgnoreAbove, change: setVelocityRange)
@@ -783,7 +783,7 @@ struct BronzeModulePerformanceCards: View {
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                     .buttonStyle(BronzeDeckButtonStyle(palette: rePedalOn ? .green : .red))
-                    .bronzeTapHold(tap: { edit { $0.rePedaling = $0.rePedalingOn ? false : nil } }, hold: {})
+                    .bronzeTapHold(tap: { edit { $0.rePedaling = $0.rePedalingOn ? nil : true } }, hold: {})
                     .frame(width: compact ? 54 : 76)
                     .accessibilityLabel("Re Pedaling \(rePedalOn ? "ligado" : "desligado")")
                     .accessibilityHint("Pisar o pedal com a nota ainda caindo no release a mantém de onde está")
@@ -922,6 +922,7 @@ struct BronzeConfigActionStyle: ButtonStyle {
 struct BronzeConfigTabStyle: ButtonStyle {
     let palette: BronzeDeckPalette
     let selected: Bool
+    var size: CGFloat = 10
     private var color: Color {
         let hex: UInt32
         switch palette {
@@ -937,7 +938,7 @@ struct BronzeConfigTabStyle: ButtonStyle {
         return Color(bronzeHex: hex)
     }
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.bronzeUI(10)).lineLimit(1).minimumScaleFactor(0.65).foregroundStyle(.white)
+        configuration.label.font(.bronzeUI(size)).lineLimit(1).minimumScaleFactor(0.65).foregroundStyle(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity).padding(.horizontal, 3)
             .background(LinearGradient(colors: selected ? [color.opacity(0.85), color] : [color.opacity(0.32), Color(bronzeHex: 0x0c090e)], startPoint: .top, endPoint: .bottom))
             .clipShape(BronzeTheme.buttonShape)
@@ -1092,7 +1093,7 @@ struct BronzeParameterCard: View {
                 BronzeParameterCard(title: title, text: text(), value: $value, tint: tint, definition: definition, step: step, knobToggle: knobToggle, plain: true)
                 Button(topAction, action: action)
                     .buttonStyle(BronzeDeckButtonStyle(palette: topSelected.map { $0 ? .purple : .grey } ?? .cyan,
-                                                       selected: topSelected ?? false, size: phone ? 9 : (BronzePlayerLayout.runsOnMac ? 14 : 12)))
+                                                       selected: topSelected ?? false, size: phone ? 9 : (BronzePlayerLayout.desktopLook ? 14 : 12)))
                     .fixedSize(horizontal: phone, vertical: false)
                     .frame(width: phone ? nil : max(70, g.size.width * 0.4), height: phone ? 24 : min(40, max(28, g.size.height * 0.26)))
                     .accessibilityAddTraits(topSelected == true ? .isSelected : [])

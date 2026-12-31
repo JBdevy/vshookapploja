@@ -37,7 +37,7 @@ final class BronzeSceneDelegate: UIResponder, UIWindowSceneDelegate {
         #if targetEnvironment(macCatalyst)
         let appWindow: UIWindow = BronzeAppWindow(windowScene: windowScene)
         #else
-        let appWindow = UIWindow(windowScene: windowScene)
+        let appWindow: UIWindow = BronzePlayerLayout.scaledDesktop ? BronzeScaledWindow(windowScene: windowScene) : UIWindow(windowScene: windowScene)
         #endif
         appWindow.rootViewController = BronzeNativeHostingController()
         #if targetEnvironment(macCatalyst)
@@ -211,3 +211,34 @@ private struct BronzeCloseButtonStyle: ButtonStyle {
     }
 }
 #endif
+
+/// A tela do Mac no iPhone: a janela inteira é montada no tamanho da janela do Mac e reduzida para
+/// caber na tela, então os modais, avisos e toques acompanham.
+final class BronzeScaledWindow: UIWindow {
+    /// Menor área em que a tela do Mac cabe inteira.
+    private static let designSize = CGSize(width: 1330, height: 760)
+
+    override init(windowScene: UIWindowScene) {
+        super.init(windowScene: windowScene)
+        fit()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        fit()
+        super.layoutSubviews()
+    }
+
+    private func fit() {
+        guard let area = windowScene?.coordinateSpace.bounds, area.width > 0, area.height > 0 else { return }
+        // Em pé (câmera e janelas com teclado no iPhone) as telas continuam no tamanho normal.
+        let scale = area.width > area.height ? min(1, area.width / Self.designSize.width, area.height / Self.designSize.height) : 1
+        BronzePlayerLayout.windowScale = scale
+        let size = CGSize(width: area.width / scale, height: area.height / scale)
+        if abs(transform.a - scale) > 0.0001 { transform = CGAffineTransform(scaleX: scale, y: scale) }
+        if abs(bounds.width - size.width) > 0.5 || abs(bounds.height - size.height) > 0.5 { bounds = CGRect(origin: .zero, size: size) }
+        let middle = CGPoint(x: area.midX, y: area.midY)
+        if abs(center.x - middle.x) > 0.5 || abs(center.y - middle.y) > 0.5 { center = middle }
+    }
+}

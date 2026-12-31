@@ -200,6 +200,8 @@ void AppModel::updateVoiceInput() {
 void AppModel::openMicrophoneSettings() {
 #if JUCE_WINDOWS
   juce::URL("ms-settings:privacy-microphone").launchInDefaultBrowser();
+#elif JUCE_ANDROID
+  cam::openAppSettings();
 #else
   juce::URL("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone").launchInDefaultBrowser();
 #endif

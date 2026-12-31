@@ -13,10 +13,12 @@ final class BronzePhoneLandscapeLayout: ObservableObject {
         guard !BronzePlayerLayout.runsOnMac, UIDevice.current.userInterfaceIdiom == .phone,
               safeArea.leading > 0 || safeArea.trailing > 0 else { return nil }
         let cameraOnLeading = cameraOnLeft.map { $0 == (layoutDirection == .leftToRight) }
+        // Com a janela reduzida, as margens continuam do mesmo tamanho na tela.
+        let scale = BronzePlayerLayout.windowScale
         return EdgeInsets(top: 0,
-                          leading: cameraOnLeading == false ? min(safeArea.leading, 24) : max(1, safeArea.leading - 8),
+                          leading: (cameraOnLeading == false ? min(safeArea.leading, 24) : max(1, safeArea.leading - 8)) / scale,
                           bottom: 0,
-                          trailing: cameraOnLeading == true ? min(safeArea.trailing, 24) : max(1, safeArea.trailing - 8))
+                          trailing: (cameraOnLeading == true ? min(safeArea.trailing, 24) : max(1, safeArea.trailing - 8)) / scale)
     }
 
     func update(from scene: UIWindowScene) {
@@ -52,7 +54,27 @@ private struct BronzePhoneMargins: ViewModifier {
     }
 }
 
+/// A tela do Mac reduzida deixa os botões pequenos para o dedo: esta tela é montada numa área menor e
+/// ampliada até `most` vezes, sem ficar mais baixa do que `needed`. Só no iPhone deitado.
+private struct BronzePhoneZoom: ViewModifier {
+    let most: CGFloat
+    let needed: CGFloat
+
+    func body(content: Content) -> some View {
+        GeometryReader { area in
+            let zoom = BronzePlayerLayout.windowScale < 1 ? min(most, max(1, area.size.height / needed)) : 1
+            content
+                .frame(width: area.size.width / zoom, height: area.size.height / zoom)
+                .scaleEffect(zoom, anchor: .topLeading)
+                .frame(width: area.size.width, height: area.size.height, alignment: .topLeading)
+        }
+    }
+}
+
 extension View {
+    @ViewBuilder func bronzePhoneZoom(_ most: CGFloat, needed: CGFloat) -> some View {
+        if BronzePlayerLayout.scaledDesktop { modifier(BronzePhoneZoom(most: most, needed: needed)) } else { self }
+    }
     func bronzePhoneMargins() -> some View { modifier(BronzePhoneMargins()) }
 }
 

@@ -62,6 +62,7 @@ private:
   Editor field_;
   bool visible_ = false;
   bool focusPending_ = false;
+  float scale_ = 0;     // a escala da tela em que a fonte está
   float textSize_ = 0;  // 0 = o padrão do estilo
   static inline bool covered_ = false;
   static inline const TextField* except_ = nullptr;

@@ -188,7 +188,7 @@ sk_sp<SkImage> drummerImage(const AppModel& model, const std::string& name) {
     if (loaded.isValid()) {
       loaded = loaded.convertedToFormat(juce::Image::ARGB);
       const juce::Image::BitmapData data(loaded, juce::Image::BitmapData::readOnly);
-      const auto info = SkImageInfo::Make(loaded.getWidth(), loaded.getHeight(), kBGRA_8888_SkColorType, kPremul_SkAlphaType);
+      const auto info = SkImageInfo::Make(loaded.getWidth(), loaded.getHeight(), kJuceColorType, kPremul_SkAlphaType);
       picture = SkImages::RasterFromPixmapCopy(SkPixmap(info, data.data, static_cast<std::size_t>(data.lineStride)));
     }
   }
@@ -248,10 +248,14 @@ drummer::Kit DrummerScreen::kit() const {
   return value ? *value : Kit();
 }
 
-drummer::Channel DrummerScreen::channel(int index) const { return kit().at(index); }
+drummer::Channel DrummerScreen::channel(int index) const {
+  // Só o canal: copiar o kit inteiro para cada faixa do mixer pesava em todo quadro.
+  const auto* value = model_.drummerKit(module_);
+  return value ? value->at(index) : Kit().at(index);
+}
 
 void DrummerScreen::editChannel(int index, const std::function<void(Channel&)>& change) {
-  model_.editDrummerKit(module_, [&](Kit& value) { change(value.at(index)); });
+  model_.editDrummerChannel(module_, index, change);
 }
 
 int DrummerScreen::pieceIndex() const { return selected_ == kPedal ? Kit::hihatIndex : selected_; }
@@ -1248,15 +1252,11 @@ void DrummerScreen::strip(SkCanvas& c, Ui& ui, const SkRect& r, int index) {
   const bool master = index == kMaster;
   const bool pedal = index == kPedal;
   const std::string id = "drummer.strip." + std::to_string(index);
-  // Tocar em qualquer parte do canal acende o canal para editar; segurar abre o Pan (o pedal não tem som, nem Pan).
+  // Tocar em qualquer parte do canal acende o canal para editar.
   Gesture gesture;
   gesture.drag = [this, index](const DragInfo& info) {
     if (info.phase == DragPhase::began && tab_ != Tab::kit) select(index);
   };
-  if (!pedal) {
-    gesture.hold = [this, index] { openPan(index); };
-    gesture.holdStill = true;
-  }
   ui.add(id, r, std::move(gesture));
   fill(c, rounded(r, 8), active ? opacity(theme::bronze(), 0.38f) : hex(master ? 0x1b1712 : 0x121115));
   stroke(c, rounded(r, 8), active ? theme::bronzeLight() : white(0.08f), active ? 2 : 1);
@@ -1264,6 +1264,16 @@ void DrummerScreen::strip(SkCanvas& c, Ui& ui, const SkRect& r, int index) {
   const SkRect label = SkRect::MakeXYWH(in.left(), in.top(), in.width(), 20);
   fill(c, rounded(label, 4), active ? theme::bronzeLight() : white(0.1f));
   text(c, upper(value.name), inset(label, 1, 0), style(master ? 11 : 9, active ? black() : white(), Align::center, 0.5f));
+  if (!pedal) {
+    // Segurar só no nome do canal abre o Pan (no fader não, para não abrir sem querer). O pedal não tem som, nem Pan.
+    Gesture name;
+    name.drag = [this, index](const DragInfo& info) {
+      if (info.phase == DragPhase::began && tab_ != Tab::kit) select(index);
+    };
+    name.hold = [this, index] { openPan(index); };
+    name.holdStill = true;
+    ui.add(id + ".name", SkRect::MakeLTRB(r.left(), r.top(), r.right(), label.bottom() + 2), std::move(name));
+  }
   const SkRect on = SkRect::MakeXYWH(in.left(), in.bottom() - 26, in.width(), 26);
   const SkRect middle = SkRect::MakeLTRB(in.left(), label.bottom() + 4, in.right(), on.top() - 4);
   if (pedal) {
@@ -1275,7 +1285,7 @@ void DrummerScreen::strip(SkCanvas& c, Ui& ui, const SkRect& r, int index) {
     Fade fade(c, value.enabled ? 1 : 0.45f);
     moduleFader(c, ui, id + ".fader", middle, value.volume, ModuleGain::maximumValue, level[0], level[1], std::nullopt, model_.appearanceFader(),
                 [this, index](double next) { editChannel(index, [next](Channel& current) { current.volume = next; }); },
-                [this, index] { openPan(index); }, true, [this, index] { if (tab_ != Tab::kit) select(index); }, model_.liteMode());
+                {}, true, [this, index] { if (tab_ != Tab::kit) select(index); }, model_.liteMode());
   }
   DeckStyle onStyle;
   onStyle.palette = value.enabled ? Palette::green : Palette::grey;

@@ -1,3 +1,4 @@
+#include "platform/PickedFiles.h"
 #include "ui/LibraryScreen.h"
 
 #include "ui/EditorKit.h"
@@ -978,10 +979,11 @@ void LibraryScreen::userGrid(SkCanvas& c, Ui& ui, const SkRect& r) {
 void LibraryScreen::chooseSoundFont() {
   chooser_ = std::make_unique<juce::FileChooser>("Add SF2", juce::File::getSpecialLocation(juce::File::userHomeDirectory), "*.sf2;*.SF2");
   chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this](const juce::FileChooser& chooser) {
-    const auto file = chooser.getResult();
-    if (file == juce::File()) return;
-    if (model_.importSoundFont(module_, file)) { if (host_.close) host_.close(); }
-    else if (!model_.controlError.empty()) host_.openAlert({"Biblioteca SF2", model_.controlError, {{"OK", AlertButton::Role::normal, {}}}});
+    openPicked(chooser, [this](juce::Array<juce::File> files) {
+      if (files.isEmpty()) return;
+      if (model_.importSoundFont(module_, files.getFirst())) { if (host_.close) host_.close(); }
+      else if (!model_.controlError.empty()) host_.openAlert({"Biblioteca SF2", model_.controlError, {{"OK", AlertButton::Role::normal, {}}}});
+    });
   });
 }
 

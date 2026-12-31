@@ -14,6 +14,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -62,6 +63,8 @@ private:
   void stopRecording();
   void save(const juce::File& file);
   void notice(const std::string& message);
+  /// Dois dedos na mesma caixa: quanto o zoom muda; nulo com um dedo só (é arraste).
+  std::optional<double> pinch(std::map<int, SkPoint>& fingers, const DragInfo& info, const SkRect& frame);
 
   AppModel& model_;
   juce::PropertiesFile& settings_;
@@ -73,6 +76,8 @@ private:
   // Arrastando: o centro da caixa enquanto o mouse não solta.
   std::optional<SkPoint> keyboardCenter_, chordCenter_;
   SkPoint grabOffset_{};
+  std::map<int, SkPoint> keyboardFingers_, chordFingers_;
+  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };
 
 }  // namespace bk

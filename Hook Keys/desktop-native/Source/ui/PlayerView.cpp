@@ -1,3 +1,4 @@
+#include "platform/PickedFiles.h"
 #include "ui/PlayerView.h"
 
 #include "platform/WindowStyle.h"
@@ -160,12 +161,12 @@ PlayerView::PlayerView(AppModel& model, EngineHost& engine, juce::PropertiesFile
                      [this] { redrawAll(); },
                      [this](SkCanvas& c, Ui& ui, const SkRect& r, int first, int last) { keyboard(c, ui, r, first, last); },
                      [this] {
-                       releaseMouseNote();
+                       releaseFingerNotes();
                      }}),
       prompt_(*this, [this] { redrawAll(); }),
       synthScreen_(model, *this, [this] { redrawAll(); },
                    {[this] {
-                      releaseMouseNote();
+                      releaseFingerNotes();
                       showingSynth_ = false;
                       focus_.reset();
                       redrawAll();
@@ -205,7 +206,7 @@ PlayerView::PlayerView(AppModel& model, EngineHost& engine, juce::PropertiesFile
 
 PlayerView::~PlayerView() {
   setLearnHandler({});
-  releaseMouseNote();
+  releaseFingerNotes();
   organScreen_.releaseNotes();
 }
 
@@ -219,7 +220,7 @@ std::string PlayerView::midiSlotName(int slot) const {
 }
 
 void PlayerView::setKeyboardShown(bool shown) {
-  if (!shown) releaseMouseNote();
+  if (!shown) releaseFingerNotes();
   showingKeyboard_ = shown;
   settings_.setValue("bronze.showKeyboard", shown);
 }
@@ -341,19 +342,13 @@ void PlayerView::presentReadyExport() {
   exportChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
                                   juce::FileBrowserComponent::warnAboutOverwriting,
                               [this, file, kind, extension](const juce::FileChooser& chooser) {
-                                auto target = chooser.getResult();
-                                juce::MessageManager::callAsync([this, file, kind, extension, target]() mutable {
+                                savePicked(chooser, file, extension, [this, file, kind](Saved saved, juce::String where) {
                                   exportChooser_.reset();
-                                  if (target != juce::File()) {
-                                    if (!target.hasFileExtension(extension)) target = target.withFileExtension(extension);
-                                    target.deleteFile();
-                                    if (!file.moveFileTo(target) && !file.copyFileTo(target)) {
-                                      const std::string message = std::string("N\xC3\xA3o foi poss\xC3\xADvel salvar o arquivo em ") +
-                                                                  target.getFullPathName().toStdString() + ".";
-                                      if (kind == Kind::backup) model_.backupMessage = message;
-                                      else if (kind == Kind::transfer) model_.presetTransferMessage = message;
-                                      else model_.controlError = "N\xC3\xA3o foi poss\xC3\xADvel exportar a grava\xC3\xA7\xC3\xA3o.";
-                                    }
+                                  if (saved == Saved::failed) {
+                                    const std::string message = "N\xC3\xA3o foi poss\xC3\xADvel salvar o arquivo em " + where.toStdString() + ".";
+                                    if (kind == Kind::backup) model_.backupMessage = message;
+                                    else if (kind == Kind::transfer) model_.presetTransferMessage = message;
+                                    else model_.controlError = "N\xC3\xA3o foi poss\xC3\xADvel exportar a grava\xC3\xA7\xC3\xA3o.";
                                   }
                                   model_.finishExport(file);
                                   redrawAll();
@@ -383,6 +378,15 @@ bool PlayerView::keyDown(const juce::KeyPress& key) {
     if (showingPlaylist_) { playlistScreen_.back(); redrawAll(); return true; }
   }
   return false;
+}
+
+void PlayerView::goBack() {
+  if (keyDown(juce::KeyPress(juce::KeyPress::escapeKey))) { redrawAll(); return; }
+  const bool player = !(showingSynth_ || showingDrummer_ || showingOrgan_ || showingPlaylist_ || showingSettings_ || showingLibrary_ ||
+                        showingModuleEditor_ || showingUnlock_ || showingCamera_ || dialogs_.coverOpen() || dialogs_.sheetOpen());
+  if (player && showingPads_) showingPads_ = false;  // Pads + FX: volta para os módulos
+  else tapBackButton();
+  redrawAll();
 }
 
 // MARK: tela
@@ -459,6 +463,24 @@ void PlayerView::updateTitleBarPicture(const TitleBackdrop& backdrop, bool dimme
   juce::ignoreUnused(backdrop, dimmed, ui, size);
 #endif
 }
+
+#if JUCE_ANDROID
+float PlayerView::zoom() const {
+  // CAM: os botões do tamanho de um app de câmera, em pé e deitado.
+  if (showingCamera_ && cameraScreen_.isOpen()) return std::min(1.0f, static_cast<float>(getWidth()) / 470.0f) / kBaseScale;
+  if (showingUnlock_ || prompt_.isOpen() || dialogs_.coverOpen()) return 1.0f;
+  // Até `most` vezes maior, sem passar da altura de que a tela precisa.
+  auto fitting = [height = static_cast<float>(getHeight()) / kBaseScale](float most, float needed) {
+    return std::clamp(height / needed, 1.0f, most);
+  };
+  if (showingLibrary_) return fitting(1.35f, 540);
+  if (showingPlaylist_) return 1.0f;
+  if (showingSettings_) return fitting(1.36f, settingsScreen_.neededHeight());
+  if (showingSynth_ || showingOrgan_ || showingDrummer_) return 1.0f;
+  if (showingModuleEditor_) return fitting(1.1f, 680);
+  return 1.0f;
+}
+#endif
 
 void PlayerView::render(SkCanvas& c, Ui& ui, SkSize size) {
   // No Mac o fundo da tela passa por baixo da barra de título: a barra fica na cor dele (ou com o desenho).
@@ -567,7 +589,11 @@ void PlayerView::render(SkCanvas& c, Ui& ui, SkSize size) {
   }
   transport(c, ui, SkRect::MakeLTRB(left + 1, 3, width - 1, transportHeight), panelWidth);
   const SkRect content = SkRect::MakeLTRB(left + 1, transportHeight + 2, width - 1, height - 1);
+#if JUCE_ANDROID
+  const float headerHeight = 86;
+#else
   const float headerHeight = std::min(84.0f, std::max(68.0f, height * 0.095f));
+#endif
   mixerHeader(c, ui, SkRect::MakeLTRB(content.left(), content.top(), content.right(), content.top() + headerHeight), panelWidth);
   const SkRect below = SkRect::MakeLTRB(content.left(), content.top() + headerHeight + 2, content.right(), content.bottom());
   if (showingPads_) {
@@ -600,7 +626,11 @@ void PlayerView::transport(SkCanvas& c, Ui& ui, const SkRect& area, float width)
   const SkRect row = headerContent(c, area, kControlHeight);
   const float buttonWidth = transportButtonWidth(width);
   const float brandWidth = std::min(172.0f, std::max(144.0f, width * 0.135f));
+#if JUCE_ANDROID
+  const float usageWidth = 37;  // celular: só a RAM
+#else
   const float usageWidth = 37 * 2 + 6;
+#endif
   const float pitchWidth = buttonWidth * 5 + 5 * 4;
   // HStack(spacing: 8) { marca; transporte; OCT/TRS + PANIC; CPU/RAM }
   const SkRect brand = SkRect::MakeXYWH(row.left(), row.top(), brandWidth, row.height());
@@ -663,8 +693,10 @@ void PlayerView::transport(SkCanvas& c, Ui& ui, const SkRect& area, float width)
                 [this] { model_.panic(); });
 
   ui.markLive(usage);
+#if !JUCE_ANDROID
   transportUsage(c, SkRect::MakeXYWH(usage.left(), usage.top(), 37, usage.height()), "CPU", model_.cpuPercent());
-  transportUsage(c, SkRect::MakeXYWH(usage.left() + 43, usage.top(), 37, usage.height()), "RAM", model_.memoryPercent());
+#endif
+  transportUsage(c, SkRect::MakeXYWH(usage.right() - 37, usage.top(), 37, usage.height()), "RAM", model_.memoryPercent());
 }
 
 void PlayerView::transportMedia(SkCanvas& c, Ui& ui, const SkRect& r) {
@@ -851,32 +883,42 @@ void PlayerView::transportUsage(SkCanvas& c, const SkRect& r, const char* title,
 // MARK: cabeçalho do mixer
 
 void PlayerView::mixerHeader(SkCanvas& c, Ui& ui, const SkRect& area, float width) {
-  const SkRect row = headerContent(c, area, kControlHeight);
   // Com a lateral aberta: botão "FX" de 52, sem o STEREO e Spacers de no mínimo 5.
   const bool compress = compressed();
   const float minimumSpacing = compress ? 5.0f : std::min(12.0f, width * 0.006f);
-  const float signatureWidth = std::min(164.0f, std::max(116.0f, width * 0.088f));
+  const float baseSignature = std::min(164.0f, std::max(116.0f, width * 0.088f));
   const float dialSide = std::min(57.0f, std::max(35.0f, std::min(area.height() * 0.59f, width * 0.043f)));
-  const float stereoWidth = compress ? 0.0f : transportButtonWidth(width);
-  const float padsWidth = compress ? 52.0f : 150.0f;
+  const float baseStereo = compress ? 0.0f : transportButtonWidth(width);
+  const float basePads = compress ? 52.0f : 150.0f;
   // Os volumes têm a largura do próprio conteúdo (.fixedSize); os Spacers dividem o que sobra.
   std::array<float, 5> busWidths{};
-  float fixed = padsWidth + stereoWidth + signatureWidth + kControlHeight + (kControlHeight * 3 + 78 + 4 * 3);
+  const float buttons = basePads + baseStereo + baseSignature + kControlHeight + (kControlHeight * 3 + 78 + 4 * 3);
+  float buses = 0;
   for (int bus = 0; bus < 5; ++bus) {
     busWidths[static_cast<std::size_t>(bus)] = std::max({textWidth(kBusNames[bus], 12), dialSide + 4 + 7, textWidth(busValue(model_.mixerLevel(bus)), 10)});
-    fixed += busWidths[static_cast<std::size_t>(bus)];
+    buses += busWidths[static_cast<std::size_t>(bus)];
   }
-  const float spacer = std::max(minimumSpacing, (row.width() - fixed) / (compress ? 8 : 9));
+  const float gaps = compress ? 8 : 9;
+#if JUCE_ANDROID
+  // Celular: os botões crescem até 40%, no que couber ao lado dos volumes.
+  const float room = area.width() - 32 - buses - gaps * minimumSpacing;
+  headerScale_ = std::clamp(room / buttons, 1.0f, 1.4f);
+#endif
+  const float k = headerScale_, control = kControlHeight * k;
+  const float signatureWidth = baseSignature * k, stereoWidth = baseStereo * k, padsWidth = basePads * k;
+  const SkRect row = headerContent(c, area, control);
+  const float fixed = buttons * k + buses;
+  const float spacer = std::max(minimumSpacing, (row.width() - fixed) / gaps);
   const float centerY = row.centerY();
   float x = row.left();
 
   GlassStyle pads;
   pads.tint = hex(0xffa040);
   pads.active = showingPads_;
-  pads.size = 17;
+  pads.size = 17 * k;
   pads.radius = 12;
   pads.idleTint = true;
-  glassButton(c, ui, "pads.toggle", vcenter(x, padsWidth, centerY, kControlHeight),
+  glassButton(c, ui, "pads.toggle", vcenter(x, padsWidth, centerY, control),
               compress ? "FX" : showingPads_ ? "M\xC3\xB3" "dulos" : "Pads - Efects", pads, [this] { togglePadsPage(); },
               [this] { dialogs_.openSoloLearn(); });
   x += padsWidth + spacer;
@@ -885,9 +927,9 @@ void PlayerView::mixerHeader(SkCanvas& c, Ui& ui, const SkRect& area, float widt
     GlassStyle stereo;
     stereo.tint = hex(0x3ee07a);
     stereo.active = model_.globalMono();
-    stereo.size = 17;
+    stereo.size = 17 * k;
     stereo.radius = 12;
-    glassButton(c, ui, "stereo", vcenter(x, stereoWidth, centerY, kControlHeight), model_.globalMono() ? "MONO" : "STEREO", stereo,
+    glassButton(c, ui, "stereo", vcenter(x, stereoWidth, centerY, control), model_.globalMono() ? "MONO" : "STEREO", stereo,
                 [this] { model_.toggleGlobalMono(); });
     x += stereoWidth + spacer;
   }
@@ -899,20 +941,20 @@ void PlayerView::mixerHeader(SkCanvas& c, Ui& ui, const SkRect& area, float widt
     x += busWidth + spacer;
   }
 
-  timeSignature(c, ui, vcenter(x, signatureWidth, centerY, kControlHeight));
+  timeSignature(c, ui, vcenter(x, signatureWidth, centerY, control));
   x += signatureWidth + spacer;
 
   GlassStyle metronome;
   metronome.tint = hex(model_.metronomeEnabled() ? 0x3ee07a : 0x24b8ff);
   metronome.active = model_.metronomeEnabled();
-  metronome.size = 22;
+  metronome.size = 22 * k;
   metronome.radius = 12;
   metronome.idleTint = true;
-  glassButton(c, ui, "metronome", vcenter(x, kControlHeight, centerY, kControlHeight), {}, metronome, [this] { requestMetronome(); },
-              [this] { dialogs_.openMetronome(); }, true, Icon::metronome, 22);
-  x += kControlHeight + spacer;
+  glassButton(c, ui, "metronome", vcenter(x, control, centerY, control), {}, metronome, [this] { requestMetronome(); },
+              [this] { dialogs_.openMetronome(); }, true, Icon::metronome, 22 * k);
+  x += control + spacer;
 
-  tempoControls(c, ui, vcenter(x, kControlHeight * 3 + 78 + 12, centerY, kControlHeight));
+  tempoControls(c, ui, vcenter(x, (kControlHeight * 3 + 78 + 12) * k, centerY, control));
 }
 
 void PlayerView::mixerBus(SkCanvas& c, Ui& ui, int bus, const SkRect& r, float dialSide) {
@@ -955,32 +997,33 @@ void PlayerView::mixerBus(SkCanvas& c, Ui& ui, int bus, const SkRect& r, float d
 }
 
 void PlayerView::timeSignature(SkCanvas& c, Ui& ui, const SkRect& r) {
+  const float k = headerScale_;
   const SkRRect shape = rounded(r, 12);
   fillVertical(c, shape, {white(0.075f), white(0.02f)});
   stroke(c, shape, white(0.09f), 1);
   TextStyle title;
-  title.size = 12;
+  title.size = 12 * k;
   title.color = theme::bronzeLight();
-  text(c, "Compasso", SkRect::MakeXYWH(r.left(), r.top() + 3, r.width(), lineHeight(12)), title);
+  text(c, "Compasso", SkRect::MakeXYWH(r.left(), r.top() + 3 * k, r.width(), lineHeight(12 * k)), title);
   // HStack(spacing: 0) { numerador; "/"; denominador }, todos com .padding(.top, 14).
-  const SkRect body = SkRect::MakeLTRB(r.left(), r.top() + 14, r.right(), r.bottom());
-  const float slashWidth = textWidth("/", 14);
+  const SkRect body = SkRect::MakeLTRB(r.left(), r.top() + 14 * k, r.right(), r.bottom());
+  const float slashWidth = textWidth("/", 14 * k);
   const float menuWidth = (r.width() - slashWidth) / 2;
   TextStyle slash;
-  slash.size = 14;
+  slash.size = 14 * k;
   slash.color = theme::secondary();
-  text(c, "/", SkRect::MakeXYWH(r.left() + menuWidth, body.top(), slashWidth, body.height()), slash);
+  text(c, "/", SkRect::MakeXYWH(r.left() + menuWidth - 2, body.top(), slashWidth + 4, body.height()), slash);
   for (int part = 0; part < 2; ++part) {
     const bool numerator = part == 0;
     const int value = numerator ? model_.numerator() : model_.denominator();
     const SkRect menu = SkRect::MakeXYWH(r.left() + (numerator ? 0 : menuWidth + slashWidth), body.top(), menuWidth, body.height());
     const std::string label = std::to_string(value);
-    const float labelWidth = textWidth(label, 16);
-    const float chevron = 7;
+    const float labelWidth = textWidth(label, 16 * k);
+    const float chevron = 7 * k;
     const float total = labelWidth + 4 + chevron;
     const float left = menu.centerX() - total / 2;
     TextStyle number;
-    number.size = 16;
+    number.size = 16 * k;
     number.align = Align::leading;
     const std::string id = numerator ? "signature.numerator" : "signature.denominator";
     const SkRect pressedLayer = menu.makeOutset(4, 4);
@@ -1005,47 +1048,48 @@ void PlayerView::timeSignature(SkCanvas& c, Ui& ui, const SkRect& r) {
 
 void PlayerView::tempoControls(SkCanvas& c, Ui& ui, const SkRect& r) {
   // HStack(spacing: 4) { −; BPM (tap tempo); +; engrenagem }
+  const float k = headerScale_, control = kControlHeight * k, gap = 4 * k, tapWidth = 78 * k;
   float x = r.left();
   GlassStyle step;
-  step.size = 18;
+  step.size = 18 * k;
   step.radius = 12;
-  glassButton(c, ui, "tempo.minus", SkRect::MakeXYWH(x, r.top(), kControlHeight, r.height()), kMinus, step, [this] { model_.setTempo(model_.tempo() - 0.5); });
-  x += kControlHeight + 4;
-  const SkRect bpm = SkRect::MakeXYWH(x, r.top(), 78, r.height());
+  glassButton(c, ui, "tempo.minus", SkRect::MakeXYWH(x, r.top(), control, r.height()), kMinus, step, [this] { model_.setTempo(model_.tempo() - 1); });
+  x += control + gap;
+  const SkRect bpm = SkRect::MakeXYWH(x, r.top(), tapWidth, r.height());
   GlassStyle tap;
   tap.tint = hex(0xffa040);
-  tap.size = 12;
+  tap.size = 12 * k;
   tap.radius = 12;
   tap.idleTint = true;
   glassBackground(c, bpm, tap, ui.pressed("tempo.tap"));
   char tempo[16];
   const double value = model_.tempo();
-  std::snprintf(tempo, sizeof tempo, std::fmod(value, 1.0) == 0 ? "%.0f" : "%.1f", value);
-  const float big = lineHeight(25), small = lineHeight(9);
+  std::snprintf(tempo, sizeof tempo, "%.0f", value);
+  const float big = lineHeight(25 * k), small = lineHeight(9 * k);
   const float top = bpm.centerY() - (big + small) / 2;
   TextStyle number;
-  number.size = 25;
+  number.size = 25 * k;
   number.color = hex(0xffb45c);
   number.shadowColor = opacity(hex(0xff8a1f), 0.7f);
   number.shadowRadius = 4;
   number.minScale = 0.5f;
   text(c, tempo, SkRect::MakeXYWH(bpm.left() + 4, top, bpm.width() - 8, big), number);
   TextStyle label;
-  label.size = 9;
+  label.size = 9 * k;
   label.tracking = 1.2f;
   label.color = white(0.55f);
   text(c, "BPM", SkRect::MakeXYWH(bpm.left(), top + big, bpm.width(), small), label);
   ui.tap("tempo.tap", bpm, [this] { model_.tapTempo(); }, [this] { dialogs_.openTempo(); });
-  x += 78 + 4;
-  glassButton(c, ui, "tempo.plus", SkRect::MakeXYWH(x, r.top(), kControlHeight, r.height()), "+", step, [this] { model_.setTempo(model_.tempo() + 0.5); });
-  x += kControlHeight + 4;
+  x += tapWidth + gap;
+  glassButton(c, ui, "tempo.plus", SkRect::MakeXYWH(x, r.top(), control, r.height()), "+", step, [this] { model_.setTempo(model_.tempo() + 1); });
+  x += control + gap;
   GlassStyle gear;
   gear.tint = hex(0xffa040);
-  gear.size = 17;
+  gear.size = 17 * k;
   gear.radius = 12;
   gear.idleTint = true;
-  glassButton(c, ui, "settings", SkRect::MakeXYWH(x, r.top(), kControlHeight, r.height()), {}, gear, [this] { settingsScreen_.open(); showingSettings_ = true; }, {}, true,
-              Icon::gear, 17);
+  glassButton(c, ui, "settings", SkRect::MakeXYWH(x, r.top(), control, r.height()), {}, gear, [this] { settingsScreen_.open(); showingSettings_ = true; }, {}, true,
+              Icon::gear, 17 * k);
 }
 
 // MARK: módulos
@@ -1625,7 +1669,7 @@ void PlayerView::ensureKeysImage(const SkMatrix& matrix, const SkRect& r, const 
   const auto& midi = model_.midiKeyboardNotes();
   std::set<int> down;
   for (int note = first; note <= last; ++note)
-    if ((mouseNote_ && *mouseNote_ == note) || midi.count(note) > 0) down.insert(note);
+    if (fingerOn(note) || midi.count(note) > 0) down.insert(note);
   const float scale = matrix.getScaleX();
   const SkIRect pixels = matrix.mapRect(r).roundOut();
   if (keyboardKeys_ && keyboardKeysRect_ == pixels && keyboardKeysHeld_ == down && keyboardKeysScale_ == scale &&
@@ -1736,11 +1780,19 @@ bool PlayerView::fastKeyboardFrame(SkCanvas& c, double time, const SkRect& r, co
   return true;
 }
 
-void PlayerView::releaseMouseNote() {
-  if (!mouseNote_) return;
-  if (mouseNoteOnSynth_) model_.setSynthKeyboardNote(*mouseNote_, false, 0);
-  else model_.setKeyboardNote(*mouseNote_, false, 0);
-  mouseNote_.reset();
+void PlayerView::releaseFingerNote(int source) {
+  const auto found = fingerNotes_.find(source);
+  if (found == fingerNotes_.end()) return;
+  const FingerNote finger = found->second;
+  fingerNotes_.erase(found);
+  // Outro dedo ainda segura a mesma tecla: ela continua.
+  for (const auto& [other, held] : fingerNotes_) if (held.note == finger.note && held.synth == finger.synth) return;
+  if (finger.synth) model_.setSynthKeyboardNote(finger.note, false, 0);
+  else model_.setKeyboardNote(finger.note, false, 0);
+}
+
+void PlayerView::releaseFingerNotes() {
+  while (!fingerNotes_.empty()) releaseFingerNote(fingerNotes_.begin()->first);
 }
 
 void PlayerView::keyboard(SkCanvas& c, Ui& ui, const SkRect& r, int first, int last, bool synthOnly) {
@@ -1767,7 +1819,7 @@ void PlayerView::keyboard(SkCanvas& c, Ui& ui, const SkRect& r, int first, int l
     const auto& midi = model_.midiKeyboardNotes();
     std::set<int> down;
     for (int note = first; note <= last; ++note)
-      if ((mouseNote_ && *mouseNote_ == note) || midi.count(note) > 0) down.insert(note);
+      if (fingerOn(note) || midi.count(note) > 0) down.insert(note);
     c.save();
     c.clipRect(r);
     fill(c, r, hex(0x000000));
@@ -1814,18 +1866,17 @@ void PlayerView::keyboard(SkCanvas& c, Ui& ui, const SkRect& r, int first, int l
   };
   ui.drag("keyboard", r, [this, noteAt, synthOnly](const DragInfo& info) {
     if (info.phase == DragPhase::ended) {
-      releaseMouseNote();
+      releaseFingerNote(info.source);
       return;
     }
     const auto hit = noteAt(info.location);
-    const std::optional<int> next = hit ? std::optional<int>(hit->first) : std::nullopt;
-    if (next == mouseNote_) return;
-    releaseMouseNote();
-    mouseNote_ = next;
+    const auto finger = fingerNotes_.find(info.source);
+    if (finger == fingerNotes_.end() ? !hit : hit && hit->first == finger->second.note) return;
+    releaseFingerNote(info.source);
     if (hit) {
+      fingerNotes_[info.source] = {hit->first, synthOnly};
       const float ratio = std::min(1.0f, std::max(0.0f, (info.location.y() - hit->second.top()) / std::max(1.0f, hit->second.height())));
       const int velocity = std::min(127, std::max(1, static_cast<int>(std::lround(1 + ratio * 126))));
-      mouseNoteOnSynth_ = synthOnly;
       if (synthOnly) model_.setSynthKeyboardNote(hit->first, true, velocity);
       else model_.setKeyboardNote(hit->first, true, velocity);
     }

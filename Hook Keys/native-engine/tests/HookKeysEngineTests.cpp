@@ -1572,6 +1572,42 @@ void testNativeRuntimeStereoRecording() {
   fs::remove(silentPath);
 }
 
+// REC com o metrônomo já tocando: o tempo 1 (acentuado) cai no primeiro bloco gravado.
+void testMetronomeRestartsWithRecording() {
+  namespace fs = std::filesystem;
+  const auto path = fs::temp_directory_path() / "hook_keys_rec_metronome.wav";
+  hook_keys::NativeEngineRuntime runtime(48000.0, 128);
+  runtime.setMetronome(true, 120.0f, 1.0f, 1, true, false, 4, 4, true);
+  std::vector<float> output(512 * 2);
+  auto peak = [&] {
+    std::fill(output.begin(), output.end(), 0.0f);
+    runtime.renderInterleaved(output.data(), 512, 2);
+    float value = 0;
+    for (const auto sample : output) value = std::max(value, std::abs(sample));
+    return value;
+  };
+  const auto accent = peak();
+  // 0,75 s depois: no meio do segundo tempo, em silêncio.
+  for (int block = 1; block < 70; ++block) static_cast<void>(peak());
+  expect(peak() < accent * 0.01f, "metronome is between beats before recording");
+  expect(runtime.startRecording(path.string().c_str(), hook_keys::StereoRecorder::kClick), "recording starts with the metronome on");
+  expect(std::abs(peak() - accent) < accent * 0.02f, "metronome restarts on beat one with the recording");
+  for (int block = 1; block < 40; ++block) static_cast<void>(peak());
+  expect(peak() < accent * 0.01f, "metronome restarts only once per recording");
+  runtime.stopRecording();
+  std::ifstream file(path, std::ios::binary);
+  std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(file)), {});
+  file.close();
+  float first = 0;
+  for (std::size_t i = 44; i + 2 < std::min<std::size_t>(bytes.size(), 44 + 512 * 6); i += 3) {
+    auto value = bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16);
+    if (value & 0x800000) value -= 0x1000000;
+    first = std::max(first, std::abs(static_cast<float>(value) / 8388608.0f));
+  }
+  expect(first > 0.05f, "first recorded block carries the click");
+  fs::remove(path);
+}
+
 void testNativeRuntimeLiveEffectGain() {
   hook_keys::NativeEngineRuntime runtime(48000.0, 128);
   std::vector<float> sample(48000 * 2, 0.25f);
@@ -6734,6 +6770,7 @@ int main() {
   testNativeRuntimeSignalPath();
   testNativeRuntimeStereoRecording();
   testNativeRuntimeEffectPadsAndMidiChannel10();
+  testMetronomeRestartsWithRecording();
   testNativeRuntimeLiveEffectGain();
   testRuntimeSoundFontUsesConfiguredEnvelope();
   testSoundFontReleaseDuration();

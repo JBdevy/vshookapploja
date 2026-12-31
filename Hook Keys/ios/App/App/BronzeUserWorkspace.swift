@@ -546,7 +546,7 @@ struct BronzeMIDITarget: Identifiable, Equatable {
     }
 
     private static func makeTargets(mobile: Bool) -> [Self] {
-        var result: [Self] = [Self(id: "tempo:-", name: "BPM −0,5"), Self(id: "tempo:+", name: "BPM +0,5"),
+        var result: [Self] = [Self(id: "tempo:-", name: "BPM −1"), Self(id: "tempo:+", name: "BPM +1"),
             Self(id: "tap", name: "Tap Tempo"), Self(id: "click", name: "Metrônomo ON/OFF"), Self(id: "transport", name: "Play / Stop"), Self(id: "rec", name: "REC"),
             Self(id: "padLow", name: "Pads · Low", continuous: true), Self(id: "padHigh", name: "Pads · High", continuous: true)]
         for bus in 0..<5 { result.append(Self(id: "output:\(bus)", name: "Volume · \(["Playlist", "Pads", "Effects", "Metrônomo", "Módulos"][bus])", continuous: true)) }

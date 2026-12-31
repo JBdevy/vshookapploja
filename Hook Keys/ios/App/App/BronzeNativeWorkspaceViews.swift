@@ -2,21 +2,60 @@ import SwiftUI
 import UniformTypeIdentifiers
 import UIKit
 
-struct BronzeNativeDocumentExport: UIViewControllerRepresentable {
-    let url: URL
+/// Seletor de pasta para salvar um arquivo. Ele é aberto direto pelo sistema: dentro de uma folha do
+/// SwiftUI, o teclado (criar ou renomear pasta) mudava o tamanho da folha, o campo perdia o foco e o
+/// teclado ficava abrindo e fechando no iPad.
+struct BronzeNativeDocumentExport: UIViewRepresentable {
+    /// nil = nada para salvar agora.
+    let url: URL?
     let finished: () -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(finished) }
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
-        picker.delegate = context.coordinator
-        return picker
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView(); view.isUserInteractionEnabled = false
+        return view
     }
-    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let finished: () -> Void
-        init(_ finished: @escaping () -> Void) { self.finished = finished }
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finished() }
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { finished() }
+    func updateUIView(_ view: UIView, context: Context) {
+        let coordinator = context.coordinator
+        guard let url else { coordinator.presented = nil; return }
+        guard coordinator.presented != url else { return }
+        coordinator.presented = url
+        let finished = finished
+        // Só depois da atualização do SwiftUI (e do alerta que pediu a exportação) sair da tela.
+        DispatchQueue.main.async { Session(url: url, finished: finished).show(from: view, attempts: 20) }
+    }
+    final class Coordinator { var presented: URL? }
+
+    /// Vive com o seletor, mesmo que a linha que o abriu seja refeita.
+    @MainActor private final class Session: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+        private static var current: Session?
+        private let url: URL
+        private var finished: (() -> Void)?
+        init(url: URL, finished: @escaping () -> Void) { self.url = url; self.finished = finished }
+        func show(from view: UIView, attempts: Int) {
+            var responder: UIResponder? = view
+            while responder != nil, !(responder is UIViewController) { responder = responder?.next }
+            var top = (responder as? UIViewController) ?? BronzeNativeHostingController.current
+            while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
+            guard let top, top.viewIfLoaded?.window != nil, top.presentedViewController == nil, !top.isBeingPresented else {
+                guard attempts > 0 else { finish(); return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.show(from: view, attempts: attempts - 1) }
+                return
+            }
+            let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+            picker.delegate = self
+            Self.current = self
+            top.present(picker, animated: true)
+            picker.presentationController?.delegate = self
+        }
+        private func finish() {
+            let done = finished
+            finished = nil
+            if Self.current === self { Self.current = nil }
+            done?()
+        }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish() }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { finish() }
+        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { finish() }
     }
 }
 
@@ -39,16 +78,13 @@ struct BronzeBackupControls: View {
     @State private var candidate: URL?
     @State private var explanation = ""
     @State private var confirming = false
-    @State private var warningMobile = false
 
     var body: some View {
         VStack(spacing: 4) {
             HStack {
                 Button("Exportar backup") {
                     model.backupMessage = ""
-                    // Mac, iPad e tablet salvam os 10 módulos; os celulares leem só
-                    // os módulos 1-4, o Organ e o Synth.
-                    if BronzePlayerLayout.tenModules { warningMobile = true } else { model.exportBackup() }
+                    model.exportBackup()
                 }
                     .buttonStyle(BronzeDeckButtonStyle(palette: .grey))
                 Button("Importar backup") { model.backupMessage = ""; importing = true }
@@ -69,19 +105,11 @@ struct BronzeBackupControls: View {
                 catch { model.backupMessage = "Não foi possível ler o backup: \(error.localizedDescription)" }
             }
         }
-        .alert("Exportar backup", isPresented: $warningMobile) {
-            Button("Cancelar", role: .cancel) {}
-            Button("Exportar") { model.exportBackup() }
-        } message: {
-            Text(BronzePortableBackup.exportNotice)
-        }
         .alert("Importar backup?", isPresented: $confirming) {
             Button("Cancelar", role: .cancel) { candidate = nil }
             Button("Importar") { if let candidate { model.importBackup(candidate, account: account) }; candidate = nil }
         } message: { Text(explanation) }
-        .sheet(item: $model.backupExport, onDismiss: { model.finishBackupExport() }) { export in
-            BronzeNativeDocumentExport(url: export.url) { model.finishBackupExport() }
-        }
+        .background(BronzeNativeDocumentExport(url: model.backupExport?.url) { model.finishBackupExport() })
     }
 }
 
@@ -96,7 +124,6 @@ struct BronzePresetTransferControls: View {
     @State private var candidate: URL?
     @State private var explanation = ""
     @State private var confirming = false
-    @State private var warningMobile = false
     private var isBank: Bool { if case .bank = target { return true }; return false }
 
     var body: some View {
@@ -104,7 +131,7 @@ struct BronzePresetTransferControls: View {
             HStack(spacing: 8) {
                 Button(isBank ? "Exportar banco" : "Export preset") {
                     model.presetTransferMessage = ""
-                    if BronzePlayerLayout.tenModules { warningMobile = true } else { model.exportPresetTransfer(target) }
+                    model.exportPresetTransfer(target)
                 }.accessibilityIdentifier(isBank ? "bronze.bank.export" : "bronze.preset.export")
                 Button(isBank ? "Importar banco" : "Import preset") { model.presetTransferMessage = ""; importing = true }
                     .accessibilityIdentifier(isBank ? "bronze.bank.import" : "bronze.preset.import")
@@ -134,17 +161,11 @@ struct BronzePresetTransferControls: View {
                 } catch { model.presetTransferMessage = "Não foi possível ler o arquivo: \(error.localizedDescription)" }
             }
         }
-        .alert(isBank ? "Exportar banco" : "Exportar preset", isPresented: $warningMobile) {
-            Button("Cancelar", role: .cancel) {}
-            Button("Exportar") { model.exportPresetTransfer(target) }
-        } message: { Text(BronzePortableBackup.exportNotice) }
         .alert(isBank ? "Importar banco?" : "Importar preset?", isPresented: $confirming) {
             Button("Cancelar", role: .cancel) { candidate = nil }
             Button("Importar") { if let candidate { model.importPresetTransfer(candidate, target: target) }; candidate = nil }
         } message: { Text(explanation) }
-        .sheet(item: $model.presetTransferExport, onDismiss: { model.finishPresetTransferExport() }) { export in
-            BronzeNativeDocumentExport(url: export.url) { model.finishPresetTransferExport() }
-        }
+        .background(BronzeNativeDocumentExport(url: model.presetTransferExport?.url) { model.finishPresetTransferExport() })
     }
 }
 
@@ -259,7 +280,6 @@ struct BronzeNativePlaylistLibrary: View {
             let tint = BronzePlaylistLook.tint(model.workspace.selectedPlaylist, playlists: model.workspace.playlists)
             let tileHeight: CGFloat = compact ? 44 : 56
             let tileFont: CGFloat = compact ? 11 : 13
-            let playGap: CGFloat = compact ? 4 : 5
             VStack(spacing: gap) {
                 header(compact: compact, tint: tint)
                 HStack(spacing: gap) {
@@ -283,15 +303,10 @@ struct BronzeNativePlaylistLibrary: View {
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: compact ? 5 : 7), count: 4), spacing: compact ? 5 : 7) {
                                 if bundled {
                                     ForEach(Array(model.bundledLoops.enumerated()), id: \.element.id) { index, track in
-                                        let selected = model.selectedLoop?.id == track.id && model.selectedLoop?.mediaKey == nil
-                                        HStack(spacing: playGap) {
-                                            trackPlayButton(selected: selected, compact: compact) {
-                                                if selected { model.toggleLoopPlayback() } else { model.selectLoop(track, autoplay: true) }
-                                            }.frame(width: tileHeight)
-                                            Button(track.name) { model.selectLoop(track) }
-                                                .buttonStyle(BronzePlaylistMusicStyle(number: index + 1, tint: BronzePlaylistLook.bundledTint(track.id),
-                                                                                      selected: model.selectedLoop?.id == track.id, playing: model.loopPlaying, size: tileFont))
-                                        }.frame(height: tileHeight)
+                                        Button(track.name) { model.selectLoop(track) }
+                                            .buttonStyle(BronzePlaylistMusicStyle(number: index + 1, tint: BronzePlaylistLook.bundledTint(track.id),
+                                                                                  selected: model.selectedLoop?.id == track.id, playing: model.loopPlaying, size: tileFont))
+                                            .frame(height: tileHeight)
                                     }
                                 } else {
                                     ForEach(Array((playlist?.tracks ?? []).enumerated()), id: \.element.id) { index, track in
@@ -299,11 +314,7 @@ struct BronzeNativePlaylistLibrary: View {
                                         let button = Button(track.name) { model.selectUserTrack(track.id) }
                                             .buttonStyle(BronzePlaylistMusicStyle(number: index + 1, tint: tint, selected: selected,
                                                                                   playing: model.loopPlaying, size: tileFont))
-                                        HStack(spacing: playGap) {
-                                            // Play de cada música: tocar uma para a que estava tocando.
-                                            trackPlayButton(selected: selected, compact: compact) {
-                                                if selected { model.toggleLoopPlayback() } else { model.selectUserTrack(track.id, autoplay: true) }
-                                            }.frame(width: tileHeight)
+                                        Group {
                                             if isRecords {
                                                 button.modifier(BronzeRecordingMenu(model: model, track: track))
                                             } else if isLoops {
@@ -319,13 +330,10 @@ struct BronzeNativePlaylistLibrary: View {
                                         }.frame(height: tileHeight)
                                     }
                                     // Loops do R2 ainda não baixados: tocar baixa (com cadeado se a biblioteca está bloqueada).
-                                    // O Play fica apagado até o loop estar no aparelho.
                                     if isLoops {
                                         ForEach(model.pendingCatalogLoops) { item in
-                                            HStack(spacing: playGap) {
-                                                trackPlayButton(selected: false, compact: compact) {}.frame(width: tileHeight).disabled(true)
-                                                BronzeCatalogLoopButton(model: model, account: model.account, item: item, sidebar: false)
-                                            }.frame(height: tileHeight)
+                                            BronzeCatalogLoopButton(model: model, account: model.account, item: item, sidebar: false)
+                                                .frame(height: tileHeight)
                                         }
                                     }
                                 }
@@ -382,14 +390,15 @@ struct BronzeNativePlaylistLibrary: View {
             Button("OK") { model.controlError = nil }
         } message: { Text(model.controlError ?? "") }
     }
-    /// Play/Stop à esquerda de cada música, no mesmo vidro verde/vermelho do Play do transporte.
-    private func trackPlayButton(selected: Bool, compact: Bool, action: @escaping () -> Void) -> some View {
-        let playing = selected && model.loopPlaying
-        return Button(action: action) { Image(systemName: playing ? "stop.fill" : "play.fill") }
+    /// Um Play só, em cima, para a música escolhida: o mesmo vidro verde/vermelho do Play do transporte.
+    private func playButton(compact: Bool) -> some View {
+        let playing = model.loopPlaying
+        return Button { model.toggleLoopPlayback() } label: { Image(systemName: playing ? "stop.fill" : "play.fill") }
             .buttonStyle(BronzeGlassButtonStyle(tint: Color(bronzeHex: playing ? 0xff4d5e : 0x3ee07a), active: true,
                                                 size: compact ? 13 : 16, radius: 9))
-            .disabled(model.loadingLoop)
+            .disabled(model.loadingLoop || model.selectedLoop == nil)
             .accessibilityLabel(playing ? "Parar música" : "Tocar música")
+            .accessibilityIdentifier("bronze.playlist.play")
     }
     /// Título com o LED neon e, à direita, o set aberto na cor dele com quantas músicas tem.
     private func header(compact: Bool, tint: Color) -> some View {
@@ -397,6 +406,7 @@ struct BronzeNativePlaylistLibrary: View {
         return HStack(spacing: 10) {
             BronzeSectionTitle(title: "Playlist", tint: BronzePlaylistLook.neon, size: compact ? 12 : 15).fixedSize()
             Spacer(minLength: 8)
+            playButton(compact: compact).frame(width: compact ? 64 : 92, height: compact ? 30 : 38)
             HStack(spacing: 6) {
                 Image(systemName: BronzePlaylistLook.icon(id, loop: playlist?.isLoop == true))
                     .font(.system(size: compact ? 10 : 12, weight: .semibold)).foregroundStyle(tint)
@@ -409,7 +419,7 @@ struct BronzeNativePlaylistLibrary: View {
             .padding(.horizontal, 10).frame(height: compact ? 22 : 28)
             .background(Capsule().fill(tint.opacity(0.12)))
             .overlay(Capsule().stroke(tint.opacity(0.45), lineWidth: 1))
-        }.frame(height: compact ? 22 : 30)
+        }.frame(height: compact ? 30 : 38)
     }
     private func setButton(_ title: String, id: UUID?, compact: Bool) -> some View {
         let selected = model.workspace.selectedPlaylist == id
@@ -1029,10 +1039,6 @@ struct BronzeRecordingMenu: ViewModifier {
     @State private var origin = UUID()
     @State private var deleting = false
     @State private var choosing = false
-    private var export: Binding<BronzeNativeAppModel.RecordingExport?> {
-        Binding(get: { model.recordingExport?.origin == origin ? model.recordingExport : nil },
-                set: { if $0 == nil, model.recordingExport?.origin == origin { model.finishRecordingExport() } })
-    }
     func body(content: Content) -> some View {
         content
             .overlay { if model.recordingExportBusy == origin { ProgressView().tint(.white) } }
@@ -1049,9 +1055,9 @@ struct BronzeRecordingMenu: ViewModifier {
                 Button("MP3 · 320 kbps") { model.exportRecording(track.id, mp3: true, origin: origin) }
                 Button("Cancelar", role: .cancel) {}
             } message: { Text("Escolha o formato de \"\(track.name)\".") }
-            .sheet(item: export, onDismiss: { if model.recordingExport?.origin == origin { model.finishRecordingExport() } }) { item in
-                BronzeNativeDocumentExport(url: item.url) { model.finishRecordingExport() }
-            }
+            .background(BronzeNativeDocumentExport(url: model.recordingExport?.origin == origin ? model.recordingExport?.url : nil) {
+                if model.recordingExport?.origin == origin { model.finishRecordingExport() }
+            })
     }
 }
 

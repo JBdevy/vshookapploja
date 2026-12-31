@@ -39,13 +39,13 @@ public:
   static void paintTitleBar(SkCanvas& c, SkSize size, float windowTop);
 
 private:
-  void header(SkCanvas& c, const SkRect& r);
+  void header(SkCanvas& c, Ui& ui, const SkRect& r);
   void setColumn(SkCanvas& c, Ui& ui, const SkRect& r);
   void setButton(SkCanvas& c, Ui& ui, const SkRect& r, const AppModel::Playlist& list, bool editable);
   void trackGrid(SkCanvas& c, Ui& ui, const SkRect& r);
   void bottomBar(SkCanvas& c, Ui& ui, const SkRect& r);
   void editor(SkCanvas& c, Ui& ui, SkSize size);
-  void playButton(SkCanvas& c, Ui& ui, const std::string& id, const SkRect& r, bool selected, bool enabled, std::function<void()> tap);
+  void playButton(SkCanvas& c, Ui& ui, const SkRect& r);
   void trackMenu(const AppModel::Track& track, SkPoint pointer);
   void edit(const AppModel::Playlist& list);
   void chooseTracks();

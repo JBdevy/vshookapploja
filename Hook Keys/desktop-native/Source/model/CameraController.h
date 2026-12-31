@@ -115,6 +115,10 @@ public:
   const std::string& microphoneInputID() const { return microphoneInputID_; }
   void selectMicrophoneInput(const std::string& id);
 
+  /// A câmera aberta parou de mandar quadros (o sistema a tirou do app).
+  bool stalled() const;
+  void reopen();
+
   /// Quadro mais novo da câmera (a tela aplica o filtro e espelha).
   sk_sp<SkImage> latestFrame(bool* mirrored);
 
@@ -168,6 +172,8 @@ private:
   std::vector<MicInput> microphoneInputs_;
   std::string microphoneInputID_;
   bool started_ = false;
+
+  std::atomic<double> lastFrame_{0};  // hora do último quadro (ou de quando a câmera foi aberta)
 
   std::mutex previewMutex_;
   sk_sp<SkImage> preview_;

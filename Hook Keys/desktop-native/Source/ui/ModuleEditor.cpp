@@ -20,6 +20,12 @@ namespace {
 
 using namespace editor;
 
+// Barra de abas: no celular os botões são do tamanho do dedo e a barra rola de lado.
+#if JUCE_ANDROID
+constexpr float kTabHeight = 60, kTabWidth = 136, kTabText = 17;
+#else
+constexpr float kTabHeight = 34, kTabWidth = 96, kTabText = 10;
+#endif
 constexpr float kGap = 6;
 
 std::string milliseconds(double value) { return value >= 1000 ? format("%.1f s", value / 1000) : format("%.0f ms", value); }
@@ -46,7 +52,7 @@ const ParamDef kLowCut{"Low Cut", 20, 1000, 20, ParamDef::Unit::frequency};
 const ParamDef kCutoff{"Cutoff", 20, 20000, 20000, ParamDef::Unit::frequency};
 const ParamDef kGain{"Gain", -36, 12, 0, ParamDef::Unit::decibels};
 
-std::string tuningText(double semitones) { return std::abs(semitones) < 0.005 ? "0 st" : format("%+.2f st", semitones); }
+std::string tuningText(double semitones) { return std::abs(semitones) < 0.5 ? "0 st" : format("%+.0f st", semitones); }
 std::string lowCutText(double hz) { return hz <= 20.5 ? "Off" : kLowCut.text(hz); }
 
 /// BronzeDeckSurface do visual novo.
@@ -389,7 +395,7 @@ void ModuleEditor::render(SkCanvas& c, Ui& ui, SkSize size) {
   fill(c, full, theme::surface());
   ui.block(full);
   const SkRect area = inset(full, 10);
-  // VStack(spacing: 10) { nome 17; abas 34 + 6; página; [fileira de baixo 82]; ações 54 }
+  // VStack(spacing: 10) { nome 17; abas + 6; página; [fileira de baixo 82]; ações 54 }
   float y = area.top();
   TextStyle name;
   name.size = 17;
@@ -399,8 +405,8 @@ void ModuleEditor::render(SkCanvas& c, Ui& ui, SkSize size) {
   else if (title.empty() || title == "+") title = "M\xC3\xB3" "dulo " + std::to_string(module_ + 1);
   text(c, title, SkRect::MakeXYWH(area.left(), y, area.width(), 24), name);
   y += 24 + 10;
-  tabBar(c, ui, SkRect::MakeXYWH(area.left(), y, area.width(), 40));
-  y += 40 + 10;
+  tabBar(c, ui, SkRect::MakeXYWH(area.left(), y, area.width(), kTabHeight + 6));
+  y += kTabHeight + 6 + 10;
   const bool cards = module_ != 6 && page_ != Page::equalizer && page_ != Page::performance;
   // O espectro do EQ só é lido com a página aberta.
   model_.setSpectrumModule(page_ == Page::equalizer ? std::optional<int>(module_) : std::nullopt);
@@ -455,10 +461,10 @@ void ModuleEditor::tabBar(SkCanvas& c, Ui& ui, const SkRect& r) {
   tabs.push_back({"Delay", Palette::purple, Page::delay});
   if (module_ != 6) tabs.push_back({"Arpeggiator", Palette::pink, Page::arpeggiator});
   tabs.push_back({"Pulse", Palette::red, Page::pulse});
-  // HStack(spacing: 2) com largura mínima 96 que estica até ocupar a barra (34 de altura).
+  // HStack(spacing: 2) com largura mínima que estica até ocupar a barra.
   // Quando não cabem, a barra rola na horizontal (BronzeScrollingTabBar).
   const float count = static_cast<float>(tabs.size());
-  const float width = std::max(96.0f, (r.width() - 2 * (count - 1)) / count);
+  const float width = std::max(kTabWidth, (r.width() - 2 * (count - 1)) / count);
   const float height = r.height() - 6;
   const float overflow = std::max(0.0f, count * width + 2 * (count - 1) - r.width());
   tabScroll_ = std::clamp(tabScroll_, 0.0f, overflow);
@@ -479,7 +485,7 @@ void ModuleEditor::tabBar(SkCanvas& c, Ui& ui, const SkRect& r) {
     if (cell.right() < r.left() || cell.left() > r.right()) continue;
     const std::string id = "editor.tab." + tab.label;
     const bool selected = tab.page && *tab.page == page_;
-    configTab(c, ui, id, cell, tab.label, tab.palette, selected);
+    configTab(c, ui, id, cell, tab.label, tab.palette, selected, kTabText);
     ui.tap(id, SkRect::MakeLTRB(std::max(cell.left(), r.left()), cell.top(), std::min(cell.right(), r.right()), cell.bottom()), [this, tab] {
       if (!tab.page) { showingConfig_ = true; return; }
       if (*tab.page == Page::vocoderLibrary) showVocoderLibrary();
@@ -767,7 +773,7 @@ void ModuleEditor::envelopePage(SkCanvas& c, Ui& ui, const SkRect& r) {
   const auto performance = model_.performanceValue(index);
   const auto tone = model_.modulePart(index, AppModel::Part::tone);
   if (piano) {
-    const double tuning = number(performance, "tuning", 0);
+    const double tuning = std::round(number(performance, "tuning", 0));  // sempre semitons inteiros
     Card card;
     card.id = "editor.tuner";
     card.title = "Tuner";
@@ -775,11 +781,11 @@ void ModuleEditor::envelopePage(SkCanvas& c, Ui& ui, const SkRect& r) {
     card.value = clamp01((tuning + 12) / 24);
     card.tint = swiftui::yellow();
     card.definition = kTuning;
-    card.step = 1.0 / 2400;
+    card.step = 1.0 / 24;
     card.origin = 0.5;
     card.change = [this, index](double n) {
       model_.editPerformance(index, [n](juce::DynamicObject& p) {
-        const double value = std::round(std::clamp(clamp01(n) * 24 - 12, -12.0, 12.0) * 100) / 100;
+        const double value = std::round(std::clamp(clamp01(n) * 24 - 12, -12.0, 12.0));
         if (value == 0) p.removeProperty("tuning"); else p.setProperty("tuning", value);
       });
     };
@@ -1283,8 +1289,8 @@ void ModuleEditor::performanceCards(SkCanvas& c, Ui& ui, const SkRect& r) {
   const bool sample = layout::isSampleModule(index);
   // Botões do deck com 2 ou 3 linhas (Re Pedaling, Pedal Noise, Release Noise, Felt).
   auto noiseButton = [&](const std::string& id, std::vector<std::string> words, const char* key, const char* dbKey, double defaultDb,
-                         bool available, const std::string& label) {
-    const bool on = available && flag(p, key, true);
+                         bool available, const std::string& label, bool standard = true) {
+    const bool on = available && flag(p, key, standard);
     const SkRect cell = SkRect::MakeXYWH(x, r.top(), 76, r.height());
     DeckStyle style;
     style.palette = on ? Palette::green : Palette::red;
@@ -1314,11 +1320,12 @@ void ModuleEditor::performanceCards(SkCanvas& c, Ui& ui, const SkRect& r) {
       };
     }
     if (!available) c.saveLayerAlphaf(&cell, 0.4f);
-    deckButton(c, ui, id, cell, "", style, [this, index, keyName, available] {
+    deckButton(c, ui, id, cell, "", style, [this, index, keyName, available, standard] {
       if (!available) return;
       model_.editPerformance(index, [&](juce::DynamicObject& object) {
-        const bool current = flag(juce::var(&object), keyName.c_str(), true);
-        if (current) object.setProperty(juce::Identifier(keyName), false); else object.removeProperty(juce::Identifier(keyName));
+        // Só o que é diferente do padrão fica salvo.
+        const bool next = !flag(juce::var(&object), keyName.c_str(), standard);
+        if (next == standard) object.removeProperty(juce::Identifier(keyName)); else object.setProperty(juce::Identifier(keyName), next);
       });
     }, available ? hold : std::function<void()>{}, available);
     std::vector<std::pair<std::string, float>> lines;
@@ -1329,8 +1336,8 @@ void ModuleEditor::performanceCards(SkCanvas& c, Ui& ui, const SkRect& r) {
     x += 76 + 4;
   };
   if (sample) {
-    noiseButton("editor.rePedaling", {"Re", "Pedaling"}, "rePedaling", nullptr, 0, true, "Re Pedaling");
-    noiseButton("editor.pedalNoise", {"Pedal", "Noise"}, "pedalNoise", "pedalNoiseDb", -21, model_.pedalNoiseAvailable(index), "Pedal Noise");
+    noiseButton("editor.rePedaling", {"Re", "Pedaling"}, "rePedaling", nullptr, 0, true, "Re Pedaling", false);
+    noiseButton("editor.pedalNoise", {"Pedal", "Noise"}, "pedalNoise", "pedalNoiseDb", -26, model_.pedalNoiseAvailable(index), "Pedal Noise");
     noiseButton("editor.releaseNoise", {"Release", "Noise"}, "releaseNoise", "releaseNoiseDb", -33, model_.releaseNoiseAvailable(index), "Release Noise");
     noiseButton("editor.felt", {"Felt"}, "felt", "feltDb", -14, model_.feltAvailable(index), "Felt");
   }

@@ -1399,7 +1399,6 @@ struct BronzeEQGraphInput: UIViewRepresentable {
 @MainActor
 final class BronzeAppearance: ObservableObject {
     static let shared = BronzeAppearance()
-    // iPhone e celular: sem a opção Background; o fundo segue Background Módulos.
     static let defaultBackground: UInt32 = 0x000000
     // Padrões escolhidos pelo usuário em 2026-12-24 (as cores que ele usava no iPad).
     static let defaultFader: UInt32 = 0x61187C
@@ -1418,12 +1417,11 @@ final class BronzeAppearance: ObservableObject {
     @Published var moduleView: BronzeModuleView {
         didSet { if let data = try? JSONEncoder().encode(moduleView) { UserDefaults.standard.set(data, forKey: BronzeModuleView.storageKey) } }
     }
-    /// iPhone e celular: o fundo da tela usa a mesma cor dos módulos.
-    var screenBackground: UInt32 { BronzePlayerLayout.tenModules ? background : modules }
+    var screenBackground: UInt32 { background }
 
     private init() {
         let defaults = UserDefaults.standard
-        background = !BronzePlayerLayout.tenModules || defaults.object(forKey: "bronze.appearance.background") == nil ? Self.defaultBackground
+        background = defaults.object(forKey: "bronze.appearance.background") == nil ? Self.defaultBackground
             : UInt32(truncatingIfNeeded: defaults.integer(forKey: "bronze.appearance.background"))
         modules = defaults.object(forKey: "bronze.appearance.modules") == nil ? Self.defaultModules
             : UInt32(truncatingIfNeeded: defaults.integer(forKey: "bronze.appearance.modules"))

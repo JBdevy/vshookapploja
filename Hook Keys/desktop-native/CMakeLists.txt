@@ -7,7 +7,7 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "macOS mínimo")
 # O macOS legacy roda em Mac Intel e Apple Silicon: app universal (o Skia já vem com as duas).
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Arquiteturas do Mac")
 
-project(BronzeKeysDesktop VERSION 2.0.0 LANGUAGES C CXX)
+project(BronzeKeysDesktop VERSION 2.0.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -29,6 +29,9 @@ add_subdirectory(${HOOK_KEYS_ROOT}/native-engine ${CMAKE_BINARY_DIR}/native-engi
 set(BRONZE_SKIA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/skia)
 if(APPLE)
     set(BRONZE_SKIA_LIBRARY ${BRONZE_SKIA_DIR}/lib/macos/libskia.a)
+elseif(ANDROID)
+    # scripts/build-skia-android.sh (o app Android nativo fica em android-native/).
+    set(BRONZE_SKIA_LIBRARY ${BRONZE_SKIA_DIR}/lib/android/${ANDROID_ABI}/libskia.a)
 else()
     set(BRONZE_SKIA_LIBRARY ${BRONZE_SKIA_DIR}/lib/windows/skia.lib)
 endif()
@@ -62,6 +65,7 @@ target_sources(BronzeKeysDesktop PRIVATE
     Source/model/Portable.cpp
     Source/model/Zip.cpp
     Source/model/AppModelBackup.cpp
+    Source/model/AppModelMigration.cpp
     Source/model/AppModelRecording.cpp
     Source/model/Drummer.cpp
     Source/model/AppModelDrummer.cpp
@@ -70,6 +74,7 @@ target_sources(BronzeKeysDesktop PRIVATE
     Source/model/CameraController.cpp
     Source/ui/CameraScreen.cpp
     Source/ui/Gfx.cpp
+    Source/platform/PickedFiles.cpp
     Source/ui/LibraryScreen.cpp
     Source/ui/Overlay.cpp
     Source/ui/PlayerView.cpp
@@ -96,6 +101,11 @@ if(APPLE)
     target_sources(BronzeKeysDesktop PRIVATE Source/platform/WindowStyle_mac.mm Source/platform/Camera_mac.mm)
     # CAM: AVFoundation com ARC (as referências dos objetos do sistema ficam por conta do compilador).
     set_source_files_properties(Source/platform/Camera_mac.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+elseif(ANDROID)
+    target_sources(BronzeKeysDesktop PRIVATE Source/platform/WindowStyle_android.cpp Source/platform/Camera_android.cpp
+        Source/platform/SkiaGL_android.cpp)
+    # O Java.java do JUCE abre a biblioteca com este nome.
+    set_target_properties(BronzeKeysDesktop PROPERTIES OUTPUT_NAME juce_jni)
 else()
     target_sources(BronzeKeysDesktop PRIVATE Source/platform/WindowStyle_win.cpp Source/platform/Camera_win.cpp Source/platform/WaveOut_win.cpp)
 endif()
@@ -168,6 +178,12 @@ if(APPLE)
 elseif(WIN32)
     # CAM: Media Foundation (câmera, H.264 e AAC).
     target_link_libraries(BronzeKeysDesktop PRIVATE dwmapi mfplat mfreadwrite mf mfuuid ole32 propsys winmm)
+elseif(ANDROID)
+    target_link_libraries(BronzeKeysDesktop PRIVATE juce::juce_opengl EGL GLESv3 android log mediandk camera2ndk)
+endif()
+# No Android os recursos entram no pacote pelo Gradle (android-native/app/build.gradle).
+if(ANDROID)
+    return()
 endif()
 
 # Ícone do Mac: o mesmo desenho do app da loja (fundo preto) já no formato da barra do macOS, porque

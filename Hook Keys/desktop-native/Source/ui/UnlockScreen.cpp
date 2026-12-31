@@ -88,7 +88,10 @@ void UnlockScreen::placeField(juce::TextEditor& field, const SkRect& logical) {
   const auto bounds = juce::Rectangle<float>((logical.left() + kFieldPadding) * scale, logical.top() * scale,
                                              (logical.width() - 2 * kFieldPadding) * scale, logical.height() * scale)
                           .toNearestInt();
-  if (field.getBounds() != bounds) field.setBounds(bounds);
+  if (field.getBounds() != bounds) {
+    field.setBounds(bounds);
+    field.applyFontToAllText(fieldFont());
+  }
   field.setEnabled(!submitting_);
 }
 

@@ -80,7 +80,7 @@ inline Color tabColor(Palette palette) {
 }
 
 /// Uma aba do BronzeConfigTabStyle (só o desenho; quem chama registra o toque).
-inline void configTab(SkCanvas& c, Ui& ui, const std::string& id, const SkRect& cell, const std::string& label, Palette palette, bool selected) {
+inline void configTab(SkCanvas& c, Ui& ui, const std::string& id, const SkRect& cell, const std::string& label, Palette palette, bool selected, float textSize = 10) {
   const Color color = tabColor(palette);
   const float glow = ui.pressed(id) ? 0.12f : 0;
   const SkRRect shape = rounded(cell, theme::buttonCornerRadius);
@@ -88,7 +88,7 @@ inline void configTab(SkCanvas& c, Ui& ui, const std::string& id, const SkRect& 
   else fillVertical(c, shape, {brightness(opacity(color, 0.32f), glow), brightness(hex(0x0c090e), glow)});
   stroke(c, shape, selected ? white() : opacity(color, 0.7f), selected ? 2.0f : 1.0f);
   TextStyle style;
-  style.size = 10;
+  style.size = textSize;
   style.minScale = 0.65f;
   text(c, label, inset(cell, 3, 0), style);
 }

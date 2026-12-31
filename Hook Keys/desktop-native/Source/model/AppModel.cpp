@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 #if JUCE_MAC
 #include <mach/mach.h>
@@ -184,7 +185,7 @@ void AppModel::loadSession() {
   activePreset_ = active.isVoid() || active.isUndefined() ? std::nullopt : std::optional<int>(static_cast<int>(active));
   const auto soloValue = session_.getProperty("soloModule", juce::var());
   solo_ = soloValue.isVoid() || soloValue.isUndefined() ? std::nullopt : std::optional<int>(static_cast<int>(soloValue));
-  tempo_ = std::clamp(doubleOf(session_, "tempo", 120), 60.0, 300.0);
+  tempo_ = std::clamp(std::round(doubleOf(session_, "tempo", 120)), 60.0, 300.0);
   numerator_ = std::clamp(intOf(session_, "numerator", 4), 1, 16);
   denominator_ = std::clamp(intOf(session_, "denominator", 4), 1, 16);
   preparePlaylists();
@@ -626,7 +627,7 @@ void AppModel::applyModuleSettings(int index) {
   if (runtime == nullptr) return;
   const auto& module = moduleVar(index);
   if (!moduleEngine::sendModule(*runtime, index, module, moduleContext(index, module)))
-    juce::Logger::writeToLog("[Bronze] o motor recusou um ajuste do módulo " + juce::String(layout::moduleNumber(index)));
+    juce::Logger::writeToLog(juce::String::fromUTF8("[Bronze] o motor recusou um ajuste do módulo ") + juce::String(layout::moduleNumber(index)));
 }
 
 void AppModel::applySnapshot(const juce::var& modulesValue) {
@@ -654,7 +655,7 @@ void AppModel::applySnapshot(const juce::var& modulesValue) {
       }
     }
     if (!moduleEngine::sendModule(*runtime, index, module, moduleContext(index, module)))
-      juce::Logger::writeToLog("[Bronze] o motor recusou um ajuste do módulo " + juce::String(layout::moduleNumber(index)));
+      juce::Logger::writeToLog(juce::String::fromUTF8("[Bronze] o motor recusou um ajuste do módulo ") + juce::String(layout::moduleNumber(index)));
   }
   if (modulesValue.size() > 7) (void)moduleEngine::sendSynth(*runtime, modulesValue[7].getProperty("synth", juce::var()));
   (void)runtime->setTempo(static_cast<float>(tempo_));
@@ -1071,7 +1072,8 @@ void AppModel::toggleGlobalMono() {
 
 void AppModel::setTempo(double value) {
   if (!std::isfinite(value) || loadingLoop_) return;
-  tempo_ = std::clamp(value, 60.0, 300.0);
+  // O BPM do app é sempre inteiro (botões, Tap Tempo, digitado e sessões antigas).
+  tempo_ = std::clamp(std::round(value), 60.0, 300.0);
   if (auto* runtime = engine_.runtime()) (void)runtime->setTempo(static_cast<float>(tempo_));
   refreshPulseClock();
   if (selectedLoop_ && selectedLoop_->isLoop) {
@@ -1478,6 +1480,17 @@ void AppModel::refreshMeters() {
     MEMORYSTATUSEX status{};
     status.dwLength = sizeof status;
     if (GlobalMemoryStatusEx(&status)) memory_ = static_cast<int>(status.dwMemoryLoad);
+#elif JUCE_ANDROID
+    double total = 0, available = 0;
+    if (FILE* info = std::fopen("/proc/meminfo", "r")) {
+      char line[128];
+      while (std::fgets(line, sizeof line, info) != nullptr) {
+        std::sscanf(line, "MemTotal: %lf", &total);
+        if (std::sscanf(line, "MemAvailable: %lf", &available) == 1) break;
+      }
+      std::fclose(info);
+    }
+    if (total > 0) memory_ = std::clamp(static_cast<int>(std::round(100.0 * (total - available) / total)), 0, 100);
 #endif
   }
 }
@@ -1528,6 +1541,7 @@ void AppModel::tick() {
   if (saveAt_ > 0 && now() >= saveAt_) saveNow();
   pollDownload();
   pollBackup();
+  pollMigration();
   pollRecording();
   pollRecordingExport();
   pollRequest();

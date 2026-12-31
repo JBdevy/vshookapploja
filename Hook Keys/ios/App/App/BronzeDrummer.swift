@@ -1047,7 +1047,13 @@ extension BronzeNativeAppModel {
 
     /// Manda ao motor o que mudou nos kits: liga/desliga a bateria do módulo, carrega as peças
     /// (SF2 do pacote; WAV na FX Percussion) e ajusta volume, Pan, Tuner, envelope e efeitos.
-    func syncDrummerEngine() {
+    func syncDrummerEngine(previous: [Int: BronzeDrummerKit]? = nil) {
+        // Arrastando um fader, o EQ ou outro ajuste de som: só os canais mexidos vão para o motor. Os mapas
+        // e as peças são os mesmos, e refazer tudo a cada movimento do dedo deixava o controle lento.
+        if let previous, engineState == .ready, let changed = soundOnlyChanges(since: previous) {
+            for (module, channels) in changed { if let kit = drummerKits[module] { syncDrummer(module, kit: kit, only: channels) } }
+            return
+        }
         refreshDrummerRealtime()
         guard engineState == .ready else { return }
         let cache = drummerEngine
@@ -1060,7 +1066,38 @@ extension BronzeNativeAppModel {
         for module in active.sorted() { if let kit = drummerKits[module] { syncDrummer(module, kit: kit) } }
     }
 
-    private func syncDrummer(_ module: Int, kit: BronzeDrummerKit) {
+    /// Canais em que só mudou o som (volume, Pan, envelope e efeitos). nil = mudou mais alguma coisa.
+    private func soundOnlyChanges(since previous: [Int: BronzeDrummerKit]) -> [Int: Set<Int>]? {
+        guard previous.count == drummerKits.count else { return nil }
+        func sameRest(_ old: BronzeDrummerChannel, _ new: BronzeDrummerChannel) -> Bool {
+            var old = old
+            old.volume = new.volume; old.pan = new.pan; old.envelope = new.envelope
+            old.equalizer = new.equalizer; old.compressor = new.compressor
+            old.reverb = new.reverb; old.delay = new.delay; old.presetNames = new.presetNames
+            return old == new
+        }
+        var result: [Int: Set<Int>] = [:]
+        for (module, kit) in drummerKits {
+            guard var old = previous[module], old.channels.count == kit.channels.count else { return nil }
+            guard old != kit else { continue }
+            guard drummerEngine.enabled.contains(module), isDrummer(module) else { return nil }
+            var channels = Set<Int>()
+            for index in kit.channels.indices where old.channels[index] != kit.channels[index] {
+                guard sameRest(old.channels[index], kit.channels[index]) else { return nil }
+                channels.insert(index)
+            }
+            if old.master != kit.master {
+                guard sameRest(old.master, kit.master) else { return nil }
+                channels.insert(BronzeDrummerKit.masterIndex)
+            }
+            old.channels = kit.channels; old.master = kit.master
+            guard old == kit else { return nil }
+            result[module] = channels
+        }
+        return result
+    }
+
+    private func syncDrummer(_ module: Int, kit: BronzeDrummerKit, only: Set<Int>? = nil) {
         let cache = drummerEngine
         let engine = self.engine
         var work: [@Sendable () -> Void] = []
@@ -1077,6 +1114,7 @@ extension BronzeNativeAppModel {
         for index in 0...count {
             let channel = index == count ? kit.master : kit.channels[index]
             let target = index == count ? BronzeDrummerKit.masterIndex : index
+            if let only, !only.contains(target) { continue }
             let id = module * 100 + target
             if index < count {
                 // Peça: a chave do R2 e se o arquivo já está no aparelho (o pacote pode chegar depois).
@@ -1182,7 +1220,7 @@ struct BronzeDrummerEditor: View {
     // Edit Map ainda não tem tela: o botão fica lá, sem trocar a aba.
     @State private var tab: Tab = .mixer
     @State private var selected = 0
-    /// Canal com o modal do Pan aberto (tocar e segurar no canal do mixer).
+    /// Canal com o modal do Pan aberto (tocar e segurar no nome do canal, no mixer).
     @State private var panChannel: Int?
     @State private var effect: Effect = .envelope
     /// O Master tem só EQ, Compressor e Reverb; os canais têm todos os efeitos.
@@ -1895,6 +1933,13 @@ struct BronzeDrummerEditor: View {
                 .foregroundStyle(active ? .black : .white).lineLimit(1).minimumScaleFactor(0.5)
                 .frame(maxWidth: .infinity).frame(height: 20)
                 .background(RoundedRectangle(cornerRadius: 4).fill(active ? Color.bronzeLight : Color.white.opacity(0.1)))
+                .contentShape(Rectangle())
+                // Tocar e segurar no nome do canal abre o modal do Pan (no fader não, para não abrir sem querer).
+                // O HiHat Pedal não tem som, então não tem Pan.
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.5, maximumDistance: 10).onEnded { _ in
+                    guard index != BronzeDrummerKit.hihatPedalIndex else { return }
+                    panChannel = index
+                })
             if index == BronzeDrummerKit.hihatPedalIndex {
                 // O pedal não tem volume: só diz se o próximo toque do hihat é aberto ou fechado.
                 BronzeHihatPedalLamp(pedal: model.drummerPedal, moduleIndex: moduleIndex, mapped: !(value.mappings ?? []).isEmpty)
@@ -1908,11 +1953,6 @@ struct BronzeDrummerEditor: View {
             }
             }
             .contentShape(Rectangle())
-            // Tocar e segurar no canal abre o modal do Pan (o HiHat Pedal não tem som, então não tem Pan).
-            .simultaneousGesture(LongPressGesture(minimumDuration: 0.5, maximumDistance: 10).onEnded { _ in
-                guard index != BronzeDrummerKit.hihatPedalIndex else { return }
-                panChannel = index
-            })
             .accessibilityAction(named: "Pan") { if index != BronzeDrummerKit.hihatPedalIndex { panChannel = index } }
             Button("On") { binding.wrappedValue.enabled.toggle() }
                 .buttonStyle(BronzeDeckButtonStyle(palette: value.enabled ? .green : .grey, selected: value.enabled, size: 10))
@@ -1923,8 +1963,9 @@ struct BronzeDrummerEditor: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(active ? Color.bronze.opacity(0.38) : Color(bronzeHex: isMaster ? 0x1b1712 : 0x121115)))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(active ? Color.bronzeLight : Color.white.opacity(0.08), lineWidth: active ? 2 : 1))
         .contentShape(Rectangle())
-        // Tocar em qualquer parte do canal (fader e On incluídos) acende o canal para editar.
-        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in if tab != .kit, selected != index { selected = index } })
+        // Tocar em qualquer parte do canal (fader e On incluídos) acende o canal para editar. É ao soltar:
+        // trocar o canal refaz os efeitos ao lado, e isso segurava o começo do arraste do fader.
+        .simultaneousGesture(DragGesture(minimumDistance: 0).onEnded { _ in if tab != .kit, selected != index { selected = index } })
         .accessibilityIdentifier("bronze.drummer.channel.\(index)")
     }
 }

@@ -12,8 +12,23 @@
 #include <set>
 #include <vector>
 
+#if JUCE_ANDROID
+#include "platform/SkiaGL_android.h"
+
+#include "include/core/SkPictureRecorder.h"
+#endif
+
 namespace bk {
 
+namespace {
+#if JUCE_ANDROID
+constexpr bool kTouchScreen = true;
+#else
+constexpr bool kTouchScreen = false;
+#endif
+}  // namespace
+
+#if !JUCE_ANDROID
 namespace {
 
 /// Memória da tela (Display P3 com a curva do sRGB) → sRGB da janela. A tela é sempre opaca, então
@@ -93,6 +108,7 @@ const WorkingToWindow& workingToWindow() {
 }
 
 }  // namespace
+#endif
 
 void Ui::add(const std::string& id, const SkRect& rect, Gesture gesture) {
   regions.push_back({id, rect, std::move(gesture)});
@@ -119,20 +135,80 @@ void Ui::block(const SkRect& rect, std::function<void()> onTap) {
 }
 
 SkiaView::SkiaView() {
+#if JUCE_ANDROID
+  // O desenho sai pela placa de vídeo, por baixo; aqui em cima só ficam os campos de texto.
+  setOpaque(false);
+  gl_ = std::make_unique<SkiaGL>(*this, [safe = juce::Component::SafePointer<SkiaView>(this)] { if (safe != nullptr) safe->redrawAll(); });
+#else
   setOpaque(true);
+#endif
   setWantsKeyboardFocus(true);
   // Como no UIKit: tocar num botão da tela não tira o teclado do campo de texto que está editando.
   setMouseClickGrabsKeyboardFocus(false);
   startTimerHz(60);
 }
 
-SkiaView::~SkiaView() { stopTimer(); }
+SkiaView::~SkiaView() {
+  stopTimer();
+#if JUCE_ANDROID
+  gl_.reset();
+#endif
+}
 
 void SkiaView::redrawAll() {
   fullPending_ = true;
+#if !JUCE_ANDROID
   repaint();
+#endif
 }
 
+#if JUCE_ANDROID
+void SkiaView::paint(juce::Graphics&) {}
+
+void SkiaView::recordFrame() {
+  if (getWidth() <= 0 || getHeight() <= 0 || !gl_ || (!fullPending_ && pending_.empty() && fastPending_.empty())) return;
+  // A escala só muda aqui, junto do desenho: os toques sempre usam a mesma do que está na tela.
+  if (const float scale = kBaseScale * zoom(); scale != kUiScale) {
+    kUiScale = scale;
+    fullPending_ = true;
+  }
+  const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds());
+  const float pixelScale = display != nullptr ? static_cast<float>(display->scale) : 1.0f;
+  const int width = std::max(1, juce::roundToInt(static_cast<float>(getWidth()) * pixelScale));
+  const int height = std::max(1, juce::roundToInt(static_cast<float>(getHeight()) * pixelScale));
+  auto toPixels = [pixelScale, width, height](const juce::Rectangle<int>& r) {
+    SkIRect out = SkRect::MakeXYWH(static_cast<float>(r.getX()) * pixelScale, static_cast<float>(r.getY()) * pixelScale,
+                                   static_cast<float>(r.getWidth()) * pixelScale, static_cast<float>(r.getHeight()) * pixelScale).roundOut();
+    return out.intersect(SkIRect::MakeWH(width, height)) ? out : SkIRect::MakeEmpty();
+  };
+  ui_.now = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+  ui_.windowTop = 0;
+  SkiaGL::Frame frame;
+  frame.width = width;
+  frame.height = height;
+  // Tamanho novo da tela: nada do que já foi desenhado serve.
+  frame.full = fullPending_ || backingScale_ != pixelScale;
+  backingScale_ = pixelScale;
+  for (const auto& entry : fastPending_) pending_.push_back(entry.first);
+  if (frame.full) frame.region.setRect(SkIRect::MakeWH(width, height));
+  else for (const auto& r : pending_) frame.region.op(toPixels(r), SkRegion::kUnion_Op);
+  fullPending_ = false;
+  pending_.clear();
+  fastPending_.clear();
+  if (frame.region.isEmpty()) return;
+  SkPictureRecorder recorder;
+  SkCanvas& canvas = *recorder.beginRecording(SkRect::Make(frame.region.getBounds()));
+  canvas.clipIRect(frame.region.getBounds());
+  canvas.scale(pixelScale * kUiScale, pixelScale * kUiScale);
+  ui_.regions.clear();
+  ui_.animated.clear();
+  ui_.live.clear();
+  ui_.paintRegion = frame.region;
+  render(canvas, ui_, logicalSize());
+  frame.picture = recorder.finishRecordingAsPicture();
+  gl_->submit(std::move(frame));
+}
+#else
 void SkiaView::paint(juce::Graphics& g) {
   // Tudo é desenhado numa memória nossa (o tamanho da janela em pixels) e só os retângulos que
   // mudaram vão para a tela, cada um numa imagem nova: o CoreGraphics pode ler a imagem depois do
@@ -245,6 +321,8 @@ void SkiaView::present(juce::Graphics& g, const std::vector<juce::Rectangle<int>
   }
 }
 
+#endif  // JUCE_ANDROID
+
 const Region* SkiaView::hit(SkPoint point) const {
   for (auto it = ui_.regions.rbegin(); it != ui_.regions.rend(); ++it) {
     if (it->rect.contains(point.x(), point.y())) return &*it;
@@ -263,7 +341,15 @@ void SkiaView::repaintLogical(const SkRect& rect, float outset) {
   const auto area = componentArea(rect, outset);
   if (area.isEmpty()) return;
   pending_.push_back(area);
+#if !JUCE_ANDROID
   repaint(area);
+#endif
+}
+
+void SkiaView::updatePressed() {
+  ui_.pressedIds.clear();
+  for (const auto& [source, touch] : touches_)
+    if (touch.inside && !touch.held) ui_.pressedIds.insert(touch.region.id);
 }
 
 void SkiaView::mouseDown(const juce::MouseEvent& event) {
@@ -279,61 +365,65 @@ void SkiaView::mouseDown(const juce::MouseEvent& event) {
     }
     return;
   }
-  hasActive_ = false;
-  dragging_ = false;
-  if (!region) return;
-  active_ = *region;
-  hasActive_ = true;
-  held_ = false;
-  downPoint_ = point;
-  lastPoint_ = point;
-  downTime_ = juce::Time::getMillisecondCounterHiRes();
-  ui_.pressedId = active_.id;
-  if (active_.gesture.drag && active_.gesture.minimumDistance <= 0) {
-    dragging_ = true;
-    active_.gesture.drag({point, point, {0, 0}, DragPhase::began, active_.rect});
+  const int source = event.source.getIndex();
+  touches_.erase(source);
+  if (!region) {
+    updatePressed();
+    return;
   }
+  Touch touch;
+  touch.region = *region;
+  touch.down = touch.last = point;
+  touch.downTime = juce::Time::getMillisecondCounterHiRes();
+  touch.dragging = touch.region.gesture.drag && touch.region.gesture.minimumDistance <= 0;
+  touches_[source] = touch;
+  updatePressed();
+  if (touch.dragging) touch.region.gesture.drag({point, point, {0, 0}, DragPhase::began, touch.region.rect, source});
   redrawAll();
 }
 
 void SkiaView::mouseDrag(const juce::MouseEvent& event) {
-  if (!hasActive_ || held_) return;
+  const int source = event.source.getIndex();
+  const auto found = touches_.find(source);
+  if (found == touches_.end() || found->second.held) return;
   const auto point = toLogical(event.position);
-  lastPoint_ = point;
-  const SkPoint translation = point - downPoint_;
-  if (active_.gesture.drag) {
-    if (!dragging_ && translation.length() >= active_.gesture.minimumDistance) {
-      dragging_ = true;
-      active_.gesture.drag({point, downPoint_, translation, DragPhase::began, active_.rect});
-    }
-    if (dragging_) active_.gesture.drag({point, downPoint_, translation, DragPhase::changed, active_.rect});
-  }
-  const bool inside = active_.rect.contains(point.x(), point.y());
-  ui_.pressedId = inside ? active_.id : std::string();
+  Touch& touch = found->second;
+  touch.last = point;
+  touch.inside = touch.region.rect.contains(point.x(), point.y());
+  const SkPoint start = touch.down, translation = point - start;
+  // Cópia: o controle pode fechar a tela dele durante o arraste.
+  const auto drag = touch.region.gesture.drag;
+  const SkRect rect = touch.region.rect;
+  bool began = false;
+  if (drag && !touch.dragging && translation.length() >= touch.region.gesture.minimumDistance) touch.dragging = began = true;
+  const bool dragging = touch.dragging;
+  updatePressed();
+  if (began) drag({point, start, translation, DragPhase::began, rect, source});
+  if (drag && dragging) drag({point, start, translation, DragPhase::changed, rect, source});
   redrawAll();
 }
 
 void SkiaView::mouseUp(const juce::MouseEvent& event) {
-  if (held_) {
+  const int source = event.source.getIndex();
+  const auto found = touches_.find(source);
+  if (found == touches_.end()) return;
+  const Touch touch = found->second;
+  touches_.erase(found);
+  updatePressed();
+  if (touch.held) {
     // Já segurou (abriu o Learn): soltar não toca nem arrasta.
-    held_ = false;
-    hasActive_ = false;
-    ui_.pressedId.clear();
     redrawAll();
     return;
   }
-  if (!hasActive_) return;
   const auto point = toLogical(event.position);
-  const SkPoint translation = point - downPoint_;
-  hasActive_ = false;
-  ui_.pressedId.clear();
-  if (dragging_) {
-    dragging_ = false;
-    active_.gesture.drag({point, downPoint_, translation, DragPhase::ended, active_.rect});
+  const SkPoint translation = point - touch.down;
+  const auto& gesture = touch.region.gesture;
+  if (touch.dragging) {
+    gesture.drag({point, touch.down, translation, DragPhase::ended, touch.region.rect, source});
     // Um controle que só arrasta não recebe toque; os que têm os dois (knob) recebem se não andou.
-    if (active_.gesture.tap && translation.length() < 6) active_.gesture.tap();
-  } else if (active_.gesture.tap && active_.rect.contains(point.x(), point.y())) {
-    active_.gesture.tap();
+    if (gesture.tap && translation.length() < 6) gesture.tap();
+  } else if (gesture.tap && touch.region.rect.contains(point.x(), point.y())) {
+    gesture.tap();
   }
   redrawAll();
 }
@@ -356,6 +446,20 @@ void SkiaView::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWh
   }
 }
 
+void SkiaView::tapBackButton() {
+  auto ends = [](const std::string& id, const std::string& with) {
+    return id.size() >= with.size() && id.compare(id.size() - with.size(), with.size(), with) == 0;
+  };
+  // De cima para baixo; o fundo de um modal ("block") esconde o Voltar da tela que está atrás dele.
+  for (auto it = ui_.regions.rbegin(); it != ui_.regions.rend(); ++it) {
+    if (it->id == "block") return;
+    if (!it->gesture.tap || !(ends(it->id, "back") || ends(it->id, ".close") || ends(it->id, ".cancel"))) continue;
+    auto action = it->gesture.tap;  // a ação pode refazer a lista
+    action();
+    return;
+  }
+}
+
 bool SkiaView::keyPressed(const juce::KeyPress& key) {
   const bool used = keyDown(key);
   if (used) redrawAll();
@@ -369,23 +473,28 @@ void SkiaView::repaintLive() {
 
 void SkiaView::timerCallback() {
   ++frame_;
-  // Segurar parado (holdStill): depois de 0,6 s sem andar 6 pontos, chama o hold uma vez.
-  if (hasActive_ && !held_ && active_.gesture.holdStill && active_.gesture.hold &&
-      juce::Time::getMillisecondCounterHiRes() - downTime_ >= 600 && (lastPoint_ - downPoint_).length() <= 6) {
-    held_ = true;
-    ui_.pressedId.clear();
-    if (dragging_) {
-      dragging_ = false;
-      active_.gesture.drag({lastPoint_, downPoint_, lastPoint_ - downPoint_, DragPhase::ended, active_.rect});
-    }
-    auto hold = active_.gesture.hold;
-    hold();
+  // Segurar parado (holdStill): depois de 0,6 s sem andar 6 pontos, chama o hold uma vez. Na tela de toque não há
+  // clique direito: segurar vale para todo controle que tem o hold, como no iPad.
+  std::vector<int> holding;
+  for (const auto& [source, touch] : touches_)
+    if (!touch.held && touch.region.gesture.hold && (touch.region.gesture.holdStill || kTouchScreen) &&
+        juce::Time::getMillisecondCounterHiRes() - touch.downTime >= 600 && (touch.last - touch.down).length() <= 6)
+      holding.push_back(source);
+  for (const int source : holding) {
+    const auto found = touches_.find(source);
+    if (found == touches_.end()) continue;
+    found->second.held = true;
+    const Touch touch = found->second;
+    found->second.dragging = false;
+    updatePressed();
+    if (touch.dragging) touch.region.gesture.drag({touch.last, touch.down, touch.last - touch.down, DragPhase::ended, touch.region.rect, source});
+    touch.region.gesture.hold();
     redrawAll();
   }
   for (std::size_t index = 0; index < ui_.animated.size(); ++index) {
     const auto& animation = ui_.animated[index];
     if (frame_ % static_cast<unsigned>(std::max(1, animation.every)) != 0) continue;
-    if (animation.redraw) {
+    if (animation.redraw && !kTouchScreen) {  // no Android o quadro é sempre gravado por inteiro na área
       const auto area = componentArea(animation.rect, animation.outset);
       if (area.isEmpty()) continue;
       fastPending_.push_back({area, index});
@@ -394,6 +503,9 @@ void SkiaView::timerCallback() {
       repaintLogical(animation.rect, animation.outset);
     }
   }
+#if JUCE_ANDROID
+  recordFrame();
+#endif
 }
 
 } // namespace bk

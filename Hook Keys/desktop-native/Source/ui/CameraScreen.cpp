@@ -1,3 +1,4 @@
+#include "platform/PickedFiles.h"
 #include "ui/CameraScreen.h"
 
 #include "include/core/SkSurface.h"
@@ -19,12 +20,19 @@ constexpr float kTopBarHeight = kBarHeight + 12;
 constexpr float kShutter = 54;
 constexpr float kBottomBarHeight = kShutter + 14;
 constexpr float kClockWidth = 64;
+#if JUCE_ANDROID
+// Celular (BronzeCameraStage com phone = true): cinco oitavas e o display menor.
+constexpr int kFirstNote = 36, kLastNote = 96;
+constexpr float kChordWidth = 170, kChordHeight = 54, kChordText = 26, kSideMargin = 16;
+#else
 constexpr int kFirstNote = 21, kLastNote = 108;
+constexpr float kChordWidth = 260, kChordHeight = 82, kChordText = 40, kSideMargin = 32;
+#endif
 
 const Color kBoxFill{0.03f, 0.03f, 0.03f, 0.72f};
 const Color kKeyboardBorder{0.75f, 0.30f, 1.0f, 0.55f};
 const Color kChordBorder{0.94f, 0.68f, 0.40f, 0.55f};
-const Color kChordText{0.94f, 0.68f, 0.40f, 1.0f};
+const Color kChordColor{0.94f, 0.68f, 0.40f, 1.0f};
 
 SkPoint clamped(SkPoint center, SkSize size, const SkRect& area) {
   const float minX = area.left() + size.width() / 2, maxX = std::max(minX, area.right() - size.width() / 2);
@@ -59,8 +67,8 @@ void chordBoxLook(SkCanvas& c, const SkRect& box, const std::string& chord, floa
   fill(c, shape, kBoxFill);
   strokeBorder(c, shape, kChordBorder, 1);
   TextStyle style;
-  style.size = 40 * scale;
-  style.color = kChordText;
+  style.size = kChordText * scale;
+  style.color = kChordColor;
   style.minScale = 0.5f;
   text(c, chord.empty() ? "\xE2\x80\x93" : chord, box.makeInset(12, 6), style);
 }
@@ -84,6 +92,10 @@ void CameraScreen::open() {
   camera_ = std::make_unique<CameraController>(settings_);
   camera_->changed = [this] { if (host_.redraw) host_.redraw(); };
   camera_->start();
+#if JUCE_ANDROID
+  // A tela gira com o celular (em pé ou deitado) só enquanto o CAM está aberto.
+  cam::setScreenRotation(cam::ScreenRotation::free);
+#endif
   // Com o CAM aberto, o REC mapeado no MIDI liga e desliga o vídeo, sem confirmação.
   model_.cameraRecordToggle = [this] {
     if (!camera_) return;
@@ -100,6 +112,11 @@ void CameraScreen::close() {
   if (host_.releaseKeyboard) host_.releaseKeyboard();
   camera_->stop();
   camera_.reset();
+  keyboardFingers_.clear();
+  chordFingers_.clear();
+#if JUCE_ANDROID
+  cam::setScreenRotation(cam::ScreenRotation::landscape);
+#endif
   if (host_.close) host_.close();
 }
 
@@ -115,16 +132,21 @@ void CameraScreen::notice(const std::string& message) {
 SkSize CameraScreen::keyboardSize() const {
   // Teclas da mesma altura do teclado do player (no Mac vale a altura da janela).
   const float scale = static_cast<float>(layout_.keyboardScale());
-  const float full = std::max(200.0f, size_.width() - 32);
+  const float full = std::max(200.0f, size_.width() - kSideMargin);
+#if JUCE_ANDROID
+  // Em pé vale a mesma altura de deitado.
+  const float keys = std::min(96.0f, std::max(66.0f, std::min(size_.width(), size_.height()) * 0.17f));
+#else
   const float panel = std::min(210.0f, std::max(96.0f, size_.height() * 0.23f));
   const float keys = panel - 35 - 7 - 8 * 2;
+#endif
   // Zoom: menor que 1 encolhe tudo; maior que 1 só cresce a altura (a largura já é a da tela).
   return {std::max(140.0f, std::min(full, full * scale)), keys * scale + 26};
 }
 
 SkSize CameraScreen::chordSize() const {
   const float scale = static_cast<float>(layout_.chordScale());
-  return {260 * scale, 82 * scale};
+  return {kChordWidth * scale, kChordHeight * scale};
 }
 
 SkRect CameraScreen::keyboardFrame() const {
@@ -156,6 +178,14 @@ void CameraScreen::render(SkCanvas& c, Ui& ui, SkSize size) {
   size_ = size;
   const SkRect full = SkRect::MakeWH(size.width(), size.height());
   ui.block(full);
+#if JUCE_ANDROID
+  cam::updateScreenTurn();
+  // O Android tira a câmera do app que saiu da frente: o vídeo é fechado e, na volta, a câmera reabre.
+  if (camera_->stalled()) {
+    if (camera_->recording()) stopRecording();
+    else camera_->reopen();
+  }
+#endif
   // A câmera com o filtro, preenchendo a tela (30 quadros por segundo).
   bool mirrored = true;
   CameraController::drawCamera(c, camera_->latestFrame(&mirrored), mirrored, camera_->filter(), full);
@@ -208,6 +238,27 @@ void CameraScreen::render(SkCanvas& c, Ui& ui, SkSize size) {
   }
 }
 
+std::optional<double> CameraScreen::pinch(std::map<int, SkPoint>& fingers, const DragInfo& info, const SkRect& frame) {
+  const auto spread = [&fingers] {
+    const SkPoint a = fingers.begin()->second, b = std::next(fingers.begin())->second;
+    return static_cast<double>(std::max(20.0f, SkPoint::Distance(a, b)));
+  };
+  const bool two = fingers.size() >= 2;
+  const double before = two ? spread() : 0;
+  if (info.phase == DragPhase::ended) {
+    fingers.erase(info.source);
+    // O dedo que ficou continua arrastando de onde está.
+    if (two && !fingers.empty()) {
+      const SkPoint rest = fingers.begin()->second;
+      grabOffset_ = {frame.centerX() - rest.x(), frame.centerY() - rest.y()};
+    }
+    return two ? std::optional<double>(1.0) : std::nullopt;
+  }
+  fingers[info.source] = info.location;
+  if (fingers.size() < 2) return std::nullopt;
+  return two ? spread() / before : 1.0;
+}
+
 void CameraScreen::keyboardBox(SkCanvas& c, Ui& ui, const SkRect& box) {
   const SkRRect shape = rounded(box, 10);
   fill(c, shape, kBoxFill);
@@ -220,6 +271,10 @@ void CameraScreen::keyboardBox(SkCanvas& c, Ui& ui, const SkRect& box) {
   // O teclado arrasta pela alça (para não tocar nota ao mover); a rolagem nela muda o zoom.
   Gesture handle;
   handle.drag = [this](const DragInfo& info) {
+    if (const auto factor = pinch(keyboardFingers_, info, keyboardFrame())) {
+      layout_.setKeyboardScale(layout_.keyboardScale() * *factor);
+      return;
+    }
     if (info.phase == DragPhase::began) {
       const SkRect frame = keyboardFrame();
       grabOffset_ = {frame.centerX() - info.start.x(), frame.centerY() - info.start.y()};
@@ -242,6 +297,10 @@ void CameraScreen::chordBox(SkCanvas& c, Ui& ui, const SkRect& box) {
   // O display arrasta por qualquer ponto.
   Gesture gesture;
   gesture.drag = [this](const DragInfo& info) {
+    if (const auto factor = pinch(chordFingers_, info, chordFrame())) {
+      layout_.setChordScale(layout_.chordScale() * *factor);
+      return;
+    }
     if (info.phase == DragPhase::began) {
       const SkRect frame = chordFrame();
       grabOffset_ = {frame.centerX() - info.start.x(), frame.centerY() - info.start.y()};
@@ -335,6 +394,8 @@ void CameraScreen::topBar(SkCanvas& c, Ui& ui, const SkRect& r) {
     if (input.id == camera_->microphoneInputID()) {
 #if JUCE_MAC
       micLabel = input.builtIn ? "Mac" : "Placa";
+#elif JUCE_ANDROID
+      micLabel = input.builtIn ? "Aparelho" : "Placa";
 #else
       micLabel = input.builtIn ? "PC" : "Placa";
 #endif
@@ -521,12 +582,19 @@ void CameraScreen::recTap() {
 void CameraScreen::startRecording() {
   if (!camera_ || !model_.recordingAvailable() || model_.recording() || camera_->recording()) return;
   const bool started = camera_->startRecording(size_, [this](const juce::File& file) { return model_.startCameraAudio(file); });
+#if JUCE_ANDROID
+  // O vídeo tem o formato da tela: gravando, ela não gira.
+  if (started) cam::setScreenRotation(cam::ScreenRotation::locked);
+#endif
   if (!started) notice("N\xC3\xA3o foi poss\xC3\xADvel iniciar a grava\xC3\xA7\xC3\xA3o. Confira se o \xC3\xA1udio est\xC3\xA1 ativo.");
   if (host_.redraw) host_.redraw();
 }
 
 void CameraScreen::stopRecording() {
   if (!camera_ || !camera_->recording()) return;
+#if JUCE_ANDROID
+  cam::setScreenRotation(cam::ScreenRotation::free);
+#endif
   camera_->stopRecording([this] { model_.stopCameraAudio(); },
                          [this](std::optional<juce::File> file) {
                            if (!file) {
@@ -539,6 +607,18 @@ void CameraScreen::stopRecording() {
 }
 
 void CameraScreen::save(const juce::File& file) {
+#if JUCE_ANDROID
+  // Celular: vai direto para a Galeria.
+  juce::Thread::launch([file, alive = std::weak_ptr<bool>(alive_), this] {
+    const bool saved = cam::saveToGallery(file);
+    file.getParentDirectory().deleteRecursively();
+    juce::MessageManager::callAsync([alive, saved, this] {
+      if (alive.expired()) return;
+      notice(saved ? "V\xC3\xAD" "deo salvo na Galeria." : "N\xC3\xA3o foi poss\xC3\xADvel salvar o v\xC3\xAD" "deo.");
+      if (host_.redraw) host_.redraw();
+    });
+  });
+#else
   // Mac (e Windows): escolhe onde salvar; depois a pasta temporária some.
   const auto folder = file.getParentDirectory();
   const auto start = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(file.getFileName());
@@ -546,19 +626,14 @@ void CameraScreen::save(const juce::File& file) {
   saveChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
                                 juce::FileBrowserComponent::warnAboutOverwriting,
                             [this, file, folder](const juce::FileChooser& chooser) {
-                              auto target = chooser.getResult();
-                              juce::MessageManager::callAsync([this, file, folder, target]() mutable {
+                              savePicked(chooser, file, "mp4", [this, folder](Saved saved, juce::String) {
                                 saveChooser_.reset();
-                                if (target != juce::File()) {
-                                  if (!target.hasFileExtension("mp4")) target = target.withFileExtension("mp4");
-                                  target.deleteFile();
-                                  if (!file.moveFileTo(target) && !file.copyFileTo(target))
-                                    notice("N\xC3\xA3o foi poss\xC3\xADvel salvar o v\xC3\xAD" "deo.");
-                                }
+                                if (saved == Saved::failed) notice("N\xC3\xA3o foi poss\xC3\xADvel salvar o v\xC3\xAD" "deo.");
                                 folder.deleteRecursively();
                                 if (host_.redraw) host_.redraw();
                               });
                             });
+#endif
 }
 
 }  // namespace bk
