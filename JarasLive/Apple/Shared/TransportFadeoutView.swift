@@ -11,7 +11,7 @@ struct TransportFadeoutSettings: View {
     @State private var mappingKind = "keyboard"
     init(show: ShowController, close: (() -> Void)? = nil) { self.show = show; self.closeRequested = close; _fadeout = ObservedObject(wrappedValue: show.transportFadeout) }
     private func update(enabled: Bool? = nil, duration: Double? = nil, tracks: Set<UUID>? = nil) {
-        show.configureTransportFadeout(enabled: enabled ?? fadeout.enabled, duration: duration ?? fadeout.duration, tracks: tracks ?? fadeout.trackIDs)
+        show.configureTransportFadeout(enabled: enabled ?? fadeout.enabled, duration: duration ?? fadeout.duration, tracks: tracks)
     }
     var body: some View {
         #if os(macOS)
@@ -37,8 +37,8 @@ struct TransportFadeoutSettings: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 7) {
                         ForEach(show.fadeoutTracks) { track in
-                            Toggle(isOn: Binding(get: { fadeout.trackIDs.contains(track.id) }, set: { checked in
-                                var ids = fadeout.trackIDs
+                            Toggle(isOn: Binding(get: { show.fadeoutSelection.contains(track.id) }, set: { checked in
+                                var ids = show.fadeoutSelection
                                 if checked { ids.insert(track.id) } else { ids.remove(track.id) }
                                 update(tracks: ids)
                             })) { Text(verbatim: track.name).lineLimit(1) }
@@ -122,8 +122,8 @@ struct TransportFadeoutSettings: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(show.fadeoutTracks) { track in
-                            Toggle(isOn: Binding(get: { fadeout.trackIDs.contains(track.id) }, set: { included in
-                                var ids = fadeout.trackIDs
+                            Toggle(isOn: Binding(get: { show.fadeoutSelection.contains(track.id) }, set: { included in
+                                var ids = show.fadeoutSelection
                                 if included { ids.insert(track.id) } else { ids.remove(track.id) }
                                 update(tracks: ids)
                             })) {
@@ -296,6 +296,23 @@ private struct FadeoutCountdown: View {
                 }
             }.frame(height: 6)
         }.padding(16).frame(width: 230, height: 104).background(.ultraThinMaterial).cornerRadius(12)
+    }
+}
+#endif
+
+#if !os(macOS)
+/// Explains on iPad why Fadeout did not start, like the floating warning on the Mac.
+struct IpadFadeoutNotice: View {
+    @ObservedObject var fadeout: TransportFadeout
+    var body: some View {
+        if let notice = fadeout.notice {
+            Text(LocalizedStringKey(notice)).font(.jarasSystem(size: 13, weight: .semibold))
+                .foregroundStyle(JarasTheme.yellow).multilineTextAlignment(.center)
+                .padding(14).frame(maxWidth: 400)
+                .background(JarasTheme.panel, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(JarasTheme.line, lineWidth: 1))
+                .allowsHitTesting(false)
+        }
     }
 }
 #endif

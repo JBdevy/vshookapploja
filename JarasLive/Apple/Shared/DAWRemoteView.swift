@@ -2254,6 +2254,9 @@ private struct IpadSongProgress: UIViewRepresentable {
         }
         .onChange(of: state.project) { _ in pendingFadeout = nil; fadeoutSettingsOpen = false }
         .overlay { fadeoutPresentation }
+        .overlay(alignment: .top) {
+            if let localShow { IpadFadeoutNotice(fadeout: localShow.transportFadeout).padding(.top, 96) }
+        }
         .overlay(alignment: local ? .center : .topTrailing) {
             TrackMixFeedbackPanel(feedback: trackMixFeedback)
                 .padding(.top, local ? 0 : phoneLayout ? 68 : 94)

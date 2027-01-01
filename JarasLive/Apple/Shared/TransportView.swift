@@ -1183,8 +1183,16 @@ struct ProTransportButtons: View {
                 control("Pause", icon: "pause", selectedColor: transport.paused == true ? JarasTheme.yellow : nil,
                     enabled: transport.playing || transport.paused == true) { show.send(.pause) }
             case .fadeout:
+                #if os(macOS)
                 control("Fadeout", icon: "fadeout", tint: JarasTheme.yellow) { show.triggerTransportFadeout() }
                     .immediateRightClick { configureFadeout() }
+                #else
+                // The button always works; the switch in the settings only governs keyboard and MIDI.
+                // Holding a SwiftUI Button does not reach a long press, so UIKit separates tap and hold.
+                control("Fadeout", icon: "fadeout", tint: JarasTheme.yellow) { show.triggerTransportFadeout(explicit: true) }
+                    .overlay { IpadTapHoldTouchSurface(tap: { show.triggerTransportFadeout(explicit: true) }, hold: configureFadeout) }
+                    .accessibilityAction(named: Text("Fadeout settings")) { configureFadeout() }
+                #endif
             case .record:
                 control("Record", icon: "record", tint: recording ? .white : JarasTheme.liveOffRed,
                     selectedColor: recording ? JarasTheme.liveOffRed : nil, enabled: !recorder.busy || recorder.countingIn) {

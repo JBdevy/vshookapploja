@@ -207,6 +207,27 @@ final class TransportFadeoutTests: XCTestCase {
         XCTAssertFalse(show.transportFadeout.enabled, "Explicit button does not rewrite shortcut preferences")
         show.send(.stop)
     }
+    @MainActor func testUntouchedSelectionIncludesTracksAddedAfterTheProjectOpened() throws {
+        var now = 100.0
+        let suite = "FadeoutSelection-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let show = try ShowController(executor: FadeoutExecutor(), persistence: MemoryProjectStore(),
+            initialProject: .empty(name: "New"), globalDefaults: defaults, playbackClock: { now })
+        XCTAssertTrue(show.fadeoutSelection.isEmpty)
+        let imported = try XCTUnwrap(show.addTracks(name: "Imported", role: .other, count: 1).first)
+        XCTAssertEqual(show.fadeoutSelection, [imported])
+        show.configureTransportFadeout(enabled: false, duration: 2)
+        XCTAssertEqual(show.fadeoutSelection, [imported], "Changing the duration must not freeze the selection")
+        show.send(.play); show.triggerTransportFadeout(explicit: true)
+        XCTAssertTrue(show.transportFadeout.active)
+        now = 101; show.tick(); XCTAssertEqual(show.transportFadeout.multiplier(for: imported), 0.5, accuracy: 0.000001)
+        show.cancelTransportFadeout()
+        show.configureTransportFadeout(enabled: false, duration: 2, tracks: [])
+        show.triggerTransportFadeout(explicit: true)
+        XCTAssertFalse(show.transportFadeout.active, "An explicit empty selection is respected")
+        XCTAssertNotNil(show.transportFadeout.notice); show.send(.stop)
+    }
     @MainActor func testFadeStopsAfterSilentEndpointThenRestoresWithoutEditingProject() throws {
         let (show, executor, clock) = try fixture()
         let before = show.snapshot.project, selected = before.songs[0].tracks[0].id, other = before.songs[0].tracks[1].id
