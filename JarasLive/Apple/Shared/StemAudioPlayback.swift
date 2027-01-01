@@ -2367,6 +2367,8 @@ struct TimecodePlaybackSpan {
     private var clockedIdlePlayers = Set<ObjectIdentifier>()
     private var programChangeSender: JarasProgramChangeSender?
     private var programChangeSignature = ""
+    /// When the transport position of `latestPlayback` was sampled (system uptime).
+    private var transportSampledAt: Double?
     private var timecodeGenerator: JarasTimecodeGenerator?
     private var timecodeRoutes: [AVAudioUnitEffect] = []
     private var timecodeAnchor: (key: String, position: Double, host: Double)?
@@ -6550,15 +6552,24 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
         let prepared: [[String: Any]] = markers.map { marker in
             let slot = (marker.output ?? track.midiOutput ?? 0) - 1
             let destination: Int32 = (0..<6).contains(slot) ? destinations[slot] : 0
-            return ["id": marker.id.uuidString, "position": marker.position, "program": marker.program, "channel": marker.channel, "destination": destination]
+            var value: [String: Any] = ["id": marker.id.uuidString, "position": marker.position, "program": marker.program, "channel": marker.channel, "destination": destination]
+            if let bank = marker.bankMSB { value["bankMSB"] = bank }
+            if let bank = marker.bankLSB { value["bankLSB"] = bank }
+            return value
         }
-        let signature = "\(track.id)-\(muted)-" + prepared.map { "\($0["id"]!):\($0["position"]!):\($0["program"]!):\($0["channel"]!):\($0["destination"]!)" }.joined(separator: ";")
+        let signature = "\(track.id)-\(muted)-" + prepared.map { "\($0["id"]!):\($0["position"]!):\($0["program"]!):\($0["channel"]!):\($0["destination"]!):\($0["bankMSB"] ?? "-"):\($0["bankLSB"] ?? "-")" }.joined(separator: ";")
         if signature != programChangeSignature {
             programChangeSignature = signature
             programChangeSender?.setMarkers(prepared, destination: 0, muted: muted)
         }
+        let jump = markers.isEmpty ? nil : upcomingJump(transport, song: song, setlist: latestPlayback?.snapshot.project.regionSetlist)
         programChangeSender?.setPosition(transport.position, subPosition: transport.subPlay.position, running: transport.playing,
-            subRunning: transport.subPlay.playing, hostTime: mach_absolute_time(), promotion: UInt64(max(0, transport.subPlayPromotion ?? 0)))
+            subRunning: transport.subPlay.playing,
+            // The position belongs to the instant it was sampled. Using the time of
+            // this call would skip the first cues when starting playback is slow.
+            hostTime: transportSampledAt.map { AVAudioTime.hostTime(forSeconds: $0) } ?? mach_absolute_time(),
+            promotion: UInt64(max(0, transport.subPlayPromotion ?? 0)),
+            jumpAt: jump?.0 ?? .infinity, jumpTo: jump?.1 ?? 0)
     }
     private func updateTimecode(song: Song, transport: TransportState) {
         updateProgramChanges(song: song, transport: transport)
@@ -6832,6 +6843,7 @@ for sampler in samplers.values { sampler.sequenceHead(Int32(head), position: 0, 
             idleVoices[voice.track, default: []].append(voice)
         }
         let previousPlayback = latestPlayback
+        transportSampledAt = sampledAt
         let previousTransportPositions = lastPosition
         var previousSourcePositions = lastPosition
         if realtime {

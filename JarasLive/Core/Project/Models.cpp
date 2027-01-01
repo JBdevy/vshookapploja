@@ -493,7 +493,8 @@ void validate(const Project& p) {
                 for(double at:positions){if(std::abs(at-first)>=.000001){first=at;count=0;}require(++count<=6,"Only six Program Change markers are allowed at the same position");}
                 for (const auto &marker : t.programChanges)
                     require(!marker.id.empty() && finite(marker.position) && marker.position >= 0 && marker.program >= 0 && marker.program <= 127 &&
-                            marker.channel >= 1 && marker.channel <= 16 && ids.insert(marker.id).second && (!marker.output || (*marker.output>=1 && *marker.output<=6)),
+                            marker.channel >= 1 && marker.channel <= 16 && ids.insert(marker.id).second && (!marker.output || (*marker.output>=1 && *marker.output<=6)) &&
+                            (!marker.bankMSB || (*marker.bankMSB>=0 && *marker.bankMSB<=127)) && (!marker.bankLSB || (*marker.bankLSB>=0 && *marker.bankLSB<=127)),
                             "Invalid Program Change marker");
             } else require(t.programChanges.empty() && !t.midiOutput, "Program Change settings require a Program Change track");
             if (!t.chordMarkers.empty()) {

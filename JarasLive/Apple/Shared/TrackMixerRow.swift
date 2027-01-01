@@ -9120,7 +9120,7 @@ struct ProgramChangeTrackRow: View {
     private var usesStripe: Bool { trackStyle == .stripeOnly }
     @State private var patch = false
     @State private var naming = false
-    @State private var pending: (program: Int, channel: Int, position: Double, project: UUID, output: Int?)?
+    @State private var pending: (program: Int, channel: Int, position: Double, project: UUID, output: Int?, bankMSB: Int?, bankLSB: Int?)?
     private var scanning: Bool { mappings.programChangeScanTrack == track.id }
     private var copyReady: Bool { show.programChangePasteReady || show.selectedProgramChange != nil }
     private var controls: some View {
@@ -9137,7 +9137,7 @@ struct ProgramChangeTrackRow: View {
             }.buttonStyle(CompactTrackButtonStyle(activeColor: scanning ? JarasTheme.green : nil, width: 54, idleColor: TrackMixerButtonAppearance.rowSurface(theme)))
             Button("Apply") {
                 guard let value = mappings.latestProgramChange(for: track.id) else { return }
-                pending = (value.program, value.channel, show.snapshot.transport.editPosition ?? 0, show.snapshot.project.id, track.midiOutput ?? 0)
+                pending = (value.program, value.channel, show.snapshot.transport.editPosition ?? 0, show.snapshot.project.id, track.midiOutput ?? 0, value.bankMSB, value.bankLSB)
                 naming = true
             }.buttonStyle(CompactTrackButtonStyle(width: 48, idleColor: TrackMixerButtonAppearance.rowSurface(theme)))
                 .disabled(mappings.latestProgramChange(for: track.id) == nil)
@@ -9214,7 +9214,7 @@ struct ProgramChangeTrackRow: View {
     private var nameEditor: some View {
         ProgramChangeNameEditor(cancel: { naming = false }, apply: { name in
             guard let value = pending, value.project == show.snapshot.project.id else { naming = false; return }
-            if show.applyProgramChange(track.id, program: value.program, channel: value.channel, name: name, position: value.position, output: value.output) {
+            if show.applyProgramChange(track.id, program: value.program, channel: value.channel, name: name, position: value.position, output: value.output, bankMSB: value.bankMSB, bankLSB: value.bankLSB) {
                 naming = false; pending = nil
             }
         })

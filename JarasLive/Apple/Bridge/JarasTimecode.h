@@ -37,6 +37,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setOutputMuted:(BOOL)muted;
 - (void)setMarkers:(NSArray<NSDictionary*>*)markers destination:(int32_t)destination muted:(BOOL)muted;
 - (void)setPosition:(double)position subPosition:(double)subPosition running:(BOOL)running subRunning:(BOOL)subRunning hostTime:(uint64_t)hostTime promotion:(uint64_t)promotion;
+/// jumpAt/jumpTo describe the next scheduled loop or region jump of the main head.
+- (void)setPosition:(double)position subPosition:(double)subPosition running:(BOOL)running subRunning:(BOOL)subRunning hostTime:(uint64_t)hostTime promotion:(uint64_t)promotion jumpAt:(double)jumpAt jumpTo:(double)jumpTo;
 - (void)stop;
 @end
 NS_ASSUME_NONNULL_END

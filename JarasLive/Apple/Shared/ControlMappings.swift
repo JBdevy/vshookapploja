@@ -60,7 +60,11 @@ struct MappingTransferRequest: Identifiable {
     @Published var candidate: ControlInput?
     @Published var error = ""
     @Published private(set) var programChangeScanTrack: UUID?
-    @Published private(set) var scannedProgramChange: (program: Int, channel: Int)?
+    typealias ScannedProgramChange = (program: Int, channel: Int, bankMSB: Int?, bankLSB: Int?)
+    @Published private(set) var scannedProgramChange: ScannedProgramChange?
+    /// Last Bank Select (CC 0 / CC 32) of each device and channel: it selects the bank of the next Program Change.
+    private struct BankKey: Hashable { let device: Int32; let channel: UInt8 }
+    private var selectedBanks: [BankKey: (msb: Int?, lsb: Int?)] = [:]
     private var programChangeProject: UUID?
     func toggleProgramChangeScan(_ track: UUID) {
         if programChangeScanTrack == track {
@@ -72,7 +76,7 @@ struct MappingTransferRequest: Identifiable {
         scannedProgramChange = nil
         programChangeScanTrack = track
     }
-    func latestProgramChange(for track: UUID) -> (program: Int, channel: Int)? {
+    func latestProgramChange(for track: UUID) -> ScannedProgramChange? {
         guard programChangeScanTrack == track, let show, programChangeProject == show.snapshot.project.id else { return nil }
         return scannedProgramChange
     }
@@ -83,7 +87,8 @@ struct MappingTransferRequest: Identifiable {
               let input = track.midiInput else { return }
         let slots = AudioDeviceSettings.shared.midiSlots
         guard device != 0, input == -1 ? slots.contains(device) : (1...6).contains(input) && slots[input - 1] == device else { return }
-        scannedProgramChange = (Int(number), Int(status & 0x0f) + 1)
+        let bank = selectedBanks[BankKey(device: device, channel: status & 0x0f)]
+        scannedProgramChange = (Int(number), Int(status & 0x0f) + 1, bank?.msb, bank?.lsb)
     }
     private weak var show: ShowController?
     private var bindingSession: UUID?
@@ -445,6 +450,11 @@ struct MappingTransferRequest: Identifiable {
             receiveProgramChange(device: source.id, status: status, number: number)
             if editing == nil { onMIDIReceived?(source.id, status, number, value, timestamp) }
             return
+        }
+        if status & 0xf0 == 0xb0, number == 0 || number == 32 {
+            let key = BankKey(device: source.id, channel: status & 0x0f)
+            if number == 0 { selectedBanks[key, default: (nil, nil)].msb = Int(value) }
+            else { selectedBanks[key, default: (nil, nil)].lsb = Int(value) }
         }
         guard transferRequest == nil else { return }
         defer { KeyboardMIDIMonitor.shared.receive(source: source.id, status: status, number: number, value: value) }

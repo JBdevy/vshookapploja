@@ -512,9 +512,7 @@ struct MetronomeSignal {
     MIDIPortRef _pcPort;
     std::unordered_map<std::string,MIDIEndpointRef> _pcDestinations;
     std::vector<jaras::ProgramChangeMarker> _pcMarkers;
-    std::array<jaras::ProgramChangeCursor,2> _pcCursors;
-    std::array<double,2> _pcPosition;
-    std::array<bool,2> _pcRunning, _pcJumped;
+    std::array<jaras::ProgramChangeHead,2> _pcHeads;
     uint64_t _pcHost, _pcPromotion;
     double _pcTicks;
     bool _pcMuted;
@@ -552,7 +550,8 @@ struct MetronomeSignal {
         }
         for(NSDictionary* value in markers) {
             const std::string id=[[value[@"id"] description] UTF8String];
-            self->_pcMarkers.push_back({id,[value[@"position"] doubleValue],[value[@"program"] intValue],[value[@"channel"] intValue]});
+            const auto bank=[&](NSString* key) { return value[key] ? std::optional<int>([value[key] intValue]) : std::nullopt; };
+            self->_pcMarkers.push_back({id,[value[@"position"] doubleValue],[value[@"program"] intValue],[value[@"channel"] intValue],{},{},bank(@"bankMSB"),bank(@"bankLSB")});
             const auto target=value[@"destination"]?[value[@"destination"] intValue]:destination;
             if(target && endpoints.count(target))self->_pcDestinations[id]=endpoints[target];
         }
@@ -561,18 +560,17 @@ struct MetronomeSignal {
     });
 }
 - (void)setPosition:(double)position subPosition:(double)subPosition running:(BOOL)running subRunning:(BOOL)subRunning hostTime:(uint64_t)hostTime promotion:(uint64_t)promotion {
+    [self setPosition:position subPosition:subPosition running:running subRunning:subRunning hostTime:hostTime promotion:promotion jumpAt:INFINITY jumpTo:0];
+}
+- (void)setPosition:(double)position subPosition:(double)subPosition running:(BOOL)running subRunning:(BOOL)subRunning hostTime:(uint64_t)hostTime promotion:(uint64_t)promotion jumpAt:(double)jumpAt jumpTo:(double)jumpTo {
     dispatch_async(_pcQueue,^{
         const bool promoted=self->_pcPromotion!=promotion;
         if(promoted) {
-            self->_pcCursors[0]=self->_pcCursors[1];self->_pcCursors[1].stop();self->_pcPromotion=promotion;
+            self->_pcHeads[0]=self->_pcHeads[1];self->_pcHeads[1].stop();self->_pcPromotion=promotion;
         }
-        const double elapsed=self->_pcHost?double(int64_t(hostTime-self->_pcHost))/self->_pcTicks:0;
-        const double positions[]{position,subPosition};const bool states[]{bool(running),bool(subRunning)};
-        for(int head=0;head<2;++head) {
-            const double predicted=self->_pcPosition[head]+(self->_pcRunning[head]?elapsed:0);
-            if(!(promoted&&head==0) && (self->_pcRunning[head]!=states[head] || std::abs(positions[head]-predicted)>.08))self->_pcJumped[head]=true;
-            self->_pcPosition[head]=positions[head];self->_pcRunning[head]=states[head];
-        }
+        const double clock=double(hostTime)/self->_pcTicks;
+        self->_pcHeads[0].update(position,running,clock,promoted,jumpAt,jumpTo);
+        self->_pcHeads[1].update(subPosition,subRunning,clock);
         self->_pcHost=hostTime;
         [self pulseProgramChanges];
     });
@@ -580,22 +578,23 @@ struct MetronomeSignal {
 - (void)pulseProgramChanges {
     if(!_pcHost)return;
     const uint64_t now=mach_absolute_time();
-    const double elapsed=double(int64_t(now-_pcHost))/_pcTicks;
-    if(elapsed<0)return;
-    for(int head=0;head<2;++head) {
-        auto send=[&](const auto& marker){
-            auto destination=_pcDestinations.find(marker.id);
-            if(_pcMuted || destination==_pcDestinations.end() || !_pcPort)return;
-            const Byte bytes[]{Byte(0xc0|(marker.channel-1)),Byte(marker.program)};
-            MIDIPacketList list;auto packet=MIDIPacketListInit(&list);MIDIPacketListAdd(&list,sizeof(list),packet,now,2,bytes);
-            MIDISend(_pcPort,destination->second,&list);
+    if(now<_pcHost)return;
+    for(auto& head:_pcHeads) head.pulse(_pcMarkers,double(now)/_pcTicks,[&](const auto& marker){
+        auto destination=_pcDestinations.find(marker.id);
+        if(_pcMuted || destination==_pcDestinations.end() || !_pcPort)return;
+        const Byte channel=Byte(marker.channel-1);
+        MIDIPacketList list;auto packet=MIDIPacketListInit(&list);
+        const auto add=[&](std::initializer_list<Byte> bytes) {
+            if(packet)packet=MIDIPacketListAdd(&list,sizeof(list),packet,now,bytes.size(),bytes.begin());
         };
-        if(_pcJumped[head])_pcCursors[head].advance(_pcMarkers,_pcPosition[head],_pcRunning[head],true,send);
-        _pcCursors[head].advance(_pcMarkers,_pcPosition[head]+(_pcRunning[head]?elapsed:0),_pcRunning[head],false,send);
-        _pcJumped[head]=false;
-    }
+        // The bank only takes effect with the Program Change that follows it.
+        if(marker.bankMSB)add({Byte(0xb0|channel),0,Byte(*marker.bankMSB)});
+        if(marker.bankLSB)add({Byte(0xb0|channel),32,Byte(*marker.bankLSB)});
+        add({Byte(0xc0|channel),Byte(marker.program)});
+        if(packet)MIDISend(_pcPort,destination->second,&list);
+    });
 }
-- (void)stop { dispatch_async(_pcQueue,^{for(int head=0;head<2;++head){self->_pcRunning[head]=false;self->_pcCursors[head].stop();}}); }
+- (void)stop { dispatch_async(_pcQueue,^{for(auto& head:self->_pcHeads)head.stop();}); }
 - (void)dealloc {
     if(_pcTimer)dispatch_source_cancel(_pcTimer);
     if(_pcPort)MIDIPortDispose(_pcPort);

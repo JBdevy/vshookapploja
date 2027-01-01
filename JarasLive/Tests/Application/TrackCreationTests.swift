@@ -57,7 +57,7 @@ final class TrackCreationTests: XCTestCase {
         project.songs[0].tracks = [pc]
         let show = try ShowController(executor: BulkTrackExecutor(), persistence: MemoryProjectStore(), initialProject: project)
         XCTAssertFalse(show.copyProgramChange())
-        XCTAssertTrue(show.applyProgramChange(pc.id, program: 127, channel: 16, name: "Órgão 123456789", position: 5))
+        XCTAssertTrue(show.applyProgramChange(pc.id, program: 127, channel: 16, name: "Órgão 123456789", position: 5, bankMSB: 63, bankLSB: 9))
         let marker = try XCTUnwrap(show.selectedProgramChange)
         XCTAssertEqual(marker.title.count, 12)
         XCTAssertTrue(show.copyItems([]))
@@ -69,6 +69,9 @@ final class TrackCreationTests: XCTestCase {
         XCTAssertEqual(pasted.name, marker.name)
         XCTAssertEqual(pasted.program, 127)
         XCTAssertEqual(pasted.channel, 16)
+        XCTAssertEqual(pasted.bankMSB, 63)
+        XCTAssertEqual(pasted.bankLSB, 9)
+        XCTAssertFalse(show.applyProgramChange(pc.id, program: 1, channel: 1, name: "Banco", position: 9, bankMSB: 128))
         XCTAssertTrue(show.programChangePasteReady)
         show.selectProgramChange(marker.id)
         XCTAssertFalse(show.programChangePasteReady)

@@ -226,6 +226,9 @@ public struct ProgramChangeMarker: Codable, Identifiable, Equatable, Sendable {
     public var channel: Int
     public var name: String? = nil
     public var output: Int? = nil
+    /// Bank Select (CC 0 / CC 32) sent right before the program; nil keeps the device bank.
+    public var bankMSB: Int? = nil
+    public var bankLSB: Int? = nil
     public var title: String { name.flatMap { $0.isEmpty ? nil : $0 } ?? "PC \(program + 1)" }
 }
 public struct ChordMarker: Codable, Identifiable, Equatable, Sendable {
@@ -1199,7 +1202,8 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
                     guard track.programChangeLaneCount <= 6 else { throw ProjectError.invalid("Only six Program Change markers are allowed at the same position") }
                     for marker in track.programChanges ?? [] {
                         guard marker.position.isFinite, marker.position >= 0, (0...127).contains(marker.program),
-                              (1...16).contains(marker.channel), ids.insert(marker.id).inserted, marker.output == nil || (1...6).contains(marker.output!)
+                              (1...16).contains(marker.channel), ids.insert(marker.id).inserted, marker.output == nil || (1...6).contains(marker.output!),
+                              marker.bankMSB.map({ (0...127).contains($0) }) ?? true, marker.bankLSB.map({ (0...127).contains($0) }) ?? true
                         else { throw ProjectError.invalid("Invalid Program Change marker") }
                     }
                 } else if track.programChanges != nil || track.midiOutput != nil { throw ProjectError.invalid("Program Change settings require a Program Change track") }

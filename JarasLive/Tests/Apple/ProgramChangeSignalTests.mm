@@ -54,6 +54,18 @@ int main(){ @autoreleasepool {
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     for(int slot=0;slot<6;++slot){std::lock_guard<std::mutex> guard(outputs[slot]->mutex);assert((outputs[slot]->received==std::vector<int>{((0xc0+slot)<<8)|(10+slot)}));}
     {std::lock_guard<std::mutex> guard(capture->mutex);assert(capture->received.empty());}
+    // Bank Select reaches the device immediately before its Program Change.
+    MIDIEndpointRef raw=0;auto bytes=std::make_shared<Capture>();
+    assert(MIDIDestinationCreateWithBlock(client,CFSTR("CatLive PC bank"),&raw,^(const MIDIPacketList *list,void*) {
+        auto packet=&list->packet[0];
+        for(UInt32 i=0;i<list->numPackets;++i){for(int n=0;n<packet->length;++n){std::lock_guard<std::mutex> guard(bytes->mutex);bytes->received.push_back(packet->data[n]);}packet=MIDIPacketNext(packet);}
+    })==noErr);
+    SInt32 rawID=0;assert(MIDIObjectGetIntegerProperty(raw,kMIDIPropertyUniqueID,&rawID)==noErr);
+    [sender setMarkers:@[@{@"id":@"bank",@"position":@0,@"program":@5,@"channel":@2,@"bankMSB":@63,@"bankLSB":@8}] destination:rawID muted:NO];
+    [sender setPosition:0 subPosition:0 running:YES subRunning:NO hostTime:mach_absolute_time() promotion:0];
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));[sender stop];std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    {std::lock_guard<std::mutex> guard(bytes->mutex);assert((bytes->received==std::vector<int>{0xb1,0,63,0xb1,32,8,0xc1,5}));}
+    MIDIEndpointDispose(raw);puts("PROGRAM_CHANGE_BANK_SELECT_ORDER_OK");
     sender=nil;for(auto endpoint:endpoints)MIDIEndpointDispose(endpoint);MIDIEndpointDispose(destination);MIDIClientDispose(client);
     puts("PROGRAM_CHANGE_COREMIDI_EXACT_START_CHANNEL16_MUTE_SIX_DESTINATIONS_OK");
 } }

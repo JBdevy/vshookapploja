@@ -253,7 +253,12 @@ static NSDictionary* trackJSON(const Track& t, bool includeWaveforms = true) {
     if (t.midiOutputChannel) d[@"midiOutputChannel"] = @(*t.midiOutputChannel);
     if(!t.programChanges.empty()) {
         NSMutableArray* cues=[NSMutableArray array];
-        for(const auto& cue:t.programChanges) [cues addObject:@{@"id":text(cue.id),@"position":@(cue.position),@"program":@(cue.program),@"channel":@(cue.channel),@"name":text(cue.name),@"output":cue.output ? @(*cue.output) : [NSNull null]}];
+        for(const auto& cue:t.programChanges) {
+            NSMutableDictionary* value=[@{@"id":text(cue.id),@"position":@(cue.position),@"program":@(cue.program),@"channel":@(cue.channel),@"name":text(cue.name),@"output":cue.output ? @(*cue.output) : [NSNull null]} mutableCopy];
+            if(cue.bankMSB) value[@"bankMSB"]=@(*cue.bankMSB);
+            if(cue.bankLSB) value[@"bankLSB"]=@(*cue.bankLSB);
+            [cues addObject:value];
+        }
         d[@"programChanges"]=cues;
     }
     if(!t.chordMarkers.empty()) {
@@ -490,7 +495,11 @@ static Track readTrack(NSDictionary* td) {
             }
             if(td[@"midiOutputChannel"] && td[@"midiOutputChannel"] != NSNull.null) t.midiOutputChannel=int(number(td[@"midiOutputChannel"]));
             if(td[@"midiOutput"] && td[@"midiOutput"] != NSNull.null) t.midiOutput=int(number(td[@"midiOutput"]));
-            for(NSDictionary* cue in array(td[@"programChanges"] ?: @[])) t.programChanges.push_back({str(cue[@"id"]),number(cue[@"position"]),(int)number(cue[@"program"]),(int)number(cue[@"channel"]),str(cue[@"name"] ?: @""), cue[@"output"] && cue[@"output"] != [NSNull null] ? std::optional<int>((int)number(cue[@"output"])) : std::nullopt});
+            for(NSDictionary* cue in array(td[@"programChanges"] ?: @[])) {
+                const auto optional=[&](NSString* key) { return cue[key] && cue[key] != [NSNull null] ? std::optional<int>((int)number(cue[key])) : std::nullopt; };
+                t.programChanges.push_back({str(cue[@"id"]),number(cue[@"position"]),(int)number(cue[@"program"]),(int)number(cue[@"channel"]),str(cue[@"name"] ?: @""),
+                    optional(@"output"),optional(@"bankMSB"),optional(@"bankLSB")});
+            }
             for(NSDictionary* cue in array(td[@"chordMarkers"] ?: @[]))
                 t.chordMarkers.push_back({str(cue[@"id"]),str(cue[@"regionID"]),number(cue[@"offset"]),str(cue[@"name"])});
             if(td[@"secondaryPatch"] && td[@"secondaryPatch"]!=NSNull.null) t.secondaryPatch=readPatch(td[@"secondaryPatch"]);

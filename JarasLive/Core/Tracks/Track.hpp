@@ -105,7 +105,9 @@ struct AudioClip { static constexpr double maximumGainDecibels = 30; ID id; std:
 // On a special track only a movie, picture or audio file carries media of its own;
 // its sound is edited like any other item, wherever the file is stored.
 inline bool itemCarriesMedia(const AudioClip& clip) { return clip.adjustedVideo || clip.audioFile; }
-struct ProgramChangeMarker { ID id; double position = 0; int program = 0, channel = 1; std::string name; std::optional<int> output; };
+struct ProgramChangeMarker { ID id; double position = 0; int program = 0, channel = 1; std::string name; std::optional<int> output;
+    // Bank Select (CC 0 / CC 32) sent right before the program; unset keeps the device bank.
+    std::optional<int> bankMSB{}, bankLSB{}; };
 struct ChordMarker { ID id, regionID; double offset = 0; std::string name; };
 struct ItemFreezeLink { ID originalID, renderID; bool wasMuted = false; };
 struct Track {

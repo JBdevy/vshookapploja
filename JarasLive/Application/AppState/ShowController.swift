@@ -5073,7 +5073,7 @@ public final class ShowTrackSelectionPresentation: ObservableObject {
     }
     @discardableResult public func pasteProgramChange() -> Bool {
         guard let marker = programChangeClipboard, let track = current?.tracks.first(where: { $0.kind == .programChange }) else { return false }
-        let pasted = applyProgramChange(track.id, program: marker.program, channel: marker.channel, name: marker.title, output: marker.output)
+        let pasted = applyProgramChange(track.id, program: marker.program, channel: marker.channel, name: marker.title, output: marker.output, bankMSB: marker.bankMSB, bankLSB: marker.bankLSB)
         if pasted { programChangePasteReady = true }; return pasted
     }
     public func setProgramChangeRouting(_ id: UUID, input: Int? = nil, output: Int? = nil) {
@@ -5086,8 +5086,10 @@ public final class ShowTrackSelectionPresentation: ObservableObject {
             }
         }
     }
-    @discardableResult public func applyProgramChange(_ id: UUID, program: Int, channel: Int, name: String, position: Double? = nil, output: Int? = nil) -> Bool {
+    @discardableResult public func applyProgramChange(_ id: UUID, program: Int, channel: Int, name: String, position: Double? = nil, output: Int? = nil,
+                                                     bankMSB: Int? = nil, bankLSB: Int? = nil) -> Bool {
         guard canControl(), !finishing, (0...127).contains(program), (1...16).contains(channel),
+              bankMSB.map({ (0...127).contains($0) }) ?? true, bankLSB.map({ (0...127).contains($0) }) ?? true,
               let track = current?.tracks.first(where: { $0.id == id && $0.kind == .programChange }) else { return false }
         let at = position ?? snapshot.transport.editPosition ?? 0
         let label = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(12))
@@ -5098,7 +5100,7 @@ public final class ShowTrackSelectionPresentation: ObservableObject {
         guard let destination = output ?? track.midiOutput, (1...6).contains(destination) else {
             message = "Choose a MIDI output in Patch."; return false
         }
-        let marker = ProgramChangeMarker(id: UUID(), position: at, program: program, channel: channel, name: label, output: destination)
+        let marker = ProgramChangeMarker(id: UUID(), position: at, program: program, channel: channel, name: label, output: destination, bankMSB: bankMSB, bankLSB: bankLSB)
         editProject { project in
             for song in project.songs.indices {
                 guard let track = project.songs[song].tracks.firstIndex(where: { $0.id == id }) else { continue }
