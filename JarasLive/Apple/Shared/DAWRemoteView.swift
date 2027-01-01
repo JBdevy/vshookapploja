@@ -10587,7 +10587,10 @@ private struct RemoteNativeMixerRow: View, Equatable {
         let extraHeight = (scale - 1) * TrackHeightGeometry.teleprompterButtonHeight
         let layout = TrackHeightGeometry.teleprompterLayout(rowHeight: height, extraButtonHeight: extraHeight)
         let railWidth = min(MixerTrackIdentityLayout.maximumTrackFaderWidth, max(0, width - 114))
-        let titleInset = !layout.showsButtons && layout.faderHeight > 0 ? railWidth + 4 : 0
+        // Short rows keep the buttons beside the name: the name stops before them.
+        let buttonsWidth = min(200 + 34 * (scale - 1), width)
+        let buttonsBottom = TrackHeightGeometry.teleprompterButtonsTop + TrackHeightGeometry.teleprompterButtonHeight * scale
+        let titleInset = layout.showsButtons && buttonsBottom > height - 20 ? buttonsWidth + 4 : 0
         return ZStack(alignment: .topTrailing) {
             Text(verbatim: track.name)
                 .font(.jarasSystem(size: 11, weight: .semibold)).foregroundStyle(remoteColor(nameColor)).lineLimit(1)
@@ -10595,7 +10598,7 @@ private struct RemoteNativeMixerRow: View, Equatable {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             if layout.showsButtons {
                 teleprompterControls(showsPatch: showsPatch, patchScale: scale)
-                    .frame(width: min(200 + 34 * (scale - 1), width), height: TrackHeightGeometry.teleprompterButtonHeight * scale)
+                    .frame(width: buttonsWidth, height: TrackHeightGeometry.teleprompterButtonHeight * scale)
             }
             if layout.faderHeight > 0 && railWidth >= 40 {
                 RemoteNativeSlider(value: DAWRemoteFaderScale.decibels(track.volume), range: -60...12, height: layout.faderHeight,

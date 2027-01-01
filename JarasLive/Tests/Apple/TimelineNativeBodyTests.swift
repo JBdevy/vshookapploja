@@ -55,6 +55,14 @@
     let snapshotBody = NativeTimelineAudioBodyView()
     let bodyConfigurationCache = NativeTimelineAudioBodyCache()
     let originalMetadata = snapshotCache.metadata(song: snapshotSong, key: unchangedKey)
+    // Dragging selected items below the last track reserves a row before the
+    // song has its track. Drawing that extra row used to close the app.
+    let extraTrack = Track(id: UUID(), name: "Track 2", role: TrackRole(rawValue: "standard"))
+    let aheadBody = NativeTimelineAudioBodyView()
+    aheadBody.configure(NativeTimelineAudioBodyConfiguration.make(song: snapshotSong, key: unchangedKey,
+        rows: TrackRowLayout(tracks: snapshotSong.tracks + [extraTrack], baseHeight: 64), metadata: originalMetadata,
+        rulerHeight: 55, selectedClips: [first.id, loop.id], mediaDirectory: snapshotDirectory, missingAudioPaths: []))
+    aheadBody.project(viewport: CGRect(x: 0, y: 0, width: 800, height: 400), documentSize: CGSize(width: 1200, height: 400), scale: 100)
     func projectSnapshot(_ source: Song, expected: Set<UUID>) {
         let metadata = snapshotCache.metadata(song: source, key: unchangedKey)
         let rows = snapshotRows.layout(source.tracks, height: 64, key: unchangedKey)

@@ -5300,10 +5300,16 @@ public final class ShowTrackSelectionPresentation: ObservableObject {
         }
         catch { message = error.localizedDescription }
     }
-    public func moveItems(_ ids: Set<UUID>, anchor: UUID, start: Double, track: UUID?) {
+    /// `newTrack` is the row created by dragging below the last track, in the same undoable edit.
+    public func moveItems(_ ids: Set<UUID>, anchor: UUID, start: Double, track: UUID?, newTrack: Track? = nil) {
         guard canControl(), !finishing, !timelineItemsLocked,
-              let index = snapshot.project.songs.firstIndex(where: { $0.id == current?.id }),
-              let moved = snapshot.project.songs[index].movingItems(ids, anchor: anchor, start: start, track: track) else { return }
+              let index = snapshot.project.songs.firstIndex(where: { $0.id == current?.id }) else { return }
+        var source = snapshot.project.songs[index]
+        if var newTrack, newTrack.kind == .standard, newTrack.id == track {
+            if newTrack.color == nil { newTrack.color = Track.defaultStandardColor }
+            source.tracks.append(newTrack)
+        }
+        guard let moved = source.movingItems(ids, anchor: anchor, start: start, track: track) else { return }
         var project = snapshot.project; project.songs[index] = moved
         do { try project.validate(); try executor.applyProjectEdit(project); snapshot = try executor.snapshot(); markChanged() }
         catch { message = error.localizedDescription }

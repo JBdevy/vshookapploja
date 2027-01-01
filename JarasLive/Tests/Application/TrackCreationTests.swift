@@ -137,6 +137,26 @@ final class TrackCreationTests: XCTestCase {
         XCTAssertEqual(show.current?.tracks.count, 2)
         XCTAssertEqual(show.current?.tracks[1].clips.first?.id, clip.id)
     }
+    @MainActor func testDroppingSelectedItemsBelowLastTrackCreatesOneTrackAndUndoRestoresBoth() throws {
+        var project = Project.empty(name: "Drag")
+        var source = Track(id: UUID(), name: "Source", role: .other)
+        let first = AudioClip(id: UUID(), name: "Voice", startTime: 2, duration: 5)
+        let second = AudioClip(id: UUID(), name: "Voice 2", startTime: 10, duration: 5)
+        source.clips = [first, second]
+        project.songs[0].tracks = [source]
+        let executor = BulkTrackExecutor()
+        let show = try ShowController(executor: executor, persistence: MemoryProjectStore(), initialProject: project)
+        let pending = Track(id: UUID(), name: "Track 2", role: .other)
+        show.moveItems([first.id, second.id], anchor: first.id, start: 4, track: pending.id, newTrack: pending)
+        XCTAssertEqual(executor.editCount, 1)
+        XCTAssertEqual(show.current?.tracks.count, 2)
+        XCTAssertEqual(show.current?.tracks[0].clips.count, 0)
+        XCTAssertEqual(show.current?.tracks[1].clips.map(\.startTime), [4, 12])
+        XCTAssertEqual(show.current?.tracks[1].color, Track.defaultStandardColor)
+        show.undo()
+        XCTAssertEqual(show.current?.tracks.count, 1)
+        XCTAssertEqual(show.current?.tracks[0].clips, [first, second])
+    }
     @MainActor func testBulkCreationIsOneEditWithSequentialMonoInputsAndOneUndo() throws {
         let executor = BulkTrackExecutor()
         let show = try ShowController(executor: executor, persistence: MemoryProjectStore(), initialProject: .empty(name: "Bulk"))

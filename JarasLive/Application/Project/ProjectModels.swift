@@ -461,7 +461,8 @@ public enum TrackHeightGeometry {
     public static let desktopCompactMinimumLaneHeight = 18.0
     // Leave the bottom identification line unobstructed as a track shrinks.
     public static let compactControlHeight = 78.0
-    // The teleprompter has one row of buttons and can keep its fader at smaller heights.
+    // The teleprompter has one row of buttons. As the track shrinks the fader goes first;
+    // Add Text / Add Lyrics stay for as long as the button row fits.
     public static let teleprompterButtonsTop = 2.0
     public static let teleprompterButtonHeight = 22.0
     public static let teleprompterFaderTop = teleprompterButtonsTop + teleprompterButtonHeight + 6
@@ -474,8 +475,8 @@ public enum TrackHeightGeometry {
         if rowHeight >= railTop + railHeight + nameHeight + 3 {
             return (true, railTop, railHeight)
         }
-        if rowHeight >= 34 {
-            return (false, rowHeight - railHeight - 1, railHeight)
+        if rowHeight >= teleprompterButtonsTop + teleprompterButtonHeight + extraButtonHeight + 2 {
+            return (true, 0, 0)
         }
         return (false, 0, 0)
     }

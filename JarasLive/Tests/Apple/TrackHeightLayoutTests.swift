@@ -225,13 +225,13 @@ print("TRACK_HEIGHT_SCROLL_ANCHOR_SELECTED_VISIBLE_HIDDEN_AND_REVERSE_OK")
 for extra in [0.0, 6.05] {
     for height in [96.0, 81, 80, 73, 72, 48, 34, 33, 24, 64, 96] {
         let layout = TrackHeightGeometry.teleprompterLayout(rowHeight: height, extraButtonHeight: extra)
-        precondition(layout.showsButtons == (height >= 73 + extra))
-        precondition((layout.faderHeight > 0) == (height >= 34))
-        if layout.showsButtons {
+        // The fader disappears first; the Add Text / Add Lyrics buttons stay while they fit.
+        precondition(layout.showsButtons == (height >= 26 + extra))
+        precondition((layout.faderHeight > 0) == (height >= 73 + extra))
+        if layout.faderHeight > 0 {
+            precondition(layout.showsButtons)
             precondition(layout.faderTop == TrackHeightGeometry.teleprompterFaderTop + extra)
             precondition(layout.faderTop + layout.faderHeight <= height - 23)
-        } else if layout.faderHeight > 0 {
-            precondition(layout.faderTop + layout.faderHeight == height - 1)
         }
     }
 }

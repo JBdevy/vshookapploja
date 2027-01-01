@@ -569,7 +569,9 @@ private struct TimelineGridContent: View, Equatable {
     private func itemDragLayoutTracks(originalSong: Song, previewSong: Song) -> [Track] {
         guard movingClip != nil || resizingItem != nil else { return previewSong.tracks }
         var tracks = originalSong.tracks
-        if let provisionalTrack, !tracks.contains(where: { $0.id == provisionalTrack.id }) {
+        // Rows and tracks must agree: the new row only exists while the preview has its track.
+        if let provisionalTrack, !tracks.contains(where: { $0.id == provisionalTrack.id }),
+           previewSong.tracks.contains(where: { $0.id == provisionalTrack.id }) {
             tracks.append(provisionalTrack)
         }
         return tracks
@@ -2251,7 +2253,8 @@ private struct TimelineGridContent: View, Equatable {
     }
     private func commitClipDrag(_ id: UUID) {
         if selectedClips.contains(id), selectedClips.count > 1 {
-            show.moveItems(selectedClips, anchor: id, start: movingStart, track: movingTrack)
+            show.moveItems(selectedClips, anchor: id, start: movingStart, track: movingTrack,
+                           newTrack: provisionalTrack.flatMap { $0.id == movingTrack ? $0 : nil })
             return
         }
         if let provisionalTrack, movingTrack == provisionalTrack.id {
@@ -2746,7 +2749,9 @@ private struct TimelineGridContent: View, Equatable {
     private func previewClipMove(_ song: Song, locations: [UUID: TimelineItemSourceCache.Location]) -> Song {
         guard let movingClip else { return song }
         if selectedClips.contains(movingClip), selectedClips.count > 1 {
-            return song.movingItems(selectedClips, anchor: movingClip, start: movingStart, track: movingTrack) ?? song
+            var source = song
+            if let provisionalTrack, movingTrack == provisionalTrack.id { source.tracks.append(provisionalTrack) }
+            return source.movingItems(selectedClips, anchor: movingClip, start: movingStart, track: movingTrack) ?? song
         }
         var result = song
         if let provisionalTrack, movingTrack == provisionalTrack.id { result.tracks.append(provisionalTrack) }
@@ -3312,6 +3317,7 @@ private struct TimelineGridContent: View, Equatable {
         visibleWaveforms.removeAll(keepingCapacity: true)
         let visibleRows = timelineRowsIntersecting(tile.minY...tile.maxY, offsets: value.rows.offsets,
                                                    heights: value.rows.heights, top: value.rulerHeight)
+            .clamped(to: 0..<min(value.song.tracks.count, value.palettes.count))
         for index in visibleRows {
             let track = value.song.tracks[index]
             let y = value.rulerHeight + value.rows.offsets[index]
