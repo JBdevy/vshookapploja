@@ -14,7 +14,7 @@ android {
         manifestPlaceholders = [appLabel: 'Bronze Keys']
         minSdk 30
         targetSdk 36
-        versionCode 185
+        versionCode 186
         versionName "2.0.1"
         ndk { abiFilters 'arm64-v8a' }
         externalNativeBuild {

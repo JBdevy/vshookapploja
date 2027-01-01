@@ -1267,7 +1267,7 @@ struct BronzeCameraStage: View {
     static func bottomBarHeight(onMac: Bool, phone: Bool) -> CGFloat { shutterSize(onMac: onMac, phone: phone) + 14 }
 
     var body: some View {
-        stage
+        stage.bronzePhoneKeyboard()
         .background(Color.black.ignoresSafeArea())
         .statusBarHidden(true)
         .onAppear {

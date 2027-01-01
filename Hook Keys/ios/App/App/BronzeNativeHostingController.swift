@@ -54,6 +54,43 @@ private struct BronzePhoneMargins: ViewModifier {
     }
 }
 
+/// iPhone com a janela reduzida: o SwiftUI mede o teclado na escala da tela, não na da janela, e o teclado já
+/// escondido continuava "ocupando" o pé das janelas até fechar o app. Aqui a altura vem do próprio sistema.
+@MainActor private final class BronzePhoneKeyboard: ObservableObject {
+    static let shared = BronzePhoneKeyboard()
+    /// Altura coberta pelo teclado, em pontos da tela, já sem a margem de baixo do aparelho.
+    @Published private(set) var covered: CGFloat = 0
+
+    private init() {
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(willShow), name: UIResponder.keyboardWillShowNotification, object: nil)
+        center.addObserver(self, selector: #selector(willHide), name: UIResponder.keyboardWillHideNotification, object: nil)
+    }
+
+    @objc private func willShow(_ note: Notification) {
+        guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
+              let window = BronzeNativeHostingController.current?.viewIfLoaded?.window else { return }
+        let bottom = window.safeAreaInsets.bottom * BronzePlayerLayout.windowScale
+        set(max(0, window.screen.bounds.height - frame.minY - bottom))
+    }
+
+    @objc private func willHide() { set(0) }
+
+    private func set(_ value: CGFloat) { if abs(covered - value) > 0.5 { covered = value } }
+}
+
+private struct BronzePhoneKeyboardSpace: ViewModifier {
+    @ObservedObject private var keyboard = BronzePhoneKeyboard.shared
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Color.clear.frame(height: keyboard.covered / BronzePlayerLayout.windowScale).allowsHitTesting(false)
+            }
+            .ignoresSafeArea(.keyboard)
+    }
+}
+
 /// A tela do Mac reduzida deixa os botões pequenos para o dedo: esta tela é montada numa área menor e
 /// ampliada até `most` vezes, sem ficar mais baixa do que `needed`. Só no iPhone deitado.
 private struct BronzePhoneZoom: ViewModifier {
@@ -75,7 +112,11 @@ extension View {
     @ViewBuilder func bronzePhoneZoom(_ most: CGFloat, needed: CGFloat) -> some View {
         if BronzePlayerLayout.scaledDesktop { modifier(BronzePhoneZoom(most: most, needed: needed)) } else { self }
     }
-    func bronzePhoneMargins() -> some View { modifier(BronzePhoneMargins()) }
+    func bronzePhoneMargins() -> some View { modifier(BronzePhoneMargins()).bronzePhoneKeyboard() }
+    /// Toda janela aberta por cima do player passa por aqui (direto ou pelo `bronzePhoneMargins`).
+    @ViewBuilder func bronzePhoneKeyboard() -> some View {
+        if BronzePlayerLayout.scaledDesktop { modifier(BronzePhoneKeyboardSpace()) } else { self }
+    }
 }
 
 extension BronzeHost {

@@ -106,8 +106,8 @@ struct BronzeNativeRootView: View {
             BronzeNativePresetEditor(model: model, index: target.id)
         }.bronzePhoneMargins() }
         .fullScreenCover(item: $fxTarget) { target in Group { BronzeNativeFXEditor(model: model, initialIndex: target.id) }.bronzePhoneMargins() }
-        .sheet(isPresented: $showBackup) { BronzeNativeBackupPanel(model: model, account: account) }
-        .sheet(isPresented: $showMIDI) { BronzeNativeMIDIPanel(model: model) }
+        .sheet(isPresented: $showBackup) { BronzeNativeBackupPanel(model: model, account: account).bronzePhoneKeyboard() }
+        .sheet(isPresented: $showMIDI) { BronzeNativeMIDIPanel(model: model).bronzePhoneKeyboard() }
         .alert("Controle do módulo", isPresented: Binding(
             get: { model.controlError != nil },
             set: { if !$0 { model.controlError = nil } }
@@ -2901,7 +2901,7 @@ struct BronzeNativeSoundFontLibrary: View {
                 Text("O Bronze Drummer precisa baixar um pacote adicional com as peças da bateria (\(String(format: "%.0f MB", Double(BronzeDrummerPack.totalBytes) / 1_048_576))). Baixar agora?")
             }
             .background(Color.clear.fullScreenCover(isPresented: $showingDrummerDownload) {
-                BronzeDrummerPackDownloadView(pack: model.drummerPack) { showingDrummerDownload = false }
+                BronzeDrummerPackDownloadView(pack: model.drummerPack) { showingDrummerDownload = false }.bronzePhoneKeyboard()
             })
     }
 
@@ -2995,7 +2995,7 @@ struct BronzeVocoderLibraryPage: View {
                     selectedSound = nil
                 }, close: { selectedSound = nil })
                     .padding(18).frame(maxWidth: 640).background(BronzeTheme.surface).cornerRadius(10).padding(24)
-            }.preferredColorScheme(.dark)
+            }.preferredColorScheme(.dark).bronzePhoneKeyboard()
         }
     }
 

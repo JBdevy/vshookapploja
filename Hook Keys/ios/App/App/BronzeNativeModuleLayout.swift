@@ -1262,7 +1262,7 @@ struct BronzeVelocityPopPanel: View {
             .shadow(color: .black.opacity(0.7), radius: 25, y: 16)
             .shadow(color: tint.opacity(0.22), radius: 15)
             .accessibilityIdentifier("bronze.velocity.focus")
-        }.preferredColorScheme(.dark)
+        }.bronzePhoneKeyboard().preferredColorScheme(.dark)
     }
 }
 

@@ -318,7 +318,8 @@ struct BronzeNativePlayerView<Pads: View>: View {
             deck(transportInsets: transportPadding)
                 .padding(.leading, margins?.leading ?? 0)
                 .padding(.trailing, margins?.trailing ?? 0)
-                .ignoresSafeArea(.container, edges: margins == nil ? .bottom : [.horizontal, .bottom])
+                // No iPhone, um teclado já fechado não pode devolver a margem de baixo.
+                .ignoresSafeArea(BronzePlayerLayout.scaledDesktop ? .all : .container, edges: margins == nil ? .bottom : [.horizontal, .bottom])
         }
         // Janela reduzida: a margem da câmera fica maior que a área segura e precisa da cor do fundo também.
         .background { if BronzePlayerLayout.scaledDesktop { BronzeAppearanceBackground().ignoresSafeArea() } }
@@ -352,10 +353,10 @@ struct BronzeNativePlayerView<Pads: View>: View {
         .fullScreenCover(isPresented: $showClick) { Group {
             BronzeMetronomeDialog(model: model)
         }.bronzePhoneMargins() }
-        .sheet(isPresented: $renameBank) { bankEditor }
+        .sheet(isPresented: $renameBank) { bankEditor.bronzePhoneKeyboard() }
         .onChange(of: model.presetBank) { _ in selectedSlot = nil; pasteTarget = nil }
         .fullScreenCover(item: Binding(get: { model.recordingToName }, set: { model.recordingToName = $0 })) { pending in
-            BronzeRecordingNameDialog(model: model, pending: pending, name: model.nextRecordingName)
+            BronzeRecordingNameDialog(model: model, pending: pending, name: model.nextRecordingName).bronzePhoneKeyboard()
         }
         .sheet(isPresented: $showTempo) {
             BronzeNativeModal(title: "BPM") {
@@ -376,6 +377,7 @@ struct BronzeNativePlayerView<Pads: View>: View {
                 Button("Cancelar", role: .cancel) {}
                 Button("Limpar", role: .destructive) { model.clearMIDIMapping("tap") }
             }
+            .bronzePhoneKeyboard()
         }
         .alert("Substituir este preset?", isPresented: $confirmPaste) {
             Button("Cancelar", role: .cancel) { pasteTarget = nil }

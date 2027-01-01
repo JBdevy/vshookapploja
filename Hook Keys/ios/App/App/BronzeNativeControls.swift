@@ -1141,7 +1141,7 @@ struct BronzeKnobFocusPanel: View {
         ZStack {
             Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { state.close() }
             BronzeKnobFocusCard(state: state, editing: editing).padding(12)
-        }.preferredColorScheme(.dark)
+        }.bronzePhoneKeyboard().preferredColorScheme(.dark)
             .onAppear { editing(false) }
             .onDisappear { idle?.cancel(); if interacting { interacting = false; BronzeInteraction.end() } }
     }

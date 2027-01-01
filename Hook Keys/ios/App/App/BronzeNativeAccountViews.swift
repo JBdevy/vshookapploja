@@ -17,7 +17,7 @@ struct BronzeLibraryUnlockView: View {
     }
 
     var body: some View {
-        Group { content }.bronzePortraitWhileShown()
+        Group { content }.bronzePhoneKeyboard().bronzePortraitWhileShown()
     }
 
     @ViewBuilder private var content: some View {

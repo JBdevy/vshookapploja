@@ -70,7 +70,7 @@ struct BronzeNativeSettingsView: View {
                                 if BronzeRecordingSupport.available && account.libraryUnlocked {
                                     navigationCard("Config Rec", detail: "O que entra na gravação do botão REC", height: cardHeight) { showingRecConfig = true }
                                         .accessibilityIdentifier("bronze.settings.rec")
-                                        .fullScreenCover(isPresented: $showingRecConfig) { recConfig.bronzePhoneZoom(1.36, needed: 550) }
+                                        .fullScreenCover(isPresented: $showingRecConfig) { recConfig.bronzePhoneZoom(1.36, needed: 550).bronzePhoneKeyboard() }
                                 }
                             }
                         }
@@ -216,7 +216,7 @@ struct BronzeNativeSettingsView: View {
             NavigationView {
                 BluetoothMIDISetup().navigationTitle("MIDI Bluetooth").navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Concluir") { showingBluetoothMIDI = false } } }
-            }.navigationViewStyle(.stack)
+            }.navigationViewStyle(.stack).bronzePhoneKeyboard()
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { _ in
             refreshAudioStatus()

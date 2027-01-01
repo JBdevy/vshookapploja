@@ -871,7 +871,7 @@ struct BronzeNativePlaylistSidebar: View {
                         }
                         renamedBlock = nil
                     }.buttonStyle(BronzeDeckButtonStyle(palette: .green)).frame(height: 44)
-                }
+                }.bronzePhoneKeyboard()
             }
     }
 
