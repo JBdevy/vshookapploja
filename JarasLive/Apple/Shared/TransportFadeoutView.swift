@@ -11,7 +11,7 @@ struct TransportFadeoutSettings: View {
     @State private var mappingKind = "keyboard"
     init(show: ShowController, close: (() -> Void)? = nil) { self.show = show; self.closeRequested = close; _fadeout = ObservedObject(wrappedValue: show.transportFadeout) }
     private func update(enabled: Bool? = nil, duration: Double? = nil, tracks: Set<UUID>? = nil) {
-        show.configureTransportFadeout(enabled: enabled ?? fadeout.enabled, duration: duration ?? fadeout.duration, tracks: tracks)
+        show.configureTransportFadeout(enabled: enabled ?? fadeout.enabled, duration: duration ?? fadeout.duration, tracks: tracks ?? fadeout.trackIDs)
     }
     var body: some View {
         #if os(macOS)
@@ -37,8 +37,8 @@ struct TransportFadeoutSettings: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 7) {
                         ForEach(show.fadeoutTracks) { track in
-                            Toggle(isOn: Binding(get: { show.fadeoutSelection.contains(track.id) }, set: { checked in
-                                var ids = show.fadeoutSelection
+                            Toggle(isOn: Binding(get: { fadeout.trackIDs.contains(track.id) }, set: { checked in
+                                var ids = fadeout.trackIDs
                                 if checked { ids.insert(track.id) } else { ids.remove(track.id) }
                                 update(tracks: ids)
                             })) { Text(verbatim: track.name).lineLimit(1) }
@@ -122,8 +122,8 @@ struct TransportFadeoutSettings: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(show.fadeoutTracks) { track in
-                            Toggle(isOn: Binding(get: { show.fadeoutSelection.contains(track.id) }, set: { included in
-                                var ids = show.fadeoutSelection
+                            Toggle(isOn: Binding(get: { fadeout.trackIDs.contains(track.id) }, set: { included in
+                                var ids = fadeout.trackIDs
                                 if included { ids.insert(track.id) } else { ids.remove(track.id) }
                                 update(tracks: ids)
                             })) {

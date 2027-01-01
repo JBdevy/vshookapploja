@@ -1187,10 +1187,10 @@ struct ProTransportButtons: View {
                 control("Fadeout", icon: "fadeout", tint: JarasTheme.yellow) { show.triggerTransportFadeout() }
                     .immediateRightClick { configureFadeout() }
                 #else
-                // The button always works; the switch in the settings only governs keyboard and MIDI.
+                // Same rule as the Mac: tap starts an enabled Fadeout and holding opens its settings (right click there).
                 // Holding a SwiftUI Button does not reach a long press, so UIKit separates tap and hold.
-                control("Fadeout", icon: "fadeout", tint: JarasTheme.yellow) { show.triggerTransportFadeout(explicit: true) }
-                    .overlay { IpadTapHoldTouchSurface(tap: { show.triggerTransportFadeout(explicit: true) }, hold: configureFadeout) }
+                control("Fadeout", icon: "fadeout", tint: JarasTheme.yellow) { show.triggerTransportFadeout() }
+                    .overlay { IpadTapHoldTouchSurface(tap: { show.triggerTransportFadeout() }, hold: configureFadeout) }
                     .accessibilityAction(named: Text("Fadeout settings")) { configureFadeout() }
                 #endif
             case .record:

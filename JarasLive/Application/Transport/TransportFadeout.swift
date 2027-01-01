@@ -18,8 +18,6 @@ import Combine
     @Published public private(set) var enabled = false
     @Published public private(set) var duration = 3.0
     @Published public private(set) var trackIDs: Set<UUID> = []
-    /// Until the user picks tracks, Fadeout follows the song: tracks added later are included too.
-    @Published public private(set) var usesAllTracks = true
     @Published public private(set) var run: Run?
     @Published public private(set) var notice: String?
     private var noticeToken = UUID()
@@ -32,16 +30,12 @@ import Combine
         enabled = defaults?.bool(forKey: Self.key + ".enabled") ?? false
         duration = Self.validDuration(defaults?.object(forKey: Self.key + ".duration") as? Double ?? 3)
         let selections = defaults?.dictionary(forKey: Self.key + ".projects") ?? [:]
-        let saved = (selections[project.uuidString] as? [String]).map { Set($0.compactMap(UUID.init(uuidString:))) }
-        usesAllTracks = saved == nil
-        trackIDs = saved ?? defaultTracks
+        trackIDs = (selections[project.uuidString] as? [String]).map { Set($0.compactMap(UUID.init(uuidString:))) } ?? defaultTracks
     }
-    public func configure(enabled: Bool, duration: Double, tracks: Set<UUID>?) {
-        self.enabled = enabled; self.duration = Self.validDuration(duration)
+    public func configure(enabled: Bool, duration: Double, tracks: Set<UUID>) {
+        self.enabled = enabled; self.duration = Self.validDuration(duration); trackIDs = tracks
         defaults?.set(enabled, forKey: Self.key + ".enabled")
         defaults?.set(self.duration, forKey: Self.key + ".duration")
-        guard let tracks else { return }
-        trackIDs = tracks; usesAllTracks = false
         if let project {
             var selections = defaults?.dictionary(forKey: Self.key + ".projects") ?? [:]
             selections[project.uuidString] = tracks.map(\.uuidString).sorted()
@@ -100,16 +94,10 @@ import Combine
 
 extension ShowController {
     public var fadeoutTracks: [Track] { (current?.tracks ?? []).filter { $0.kind == .standard || $0.kind == .click } }
-    /// The tracks the next Fadeout lowers in the current song.
-    public var fadeoutSelection: Set<UUID> {
-        let available = Set(fadeoutTracks.map(\.id))
-        return transportFadeout.usesAllTracks ? available : transportFadeout.trackIDs.intersection(available)
-    }
-    /// Passing no tracks keeps the current selection.
-    public func configureTransportFadeout(enabled: Bool, duration: Double, tracks: Set<UUID>? = nil) {
+    public func configureTransportFadeout(enabled: Bool, duration: Double, tracks: Set<UUID>) {
         if !enabled { cancelTransportFadeout() }
         transportFadeout.configure(enabled: enabled, duration: duration,
-            tracks: tracks?.intersection(fadeoutTracks.map(\.id)))
+            tracks: tracks.intersection(fadeoutTracks.map(\.id)))
     }
     public func triggerTransportFadeout(explicit: Bool = false) {
         if transportFadeout.active { cancelTransportFadeout(); return }
@@ -117,8 +105,7 @@ extension ShowController {
         guard snapshot.transport.playing else { return }
         guard !snapshot.transport.subPlay.playing else { transportFadeout.warn("Stop Sub Play before starting Fadeout."); return }
         guard let song = current else { return }
-        let selection = fadeoutSelection
-        let volumes = Dictionary(uniqueKeysWithValues: fadeoutTracks.filter { selection.contains($0.id) }.map { ($0.id, $0.volume) })
+        let volumes = Dictionary(uniqueKeysWithValues: fadeoutTracks.filter { transportFadeout.trackIDs.contains($0.id) }.map { ($0.id, $0.volume) })
         guard !volumes.isEmpty else { transportFadeout.warn("Select tracks in the Fadeout settings."); return }
         if transportFadeout.start(project: snapshot.project.id, song: song.id, volumes: volumes, at: timelinePlaybackNow, explicit: explicit) {
             audioStartTransportFade(Set(volumes.keys), transportFadeout.duration)
